@@ -1,0 +1,76 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+import { digestSchema } from "@clarkcant/contracts";
+import { planReadmeImages } from "../src/readme-placement.ts";
+
+function source(file: string, filename: string) {
+  const bytes = readFileSync(new URL(file, import.meta.url));
+  const digest = digestSchema.parse(`sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+  return { filename, digest, bytes };
+}
+
+const first = source("../../../apps/desktop/assets/icon.png", "Cài_đặt.PNG");
+const second = source("../../../docs/system-architecture.png", "Cài đặt.png");
+
+describe("placing selected PNGs in a README", () => {
+  it("uses the gallery's local folder, preserves Unicode and keeps same-name images distinct in selection order", () => {
+    const intro = "# Công cụ\r\n\r\n![Logo](assets/logo.png)\r\n\r\n## Ảnh chụp màn hình ##\r\n";
+    const rest = "\r\n| ![Old](./docs/images/old.webp) | Guide |\r\n\r\n## Use\r\n";
+    const draft = planReadmeImages(intro + rest, [second, first]);
+    expect(draft.heading).toBe("Ảnh chụp màn hình");
+    const [a, b] = draft.images.map((image) => image.path);
+    expect(a).toBe(`docs/images/cai-dat-${second.digest.slice(7, 19)}.png`);
+    expect(b).toBe(`docs/images/cai-dat-${first.digest.slice(7, 19)}.png`);
+    expect(draft.images[0]?.bytes).toBe(second.bytes);
+    expect(draft.images[1]?.bytes).toBe(first.bytes);
+    expect(draft.after).toBe(intro + `\r\n![Cài đặt](${a})\r\n\r\n![Cài đặt](${b})\r\n` + rest);
+    expect(planReadmeImages(draft.after, [second, first]).after).toBe(draft.after);
+    expect(planReadmeImages(intro + rest, [first, second]).images.map((image) => image.path)).toEqual([b, a]);
+  });
+
+  it("ignores examples and unsafe or unrelated targets when finding a local convention", () => {
+    const intro = "# Tool\n\n````md\n## Demo\n```\n![Old](gallery/old.png)\n````\n\n";
+    const links = [
+      "/assets/old.png", "//assets/old.png", "https://site/images/old.png", "C:/docs/images/old.png", "docs\\img\\old.png",
+      "../assets/old.png", "images/../../assets/old.png", "docs/.private/old.png", "hooks/old.png", "images/%2f.png",
+      "docs/images/old.png?token=1", "docs/images/old.png#top", "assets/old.png",
+    ].map((path) => `![Old](${path})`).join("\n");
+    const draft = planReadmeImages(intro + links + "\n\n## Usage", [first]);
+    expect(draft.heading).toBe("Screenshots");
+    expect(draft.images[0]?.path).toMatch(/^assets\/cai-dat-[a-f0-9]{12}\.png$/);
+    expect(draft.after).toContain(links + "\n\n## Screenshots\n\n![Cài đặt](");
+  });
+
+  it("keeps file locations and Markdown syntax out of the image description and path", () => {
+    const draft = planReadmeImages("", [
+      { ...first, filename: "C:\\private\\secret.png" },
+      { ...second, filename: "CON](x)\n![<script>\u202e.png" },
+    ]);
+    expect(draft.images.map((image) => image.alt)).toEqual(["Screenshot 1", "CON x script"]);
+    expect(draft.images[0]?.path).toMatch(/^screenshot-[a-f0-9]{12}\.png$/);
+    expect(draft.images[1]?.path).toMatch(/^con-x-script-[a-f0-9]{12}\.png$/);
+    expect(draft.after.match(/!\[/g)).toHaveLength(2);
+    expect(draft.after).not.toMatch(/private|secret|[<>\u202e]/);
+  });
+
+  it("uses portable distinct paths even for identical reserved names and an existing Screenshots section", () => {
+    const readme = "## Demo\n![Logo](assets/icon.svg)\n\n## Screenshots\n![Guide](images/guide.png)";
+    const draft = planReadmeImages(readme, [first, second].map((shot) => ({ ...shot, filename: "CON.png" })));
+    const paths = draft.images.map((image) => image.path);
+    expect(new Set(paths).size).toBe(2);
+    for (const path of paths) expect(path).toMatch(/^images\/con-[a-f0-9]{12}\.png$/);
+    expect(draft.after).toContain("## Screenshots\n\n![CON](images/");
+  });
+
+  it("falls back to the root when galleries and local folders disagree, and refuses duplicate writes", () => {
+    const readme = "## Demo\n![Home](docs/home.png)\n\n## Gallery\n![Guide](images/guide.png)";
+    const draft = planReadmeImages(readme, [first]);
+    expect(draft.after).toMatch(/^## Screenshots\n\n!\[Cài đặt\]\(cai-dat-[a-f0-9]{12}\.png\)/);
+    expect(planReadmeImages(draft.after, [first]).after).toBe(draft.after);
+    expect(() => planReadmeImages("", [first, { ...first, filename: "Copy.png" }])).toThrow(/distinct/);
+    expect(() => planReadmeImages("## Screenshots\n## screenshots", [first])).toThrow(/Multiple matching/);
+    expect(() => planReadmeImages(draft.after, [first, second])).toThrow(/already in use/);
+  });
+});
