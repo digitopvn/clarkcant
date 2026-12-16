@@ -65,7 +65,7 @@ export async function verifyReadmeImages(markdown: string, images: readonly Imag
   const close = () => { void browser?.close().catch(() => undefined); };
   stop.addEventListener("abort", close, { once: true });
   try {
-    browser = await chromium.launch({ timeout: 10_000 });
+    browser = await chromium.launch({ chromiumSandbox: true, timeout: 10_000 });
     stop.throwIfAborted();
     const page = await browser.newPage({ offline: true, javaScriptEnabled: false, serviceWorkers: "block", acceptDownloads: false });
     await page.route("**/*", (route) => {
@@ -84,7 +84,11 @@ export async function verifyReadmeImages(markdown: string, images: readonly Imag
       const visible = await page.evaluate(async (paths) => {
         const images = Array.from(document.images);
         if (images.length !== paths.length) return false;
-        await Promise.all(images.map((image) => image.decode()));
+        try {
+          await Promise.all(images.map((image) => image.decode()));
+        } catch {
+          return false;
+        }
         return images.every((image, index) => {
           const box = image.getBoundingClientRect();
           return image.getAttribute("src") === paths[index] && image.naturalWidth > 0 && image.naturalHeight > 0 &&
@@ -94,11 +98,12 @@ export async function verifyReadmeImages(markdown: string, images: readonly Imag
       stop.throwIfAborted();
       if (!visible) return { ok: false, reason: "placement" };
     }
-    return { ok: true, widths, count: files.size };
   } catch {
     return { ok: false, reason: signal.aborted ? "stopped" : "unavailable" };
   } finally {
     stop.removeEventListener("abort", close);
     await browser?.close().catch(() => undefined);
   }
+  if (stop.aborted) return { ok: false, reason: signal.aborted ? "stopped" : "unavailable" };
+  return { ok: true, widths, count: files.size };
 }

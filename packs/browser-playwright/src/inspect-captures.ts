@@ -178,7 +178,7 @@ export async function inspectCaptures(artifacts: readonly InspectionInput[]): Pr
         results.push({ ok: false, sourceDigest, reason: "invalid" });
         continue;
       }
-      browser ??= await chromium.launch();
+      browser ??= await chromium.launch({ chromiumSandbox: true });
       decoder ??= await offlineDecoder(browser);
       const result = await decoder.page.evaluate(inspectPixels, {
         png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
