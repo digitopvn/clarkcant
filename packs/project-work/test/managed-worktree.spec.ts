@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect } from "vitest";
@@ -7,10 +7,15 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 import type { Instant } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { draftLinks } from "../src/draft-links.ts";
 import {
   ensureManagedWorktree,
   findManagedWorktrees,
+  inspectionGit,
+  managedBaseSha,
   managedBranchFor,
+  managedGitBytes,
+  managedWorktreePath,
   removeEmptyTaskFolder,
   removeManagedWorktree,
 } from "../src/managed-worktree.ts";
@@ -64,6 +69,217 @@ beforeEach(() => {
 afterEach(async () => {
   await settled();
   for (const path of dirs) await removeTestDirectory(path);
+});
+
+const linkName = "packages/project-b/node_modules/project-a";
+const linkTarget = "../../project-a";
+
+// Stage the exact blob without following or even creating the link in the person's checkout.
+function stageLink(repo: string, name: string, target: string) {
+  const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo, input: target, encoding: "utf8" }).trim();
+  git(repo, ["update-index", "--add", "--cacheinfo", "120000," + oid + "," + name]);
+}
+
+function linkedDraft() {
+  const repoPath = makeRepo();
+  mkdirSync(join(repoPath, "packages/project-a"), { recursive: true });
+  writeFileSync(join(repoPath, "packages/project-a/index.js"), "export {};\n");
+  writeFileSync(join(repoPath, ".gitattributes"), "readme.txt filter=expand\n");
+  git(repoPath, ["add", "."]);
+  stageLink(repoPath, linkName, linkTarget);
+  git(repoPath, ["commit", "-m", "reference another package"]);
+  return {
+    repoPath, taskId: "task_draft", worktreesDir: tempDir("managed-worktrees"),
+    freshAt: git(repoPath, ["rev-parse", "HEAD"]), git: inspectionGit,
+  };
+}
+
+async function withGitHome(repoPath: string, test: (config: string) => Promise<void>) {
+  const home = tempDir("managed-home");
+  if (git(repoPath, ["config", "--local", "--name-only", "--list"]).split("\n").includes("core.symlinks")) {
+    git(repoPath, ["config", "--unset-all", "core.symlinks"]);
+  }
+  const previous = process.env.HOME;
+  try {
+    process.env.HOME = home;
+    await test(join(home, ".gitconfig"));
+  } finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  }
+}
+
+describe("tracked links in a fresh README draft", () => {
+  it("does not require UTF-8 filenames to recognize a tree without links", async () => {
+    const repo = makeRepo();
+    const blob = git(repo, ["rev-parse", "HEAD:readme.txt"]);
+    const tree = execFileSync("git", ["mktree", "-z"], {
+      cwd: repo, encoding: "utf8",
+      input: Buffer.concat([Buffer.from("100644 blob " + blob + "\t"), Buffer.from([0xff, 0])]),
+    }).trim();
+    expect(await draftLinks(tree, (args) => managedGitBytes(repo, args))).toBeUndefined();
+  });
+
+  it("matches ordinary Git without running a host checkout filter or the repository hook", async () => {
+    const input = linkedDraft();
+    const { repoPath } = input;
+    await withGitHome(repoPath, async (config) => {
+      git(repoPath, ["config", "--file", config, "core.symlinks", "true"]);
+      git(repoPath, ["config", "--file", config, "filter.expand.smudge", "sed s/original/expanded/"]);
+      writeFileSync(join(repoPath, ".git/hooks/post-checkout"), "#!/bin/sh\necho ran > hook-marker\n", { mode: 0o755 });
+      expect(git(repoPath, ["config", "--bool", "--get", "core.symlinks"])).toBe("true");
+      git(repoPath, ["checkout-index", "--", linkName]);
+      const before = readFileSync(join(repoPath, ".git/config"));
+      const made = await ensureManagedWorktree(input);
+      if (!made.ok) throw new Error(made.message);
+      const { path } = made.worktree;
+      expect(git(path, ["status", "--porcelain"])).toBe("");
+      expect(await inspectionGit(["status", "--porcelain"], path)).toBe("");
+      expect(readlinkSync(join(path, linkName)).replaceAll("\\", "/")).toBe(linkTarget);
+      expect(readlinkSync(join(repoPath, linkName)).replaceAll("\\", "/")).toBe(linkTarget);
+      expect(readFileSync(join(path, "readme.txt"), "utf8")).toBe("original\n");
+      expect(existsSync(join(path, "hook-marker"))).toBe(false);
+      expect(readFileSync(join(repoPath, ".git/config"))).toEqual(before);
+      expect(git(repoPath, ["status", "--porcelain"])).toBe("");
+
+      git(repoPath, ["config", "--file", config, "core.symlinks", "false"]);
+      git(repoPath, ["config", "core.symlinks", "true"]);
+      const local = await ensureManagedWorktree({ ...input, taskId: "task_override" });
+      if (!local.ok) throw new Error(local.message);
+      expect(lstatSync(join(local.worktree.path, linkName)).isSymbolicLink()).toBe(true);
+      expect(git(local.worktree.path, ["status", "--porcelain"])).toBe("");
+    });
+  });
+
+  it("honors a repository's placeholder setting and never rewrites a stale task checkout", async () => {
+    const input = linkedDraft();
+    git(input.repoPath, ["config", "core.symlinks", "false"]);
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const link = join(made.worktree.path, linkName);
+    expect(lstatSync(link).isFile()).toBe(true);
+    expect(readFileSync(link, "utf8")).toBe(linkTarget);
+    expect(git(made.worktree.path, ["status", "--porcelain"])).toBe("");
+    git(input.repoPath, ["config", "core.symlinks", "true"]);
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+    expect(lstatSync(link).isFile()).toBe(true);
+    expect(readFileSync(link, "utf8")).toBe(linkTarget);
+  });
+
+  it("refuses a repository filter enabled only on the task branch before creating it", async () => {
+    const input = linkedDraft();
+    const { repoPath, taskId, worktreesDir } = input;
+    const config = join(tempDir("managed-config"), "task-config");
+    git(repoPath, ["config", "--file", config, "filter.expand.smudge", "sed s/original/expanded/"]);
+    git(repoPath, ["config", "includeIf.onbranch:clarkcant/**.path", config.replaceAll("\\", "/")]);
+    expect(git(repoPath, ["config", "--includes", "--name-only", "--list"])).not.toContain("filter.expand.smudge");
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+    expect(existsSync(managedWorktreePath(worktreesDir, taskId, repoPath))).toBe(false);
+    expect(git(repoPath, ["branch", "--list", managedBranchFor(taskId)])).toBe("");
+    expect(await managedBaseSha(worktreesDir, taskId, repoPath)).toBeUndefined();
+  });
+
+  it("keeps the checkout when the host selects different link settings on the task branch", async () => {
+    const input = linkedDraft();
+    const { repoPath, taskId, worktreesDir } = input;
+    await withGitHome(repoPath, async (config) => {
+      const branchConfig = join(dirname(config), "task-config");
+      git(repoPath, ["config", "--file", config, "core.symlinks", "true"]);
+      git(repoPath, ["config", "--file", branchConfig, "core.symlinks", "false"]);
+      git(repoPath, ["config", "--file", config, "includeIf.onbranch:clarkcant/**.path", branchConfig.replaceAll("\\", "/")]);
+      expect(await ensureManagedWorktree(input)).toMatchObject({
+        ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true, message: expect.stringContaining("checkout was kept"),
+      });
+      const path = managedWorktreePath(worktreesDir, taskId, repoPath);
+      expect(git(path, ["config", "--bool", "core.symlinks"])).toBe("false");
+      expect(readlinkSync(join(path, linkName)).replaceAll("\\", "/")).toBe(linkTarget);
+      expect(readFileSync(join(path, "readme.txt"), "utf8")).toBe("original\n");
+    });
+  });
+
+  it("accepts a global-only placeholder setting only when isolated Git also supports it", async () => {
+    const input = linkedDraft();
+    const { repoPath, taskId, worktreesDir } = input;
+    await withGitHome(repoPath, async (config) => {
+      git(repoPath, ["config", "--file", config, "core.symlinks", "false"]);
+      const made = await ensureManagedWorktree(input);
+      if (process.platform !== "win32") {
+        expect(made).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+        expect(existsSync(managedWorktreePath(worktreesDir, taskId, repoPath))).toBe(false);
+        expect(await managedBaseSha(worktreesDir, taskId, repoPath)).toBeUndefined();
+        return;
+      }
+      if (!made.ok) throw new Error(made.message);
+      expect(readFileSync(join(made.worktree.path, linkName), "utf8")).toBe(linkTarget);
+      expect(await inspectionGit(["status", "--porcelain"], made.worktree.path)).toBe("");
+      expect(git(made.worktree.path, ["status", "--porcelain"])).toBe("");
+    });
+  });
+
+  it("checks the pinned Git for Windows symlink attribute against file and directory targets", async () => {
+    const input = linkedDraft();
+    const { repoPath, worktreesDir } = input;
+    git(repoPath, ["config", "core.symlinks", "true"]);
+    for (const directory of [true, false]) {
+      for (const attr of ["file", "dir"]) {
+        const taskId = "task_" + (directory ? "directory" : "file") + "_" + attr;
+        const attributes = join(repoPath, ".gitattributes");
+        writeFileSync(attributes, linkName + " symlink=" + attr + "\n");
+        git(repoPath, ["add", ".gitattributes"]);
+        stageLink(repoPath, linkName, directory ? linkTarget : linkTarget + "/index.js");
+        git(repoPath, ["commit", "-m", "declare the link type"]);
+        writeFileSync(attributes, "readme.txt filter=expand\n");
+        const made = await ensureManagedWorktree({ ...input, taskId, freshAt: git(repoPath, ["rev-parse", "HEAD"]) });
+        if (process.platform === "win32" && directory !== (attr === "dir")) {
+          expect(made).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+          expect(existsSync(managedWorktreePath(worktreesDir, taskId, repoPath))).toBe(false);
+          expect(await managedBaseSha(worktreesDir, taskId, repoPath)).toBeUndefined();
+          continue;
+        }
+        if (!made.ok) throw new Error(made.message);
+        const link = join(made.worktree.path, linkName);
+        expect(lstatSync(link).isSymbolicLink()).toBe(true);
+        expect(statSync(link).isDirectory()).toBe(directory);
+        expect(git(made.worktree.path, ["status", "--porcelain"])).toBe("");
+      }
+    }
+  });
+
+  it("declines unsafe targets before creating a checkout or task branch", async () => {
+    const input = linkedDraft();
+    git(input.repoPath, ["config", "core.symlinks", "true"]);
+    stageLink(input.repoPath, "packages/alias", "project-a");
+    for (const target of ["/absolute", "//server/share", "D:/drive", "../..\\outside", "../../../../outside",
+      "../../../.git/config", "../../missing", "project-a", "../../project-a\n", "../../project-a:stream",
+      "../../alias", "../../alias/index.js", "../../alias/../project-a", "../../project-b"]) {
+      stageLink(input.repoPath, linkName, target);
+      git(input.repoPath, ["commit", "-m", "change the link target"]);
+      input.freshAt = git(input.repoPath, ["rev-parse", "HEAD"]);
+      expect(await ensureManagedWorktree(input), target).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+      expect(existsSync(managedWorktreePath(input.worktreesDir, input.taskId, input.repoPath))).toBe(false);
+      expect(git(input.repoPath, ["branch", "--list", managedBranchFor(input.taskId)])).toBe("");
+      expect(await managedBaseSha(input.worktreesDir, input.taskId, input.repoPath)).toBeUndefined();
+    }
+  }, 120_000);
+
+  it("reports checkout failure without retrying as a placeholder or replacing the task branch", async () => {
+    const input = linkedDraft();
+    const { repoPath } = input;
+    git(repoPath, ["config", "core.symlinks", "true"]);
+    // A missing ordinary blob lets Git enumerate the pinned tree but fail during checkout.
+    git(repoPath, ["update-index", "--add", "--info-only", "--cacheinfo", "100644," + "f".repeat(input.freshAt.length) + ",missing"]);
+    const tree = git(repoPath, ["write-tree", "--missing-ok"]);
+    const head = git(repoPath, ["commit-tree", tree, "-p", input.freshAt, "-m", "missing checkout content"]);
+    git(repoPath, ["update-ref", "HEAD", head]);
+    input.freshAt = head;
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+    expect(await managedBaseSha(input.worktreesDir, input.taskId, repoPath)).toBe(head);
+    const branches = git(repoPath, ["branch", "--list", "--format=%(objectname)", managedBranchFor(input.taskId)]);
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+    expect(git(repoPath, ["branch", "--list", "--format=%(objectname)", managedBranchFor(input.taskId)])).toBe(branches);
+    expect(readFileSync(join(repoPath, "readme.txt"), "utf8")).toBe("original\n");
+    expect(git(repoPath, ["config", "--bool", "core.symlinks"])).toBe("true");
+  });
 });
 
 describe("a task works in its own worktree, never in the person's tree", () => {

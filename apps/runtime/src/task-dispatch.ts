@@ -992,13 +992,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
           : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
-              ...(gallery ? { git: draftGit, freshAt: gallery.head } : {}) });
+              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : {}) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
+          await refuse(job, { code: "draft-links-unverified" });
+        } else {
+          await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        }
         return;
       }
       worktrees.push(made.worktree);
