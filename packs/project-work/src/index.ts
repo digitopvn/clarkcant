@@ -135,7 +135,20 @@ export function workerCapabilitiesFor(ref: string): readonly string[] {
  * execution policy at dispatch time in `apps/runtime/src/task-dispatch.ts` — rather than by this
  * package, which only declares what a worker is allowed to be granted.
  */
-export * from "./managed-worktree.ts";
+export {
+  ensureManagedWorktree,
+  findManagedWorktrees,
+  managedBaseSha,
+  managedBranchFor,
+  managedRepositoryId,
+  managedWorktreePath,
+  removeEmptyTaskFolder,
+  removeManagedWorktree,
+  type FoundWorktree,
+  type ManagedWorktree,
+  type ManagedWorktreeOutcome,
+  type RemoveOutcome,
+} from "./managed-worktree.ts";
 export * from "./worktree-diff.ts";
 export * from "./worktree.ts";
 

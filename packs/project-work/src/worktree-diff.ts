@@ -1,31 +1,26 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
 
 import type { Evidence, Instant, RunRecord } from "@clarkcant/contracts";
 
 import {
+  checkManagedCheckout,
   managedBaseSha,
   managedBranchFor,
+  managedGitBytes,
   managedRepositoryId,
   managedWorktreePath,
   type ManagedWorktree,
 } from "./managed-worktree.ts";
 
-const run = promisify(execFile);
 const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"];
-type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "path" | "baseSha">;
+type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha">;
 
 /** Never trim or decode patch bytes. An oversized or incomplete read cannot identify a diff. */
 async function git(cwd: string, args: string[], signal: AbortSignal): Promise<Buffer> {
   try {
-    const result = await run("git", ["--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
-      cwd, signal, windowsHide: true, encoding: "buffer", maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
-    });
-    return result.stdout;
+    return await managedGitBytes(cwd, args, signal);
   } catch (cause) {
     // --no-index reports a difference with exit 1, including the addition of an empty file.
     if (args[1] === "--no-index" && cause instanceof Error && "code" in cause && cause.code === 1
@@ -40,16 +35,7 @@ const decode = (bytes: Buffer): string => new TextDecoder("utf-8", { fatal: true
 /** In a kept checkout include what is staged separately, even when an unstaged edit undoes it. */
 async function diffDigest(tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal): Promise<string> {
   const cwd = present ? tree.path : tree.repoPath;
-  if (present) {
-    // A stale worktree registration is not proof that this checkout's .git file still points back to it.
-    const common = decode(await git(tree.repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal)).trimEnd();
-    const source = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--symbolic-full-name", "HEAD"], signal);
-    const [actual, root, branch] = decode(source).trimEnd().split(/\r?\n/);
-    if (!actual || !root || realpathSync.native(actual) !== realpathSync.native(common)
-      || realpathSync.native(root) !== realpathSync.native(cwd) || branch !== `refs/heads/${managedBranchFor(tree.taskId)}`) {
-      throw new Error("Checkout changed");
-    }
-  }
+  if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
   const tracked = await git(cwd, ["diff", ...diff, "--ignore-submodules=none", base, ...(present ? [] : [head]), "--"], signal);
   const staged = present
     ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
@@ -85,22 +71,26 @@ async function taskHead(tree: DiffTree, present: boolean, signal: AbortSignal): 
   return head;
 }
 
-function referencePrefix(taskId: string, repoPath: string): string {
-  return `git-diff:v1:${managedRepositoryId(taskId, repoPath)}:`;
+function referencePrefix(repositoryId: string): string {
+  return `git-diff:v1:${repositoryId}:`;
 }
 
 /** A verified observation of repository state only. This says nothing about review, approval, or task success. */
-export async function captureManagedDiff(tree: DiffTree, now: () => Instant): Promise<Evidence> {
+export async function captureManagedDiff(tree: DiffTree, now: () => Instant, signal = AbortSignal.timeout(15_000)): Promise<Evidence> {
   try {
-    if (!tree.baseSha) throw new Error("Unknown base");
-    const signal = AbortSignal.timeout(15_000);
+    if (!tree.baseSha || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) throw new Error("Unknown repository");
     const present = existsSync(tree.path);
     const head = await taskHead(tree, present, signal);
     const digest = await diffDigest(tree, tree.baseSha, head, present, signal);
-    if (head !== await taskHead(tree, present, signal)) throw new Error("Task commit changed");
+    // HEAD alone does not detect an index or file edit between two reads. Refuse a mixed observation.
+    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal)) throw new Error("Task edits changed");
+    if (head !== await taskHead(tree, present, signal) || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) {
+      throw new Error("Task checkout changed");
+    }
+    signal.throwIfAborted();
     return {
       kind: "file-diff", observedAt: now(), verdict: "verified", digest,
-      ref: `${referencePrefix(tree.taskId, tree.repoPath)}${tree.baseSha}:${head}`,
+      ref: `${referencePrefix(tree.repositoryId)}${tree.baseSha}:${head}`,
       summary: "The host captured the task's Git diff. Review and approval are separate.",
     };
   } catch {
@@ -123,12 +113,18 @@ export async function checkManagedDiff(
   if (runRecord.taskId !== taskId || runRecord.runId !== runId || runRecord.taskRevision !== taskRevision) {
     return { status: "unavailable" };
   }
-  const prefix = referencePrefix(taskId, repoPath);
+  let repositoryId: string;
+  try {
+    repositoryId = managedRepositoryId(taskId, repoPath);
+  } catch {
+    return { status: "unavailable" };
+  }
+  const prefix = referencePrefix(repositoryId);
   const recorded = runRecord.evidence.find((entry) =>
     entry.kind === "file-diff" && entry.verdict === "verified" && entry.ref?.startsWith(prefix) && entry.digest);
   if (!recorded) return { status: "unavailable" };
   const live = await captureManagedDiff({
-    taskId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, taskId, repoPath),
+    taskId, repositoryId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, taskId, repoPath),
     baseSha: await managedBaseSha(worktreesDir, taskId, repoPath),
   }, now);
   if (live.verdict !== "verified") return { status: "unavailable" };

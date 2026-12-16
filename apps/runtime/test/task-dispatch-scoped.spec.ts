@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_EXECUTION_POLICY_CONFIG,
@@ -115,7 +115,7 @@ function testNode(): { runtime: Runtime; conductor: ConductorDeps } {
 function dispatchedTask(
   conductor: ConductorDeps,
   executionNodeId: string,
-  input: { origin?: IntentOrigin; resources?: TaskResource[] },
+  input: { origin?: IntentOrigin; resources?: TaskResource[]; budget?: NonNullable<TaskRecord["budget"]> },
 ): TaskRecord {
   const task = createTask(conductor, {
     conversationId: CONVERSATION_ID,
@@ -335,6 +335,7 @@ describe("a repository is worked on in the task's own worktree", () => {
     const task = dispatchedTask(conductor, runtime.identity.nodeId, {
       origin: AUTOMATION,
       resources: [{ kind: "repository", path: repo }],
+      budget: { maxWallClockMs: 10_000, maxDelegationDepth: 4 },
     });
 
     // The model's one tool call: a command, which the worker cannot run itself and asks the host for.
@@ -353,6 +354,7 @@ describe("a repository is worked on in the task's own worktree", () => {
     const settled: { outcome: string; message: string }[] = [];
     const kept: string[] = [];
     let givenRoots: readonly string[] = [];
+    let advancedDuringInspection = false;
     const dispatcher = dispatcherFor({
       conductor,
       projectRoots: () => [owned],
@@ -362,14 +364,27 @@ describe("a repository is worked on in the task's own worktree", () => {
       onWorktreeKept: (input) => kept.push(input.path),
       onSettled: (input) => settled.push({ outcome: input.outcome, message: input.message }),
       timeoutMs: 30_000,
-      runWorker: (options) => {
+      runWorker: async (options) => {
         givenRoots = options.brief.projectRoots;
-        return runWorkerProcess({ ...options, scriptPath: scriptFile });
+        const result = await runWorkerProcess({ ...options, scriptPath: scriptFile });
+        // Let the worker return and its broker drain. Only the host is inspecting Git when the
+        // worker's original deadline passes on the next event-loop turn.
+        setImmediate(() => {
+          advancedDuringInspection = settled.length === 0;
+          vi.advanceTimersByTime(10_001);
+        });
+        return result;
       },
     });
-    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
-    await waitUntil(() => settled.length > 0, 30_000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      expect(await dispatcher.drain(30_000)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
 
+    expect(advancedDuringInspection).toBe(true);
     expect(settled[0]?.outcome).toBe("succeeded");
     // The worker was given the worktree, never the repository the person has open.
     expect(givenRoots).toHaveLength(1);

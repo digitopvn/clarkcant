@@ -12,7 +12,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -21,15 +21,83 @@ import { readRepoIdentity, type RepoIdentity, type RepoSafetyOptions } from "./w
 
 const run = promisify(execFile);
 
+/** Start Git outside the checkout and give it neither host credentials nor inherited Git overrides. */
+export async function managedGitBytes(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
+  signal?.throwIfAborted();
+  const { stdout } = await run("git", [
+    "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    "-C", cwd, ...args,
+  ], {
+    cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "buffer", maxBuffer: 16 * 1024 * 1024,
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1",
+      GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "",
+    },
+  });
+  return stdout;
+}
+
 async function git(args: readonly string[], cwd: string): Promise<string> {
-  const { stdout } = await run("git", [...args], { cwd, encoding: "utf8", windowsHide: true });
-  return stdout.trim();
+  return (await managedGitBytes(cwd, args)).toString("utf8").trim();
+}
+
+/** Git's external-diff switch does not disable attribute filters. Never run those in a host inspection. */
+async function checkConfig(path: string, signal?: AbortSignal): Promise<void> {
+  const names = await managedGitBytes(path, ["config", "--includes", "--list", "--name-only", "-z"], signal);
+  if (names.toString().split("\0").some((key) => /^(?:filter\.|core\.worktree$)/i.test(key))) {
+    throw new Error("Repository content requires unsupported Git configuration");
+  }
+}
+
+function pointer(path: string): string {
+  const info = lstatSync(path);
+  if (!info.isFile() || info.size > 8192) throw new Error("Invalid Git metadata");
+  return readFileSync(path, "utf8").trimEnd();
+}
+
+/** Resolve a linked checkout from its files before running Git there. Validate both directions of the link. */
+function gitDirectories(path: string, expectedCommon?: string): { gitDir: string; commonDir: string } {
+  const dotGit = join(path, ".git");
+  if (lstatSync(dotGit).isDirectory()) {
+    const gitDir = realpathSync.native(dotGit);
+    return { gitDir, commonDir: gitDir };
+  }
+  const link = pointer(dotGit);
+  if (!link.startsWith("gitdir: ")) throw new Error("Unexpected Git checkout");
+  const gitDir = realpathSync.native(resolve(path, link.slice(8)));
+  if (expectedCommon && dirname(gitDir) !== join(expectedCommon, "worktrees")) throw new Error("Unexpected Git directory");
+  const commonDir = realpathSync.native(resolve(gitDir, pointer(join(gitDir, "commondir"))));
+  const back = realpathSync.native(resolve(gitDir, pointer(join(gitDir, "gitdir"))));
+  if (dirname(gitDir) !== join(commonDir, "worktrees") || back !== realpathSync.native(dotGit)) {
+    throw new Error("Unexpected Git checkout");
+  }
+  return { gitDir, commonDir };
+}
+
+/** Hidden entries make a clean Git status unsafe both for review and for removal. */
+export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
+  if (lstatSync(path).isSymbolicLink()) throw new Error("Checkout moved");
+  const source = gitDirectories(repoPath);
+  const checkout = gitDirectories(path, source.commonDir);
+  if (checkout.commonDir !== source.commonDir || checkout.gitDir === source.gitDir) {
+    throw new Error("Checkout changed");
+  }
+  await checkConfig(path, signal);
+  const index = await managedGitBytes(path, ["ls-files", "--stage", "-v", "--sparse", "-z"], signal);
+  // Only ordinary tracked files and symlinks at stage zero. Lowercase flags mean assume-unchanged,
+  // S means skip-worktree. Submodules, sparse directories and unresolved merges cannot be proved here.
+  for (const entry of index.toString().split("\0")) {
+    if (entry && !/^H (?:100644|100755|120000) [0-9a-f]+ 0\t/.test(entry)) throw new Error("Unsupported Git index");
+  }
 }
 
 export interface ManagedWorktree {
   taskId: string;
   /** The repository the person named. Never written to except through git's own worktree bookkeeping. */
   repoPath: string;
+  /** Physical identity at admission, checked again before reading a worker-controlled checkout. */
+  repositoryId: string;
   /** The worktree the worker is given. */
   path: string;
   branch: string;
@@ -54,7 +122,12 @@ export function managedBranchFor(taskId: string): string {
 
 /** A stable repository identifier for a task. Avoid disclosing local paths in run evidence. */
 export function managedRepositoryId(taskId: string, repoPath: string): string {
-  return createHash("sha256").update(JSON.stringify([taskId, canonical(repoPath)])).digest("hex");
+  const { commonDir } = gitDirectories(repoPath);
+  const identities = [repoPath, commonDir].map((path) => {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return [canonical(path), String(dev), String(ino)];
+  });
+  return createHash("sha256").update(JSON.stringify([taskId, identities])).digest("hex");
 }
 
 // A worker can change HEAD and every file in its checkout. Keep the original revision in the node's
@@ -166,16 +239,18 @@ export async function ensureManagedWorktree(
   const earlier = taskFolder(input.worktreesDir, input.taskId);
 
   try {
+    const repositoryId = managedRepositoryId(input.taskId, repo);
     for (const candidate of [path, earlier]) {
       if (existsSync(candidate) && (await isRegisteredWorktree(gitRun, repo, candidate))) {
         const baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
         return {
           ok: true,
-          worktree: { taskId: input.taskId, repoPath: repo, path: candidate, branch, baseSha, reused: true },
+          worktree: { taskId: input.taskId, repoPath: repo, repositoryId, path: candidate, branch, baseSha, reused: true },
         };
       }
     }
     await mkdir(dirname(path), { recursive: true });
+    await checkConfig(repo);
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
     let baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
@@ -191,7 +266,7 @@ export async function ensureManagedWorktree(
     }
     return {
       ok: true,
-      worktree: { taskId: input.taskId, repoPath: repo, path, branch, baseSha, reused: false },
+      worktree: { taskId: input.taskId, repoPath: repo, repositoryId, path, branch, baseSha, reused: false },
     };
   } catch (cause) {
     return {
@@ -215,6 +290,8 @@ export async function removeManagedWorktree(
 ): Promise<RemoveOutcome> {
   const gitRun = input.git ?? git;
   try {
+    await checkConfig(input.repoPath);
+    await checkManagedCheckout(input.repoPath, input.path);
     await gitRun(["worktree", "remove", input.path], resolve(input.repoPath));
     return { removed: true };
   } catch (cause) {
@@ -292,6 +369,11 @@ async function describeWorktree(
     // not at all, is not taken for one.
     if (!(await isRegisteredWorktree(gitRun, repoPath, path))) return undefined;
     const branch = await gitRun(["rev-parse", "--abbrev-ref", "HEAD"], path);
+    try {
+      await checkManagedCheckout(repoPath, path);
+    } catch {
+      return { taskId, path, repoPath, branch, dirty: true };
+    }
     const status = await gitRun(["status", "--porcelain"], path);
     return { taskId, path, repoPath, branch, dirty: status !== "" };
   } catch {
