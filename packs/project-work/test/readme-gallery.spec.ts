@@ -7,6 +7,7 @@ import { afterEach, describe, expect } from "vitest";
 
 import type { Digest } from "@clarkcant/contracts";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { composeGalleryMarkdown } from "../src/gallery-markdown.ts";
 import { ensureManagedWorktree } from "../src/managed-worktree.ts";
 import { prepareReadmeGallery, resumeReadmeGallery, type GalleryImage } from "../src/readme-gallery.ts";
 
@@ -86,6 +87,33 @@ describe("the host's local README gallery", () => {
     expect(existsSync(target)).toBe(false);
     expect(git(tree.path, "status", "--porcelain")).toBe("");
     expect(readFileSync(join(tree.repoPath, "README.md"), "utf8")).toBe("my unsaved draft");
+  });
+
+  it("checks UTF-8 before offering a gallery and can resume and undo at the README byte limit", async () => {
+    const tree = await checkout();
+    const readme = join(tree.path, "README.md");
+    const shot = { ...image(), alt: "Ảnh 🖼" };
+    const invalid = { ...shot, alt: "Ảnh \ud800" };
+    await expect(prepareReadmeGallery(tree, "Demo", [invalid])).rejects.toThrow(/UTF-8/);
+
+    const limit = 1024 * 1024;
+    const padding = limit - Buffer.byteLength(composeGalleryMarkdown(original, "Demo", [shot]));
+    const before = original + "x".repeat(padding);
+    writeFileSync(readme, before);
+    const larger = { ...shot, alt: shot.alt + "!" };
+    const previewSize = prepareReadmeGallery(tree, "Demo", [larger]).then(({ after }) => Buffer.byteLength(after));
+    await expect(previewSize).rejects.toThrow(/1 MiB/);
+    expect(readFileSync(readme, "utf8")).toBe(before);
+    expect(existsSync(join(tree.path, shot.path))).toBe(false);
+
+    const draft = await prepareReadmeGallery(tree, "Demo", [shot]);
+    expect(Buffer.byteLength(draft.after)).toBe(limit);
+    expect(await draft.change("apply", async () => true)).toBe("applied");
+    const restored = await resumeReadmeGallery(tree, "Demo", [shot], before, draft.recoveryDigest);
+    expect(await restored.reconcile()).toBe("applied");
+    expect(await restored.change("undo", async () => true)).toBe("undone");
+    expect(readFileSync(readme, "utf8")).toBe(before);
+    expect(existsSync(join(tree.path, shot.path))).toBe(false);
   });
 
   it("reconciles an interrupted write from the actual checkout before allowing undo", async () => {

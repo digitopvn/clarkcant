@@ -182,6 +182,9 @@ async function openGallery(
   const before = recovery ? recovery.before : await readmeAt(tree.path);
   if (typeof before !== "string" || Buffer.byteLength(before) > maxReadmeBytes) throw new Error("Invalid original README.");
   const after = composeGalleryMarkdown(before, heading, images);
+  if (Buffer.byteLength(after) > maxReadmeBytes) throw new Error("The gallery would exceed the 1 MiB README limit.");
+  // UTF-8 encoding replaces unpaired surrogates, making the saved file differ from the approved draft.
+  if (/\p{Cs}/u.test(after)) throw new Error("Use valid UTF-8 text for the gallery.");
   if (before === after) throw new Error("These image references are already present. Review the existing gallery.");
   const paths = ["README.md", ...images.map((image) => image.path)];
   const indexEntry = (stop: AbortSignal) => managedGitBytes(tree.path, ["ls-files", "--stage", "-z", "--", "README.md"], stop);
