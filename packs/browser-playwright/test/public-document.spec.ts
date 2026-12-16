@@ -185,6 +185,7 @@ it("keeps a complete heading and stops above a row of controls crossing the norm
     const view = await driver.observe();
     expect(view.captureControls).toMatchObject([{ y: 64, height: 40 }]);
     expect(contentFrame(view, "overview")?.height).toBe(62);
+    expect(contentFrame(view, "overview", true)).toBeUndefined();
   });
 });
 

@@ -66,6 +66,29 @@ function overview(regions: BrowserCaptureRegion[], main: Bounds | undefined, vie
   return { kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: view.width, height };
 }
 
+// An explicit retake keeps only the heading and its first paragraph. A sidebar may have its own
+// headings before the page title in layout order, even inside a full-width main landmark.
+function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined): Rectangle | undefined {
+  const sidebars = regions.filter(sidebar);
+  const title = regions.find(({ role, bounds }) => role === "heading" &&
+    (!main || contains(main, bounds) || bottom(bounds) <= main.y) &&
+    !sidebars.some((part) => contains(part.bounds, bounds)));
+  if (!title || title.clipped) return;
+  const copy = regions.find(({ role, bounds }) => role === "paragraph" &&
+    bounds.y >= bottom(title.bounds) && sameColumn(bounds, title.bounds));
+  if (!copy || copy.clipped) return;
+
+  const x = Math.min(title.bounds.x, copy.bounds.x);
+  const y = title.bounds.y;
+  const width = Math.max(right(title.bounds), right(copy.bounds)) - x;
+  const frame = { x, y, width, height: bottom(copy.bounds) - y };
+  // Only the two complete text blocks and their enclosing landmarks may intersect the crop.
+  const content = regions.filter(({ role, bounds }) => overlaps(frame, bounds) &&
+    !((role === "main" || role === "article") && contains(bounds, frame)));
+  if (content.length !== 2) return;
+  return { kind: "rectangle", space: "viewport-css", ...frame };
+}
+
 function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | undefined {
   const articles = regions.filter(({ role, bounds }) => role === "article" && overlaps(main, bounds));
   const [article] = articles;
@@ -87,7 +110,7 @@ function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | und
 }
 
 /** Suggest a crop for this observation only. The driver still checks the capture grant and layout revision. */
-export function contentFrame(observed: ObserveResult, purpose: "overview" | "section"): Rectangle | undefined {
+export function contentFrame(observed: ObserveResult, purpose: "overview" | "section", withoutSidebar = false): Rectangle | undefined {
   const { captureRegions, observation: { viewport } } = observed;
   // At the driver's sample limit another heading, sidebar or even another main could have been omitted.
   if (!Array.isArray(captureRegions) || captureRegions.length >= 128) return;
@@ -103,7 +126,10 @@ export function contentFrame(observed: ObserveResult, purpose: "overview" | "sec
   if (other) return;
   // Layout order can differ from DOM order. Never reorder the caller's observation.
   const regions = captureRegions.toSorted((a, b) => a.bounds.y - b.bounds.y);
-  if (purpose === "overview") return overview(regions, main?.bounds, view, observed.captureControls ?? []);
-  if (purpose === "section" && main) return section(regions, main.bounds);
-  return;
+  const controls = observed.captureControls ?? [];
+  if (purpose === "overview" && !withoutSidebar) return overview(regions, main?.bounds, view, controls);
+  const frame = purpose === "overview" ? introduction(regions, main?.bounds)
+    : purpose === "section" && main ? section(regions, main.bounds) : undefined;
+  if (withoutSidebar && frame && controls.some((box) => overlaps(frame, box) && !contains(frame, box))) return;
+  return frame;
 }
