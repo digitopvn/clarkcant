@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
 import { observationIdSchema, type AutomationAction, type Observation } from "@clarkcant/contracts";
@@ -30,21 +30,27 @@ const PAGE = `<!doctype html>
   <input id="pw" name="password" type="password" aria-label="Password" />
 </body></html>`;
 
+// Native buttons in a fixed layer can repaint their edges when Chromium captures beyond the viewport.
+// Use document-positioned, explicitly styled controls for byte comparisons. Exercise fixed controls separately.
 const CAPTURE_PAGE = `<!doctype html>
 <html><head><title>Private page title</title><style>
   body { margin: 0; height: 1400px; background: #123456 }
-  #chart { position: absolute; left: 24px; top: 512px; width: 100px; height: 60px; background: #fb6816 }
+  #chart, #end { position: absolute; left: 24px; width: 100px; background: #fb6816 }
+  #chart { top: 512px; height: 60px }
+  #end { top: 1392px; height: 8px }
   #plain { position: absolute; left: 10px; top: 632px; width: 60px; height: 40px; background: #1ec790 }
   main::before, main::after {
     position: absolute; left: 10px; width: 30px; height: 30px; overflow: hidden; background: red;
   }
   main::before { top: 450px; content: "" }
   main::after { top: 480px; content: "Private generated text" }
-  nav { position: fixed; bottom: 0 }
+  nav { position: absolute; top: 680px; left: 0 }
+  button { appearance: none; border: 0; border-radius: 0; padding: 2px 6px; font: 14px/20px sans-serif; background: #f4f4f4; color: #111 }
 </style></head><body>
   <main></main>
   <div data-testid="chart" id="chart" aria-label="Private chart name"></div>
   <div id="plain"></div>
+  <div id="end"></div>
   <nav>
     <button onclick="movePlain()">Reposition via stylesheet</button>
     <button onclick="document.styleSheets[0].insertRule('main::before { left: 160px !important }')">Shift before</button>
@@ -54,10 +60,14 @@ const CAPTURE_PAGE = `<!doctype html>
     <button onclick="document.body.style.height='100000px'">Grow</button>
     <button onclick="document.body.appendChild(document.createElement('input')).type='password'">Login</button>
     <button onclick="location.hash='elsewhere'">Route</button>
+    <button onclick="document.styleSheets[0].insertRule('nav { top: 20px !important }')">Shift controls</button>
   </nav>
   <script>
     function movePlain() {
       document.styleSheets[0].insertRule('#plain { left: 180px !important }');
+    }
+    if (location.search === '?fixed-controls') {
+      document.querySelector('nav').style.cssText = 'position: fixed; top: 10px';
     }
     if (location.search === '?during-observe') {
       const observer = new MutationObserver(() => {
@@ -166,6 +176,28 @@ async function withFixture<T>(
   }
 }
 
+/** Decode on an independent blank page, never in the site that was captured. */
+async function verifyPixels(
+  decoder: Page,
+  artifact: BrowserCaptureArtifact,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+) {
+  const decoded = await decoder.evaluate(async ({ base64, x, y }) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(1, 1);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("image decoder could not read the pixel");
+    context.drawImage(bitmap, -x, -y);
+    return { width: bitmap.width, height: bitmap.height, pixel: [...context.getImageData(0, 0, 1, 1).data] };
+  }, { base64: Buffer.from(artifact.bytes).toString("base64"), x, y });
+  expect(decoded).toEqual({ width, height, pixel: [251, 104, 22, 255] });
+  expect([artifact.width, artifact.height]).toEqual([width, height]);
+}
+
 describe("in-memory browser capture", () => {
   const allowed = { approvalGranted: false, captureAllowed: true };
   const path = "/capture/private-path?token=secret#fragment";
@@ -193,42 +225,58 @@ describe("in-memory browser capture", () => {
         expect(JSON.stringify(provenance)).not.toMatch(/private|token|secret|fragment/i);
         return result.artifact;
       };
-      // Decode on an independent blank page, never in the site that was captured.
       const browser = await chromium.launch();
       try {
         const decoder = await browser.newPage();
-        const verify = async (artifact: BrowserCaptureArtifact, width: number, height: number, x: number, y: number) => {
-          const decoded = await decoder.evaluate(async ({ base64, x, y }) => {
-            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-            const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-            const canvas = new OffscreenCanvas(1, 1);
-            const context = canvas.getContext("2d");
-            if (!context) throw new Error("image decoder could not read the pixel");
-            context.drawImage(bitmap, -x, -y);
-            return { width: bitmap.width, height: bitmap.height, pixel: [...context.getImageData(0, 0, 1, 1).data] };
-          }, { base64: Buffer.from(artifact.bytes).toString("base64"), x, y });
-          expect(decoded).toEqual({ width, height, pixel: [251, 104, 22, 255] });
-          expect([artifact.width, artifact.height]).toEqual([width, height]);
-        };
         const viewport = observation.viewport;
         if (!viewport) throw new Error("no browser viewport");
-        await verify(await capture({ kind: "viewport" }), viewport.width, viewport.height, 25, 113);
+        await verifyPixels(decoder, await capture({ kind: "viewport" }), viewport.width, viewport.height, 25, 113);
         const element = await capture({ kind: "element", elementRef });
-        await verify(element, 100, 60, 0, 0);
+        await verifyPixels(decoder, element, 100, 60, 0, 0);
         const crop = await capture({ kind: "rectangle", space: "viewport-css", x: 24, y: 112, width: 100, height: 60 });
-        await verify(crop, 100, 60, 99, 59);
+        await verifyPixels(decoder, crop, 100, 60, 99, 59);
         expect(crop.digest).toBe(element.digest);
         expect(crop.provenance.space).toBe("viewport-css");
         const fullPage = await capture({ kind: "full-page" });
-        await verify(fullPage, viewport.width, 1400, 25, 513);
+        await verifyPixels(decoder, fullPage, viewport.width, 1400, 25, 513);
         expect(fullPage.provenance.space).toBe("document-css");
         const repeated = await capture({ kind: "full-page" });
         expect(repeated.digest).toBe(fullPage.digest);
         expect(repeated.provenance.layoutRevision).toBe(fullPage.provenance.layoutRevision);
+        await verifyPixels(decoder, repeated, viewport.width, 1400, 25, 1399);
       } finally {
         await browser.close();
       }
     }, path);
+  });
+
+  it("captures the full document with fixed controls and refuses it once those controls move", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const viewport = observation.viewport;
+      if (!viewport) throw new Error("no browser viewport");
+      const request = screenshot(driver, observation, { kind: "full-page" });
+      const result = await driver.captureArtifact(request, allowed);
+      if (!result.ok) throw new Error(result.message);
+      expect(result.artifact.provenance).toMatchObject({
+        space: "document-css",
+        bounds: { x: 0, y: 0, width: viewport.width, height: 1400 },
+        scroll: { x: 0, y: 400 },
+      });
+      const browser = await chromium.launch();
+      try {
+        const decoder = await browser.newPage();
+        await verifyPixels(decoder, result.artifact, viewport.width, 1400, 25, 513);
+        await verifyPixels(decoder, result.artifact, viewport.width, 1400, 25, 1399);
+      } finally {
+        await browser.close();
+      }
+      const elementRef = await driver.findRefByName(observation, "Shift controls");
+      const click = action(driver, { observationId: observation.observationId, arguments: { elementRef } });
+      expect((await driver.act(click, { approvalGranted: false })).status).toBe("applied");
+      const stale = await driver.captureArtifact(request, allowed);
+      expect(stale).toMatchObject({ ok: false, status: "refused", requiresReobservation: true });
+      expect(stale).not.toHaveProperty("artifact");
+    }, "/capture?fixed-controls");
   });
 
   it("rejects all old crops when a stylesheet moves an element without an observation reference", async () => {
