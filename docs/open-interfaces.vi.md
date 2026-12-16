@@ -112,6 +112,15 @@ gửi không kèm header (MCP, relay WebSocket, `clarkcant api`, một script) �
 surface mới được tính là lời của chính người dùng ở những chỗ điều đó quan trọng, chẳng hạn các trang mà một việc trên
 trình duyệt được phép thao tác; mọi giá trị khác của header đều bị bỏ qua.
 
+### Điều khiển công việc nội bộ trên máy
+
+Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
+
+| Phương thức | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
+| POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
+
 ### Đọc một hội thoại dài
 
 Một hội thoại có thể dài hơn rất nhiều so với lượng một lần đọc nên mang, nên route timeline trả về một trang tin nhắn,

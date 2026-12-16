@@ -3108,7 +3108,7 @@ export class GatewayClient {
    * Stop one piece of work by the id a listing showed: a background request, a command the model ran, or a task
    * worker. The same stop the agent's `stop_work` reaches, so a button and a sentence end the same way.
    */
-  cancelWork(workId: string): Promise<{ workId: string; outcome: "stopped" | "dequeued" | "already-ended" }> {
+  cancelWork(workId: string): Promise<{ workId: string; outcome: "requested" | "stopped" | "dequeued" | "already-ended" }> {
     return this.#call("POST", `/work/${encodeURIComponent(workId)}/cancel`, {});
   }
 

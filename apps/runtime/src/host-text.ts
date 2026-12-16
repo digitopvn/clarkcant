@@ -76,6 +76,9 @@ export interface HostText {
     projectSessionOpened: (project: string, relPath: string, kind: string, markers: string) => string;
     stopped: (taskId: string) => string;
     stopRequested: (taskId: string) => string;
+    workNotFound: string;
+    workAmbiguous: string;
+    workStopFailed: string;
     approvalExpired: string;
     approvalDenied: string;
     approvalRerunning: string;
@@ -467,6 +470,9 @@ const VI: HostText = {
     stopped: (taskId) => `Đã dừng task ${taskId}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
     stopRequested: (taskId) =>
       `Đã ghi nhận yêu cầu dừng task ${taskId}. Việc đang chạy vẫn có thể đang hoàn tất, nên task chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
+    workNotFound: "Không tìm thấy việc có mã này trên máy này.",
+    workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
+    workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
@@ -788,6 +794,9 @@ const EN: HostText = {
     stopped: (taskId) => `Stopped task ${taskId}. Nothing was running, so nothing is left waiting.`,
     stopRequested: (taskId) =>
       `Noted the request to stop task ${taskId}. The running work may still be finishing, so the task is not counted as stopped until where it runs confirms it.`,
+    workNotFound: "No work with this ID was found on this node.",
+    workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
+    workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",

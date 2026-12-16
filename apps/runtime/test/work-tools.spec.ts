@@ -70,13 +70,56 @@ describe("the agent's view of running work", () => {
 });
 
 describe("the agent stopping work", () => {
-  it("stops one piece of work by the id the listing showed", async () => {
+  it("reports a request until the background run settles", async () => {
     const { supervisor, workId } = supervisorWithWork();
     const { stop } = tools(supervisor, "conv-a");
 
-    expect(await stop({ workId })).toBe(`Stopped ${workId}.`);
+    expect(await stop({ workId })).toContain(`Stop requested for ${workId}.`);
     await Promise.resolve();
+    expect(supervisor.list({ includeFinished: true })).toContainEqual(expect.objectContaining({ workId, state: "stopped" }));
     expect(await stop({ workId })).toContain("had already ended");
+  });
+
+  it("never probes a terminal with an unlisted id", async () => {
+    const { supervisor, stoppedTerminal } = supervisorWithWork();
+    expect(await tools(supervisor).stop({ workId: "unlisted" })).toContain("call list_work");
+    expect(stoppedTerminal).toEqual([]);
+  });
+
+  it("distinguishes a refused request, a failed signal and a verified stop", async () => {
+    const supervisor = createWorkSupervisor({ now: () => AT });
+    supervisor.addSource({
+      kind: "task",
+      list: () => ["refused", "failed", "confirmed"].map((workId) => ({
+        workId, kind: "task", title: workId, state: "running", startedAt: AT,
+      })),
+      cancel(workId) {
+        if (workId === "failed") throw new Error("storage unavailable");
+        return workId === "confirmed" ? "stopped" : false;
+      },
+    });
+    const { stop } = tools(supervisor);
+    expect(await stop({ workId: "refused" })).toContain("Could not confirm a stop request");
+    expect(await stop({ workId: "failed" })).toContain("Could not confirm a stop request");
+    expect(await stop({ workId: "confirmed" })).toBe("Stopped confirmed.");
+  });
+
+  it("names only this conversation's candidates when the user still has to choose", async () => {
+    const { supervisor, workId } = supervisorWithWork();
+    const waiting = supervisor.submitBackground({
+      conversationId: "conv-a",
+      title: "read the contract",
+      requestText: "read the contract",
+      run: (signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason as Error))),
+    });
+    if (!waiting.accepted) throw new Error("both should run");
+    const answer = await tools(supervisor, "conv-a").stop({});
+    expect(answer).toContain("which");
+    expect(answer).toContain(workId);
+    expect(answer).toContain("read the contract");
+    expect(answer).not.toContain("term-1");
+    expect(supervisor.background().running).toBe(2);
+    await supervisor.drain(1_000);
   });
 
   it("does not close a person's terminal", async () => {

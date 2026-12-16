@@ -134,7 +134,9 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   if (segments.length === 3 && segments[0] === "work" && segments[2] === "cancel" && request.method === "POST") {
     const workId = decodeURIComponent(segments[1] ?? "");
     const outcome = nodeWork().cancel(workId);
-    if (outcome === "unknown") return fail(404, "WORK_NOT_FOUND", "không có việc nào mang mã này trên node này", { workId });
+    if (outcome === "unknown") return fail(404, "WORK_NOT_FOUND", ownerHostText(runtime).tasks.workNotFound, { workId });
+    if (outcome === "ambiguous") return fail(409, "WORK_AMBIGUOUS", ownerHostText(runtime).tasks.workAmbiguous, { workId });
+    if (outcome === "failed") return fail(409, "WORK_STOP_FAILED", ownerHostText(runtime).tasks.workStopFailed, { workId });
     return json(200, { workId, outcome });
   }
 

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 
 import { type Instant } from "@clarkcant/contracts";
-import { type CoordinationDeps, readExecutionPolicy } from "@clarkcant/core";
+import { type CoordinationDeps, readExecutionPolicy, type TaskServiceDeps } from "@clarkcant/core";
 import { RealPiAdapter } from "@clarkcant/pi-adapter";
-import { appendAuditEvent, readCredential } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, readCredential } from "@clarkcant/storage";
 
 import { providerAuthPort } from "../application/provider-sign-in.ts";
 import { createWidgetDevSessions } from "../application/widget-dev-sessions.ts";
@@ -44,8 +44,9 @@ import { type BrowserTokenAuditEvent, createBrowserTokenBroker } from "../browse
 import { sessionsDirectory } from "../session-store.ts";
 import { type NodeServices } from "../services.ts";
 import type { NodeWork } from "./work-bootstrap.ts";
+import type { WorkSource } from "../work-supervisor.ts";
 import { removeIdleTaskProfiles } from "../task-browser.ts";
-import { createTaskDispatcher } from "../task-dispatch.ts";
+import { createTaskDispatcher, stopTask, type TaskDispatcher } from "../task-dispatch.ts";
 import { ownerLocale } from "../host-text.ts";
 import { startUpdateCheckTimer } from "../update-checks.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
@@ -121,6 +122,26 @@ export interface RuntimeHandles {
    * superseded snapshot (`WidgetDevSessions.close`). Awaited before the database closes.
    */
   closeWidgetDev: () => Promise<void>;
+}
+
+/** Only a task held here is work on this node. A guessed id must never reach a parked task or a peer. */
+export function taskWorkSource(coordination: TaskServiceDeps, dispatcher: TaskDispatcher): WorkSource {
+  return {
+    kind: "task",
+    list: () => dispatcher.work(),
+    cancel(taskId) {
+      if (!dispatcher.holds(taskId)) return false;
+      // A repeated request while the worker exits must not send another signal or claim it already stopped.
+      const state = getTask(coordination.db, taskId)?.state;
+      if (state === "cancel_requested") return "requested";
+      if (state === "cancelled") return "stopped";
+      // A parked run or one tidying up after its report can no longer confirm a new request.
+      if (state === "waiting_approval" || !dispatcher.reportPending(taskId)) return false;
+      const outcome = stopTask(coordination, dispatcher, taskId);
+      if (!outcome.ok) return false;
+      return outcome.confirmed ? "stopped" : "requested";
+    },
+  };
 }
 
 /**
@@ -340,7 +361,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       dispatcher.work().filter((work) => work.state === "running").map((work) => work.workId),
     );
     // Task workers are listed and stopped with everything else, by task id.
-    deps.work?.addSource({ kind: "task", list: () => dispatcher.work(), cancel: (taskId) => dispatcher.stop(taskId) });
+    deps.work?.addSource(taskWorkSource(deps.services.conductor, dispatcher));
     deps.services.conductor.runTask = (input) => dispatcher.dispatch(input);
   }
 
