@@ -17,6 +17,7 @@ import {
   MODEL_DATA_CLASS_UNAVAILABLE,
   dataClassOfText,
   isTerminal,
+  runRecordSchema,
 } from "@clarkcant/contracts";
 import {
   acquireLease,
@@ -40,13 +41,17 @@ import {
   type PolicyDecision,
 } from "@clarkcant/core";
 import {
+  CONTROLLED_CODE_TASK,
+  captureManagedDiff,
+  checkManagedDiff,
   ensureManagedWorktree,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   workerCapabilitiesFor,
+  type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { hostText } from "./host-text.ts";
@@ -476,6 +481,28 @@ export function settlingEvidence<T extends { verdict: string }>(evidence: readon
   return evidence.find((piece) => piece.verdict !== "verified") ?? evidence.at(-1);
 }
 
+/** Host-only lookup. The revision is the one admitted to the worker, before settlement advanced the task. */
+export async function readTaskDiff(
+  deps: Pick<TaskDispatcherDeps, "conductor" | "ownedRoots" | "worktreesDir">,
+  input: { taskId: string; runId: string; taskRevision: number; repoPath: string },
+): Promise<ManagedDiffStatus> {
+  const { db, nodeId, now } = deps.conductor;
+  const task = getTask(db, input.taskId);
+  if (!deps.worktreesDir || task?.executionNodeId !== nodeId
+    || !task.resources?.some((resource) => resource.kind === "repository" && resource.path === input.repoPath)
+    || containingRoot(ownedResources(deps.ownedRoots()), input.repoPath) === undefined) {
+    return { status: "unavailable" };
+  }
+  const row = oneRow<{ document: string }>(
+    db, "SELECT document FROM runs WHERE task_id = ? AND run_id = ? AND task_revision = ?",
+    input.taskId, input.runId, input.taskRevision,
+  );
+  if (!row) return { status: "unavailable" };
+  const record = runRecordSchema.safeParse(parseJson(row.document, "runs.document"));
+  if (!record.success || record.data.executionNodeId !== nodeId) return { status: "unavailable" };
+  return checkManagedDiff(record.data, { ...input, worktreesDir: deps.worktreesDir() }, now);
+}
+
 /**
  * Build the dispatcher for one node.
  *
@@ -590,7 +617,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   };
   let closing = false;
   /** Tasks whose worker is running, by task id, with when it started — what `work()` lists. */
-  const active = new Map<string, { startedAt: string }>();
+  const active = new Map<string, { startedAt: string; capture: AbortController }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -653,9 +680,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     reported.delete(job.taskId);
-    active.set(job.taskId, { startedAt: at() });
+    const capture = new AbortController();
+    active.set(job.taskId, { startedAt: at(), capture });
     try {
-      await runAdmitted(job, task);
+      await runAdmitted(job, task, capture.signal);
     } finally {
       active.delete(job.taskId);
       reported.delete(job.taskId);
@@ -663,7 +691,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
   }
 
-  async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>): Promise<void> {
+  async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>, stopped: AbortSignal): Promise<void> {
     const runId = deps.conductor.newId("run");
     const lease = acquireLease(
       { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
@@ -1031,6 +1059,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
+      const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
         brief: {
@@ -1103,6 +1132,36 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // reported before then is reported without knowing whether one of its effects landed. A browser action the same.
       await broker?.idle();
       await browser?.idle();
+      // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
+      if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
+      liveChildren.delete(runId);
+
+      // Pin what the host actually saw, separately from the worker's claims and the single observation
+      // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
+      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
+        const report = result.record;
+        const matches = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
+          && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId;
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(15_000)]);
+        const observations = [];
+        if (matches) {
+          for (const tree of worktrees) {
+            if (signal.aborted) break;
+            observations.push(await captureManagedDiff(tree, at, signal));
+          }
+        }
+        const current = getTask(deps.conductor.db, job.taskId);
+        if (current !== undefined) {
+          recordRun(deps.conductor.db, {
+            runId, taskId: job.taskId, taskRevision: task.revision, executionNodeId: job.executionNodeId,
+            leaseEpoch: lease.lease.epoch, startedAt, endedAt: at(),
+            evidence: matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
+              && current.state === "running" && current.executionNodeId === job.executionNodeId
+              ? observations
+              : [{ kind: "file-diff", verdict: "not-verified", observedAt: at(), summary: "The host could not verify the diff for this run." }],
+          });
+        }
+      }
 
       if (wallClockExceeded) {
         journal((j) => j.taskEnded(job.taskId, "failed"));
@@ -1330,7 +1389,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     stopAll() {
       const stopped = liveChildren.size;
       // Admitted and still being prepared: its worker is stopped as soon as it exists.
-      for (const taskId of active.keys()) stopping.add(taskId);
+      for (const [taskId, entry] of active) {
+        stopping.add(taskId);
+        entry.capture.abort();
+      }
       for (const { taskId, child } of liveChildren.values()) {
         stopping.add(taskId);
         void stopTree(child);
@@ -1350,6 +1412,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       }
       if (!active.has(taskId)) return false;
       stopping.add(taskId);
+      active.get(taskId)?.capture.abort();
       for (const entry of liveChildren.values()) {
         if (entry.taskId === taskId) void stopTree(entry.child);
       }

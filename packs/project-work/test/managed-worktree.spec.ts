@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect } from "vitest";
+
+import type { Instant } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import {
@@ -12,6 +14,7 @@ import {
   removeEmptyTaskFolder,
   removeManagedWorktree,
 } from "../src/managed-worktree.ts";
+import { captureManagedDiff } from "../src/worktree-diff.ts";
 
 /**
  * A task's own worktree.
@@ -26,6 +29,7 @@ import {
  * takes 3.5 s alone took up to 19 s there. The budget is that worst case with room to spare.
  */
 const { it, settled } = trackedTests(60_000);
+const now = () => new Date().toISOString() as Instant;
 
 let dirs: string[] = [];
 
@@ -63,6 +67,36 @@ afterEach(async () => {
 });
 
 describe("a task works in its own worktree, never in the person's tree", () => {
+  it("admits a repository with an unused local filter setting while inspection stays conservative", async () => {
+    const repoPath = makeRepo();
+    git(repoPath, ["config", "filter.lfs.required", "true"]);
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_unused" });
+    if (!made.ok) throw new Error(made.message);
+    expect(readFileSync(join(made.worktree.path, "readme.txt"), "utf8")).toBe("original\n");
+    expect((await captureManagedDiff(made.worktree, now)).verdict).toBe("not-verified");
+    expect((await removeManagedWorktree(made.worktree)).removed).toBe(false);
+  });
+
+  it("applies the user's checkout filter to the task's files at admission", async () => {
+    const repoPath = makeRepo();
+    writeFileSync(join(repoPath, ".gitattributes"), "readme.txt filter=expand\n");
+    git(repoPath, ["add", ".gitattributes"]);
+    git(repoPath, ["commit", "-m", "use the configured checkout filter"]);
+    const config = join(tempDir("managed-config"), "gitconfig");
+    git(repoPath, ["config", "--file", config, "filter.expand.smudge", "sed s/original/expanded/"]);
+    const previous = process.env.GIT_CONFIG_GLOBAL;
+    try {
+      process.env.GIT_CONFIG_GLOBAL = config;
+      const made = await ensureManagedWorktree({ repoPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_expand" });
+      if (!made.ok) throw new Error(made.message);
+      expect(readFileSync(join(made.worktree.path, "readme.txt"), "utf8")).toBe("expanded\n");
+      expect(readFileSync(join(repoPath, "readme.txt"), "utf8")).toBe("original\n");
+    } finally {
+      if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = previous;
+    }
+  });
+
   it("makes a worktree of HEAD under the node's directory, on a branch named for the task", async () => {
     const repo = makeRepo();
     const worktreesDir = tempDir("managed-worktrees");
@@ -137,6 +171,8 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     if (!againA.ok || !againB.ok) throw new Error("the worktrees were not found again");
     expect([againA.worktree.path, againA.worktree.reused]).toEqual([a.worktree.path, true]);
     expect([againB.worktree.path, againB.worktree.reused]).toEqual([b.worktree.path, true]);
+    expect(againA.worktree.baseSha).toBe(a.worktree.baseSha);
+    expect(againB.worktree.baseSha).toBe(b.worktree.baseSha);
   });
 
   it("continues in the worktree a task made before tasks could name several repositories", async () => {
@@ -151,6 +187,8 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     if (!made.ok) throw new Error(made.message);
     expect(made.worktree.reused).toBe(true);
     expect(made.worktree.path).toBe(earlier);
+    expect(made.worktree.baseSha).toBeUndefined();
+    expect(await captureManagedDiff(made.worktree, now)).toMatchObject({ verdict: "not-verified" });
     expect(readFileSync(join(made.worktree.path, "progress.txt"), "utf8")).toBe("half done\n");
   });
 
@@ -166,7 +204,115 @@ describe("a task works in its own worktree, never in the person's tree", () => {
   });
 });
 
+describe("a task's Git diff", () => {
+  it("ignores ambient Git overrides, honors cancellation, and refuses a redirected checkout", async () => {
+    const repoPath = makeRepo();
+    const worktreesDir = tempDir("managed-worktrees");
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir, taskId: "task_identity" });
+    const other = await ensureManagedWorktree({ repoPath: makeRepo(), worktreesDir, taskId: "task_other" });
+    if (!made.ok || !other.ok) throw new Error("Could not make the task checkouts");
+    const tree = made.worktree;
+    const original = process.env.GIT_DIR;
+    try {
+      process.env.GIT_DIR = join(other.worktree.repoPath, ".git");
+      expect((await captureManagedDiff(tree, now)).verdict).toBe("verified");
+    } finally {
+      if (original === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = original;
+    }
+    expect((await captureManagedDiff(tree, now, AbortSignal.abort())).verdict).toBe("not-verified");
+    // Git for Windows marks this file hidden. Move it aside before writing the other checkout's link.
+    renameSync(join(tree.path, ".git"), join(tree.path, "original.git"));
+    writeFileSync(join(tree.path, ".git"), readFileSync(join(other.worktree.path, ".git")));
+    expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+    expect((await removeManagedWorktree(tree)).removed).toBe(false);
+  });
+
+  it("refuses hidden index edits and keeps the checkout even though Git reports a clean tree", async () => {
+    const made = await ensureManagedWorktree({ repoPath: makeRepo(), worktreesDir: tempDir("managed-worktrees"), taskId: "task_hidden" });
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const file = join(tree.path, "readme.txt");
+    for (const flag of ["skip-worktree", "assume-unchanged"]) {
+      git(tree.path, ["update-index", `--${flag}`, "readme.txt"]);
+      writeFileSync(file, "hidden edit\n");
+      expect(git(tree.path, ["status", "--porcelain"])).toBe("");
+      expect(await captureManagedDiff(tree, now)).toMatchObject({ verdict: "not-verified" });
+      expect((await removeManagedWorktree(tree)).removed).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe("hidden edit\n");
+      git(tree.path, ["update-index", `--no-${flag}`, "readme.txt"]);
+    }
+  });
+
+  it("never invokes a repository clean filter to inspect the worker's edits", async () => {
+    const made = await ensureManagedWorktree({ repoPath: makeRepo(), worktreesDir: tempDir("managed-worktrees"), taskId: "task_filter" });
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const marker = join(tree.path, "filter-ran");
+    git(tree.path, ["config", "filter.marker.clean", "echo ran > filter-ran && cat"]);
+    writeFileSync(join(tree.path, ".gitattributes"), "readme.txt filter=marker\n");
+    writeFileSync(join(tree.path, "readme.txt"), "worker edit\n");
+    const observed = await captureManagedDiff(tree, now);
+    expect(existsSync(marker)).toBe(false);
+    expect(observed.verdict).toBe("not-verified");
+    expect((await removeManagedWorktree(tree)).removed).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("keeps the admitted base across cleanup and binds HEAD and the index even when file bytes stay the same", async () => {
+    const repo = makeRepo();
+    const input = { repoPath: repo, worktreesDir: tempDir("managed-worktrees"), taskId: "task_review" };
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const file = join(tree.path, "readme.txt");
+    writeFileSync(file, "committed work\n");
+    git(tree.path, ["commit", "-am", "work"]);
+    const first = await captureManagedDiff(tree, now);
+    expect(first.verdict).toBe("verified");
+    expect(first.ref).toContain(`:${git(repo, ["rev-parse", "HEAD"])}:${git(tree.path, ["rev-parse", "HEAD"])}`);
+    expect(await removeManagedWorktree(tree)).toEqual({ removed: true });
+    git(repo, ["commit", "--allow-empty", "-m", "unrelated"]);
+    const again = await ensureManagedWorktree(input);
+    if (!again.ok) throw new Error(again.message);
+    expect(again.worktree.baseSha).toBe(tree.baseSha);
+    expect(await captureManagedDiff(again.worktree, now)).toMatchObject({ ref: first.ref, digest: first.digest });
+
+    git(tree.path, ["commit", "--allow-empty", "-m", "new revision"]);
+    const moved = await captureManagedDiff(again.worktree, now);
+    expect(moved.digest).toBe(first.digest);
+    expect(moved.ref).not.toBe(first.ref);
+    writeFileSync(file, "staged only\n");
+    git(tree.path, ["add", "readme.txt"]);
+    writeFileSync(file, "committed work\n");
+    const staged = await captureManagedDiff(again.worktree, now);
+    expect(staged.verdict).toBe("verified");
+    expect(staged.digest).not.toBe(moved.digest);
+    expect(git(tree.path, ["show", ":readme.txt"])).toBe("staged only");
+    expect(readFileSync(file, "utf8")).toBe("committed work\n");
+
+    git(tree.path, ["switch", "-c", "another-branch"]);
+    const unavailable = await captureManagedDiff(again.worktree, now);
+    expect(unavailable.verdict).toBe("not-verified");
+    expect(unavailable.digest).toBeUndefined();
+  });
+});
+
 describe("taking a finished task's worktree away", () => {
+  it("keeps new files even when local status settings hide them from Git's removal check", async () => {
+    const repoPath = makeRepo();
+    git(repoPath, ["config", "status.showUntrackedFiles", "no"]);
+    const worktreesDir = tempDir("managed-worktrees");
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir, taskId: "task_draft" });
+    if (!made.ok) throw new Error(made.message);
+    const draft = join(made.worktree.path, "draft.txt");
+    writeFileSync(draft, "draft\n");
+    expect(git(made.worktree.path, ["status", "--porcelain"])).toBe("");
+    expect(await findManagedWorktrees({ worktreesDir })).toMatchObject([{ dirty: true }]);
+    expect((await removeManagedWorktree(made.worktree)).removed).toBe(false);
+    expect(readFileSync(draft, "utf8")).toBe("draft\n");
+  });
+
   it("removes a clean worktree and keeps the branch with what the task committed", async () => {
     const repo = makeRepo();
     const made = await ensureManagedWorktree({ repoPath: repo, worktreesDir: tempDir("managed-worktrees"), taskId: "task_5" });

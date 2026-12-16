@@ -27,7 +27,7 @@ import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
 import { createSecretBroker } from "../src/secret-broker.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { createTaskDispatcher, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { runWorkerProcess } from "../src/worker-process.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -407,6 +407,22 @@ afterEach(async () => {
   }
 }, 40_000);
 
+function diffOfRun(taskId: string, repoPath: string) {
+  const db = services.runtime.db;
+  const [run] = allRows<{ run_id: string; task_revision: number }>(
+    db, "SELECT run_id, task_revision FROM runs WHERE task_id = ?", taskId,
+  );
+  if (!run) throw new Error("No local run was recorded");
+  const input = { taskId, repoPath, runId: run.run_id, taskRevision: run.task_revision };
+  return {
+    input,
+    inspect: (change: Partial<typeof input> = {}, roots = [dir]) => readTaskDiff(
+      { conductor: services.conductor, ownedRoots: () => roots, worktreesDir: () => join(dir, "worktrees") },
+      { ...input, ...change },
+    ),
+  };
+}
+
 describe("a labelled issue becomes a draft pull request", () => {
   it("fixes, tests, commits, pushes and opens the pull request in the task's own worktree, and says so", async () => {
     const { conversationId, checkout, bare } = await setUp("node --test");
@@ -474,6 +490,19 @@ describe("a labelled issue becomes a draft pull request", () => {
     // The worktree is taken away once the task has settled; the branch stays.
     await waitUntil(() => (existsSync(join(dir, "worktrees", taskId)) ? undefined : true), 10_000);
     expect(git(checkout, ["branch", "--list", branch])).toContain(branch);
+    const diff = diffOfRun(taskId, checkout);
+    expect(diff.input.runId).toBe(effects[0]?.runId);
+    const captured = await diff.inspect();
+    expect(captured.status).toBe("current");
+    if (captured.status !== "current") throw new Error("Missing committed diff");
+    expect(captured.recorded.ref).toContain(`:${git(checkout, ["rev-parse", "main"])}:${git(checkout, ["rev-parse", branch])}`);
+    expect(captured.recorded.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(await diff.inspect({ taskRevision: diff.input.taskRevision + 1 })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({ runId: "another_run" })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({ repoPath: bare })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({}, [])).toEqual({ status: "unavailable" });
+    git(checkout, ["branch", "-f", branch, "main"]);
+    expect(await diff.inspect()).toMatchObject({ status: "stale", recorded: captured.recorded });
   }, 120_000);
 
   it("reports a failing test as not done, and pushes nothing", async () => {
@@ -495,6 +524,22 @@ describe("a labelled issue becomes a draft pull request", () => {
     const worktree = managedWorktreePath(join(dir, "worktrees"), taskId, checkout);
     expect(kept).toContain(worktree);
     expect(readFileSync(join(worktree, "greet.mjs"), "utf8")).toContain("Hello, ${name}");
+    const diff = diffOfRun(taskId, checkout);
+    const captured = await diff.inspect();
+    expect(captured.status).toBe("current");
+    if (captured.status !== "current") throw new Error("Missing uncommitted diff");
+    const file = join(worktree, "new file.bin");
+    writeFileSync(file, Buffer.from([0, 1, 255]));
+    const changed = await diff.inspect();
+    expect(changed).toMatchObject({ status: "stale", recorded: captured.recorded });
+    if (changed.status !== "stale") throw new Error("Missing untracked diff");
+    writeFileSync(file, Buffer.from([0, 2, 255]));
+    const edited = await diff.inspect();
+    expect(edited.status).toBe("stale");
+    if (edited.status !== "stale") throw new Error("Missing edited diff");
+    expect(edited.live.digest).not.toEqual(changed.live.digest);
+    expect(edited.live.ref).toEqual(changed.live.ref);
+    expect(git(worktree, ["diff", "--cached"])).toBe("");
   }, 120_000);
 
   it("stops the command it is running when the task is stopped, and says it stopped", async () => {
