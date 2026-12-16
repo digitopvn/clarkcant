@@ -60,6 +60,7 @@ class FakeAdapter implements VoiceProviderAdapter {
   #onState: ((state: VoiceState) => void) | undefined;
   #onTranscript: Parameters<VoiceProviderAdapter["onTranscript"]>[0] | undefined;
   #onAudio: ((pcm16: Uint8Array) => void) | undefined;
+  #onInterrupted: (() => void) | undefined;
 
   async connect(): Promise<void> {
     this.connected += 1;
@@ -78,6 +79,15 @@ class FakeAdapter implements VoiceProviderAdapter {
   onAudio(listener: Parameters<VoiceProviderAdapter["onAudio"]>[0]): () => void {
     this.#onAudio = listener;
     return () => undefined;
+  }
+  onPlaybackInterrupted(listener: () => void): () => void {
+    this.#onInterrupted = listener;
+    return () => {
+      this.#onInterrupted = undefined;
+    };
+  }
+  interrupt(): void {
+    this.#onInterrupted?.();
   }
   onStateChange(listener: (state: VoiceState) => void): () => void {
     this.#onState = listener;
@@ -372,6 +382,53 @@ describe("a live session", () => {
     adapter.sendAudioBack(new Uint8Array([4, 5, 6]));
     const audio = await client.waitFor((message) => message.binary, "an audio frame");
     expect(audio.binary && [...audio.bytes]).toEqual([4, 5, 6]);
+  });
+
+  it("interrupts playback and drops late audio while the next answer keeps running", async () => {
+    const adapter = new FakeAdapter();
+    const asked: string[] = [];
+    let finishAnswer!: () => void;
+    const working = new Promise<void>((resolve) => {
+      finishAnswer = resolve;
+    });
+    context = await startGateway(() => "credential", adapter, {
+      answer: async ({ text, onText }) => {
+        asked.push(text);
+        if (text === "second") {
+          onText?.("working");
+          await working;
+        }
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    const heard = (text: string) => client.waitFor(
+      (message) => !message.binary && message.control["text"] === text,
+      text,
+    );
+    sayFor(adapter, "first");
+    await heard("answer to first");
+    adapter.sendAudioBack(new Uint8Array([1, 2]));
+    await client.waitFor((message) => message.binary, "the first answer's audio");
+    sayFor(adapter, "second");
+    await heard("working");
+
+    // No state change is needed for an interruption, even with audio still queued in the page.
+    adapter.interrupt();
+    adapter.sendAudioBack(new Uint8Array([3, 4]));
+    await client.control("playback-interrupted");
+    expect(adapter.disconnected).toBe(0);
+    finishAnswer();
+    await heard("answer to second");
+    adapter.sendAudioBack(new Uint8Array([5, 6]));
+    await client.waitFor((message) => message.binary && message.bytes[0] === 5, "the new answer's audio");
+    const audio = client.received.filter((message) => message.binary);
+    expect(audio.map((message) => [...message.bytes])).toEqual([[1, 2], [5, 6]]);
+    expect(asked).toEqual(["first", "second"]);
+    expect(adapter.spoken).toEqual(["answer to first", "answer to second"]);
   });
 
   it("stops accepting sessions once it has ended one", async () => {
