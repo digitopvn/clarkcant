@@ -244,11 +244,12 @@ function hitsBetween(tokens: readonly Token[], text: string, from: number, end: 
   let cursor = from;
   const matchWordsUntil = (limit: number, spellingStart = limit): void => {
     while (cursor < limit) {
-      let match = matchAt(tokens, text, cursor, limit, lexicon);
-      // A known alias can cross the boundary ("node J S A P I"). A guessed join like FileB cannot.
-      if (match && cursor < spellingStart && match.to > spellingStart &&
-        !match.candidates.every(({ rule }) => rule === "alias")) {
-        match = matchAt(tokens, text, cursor, spellingStart, lexicon);
+      // An established alias may span either edge of an unclaimed run ("node J S A P I E S lint").
+      // An inferred join such as FileB must stop at the edge. Never consume the next reserved spelling.
+      const edge = cursor < spellingStart ? spellingStart : limit;
+      let match = matchAt(tokens, text, cursor, spellingStart < limit ? end : limit, lexicon);
+      if (match && match.to > edge && !match.candidates.every(({ rule }) => rule === "alias")) {
+        match = matchAt(tokens, text, cursor, edge, lexicon);
       }
       const hit = match === undefined ? undefined : withCaseVariantsOf(match, lexicon);
       // A known acronym may still follow an article ("a J S O N file"), but a project must own the whole spelling.

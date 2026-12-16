@@ -168,6 +168,12 @@ describe("spelling a project one letter at a time", () => {
       .toBe("check the Node.js API in this file");
     expect(normalizeTranscript("check the node J S J S O N parser in this file", session).text)
       .toBe("check the Node.js JSON parser in this file");
+    expect(normalizeTranscript("check the A P I E S lint config", session).text)
+      .toBe("check the API ESLint config");
+    expect(normalizeTranscript("read the J S O N E S lint config", session).text)
+      .toBe("read the JSON ESLint config");
+    expect(normalizeTranscript("check the node J S A P I E S lint config in repo M U L T I X", session).text)
+      .toBe("check the Node.js API ESLint config in repo Multix");
   });
 
   it("does not start a project inside a spelling after another match took its first letter", () => {
