@@ -2,23 +2,24 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect } from "vitest";
 
 import type { Digest } from "@clarkcant/contracts";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { composeGalleryMarkdown } from "../src/gallery-markdown.ts";
 import { ensureManagedWorktree } from "../src/managed-worktree.ts";
-import { prepareReadmeGallery, type GalleryImage } from "../src/readme-gallery.ts";
+import { prepareReadmeGallery, resumeReadmeGallery, type GalleryImage } from "../src/readme-gallery.ts";
 
 const { it, settled } = trackedTests(90_000);
 const roots: string[] = [];
 const original = "# Chào bạn\r\n\r\n## Usage\r\n\r\nKeep this.\r\n";
 const icon = readFileSync(new URL("../../../apps/desktop/assets/icon.png", import.meta.url));
 
-function image(): GalleryImage {
+function image(bytes = icon): GalleryImage {
   return {
-    path: "docs/images/preview.png", alt: "Màn hình ứng dụng", bytes: Buffer.from(icon),
-    digest: `sha256:${createHash("sha256").update(icon).digest("hex")}` as Digest,
+    path: "docs/images/preview.png", alt: "Màn hình ứng dụng", bytes: Buffer.from(bytes),
+    digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Digest,
   };
 }
 
@@ -88,6 +89,33 @@ describe("the host's local README gallery", () => {
     expect(readFileSync(join(tree.repoPath, "README.md"), "utf8")).toBe("my unsaved draft");
   });
 
+  it("checks UTF-8 before offering a gallery and can resume and undo at the README byte limit", async () => {
+    const tree = await checkout();
+    const readme = join(tree.path, "README.md");
+    const shot = { ...image(), alt: "Ảnh 🖼" };
+    const invalid = { ...shot, alt: "Ảnh \ud800" };
+    await expect(prepareReadmeGallery(tree, "Demo", [invalid])).rejects.toThrow(/UTF-8/);
+
+    const limit = 1024 * 1024;
+    const padding = limit - Buffer.byteLength(composeGalleryMarkdown(original, "Demo", [shot]));
+    const before = original + "x".repeat(padding);
+    writeFileSync(readme, before);
+    const larger = { ...shot, alt: shot.alt + "!" };
+    const previewSize = prepareReadmeGallery(tree, "Demo", [larger]).then(({ after }) => Buffer.byteLength(after));
+    await expect(previewSize).rejects.toThrow(/1 MiB/);
+    expect(readFileSync(readme, "utf8")).toBe(before);
+    expect(existsSync(join(tree.path, shot.path))).toBe(false);
+
+    const draft = await prepareReadmeGallery(tree, "Demo", [shot]);
+    expect(Buffer.byteLength(draft.after)).toBe(limit);
+    expect(await draft.change("apply", async () => true)).toBe("applied");
+    const restored = await resumeReadmeGallery(tree, "Demo", [shot], before, draft.recoveryDigest);
+    expect(await restored.reconcile()).toBe("applied");
+    expect(await restored.change("undo", async () => true)).toBe("undone");
+    expect(readFileSync(readme, "utf8")).toBe(before);
+    expect(existsSync(join(tree.path, shot.path))).toBe(false);
+  });
+
   it("reconciles an interrupted write from the actual checkout before allowing undo", async () => {
     const tree = await checkout();
     const shot = image();
@@ -122,6 +150,91 @@ describe("the host's local README gallery", () => {
     expect(git(tree.path, "status", "--porcelain")).toBe("MM docs/images/keep.txt");
     expect(git(tree.path, "show", ":docs/images/keep.txt")).toBe("another edit");
     expect(readFileSync(other, "utf8")).toBe("my later edit");
+  });
+
+  it("resumes a pending effect after the writing process exits and undoes only its own changes", async () => {
+    const tree = await checkout();
+    const readme = join(tree.path, "README.md");
+    const before = original + "Keep my draft.\r\n";
+    writeFileSync(readme, before);
+    const shot = image();
+    // Only the host's pre-write record crosses the process boundary. No result or draft object survives.
+    const saved = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { readFileSync } from "node:fs";
+      import { prepareReadmeGallery } from "./packs/project-work/src/index.ts";
+      const { tree, shot } = JSON.parse(readFileSync(0, "utf8"));
+      shot.bytes = readFileSync("apps/desktop/assets/icon.png");
+      const draft = await prepareReadmeGallery(tree, "Demo", [shot]);
+      await draft.change("apply", async () => {
+        process.stdout.write(draft.recoveryDigest);
+        return true;
+      });
+    `], {
+      cwd: new URL("../../../", import.meta.url), windowsHide: true, encoding: "utf8",
+      input: JSON.stringify({ tree, shot: { ...shot, bytes: undefined } }),
+    }) as Digest;
+    expect(saved).toMatch(/^sha256:[a-f0-9]{64}$/);
+    const reopened = await ensureManagedWorktree({
+      repoPath: tree.repoPath, taskId: tree.taskId, worktreesDir: join(dirname(tree.repoPath), "work"),
+    });
+    if (!reopened.ok) throw new Error(reopened.message);
+    expect(reopened.worktree.reused).toBe(true);
+    const other = join(tree.path, "docs/images/keep.txt");
+    writeFileSync(other, "my unrelated edit");
+    git(tree.path, "add", "--", "docs/images/keep.txt");
+    const resume = () => resumeReadmeGallery(reopened.worktree, "Demo", [image()], before, saved);
+    const restored = await resume();
+    let requests = 0;
+    const allow = async () => { requests++; return true; };
+    expect(await restored.change("apply", allow)).toBe("unknown");
+    expect(requests).toBe(0);
+    expect(await restored.reconcile()).toBe("applied");
+    expect(await restored.change("apply", allow)).toBe("unchanged");
+    expect(readFileSync(readme, "utf8").match(/## Demo/g)).toHaveLength(1);
+    expect(await restored.change("undo", async () => false)).toBe("denied");
+    expect(await restored.change("undo", allow)).toBe("undone");
+    expect(readFileSync(readme, "utf8")).toBe(before);
+    expect(existsSync(join(tree.path, shot.path))).toBe(false);
+    expect(git(tree.path, "show", ":docs/images/keep.txt")).toBe("my unrelated edit");
+    const afterUndo = await resume();
+    expect(await afterUndo.reconcile()).toBe("original");
+  });
+
+  it("rejects substituted recovery inputs and refuses to adopt a changed index or partial patch", async () => {
+    const tree = await checkout();
+    const shot = image();
+    const draft = await prepareReadmeGallery(tree, "Demo", [shot]);
+    const resume = (selected = shot, before = original, expected = draft.recoveryDigest) =>
+      resumeReadmeGallery(tree, "Demo", [selected], before, expected);
+    await expect(resume(shot, original, shot.digest)).rejects.toThrow(/saved draft/);
+    await expect(resume(shot, original + "forged")).rejects.toThrow(/saved draft/);
+    await expect(resume({ ...shot, path: "other.png" })).rejects.toThrow(/saved draft/);
+    await expect(resume({ ...shot, alt: "Changed" })).rejects.toThrow(/saved draft/);
+    const replacement = image(readFileSync(new URL("../../../docs/system-architecture.png", import.meta.url)));
+    await expect(resume(replacement)).rejects.toThrow(/saved draft/);
+    const readme = join(tree.path, "README.md");
+    writeFileSync(readme, draft.after);
+    const partial = await resume();
+    expect(await partial.reconcile()).toBe("unknown");
+    expect(await partial.change("undo", async () => true)).toBe("unknown");
+    expect(readFileSync(readme, "utf8")).toBe(draft.after);
+    git(tree.path, "add", "--", "README.md");
+    writeFileSync(readme, original);
+    await expect(resume()).rejects.toThrow(/saved draft/);
+    expect(git(tree.path, "show", ":README.md")).toContain("## Demo");
+  });
+
+  it("binds recovery to the original linked checkout and task HEAD even when the files match", async () => {
+    const tree = await checkout();
+    const draft = await prepareReadmeGallery(tree, "Demo", [image()]);
+    const resume = (path: string) => resumeReadmeGallery({ ...tree, path }, "Demo", [image()], original, draft.recoveryDigest);
+    const moved = join(dirname(tree.path), "relocated");
+    git(tree.repoPath, "worktree", "move", tree.path, moved);
+    await expect(resume(moved)).rejects.toThrow(/saved draft/);
+    git(tree.repoPath, "worktree", "move", moved, tree.path);
+    git(tree.path, "commit", "--allow-empty", "-m", "new revision");
+    await expect(resume(tree.path)).rejects.toThrow(/saved draft/);
+    expect(git(tree.path, "status", "--porcelain")).toBe("");
   });
 
   it("rechecks README contents, cancellation and HEAD after policy resolves", async () => {
