@@ -32,7 +32,7 @@ lệnh bắt đầu bằng dấu gạch chéo. [Quyết định về nhà cung c
   mới. Bố cục và liên kết sao chép không cấp quyền. Khi sử dụng, kiểm tra lại đối tượng,
   phiên bản và quyền. Ứng dụng chủ giữ các điều khiển đặc quyền.
 - Mỗi ngữ cảnh làm việc có một nút chủ quản điều phối siêu dữ liệu. Mỗi cảnh tham
-  chiếu các hội thoại, lượt chạy, phiên bản widget đang dùng và phiên bản sản phẩm
+  chiếu các hội thoại, lượt chạy, từng widget cụ thể và phiên bản sản phẩm
   đã tạo. Mỗi nút giữ quyền thực thi và quản lý tài nguyên của mình. Đổi góc nhìn trên
   thiết bị không chuyển việc, lặp lại tác động hay bật mic khác. Xem
   [các mô hình triển khai](../distributed-runtime.vi.md).
