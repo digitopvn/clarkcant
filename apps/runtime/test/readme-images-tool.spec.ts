@@ -1,0 +1,213 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { DEFAULT_EXECUTION_POLICY_CONFIG, taskRecordSchema } from "@clarkcant/contracts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, writeRegisteredPreference } from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
+import {
+  allRows, appendMessage, createConversation, effectsForTask, getTask, nextMessageSequence, oneRow,
+} from "@clarkcant/storage";
+import { afterEach, beforeEach, expect } from "vitest";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { blobsDir } from "../src/blobs.ts";
+import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
+import { createReadmeImagesTool } from "../src/readme-images-tool.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
+import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
+
+const { it, settled } = trackedTests(90_000);
+const conversationId = "conv_atlas";
+const messageId = "msg_gallery";
+const original = "# Atlas\n\nA project guide.\n\n## Usage\n\nOpen the map.\n";
+let dir: string;
+let services: NodeServices;
+let dispatcher: TaskDispatcher;
+
+beforeEach(() => {
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-draft-")));
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "README test" });
+});
+
+afterEach(async () => {
+  await settled();
+  try {
+    dispatcher.close();
+    dispatcher.stopAll();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+  } finally {
+    services.runtime.close();
+    await removeTestDirectory(dir);
+  }
+}, 45_000);
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync("git", args, {
+    cwd, windowsHide: true, encoding: "utf8",
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  }).trim();
+}
+
+function repository(projects: ProjectFinderDeps, name: string) {
+  const path = join(dir, "projects", name);
+  mkdirSync(path, { recursive: true });
+  git(path, "init", "--initial-branch=main");
+  writeFileSync(join(path, "README.md"), original);
+  git(path, "add", "README.md");
+  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial");
+  const indexed = indexDirectoryPath(projects, path);
+  if (!indexed.ok) throw new Error(indexed.message);
+  return { path, projectId: indexed.projectId, head: git(path, "rev-parse", "HEAD") };
+}
+
+function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.") {
+  const { conductor, runtime } = services;
+  const { db, dataDir, identity: { nodeId, ownerPrincipalId: principalId } } = runtime;
+  const projects: ProjectFinderDeps = {
+    ...conductor, roots: () => [join(dir, "projects")], home: () => dir, ignore: () => [],
+  };
+  const worktreesDir = join(dataDir, "worktrees");
+  const deps = { conductor, ownedRoots: projects.roots, worktreesDir: () => worktreesDir };
+  dispatcher = createTaskDispatcher({
+    ...deps, ...taskDispatchReports(services), projectRoots: projects.roots, ownerPrincipalId: () => principalId,
+    readmeImages: { dataDir, projects },
+  });
+  expect(getCapability(conductor, CONTROLLED_CODE_TASK.ref, nodeId)?.effectCategory).toBe("local-write");
+  const stored = writeRegisteredPreference(conductor, {
+    principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision }] },
+  });
+  if (!stored.ok) throw new Error(stored.message);
+  const atlas = repository(projects, "Atlas");
+  createConversation(db, { conversationId, homeNodeId: nodeId, at: conductor.now() });
+  const files = ["map", "overview", "detail", "zoom"].map((name, index) => {
+    const bytes = png(40 + index * 50);
+    return { bytes, ref: storeSelectionFile({ db, dataDir, principalId, conversationId }, name, bytes) };
+  });
+  // The displayed order differs from upload order and filename order.
+  files.unshift(files.pop()!);
+  appendMessage(db, {
+    conversationId, messageId, authorNodeId: nodeId, authorPrincipalId: principalId, role: "user",
+    surface: "voice", origin: "person", delivery: "accepted", createdAt: conductor.now(),
+    blocks: [
+      { type: "text", content: text, format: "plain", streaming: false },
+      ...files.map(({ ref }) => ({ type: "attachment" as const, attachment: ref })),
+    ],
+  }, nextMessageSequence(db, conversationId));
+  const tool = createReadmeImagesTool({
+    tasks: conductor, projects, conversationId, principalId, origin: () => "person", userMessageId: () => messageId,
+    signal: () => new AbortController().signal, dispatcher: () => dispatcher,
+  });
+  const tasks = () => allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks WHERE conversation_id = ?", conversationId);
+  const run = async () => {
+    const reply = await tool.execute({ project: "Atlas" });
+    expect(await dispatcher.drain(60_000)).toBe(true);
+    const rows = tasks();
+    expect(rows, reply.text).toHaveLength(1);
+    return taskRecordSchema.parse(getTask(db, rows[0]!.task_id));
+  };
+  return { atlas, files, tool, run, tasks, deps, db, principalId, nodeId, dataDir, projects, worktreesDir };
+}
+
+it("drafts the four voice selections once in a separate checkout and records a verifiable diff", async () => {
+  const { atlas, files, run, deps, db, principalId, nodeId, worktreesDir } = setup();
+  const task = await run();
+  const { taskId } = task;
+  expect(task).toMatchObject({
+    state: "succeeded", executionNodeId: nodeId, resources: [{ kind: "repository", path: atlas.path }],
+    origin: { kind: "interactive", principalId, turnOrigin: "person", readmeImages: {
+      messageId, projectId: atlas.projectId, count: 4, head: atlas.head, branch: "main",
+    } },
+  });
+  expect(await run()).toEqual(task);
+  const effects = effectsForTask(db, taskId);
+  expect(effects).toMatchObject([{
+    state: "confirmed", category: "local-write", capabilityRef: CONTROLLED_CODE_TASK.ref, submitAttempts: 1,
+  }]);
+  const runs = allRows<{ run_id: string; task_revision: number }>(
+    db, "SELECT run_id, task_revision FROM runs WHERE task_id = ?", taskId,
+  );
+  expect(runs).toHaveLength(1);
+  const record = runs[0]!;
+  expect(record.run_id).toBe(effects[0]?.runId);
+  expect(await readTaskDiff(deps, {
+    taskId, runId: record.run_id, taskRevision: record.task_revision, repoPath: atlas.path,
+  })).toMatchObject({ status: "current", recorded: { kind: "file-diff", verdict: "verified" } });
+
+  const tree = managedWorktreePath(worktreesDir, taskId, atlas.path);
+  expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+  expect(git(tree, "branch", "--show-current")).toBe(managedBranchFor(taskId));
+  expect(git(tree, "rev-parse", "HEAD")).toBe(atlas.head);
+  expect(git(tree, "diff", "--cached", "--name-only")).toBe("");
+  const readme = readFileSync(join(tree, "README.md"), "utf8");
+  expect(readme).toContain("A project guide.");
+  expect(readme).toContain("## Usage\n\nOpen the map.");
+  const links = Array.from(readme.matchAll(/!\[[^\]]+\]\(([^)]+)\)/g), (match) => match[1]!);
+  expect(links).toHaveLength(4);
+  for (const [index, link] of links.entries()) {
+    expect(link).toMatch(/^(?:[\w-]+\/)*[\w-]+\.png$/);
+    expect(readFileSync(join(tree, link))).toEqual(files[index]!.bytes);
+  }
+  expect(git(tree, "ls-files", "--others", "--exclude-standard").split("\n").sort()).toEqual(links.sort());
+  expect(git(atlas.path, "rev-parse", "HEAD")).toBe(atlas.head);
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
+});
+
+it("refuses an unnamed or different indexed project before creating a task", async () => {
+  const { tool, tasks, projects } = setup();
+  const other = repository(projects, "Orion");
+  // Naming the file in the request does not select a repository of the same name.
+  repository(projects, "README");
+  for (const input of [{}, { project: "Orion" }, { project: "README" }]) {
+    expect((await tool.execute(input)).text).toContain("No draft started");
+  }
+  expect(tasks()).toEqual([]);
+  expect(git(other.path, "status", "--porcelain")).toBe("");
+});
+
+it("does not let the model choose between two repositories named in a single request", async () => {
+  const { tool, tasks, projects } = setup("execute", "Thêm mấy ảnh này vào README của Atlas hay Orion?");
+  repository(projects, "Orion");
+  expect((await tool.execute({ project: "Atlas" })).text).toContain("No draft started");
+  expect(tasks()).toEqual([]);
+});
+
+it("respects a local-write denial before creating a worktree", async () => {
+  const { atlas, run, db } = setup("deny");
+  const task = await run();
+  expect(task.state).toBe("failed");
+  expect(effectsForTask(db, task.taskId)).toEqual([]);
+  expect(git(atlas.path, "branch", "--list", managedBranchFor(task.taskId))).toBe("");
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
+});
+
+for (const change of ["attachment", "branch"]) {
+  it(`refuses the approved edit if the ${change} changed while waiting`, async () => {
+    const { atlas, run, db, files, dataDir, principalId, nodeId } = setup("ask");
+    const task = await run();
+    expect(task.state).toBe("waiting_approval");
+    const approval = oneRow<{ approval_id: string; operation_digest: string }>(
+      db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", task.taskId,
+    );
+    if (!approval) throw new Error("The README task did not request approval");
+    if (change === "attachment") writeFileSync(join(blobsDir(dataDir), files[2]!.ref.blobRef), png(230));
+    else git(atlas.path, "switch", "-q", "-c", "another-branch");
+    expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
+      taskId: task.taskId, approvalId: approval.approval_id, decision: "granted",
+      decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,
+    })).toMatchObject({ ok: true, redispatched: true });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, task.taskId)?.state).toBe("failed");
+    expect(effectsForTask(db, task.taskId)).toEqual([]);
+    expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  });
+}

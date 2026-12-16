@@ -1,18 +1,17 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
 
 import { nowInstant, type AttachmentRef, type MessageRecord } from "@clarkcant/contracts";
 import {
-  appendMessage, createConversation, insertAttachment, migrate, nextMessageSequence, openDatabase, type Database,
+  appendMessage, createConversation, migrate, nextMessageSequence, openDatabase, type Database,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { attachmentRefFromRecord } from "../src/attachments.ts";
-import { blobsDir, writeBlob } from "../src/blobs.ts";
+import { blobsDir } from "../src/blobs.ts";
 import { readSelectedImages } from "../src/selected-images.ts";
+import { chunk, png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
 const { it, settled } = trackedTests(60_000);
 const nodeId = "node_local";
@@ -35,42 +34,8 @@ afterEach(async () => {
   await removeTestDirectory(dataDir);
 }, 60_000);
 
-function chunk(name: string, data: Buffer) {
-  const result = Buffer.alloc(data.length + 12);
-  result.writeUInt32BE(data.length);
-  result.write(name, 4);
-  data.copy(result, 8);
-  result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4);
-  return result;
-}
-
-// A real grayscale PNG. Changing compression changes the file digest while preserving every pixel.
-function png(shade: number, level = 0, size = 32) {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(size);
-  header.writeUInt32BE(size, 4);
-  header[8] = 8;
-  const pixels = Buffer.alloc(size * (size + 1));
-  for (let y = 0; y < size; y++) {
-    const row = y * (size + 1);
-    pixels.fill(shade, row + 1, row + 1 + size / 2);
-  }
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
-    chunk("IDAT", deflateSync(pixels, { level })), chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
-
 function store(id: string, bytes: Buffer, owner = principalId) {
-  const extension = id === "note" ? "txt" : "png";
-  const blob = writeBlob({ dataDir, bytes, extension });
-  const record = {
-    attachmentId: `att_${id}`, principalId: owner, conversationId, filename: `${id}.${extension}`,
-    mime: extension === "png" ? "image/png" : "text/plain", kind: extension === "png" ? "image" : "text",
-    sizeBytes: bytes.length, sha256: blob.digest, blobPath: blob.blobPath, createdAt: nowInstant(),
-  };
-  insertAttachment(db, record);
-  return attachmentRefFromRecord(record);
+  return storeSelectionFile({ db, dataDir, principalId: owner, conversationId }, id, bytes, id === "note" ? "txt" : "png");
 }
 
 function send(refs: AttachmentRef[], fields: Partial<MessageRecord> = {}) {
