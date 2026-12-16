@@ -35,6 +35,10 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 
 Chromium plays the file once through the browser's microphone capture worklet. The test observes non-silent audio on `/voice`, a user transcription fragment and a final Settings request outside the registry. It requires a `settings.tab` decision for `ai` with an agent-issued `controlId`, a visible selected AI tab, and a matching page report with `ran: true` accepted by the node. That accepted report is what [the tool](../apps/runtime/src/node-tools.ts) uses to answer `done`.
 
+## Interrupt a spoken question
+
+While Clark reads a question aloud, say “stop” or “dừng” on its own. Check that playback falls silent and the question still waits. Give the actual answer next. The answer should be recorded once. A bare playback command must leave running tasks alone. To test this separately from a named cancellation, keep two tasks running and check both states after interrupting. Record the audio source, device, time to silence and task outcomes. The automated gateway tests do not measure speaker latency.
+
 ## Ask about a selected file
 
 Use the microphone settings above with a different WAV. Ask “Read the attached file and tell me its exact verification code.” Change the filter to `--grep "spoken file question"`. The test uploads a text file with a new random value, speaks through the microphone, waits for the storage receipt, and checks the exact answer before and after reload. The model provider receives the file contents. The recording contains no answer. Run each microphone test separately with the matching recording.

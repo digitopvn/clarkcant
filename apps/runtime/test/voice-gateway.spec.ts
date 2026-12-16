@@ -535,6 +535,30 @@ describe("a live session", () => {
     expect(adapter.spoken).toEqual(["answer to first", "answer to second"]);
   });
 
+  it("keeps a paused stop prefix with its task name until the final transcript", async () => {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      utteranceSettleMs: 10,
+      answer: async ({ text }) => {
+        requests.push(text);
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "the first answer");
+    adapter.emitTranscript("stop", "user", false);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(client.received.some((m) => !m.binary && m.control["type"] === "playback-interrupted")).toBe(false);
+    adapter.emitTranscript(" Alpha", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to stop Alpha", "the named request");
+    expect(requests).toEqual(["begin", "stop Alpha"]);
+  });
+
   it("stops accepting sessions once it has ended one", async () => {
     const adapter = new FakeAdapter();
     context = await startGateway(() => "credential", adapter);
@@ -1008,6 +1032,35 @@ describe("approving a command by voice", () => {
 
     // Exactly the binding the button sends: the same approval and the same digest that was displayed.
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+  });
+
+  it("silences a spoken question without taking a bare stop as an approval decision", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    sayFor(adapter, "Stop!");
+    await client.waitFor((m) => said("Stop!")(m) && !m.binary && m.control["final"] === true, "the control");
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
+  });
+
+  it("keeps a late Vietnamese stop after barge-in out of the decision path", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    const spoken = [...adapter.spoken];
+    adapter.interrupt();
+    await client.control("playback-interrupted");
+    sayFor(adapter, "DỪNG.".normalize("NFD"));
+    await client.waitFor((m) => !m.binary && m.control["role"] === "user" &&
+      m.control["final"] === true && String(m.control["text"]).normalize() === "DỪNG.", "the stop");
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+    expect(adapter.spoken).toEqual([...spoken, "đã chạy"]);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
   });
 
   it("carries out a spoken refusal, and runs nothing", async () => {

@@ -35,6 +35,10 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 
 Chromium phát tệp một lần qua bộ thu âm của trình duyệt. Bài kiểm thử theo dõi tín hiệu âm thanh khác không trên `/voice`, một đoạn lời nói đang được nhận dạng và câu yêu cầu mở Cài đặt mà bộ đối chiếu lệnh không tự xử lý. Bài kiểm thử chỉ đạt khi tác nhân phát quyết định `settings.tab` cho thẻ `ai` kèm `controlId`, giao diện hiển thị thẻ AI đang được chọn và nút chạy chấp nhận báo cáo `ran: true` từ trang với đúng mã đó. [Công cụ](../apps/runtime/src/node-tools.ts) dùng báo cáo này để trả kết quả `done`.
 
+## Ngắt tiếng khi Clark đang đọc câu hỏi
+
+Trong lúc Clark đọc câu hỏi, chỉ nói “dừng” hoặc “stop”. Kiểm tra âm thanh đã ngắt và câu hỏi vẫn đang chờ. Sau đó trả lời câu hỏi và kiểm tra câu trả lời chỉ được ghi nhận một lần. Lệnh ngắt tiếng phải giữ nguyên các tác vụ đang chạy. Để kiểm tra riêng hành vi này, cho hai tác vụ chạy đồng thời rồi xem lại cả hai trạng thái sau khi ngắt tiếng. Ghi nguồn âm thanh, thiết bị, thời gian đến khi loa im và kết quả từng tác vụ. Kiểm thử tự động tại cổng giọng nói chưa đo độ trễ của loa.
+
 ## Hỏi về tệp đã chọn
 
 Giữ cấu hình mic ở trên và đổi tệp WAV. Hãy nói “Hãy đọc tệp đính kèm và trả lời chính xác mã kiểm tra trong đó.” Đổi bộ lọc thành `--grep "spoken file question"`. Bài kiểm thử tải lên tệp văn bản chứa mã ngẫu nhiên mới, phát câu hỏi qua mic, chờ xác nhận đã lưu rồi kiểm tra mã trong câu trả lời trước và sau khi tải lại trang. Nhà cung cấp mô hình nhận nội dung tệp. Bản ghi âm không có đáp án. Chạy riêng từng bài kiểm thử mic với bản ghi phù hợp.

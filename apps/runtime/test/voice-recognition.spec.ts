@@ -365,6 +365,26 @@ describe("a session with a dedicated recognizer", () => {
     expect(client.userLines().filter((line) => line.text === "sửa lỗi stay closer trong use effect")).toEqual([]);
   });
 
+  it("silences speech on a dedicated final once without swallowing near matches or longer requests", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    recognizer.emit("voice-1:s0", "begin", true);
+    await client.waitFor((control) => control["role"] === "assistant", "the answer");
+    recognizer.emit("voice-1:s1", "dừng", false);
+    await settle();
+    expect(agent.asked).toEqual(["begin"]);
+    recognizer.emit("voice-1:s1", "dừng", true);
+    recognizer.emit("voice-1:s1", "dừng", true);
+    recognizer.emit("voice-1:s2", "đúng", true);
+    recognizer.emit("voice-1:s3", "stop Alpha", true);
+    await client.waitFor((control) => control["text"] === "stop Alpha", "the named request");
+    await settle();
+    expect(agent.asked).toEqual(["begin", "đúng", "stop Alpha"]);
+    expect(client.userLines().filter((line) => line.final && line.text === "dừng")).toHaveLength(1);
+  });
+
   it("dispatches successive utterances in the order they were said", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();

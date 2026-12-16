@@ -633,9 +633,23 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let awaitingSpeech = false;
+    let interruptedSpeech = false;
     const say = (text: string): void => {
+      interruptedSpeech = false;
       awaitingSpeech = true;
       adapter?.speak(text);
+    };
+    // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
+    const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
+    const silencePlayback = (raw: string): boolean => {
+      // The provider can report barge-in before the transcript that caused it. Only that next
+      // utterance can refer to the interrupted reply. A new reply starts a new playback window.
+      const wasInterrupted = interruptedSpeech;
+      interruptedSpeech = false;
+      if (!(awaitingSpeech || wasInterrupted) || !bareStop(raw)) return false;
+      awaitingSpeech = false;
+      if (!wasInterrupted) send({ type: "playback-interrupted" });
+      return true;
     };
     let liveText = "";
     let userText = "";
@@ -747,19 +761,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (settle !== undefined) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = undefined;
-        askLive(now());
+        // A pause after “stop” may still be followed by a task name. Wait for the provider boundary.
+        if (!bareStop(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly = false): void => {
       if (closing) {
-        keepUnanswered(text);
+        if (!playbackOnly) keepUnanswered(text);
         return;
       }
       send({ type: "transcript", role: "user", text, final: true });
-      ask(text, at);
+      if (!playbackOnly) ask(text, at);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -779,8 +794,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
+      const playbackOnly = silencePlayback(heard);
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(canonicalWithoutRetry(heard, id, at, liveSource()), at);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly);
       }).catch(dispatchFailed);
     };
 
@@ -813,10 +829,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
+      const playbackOnly = silencePlayback(utterance.text);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
-          if (context !== undefined) {
+          if (!playbackOnly && context !== undefined) {
             const settled = await settleUtterance({
               utterance,
               context,
@@ -828,7 +845,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               options.onRecognition?.(settled.provenance);
             }
           }
-          dispatchSentence(text, utterance.at);
+          dispatchSentence(text, utterance.at, playbackOnly);
         })
         .catch(dispatchFailed);
     };
@@ -1481,6 +1498,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       adapter.onPlaybackInterrupted?.(() => {
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
+        interruptedSpeech ||= awaitingSpeech;
         awaitingSpeech = false;
         if (!closing) send({ type: "playback-interrupted" });
       });
