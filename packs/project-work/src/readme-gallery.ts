@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { nowInstant, type Digest } from "@clarkcant/contracts";
 
 import { composeGalleryMarkdown } from "./gallery-markdown.ts";
-import { managedGitBytes, type ManagedWorktree } from "./managed-worktree.ts";
+import { managedGitBytes, managedRepositoryId, type ManagedWorktree } from "./managed-worktree.ts";
 import { captureManagedDiff } from "./worktree-diff.ts";
 
 /** The host supplies reviewed, already decoded local images. An image digest alone grants no write authority. */
@@ -73,10 +73,12 @@ async function imageAt(root: string, path: string, expected: number) {
   return digest(await readFile(target));
 }
 
+const maxReadmeBytes = 1024 * 1024;
+
 async function readmeAt(root: string) {
   const name = join(root, "README.md");
   const info = await lstat(name);
-  if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) throw new Error("Choose a regular UTF-8 README.");
+  if (!info.isFile() || info.nlink !== 1 || info.size > maxReadmeBytes) throw new Error("Choose a regular UTF-8 README.");
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(name));
   if (text.includes("\0")) throw new Error("The README is not plain text.");
   return text;
@@ -141,22 +143,58 @@ async function galleryPatch(root: string, before: string, after: string, images:
  * Local host operation for an admitted, idle task checkout. The draft never accepts a target path from the model.
  * The caller owns policy, the task lease and the effect ledger. Recheck them on each change, including Undo.
  */
-export async function prepareReadmeGallery(
+export function prepareReadmeGallery(
   managed: ManagedWorktree,
   heading: string,
   selection: readonly GalleryImage[],
   signal = AbortSignal.timeout(30_000),
 ) {
+  return openGallery(managed, heading, selection, signal);
+}
+
+/**
+ * Rebuild an interrupted draft from the host's private original README and reviewed images.
+ * The expected digest must come from the host's pending effect, never from the checkout or model.
+ * It grants no permission. Call reconcile() to inspect the result before requesting another change.
+ */
+export function resumeReadmeGallery(
+  managed: ManagedWorktree,
+  heading: string,
+  selection: readonly GalleryImage[],
+  before: string,
+  recoveryDigest: Digest,
+  signal = AbortSignal.timeout(30_000),
+) {
+  return openGallery(managed, heading, selection, signal, { before, recoveryDigest });
+}
+
+async function openGallery(
+  managed: ManagedWorktree,
+  heading: string,
+  selection: readonly GalleryImage[],
+  signal: AbortSignal,
+  recovery?: { before: string; recoveryDigest: Digest },
+) {
   const tree = { ...managed };
   const images = copyImages(selection);
   const base = await revision(tree, signal);
-  const before = await readmeAt(tree.path);
+  const checkout = managedRepositoryId(tree.taskId, tree.path);
+  const before = recovery ? recovery.before : await readmeAt(tree.path);
+  if (typeof before !== "string" || Buffer.byteLength(before) > maxReadmeBytes) throw new Error("Invalid original README.");
   const after = composeGalleryMarkdown(before, heading, images);
   if (before === after) throw new Error("These image references are already present. Review the existing gallery.");
   const paths = ["README.md", ...images.map((image) => image.path)];
   const indexEntry = (stop: AbortSignal) => managedGitBytes(tree.path, ["ls-files", "--stage", "-z", "--", "README.md"], stop);
   const originalIndex = await indexEntry(signal);
+  // The effect revision includes unrelated edits. Bind only the immutable inputs here so a new
+  // process can recognize either side of the exact patch despite changes elsewhere in the tree.
+  const recoveryDigest = digest(JSON.stringify([
+    "readme-gallery:v1", tree.taskId, checkout, base.ref, digest(originalIndex), before, heading, digest(after),
+    images.map(({ path, alt, digest }) => [path, alt, digest]),
+  ]));
+  if (recovery && recovery.recoveryDigest !== recoveryDigest) throw new Error("The gallery no longer matches the saved draft.");
   const checkFiles = async (applied: boolean, stop: AbortSignal) => {
+    if (managedRepositoryId(tree.taskId, tree.path) !== checkout) throw new Error("The task checkout has changed.");
     if (await readmeAt(tree.path) !== (applied ? after : before)) throw new Error("The README has changed.");
     if (!(await indexEntry(stop)).equals(originalIndex)) throw new Error("The staged README has changed.");
     await checkAssetPaths(tree.path, paths.slice(1), applied, stop);
@@ -165,12 +203,12 @@ export async function prepareReadmeGallery(
       if (actual !== (applied ? image.digest : undefined)) throw new Error("An image changed.");
     }
   };
-  await checkFiles(false, signal);
+  if (!recovery) await checkFiles(false, signal);
 
   let current = base;
   let applied = false;
   let busy = false;
-  let uncertain = false;
+  let uncertain = recovery !== undefined;
   let cleanup: string | undefined;
 
   // A stopped Git process may have finished the edit. Reconcile by reading both sides, never by replaying it.
@@ -259,5 +297,5 @@ export async function prepareReadmeGallery(
       busy = false;
     }
   }
-  return { before, after, paths: [...paths], change, reconcile, get cleanupPending() { return cleanup !== undefined; } };
+  return { before, after, recoveryDigest, paths: [...paths], change, reconcile, get cleanupPending() { return cleanup !== undefined; } };
 }
