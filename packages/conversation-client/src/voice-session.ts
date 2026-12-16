@@ -3,6 +3,7 @@ import {
   type VoiceAttachmentSelection,
   type VoiceState,
   VOICE_ATTACHMENT_SELECTION_VERSION,
+  VOICE_PLAYBACK_VERSION,
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   readWidgetPerformRequest,
@@ -214,10 +215,14 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let playbackGeneration = 0;
   let nextPlaybackAt = 0;
   let framesReceived = 0;
+  let reportPlayback = false;
+  let receivedThrough = 0;
+  let decoding = 0;
 
   const stopPlayback = (): void => {
     // A Blob received before the interruption can finish decoding during the next reply.
     playbackGeneration += 1;
+    decoding = 0;
     for (const source of playing) {
       try {
         source.stop();
@@ -244,7 +249,13 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     source.start(startAt);
     nextPlaybackAt = startAt + buffer.duration;
     playing.add(source);
-    source.onended = () => playing.delete(source);
+    source.onended = () => {
+      // A stopped source can finish after another reply has started. Only the live queue can drain.
+      if (!playing.delete(source) || playing.size || decoding || closed || !reportPlayback) return;
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "playback-drained", version: VOICE_PLAYBACK_VERSION, through: receivedThrough }));
+      }
+    };
     framesReceived += 1;
     events.onAudioFrame?.(framesReceived);
     events.onLevel?.({ source: "agent", level: rmsLevel(pcm) });
@@ -305,8 +316,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       if (closed) return;
       if (typeof event.data !== "string") {
         const generation = playbackGeneration;
+        receivedThrough += 1;
+        decoding += 1;
         void audioFrom(event.data).then((pcm) => {
-          if (generation === playbackGeneration) play(pcm);
+          if (generation !== playbackGeneration) return;
+          decoding -= 1;
+          play(pcm);
         });
         return;
       }
@@ -320,6 +335,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             return;
           }
           ready = true;
+          reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
           willRecord = control["willRecord"] === true;
           void beginCapture().then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");

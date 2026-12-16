@@ -183,6 +183,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. Client vẽ tin nhắn như vậy thành một dòng lặng lẽ của
   host bằng ngôn ngữ của chính client ("Đã duyệt — Clark tiếp tục") thay vì lời của người dùng, và xử lý y như vậy với
   mọi kind hoặc version nó không biết; tìm kiếm và phần tóm tắt cho phiên mới đều bỏ qua nó.
+- Khi `ready` của `/voice` có `playbackVersion: 1`, đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
+  bắt đầu từ một. Khi đã giải mã và phát hết, gửi `{ type: "playback-drained", version: 1, through: count }`.
+  Tiếp tục đếm qua các lần ngắt. Khi nhận `playback-interrupted`, bỏ âm thanh đang chờ, kể cả phần giải mã xong muộn.
+  Nhà cung cấp có thể chuyển sang nghe khi loa vẫn đang phát. Chỉ số đếm khớp mới báo cho máy biết hàng đợi đã hết.
+  Biên nhận này không thể trả lời câu hỏi đang chờ hay dừng tác vụ. Trang cũ có thể bỏ qua bước này.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
   hiển thị. Trước khi gửi âm thanh, kiểm tra `ready` có `attachmentSelectionVersion: 1`. Nút mic thông thường không gửi tệp.

@@ -18,6 +18,7 @@ import {
   type SemanticView,
   type VoiceCapabilities,
   VOICE_ATTACHMENT_SELECTION_VERSION,
+  VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
   nowInstant,
 } from "@clarkcant/contracts";
@@ -65,11 +66,12 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
+ *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, playbackVersion? }`
  *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
@@ -633,9 +635,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let awaitingSpeech = false;
-    let interruptedSpeech = false;
+    let outputFrames = 0;
+    let queuedAudio = false;
+    let interruptedAt: number | undefined;
     const say = (text: string): void => {
-      interruptedSpeech = false;
+      interruptedAt = undefined;
       awaitingSpeech = true;
       adapter?.speak(text);
     };
@@ -644,10 +648,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const silencePlayback = (raw: string): boolean => {
       // The provider can report barge-in before the transcript that caused it. Only that next
       // utterance can refer to the interrupted reply. A new reply starts a new playback window.
-      const wasInterrupted = interruptedSpeech;
-      interruptedSpeech = false;
-      if (!(awaitingSpeech || wasInterrupted) || !bareStop(raw)) return false;
+      // Avoid carrying a stray provider interruption into a later, unrelated request.
+      const wasInterrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
+      interruptedAt = undefined;
+      if (!(awaitingSpeech || queuedAudio || wasInterrupted) || !bareStop(raw)) return false;
       awaitingSpeech = false;
+      queuedAudio = false;
       if (!wasInterrupted) send({ type: "playback-interrupted" });
       return true;
     };
@@ -1021,6 +1027,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
       const pending = waiting ?? options.pendingFor?.(askIn);
+      // A delayed transcript or a page's playback report cannot decide a pending question.
+      if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1389,6 +1397,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       const control = safeJson(data.toString());
+      if (control?.["type"] === "playback-drained") {
+        if (control["version"] === VOICE_PLAYBACK_VERSION && control["through"] === outputFrames) queuedAudio = false;
+        return;
+      }
       if (control?.["type"] === "end") {
         void finish().then(() => ws.close(1000, "ended by client"));
         return;
@@ -1499,8 +1511,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       adapter.onPlaybackInterrupted?.(() => {
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
         // A provider may already be listening while the browser still has queued audio.
-        interruptedSpeech = true;
+        if (!awaitingSpeech && !queuedAudio) return;
+        interruptedAt = performance.now();
         awaitingSpeech = false;
+        queuedAudio = false;
         if (!closing) send({ type: "playback-interrupted" });
       });
       adapter.onAudio((pcm16) => {
@@ -1508,7 +1522,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (closing || !awaitingSpeech) return;
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
-        if (ws.readyState === ws.OPEN) ws.send(pcm16, { binary: true });
+        if (ws.readyState === ws.OPEN) {
+          outputFrames += 1;
+          queuedAudio = true;
+          ws.send(pcm16, { binary: true });
+        }
       });
       adapter.onTranscript((fragment) => {
         if (closing) return;
@@ -1621,6 +1639,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
       send({
         type: "ready",
+        playbackVersion: VOICE_PLAYBACK_VERSION,
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
         inputSampleRateHz: 16000,
