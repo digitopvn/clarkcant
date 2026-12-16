@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { readmeGalleryLines } from "@clarkcant/contracts";
+
 type Shot = { path: string; alt: string };
 
 function galleryImages(shots: readonly Shot[], eol: string): string {
@@ -22,18 +24,15 @@ export function composeGalleryMarkdown(readme: string, heading: string, shots: r
   if (heading !== heading.trim() || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'’!?()/:+-]*$/u.test(heading)) {
     throw new Error("Invalid gallery heading.");
   }
-  if (readme.includes("\0") || /\r(?!\n)/.test(readme)) throw new Error("Unsupported README text.");
   const eol = readme.match(/\r?\n/)?.[0] ?? "\n";
   const images = galleryImages(shots, eol);
   const paths = new Set(shots.map(({ path }) => path.toLowerCase()));
   if (paths.size !== shots.length) throw new Error("Duplicate gallery image path.");
-  const bom = readme.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const lines = readme.slice(bom.length).split(/(?<=\n)/);
+  const { bom, lines, kinds } = readmeGalleryLines(readme);
   const target = title(heading);
   let firstSection = lines.length;
   let gallery: number | undefined;
   let inGallery = false;
-  let fence: string | undefined;
   let overlaps = 0;
   const found = new Set<string>();
   for (const [index, raw] of lines.entries()) {
@@ -43,18 +42,7 @@ export function composeGalleryMarkdown(readme: string, heading: string, shots: r
     for (const token of (image ?? line).toLowerCase().split(/[^\w./-]+/)) {
       if (/\.(?:png|webp)$/.test(token) && paths.has(posix.normalize(token))) overlaps++;
     }
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
-      continue;
-    }
-    if (marker) {
-      fence = marker[1];
-      continue;
-    }
-    // Limit placement to ordinary Markdown sections. Don't guess inside HTML or front matter.
-    if (/^ {0,3}<(?!!--.*-->)/.test(line) || line.lastIndexOf("<!--") > line.lastIndexOf("-->")
-      || (index === 0 && /^(?:---|\+\+\+)[ \t]*$/.test(line))) throw new Error("Unsupported README block.");
+    if (kinds[index] !== "markdown") continue;
     const section = /^ {0,3}(#{1,2})(?:[ \t]+(.*))?$/.exec(line);
     if (section) {
       const secondLevel = section[1] === "##";
@@ -70,7 +58,6 @@ export function composeGalleryMarkdown(readme: string, heading: string, shots: r
     }
     if (inGallery && image) found.add(image);
   }
-  if (fence) throw new Error("Unclosed README code fence.");
 
   // A partial match, another use, or even a reference inside an example needs review.
   if (overlaps) {

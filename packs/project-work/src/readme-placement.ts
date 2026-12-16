@@ -1,4 +1,4 @@
-import { digestSchema, looksLikePathOrUrl, type Digest } from "@clarkcant/contracts";
+import { digestSchema, looksLikePathOrUrl, readmeGalleryLines, type Digest } from "@clarkcant/contracts";
 
 import { composeGalleryMarkdown } from "./gallery-markdown.ts";
 import type { GalleryImage } from "./readme-gallery.ts";
@@ -11,17 +11,10 @@ function placement(before: string) {
   const folders = new Set<string>();
   const galleries: { heading: string; folders: Set<string> }[] = [];
   let section: Set<string> | undefined;
-  let fence: string | undefined;
-  for (const line of before.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
-      continue;
-    }
-    if (marker) {
-      fence = marker[1];
-      continue;
-    }
+  const { lines, kinds } = readmeGalleryLines(before);
+  for (const [index, raw] of lines.entries()) {
+    if (kinds[index] !== "markdown") continue;
+    const line = raw.replace(/\r?\n$/, "");
     const title = /^ {0,3}(#{1,2})(?:[ \t]+(.*))?$/.exec(line);
     if (title) {
       section = undefined;
