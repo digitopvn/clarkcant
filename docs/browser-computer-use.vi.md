@@ -88,7 +88,9 @@ Khi tạo hồ sơ trình duyệt, máy chủ có thể đặt `reducedMotion: t
 
 Khi trang đã ổn định, `observe()` có thể trả về tối đa 128 vùng trong `captureRegions`. Mỗi vùng có vai trò, tọa độ nguyên và dấu hiệu cho biết vùng có bị cắt ở mép khung nhìn hay không. Vùng này chỉ giúp chọn khung ảnh. Không dùng nó để nhấp, xác nhận nội dung bên dưới lớp phủ hoặc cấp quyền. Dùng đúng lượt quan sát và quan sát lại trước khi đổi vùng cắt.
 
-[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) đối chiếu mã băm và kích thước từng tệp PNG rồi giải mã trong một phiên Chromium riêng không kết nối mạng. Hàm loại ảnh đơn sắc và ảnh trùng toàn bộ điểm ảnh trong cùng một lần kiểm tra. Chỉ dùng WebP khi tệp nhỏ hơn và giải mã ra đúng từng điểm ảnh. Máy chủ vẫn phải kiểm tra nội dung, vùng cần chụp, dữ liệu riêng tư và quyền lưu hoặc chia sẻ từng ảnh.
+[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) đối chiếu mã băm và kích thước từng tệp PNG rồi giải mã trong một phiên Chromium riêng không kết nối mạng. Máy chủ tin cậy có thể thêm `mask` cho từng ảnh. Đặt `sourceDigest` bằng mã băm của PNG gốc, `space` là `image-px` và `rectangles` là danh sách từ 1 đến 128 hình chữ nhật có các trường `x`, `y`, `width` và `height`. Đo từ góc trên bên trái của ảnh sau khi cắt, không nhân với hệ số tỉ lệ của thiết bị. Hàm làm tròn các cạnh có tọa độ lẻ ra phía ngoài rồi tô đen hoàn toàn những điểm ảnh được chọn. Nếu mã băm đã cũ, thông số che không hợp lệ hoặc có vùng vượt ra ngoài ảnh, hàm từ chối ảnh đó và không trả về dữ liệu ảnh.
+
+Hàm loại ảnh đơn sắc cả trước và sau khi che rồi so sánh các ảnh kết quả để loại ảnh trùng toàn bộ điểm ảnh. Khi có `mask`, hàm mã hóa lại thành PNG mới ngay cả khi ảnh gốc nhỏ hơn. Hàm chỉ trả về WebP nếu tệp nhỏ hơn PNG tương ứng và giải mã ra đúng từng điểm ảnh. Khi không có `mask`, hàm vẫn có thể trả về PNG gốc. Hàm không tự phát hiện nội dung nhạy cảm. Máy chủ vẫn phải kiểm tra nội dung ảnh và quyền sử dụng trước khi lưu, chia sẻ hoặc gửi ảnh đến mô hình.
 
 ## 5. Managed browser profiles
 

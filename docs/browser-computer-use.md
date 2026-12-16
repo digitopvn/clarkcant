@@ -88,7 +88,9 @@ The host can request `reducedMotion: true` when creating a managed profile. Site
 
 On a stable page, `observe()` can return up to 128 `captureRegions` with a browser role, integer viewport bounds and a flag for clipping at a viewport edge. A region is a hint for framing an image. It cannot be used to click, prove what is visible under an overlay, or authorize an action. Use the matching observation and refresh it before changing a crop.
 
-[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) checks each PNG against its digest and dimensions, then decodes it in a separate, offline Chromium context. It rejects uniform images and repeated pixels in a batch. It returns WebP only when it is smaller and decodes to the same pixels. The host still has to check the subject, coverage, private data and permission to save or share each image.
+[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) checks each PNG against its digest and dimensions, then decodes it in a separate, offline Chromium context. The trusted host can supply a `mask` on an individual frame. Set `sourceDigest` to the original PNG digest, `space` to `image-px` and `rectangles` to 1–128 boxes with `x`, `y`, `width` and `height`. Measure from the top left of the captured image after cropping, without multiplying by device scale. The inspector rounds fractional edges outward and paints those pixels opaque black. A stale digest, invalid mask or box outside the image rejects that frame without returning bytes.
+
+The inspector rejects uniform images before and after masking, then checks for duplicate pixels across the resulting images. With a mask it encodes a fresh PNG even if the original was smaller. It returns WebP only when smaller than the corresponding PNG and pixel-identical. Without a mask the original PNG remains eligible. The inspector does not detect sensitive content. The host still has to review the image and check permission before saving, sharing or sending it to a model.
 
 ## 5. Managed browser profiles
 

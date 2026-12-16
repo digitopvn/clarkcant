@@ -30,13 +30,13 @@
     },
     {
       "path": "browser-computer-use.md",
-      "bytes": 23028,
-      "sha256": "1ae4802c3debd560acbcf97294df0bca09ae225bd839c17442be7ed7306211b9"
+      "bytes": 23759,
+      "sha256": "64fbc7435dd98580b2ea13b2be3bbb07d91ab78ff3b0c8fd1f516b4a1a1f7bda"
     },
     {
       "path": "browser-computer-use.vi.md",
-      "bytes": 27414,
-      "sha256": "2ece421ed7ed1726b4208f9009981cbc056509ac25f5681b90214616f528cd1d"
+      "bytes": 28381,
+      "sha256": "380730d00dd5c86552f15298613181ad29d8178336d020417d05aef8b3e35162"
     },
     {
       "path": "distributed-runtime.md",
