@@ -75,6 +75,13 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
   const normalized = (text: string) => text.replaceAll("\r\n", "\n");
   if (normalized(draft.before) !== normalized(source.text) || normalized(draft.after) !== normalized(plan.after)) return failure(changed);
+  // The gallery checks the very same Markdown and image bytes on disk after Git returns.
+  // Check the proposed render first, while an unreadable or hidden image can still stop the entire edit.
+  const { verifyReadmeImages } = await import("@clarkcant/browser-playwright");
+  const preview = await verifyReadmeImages(draft.after, plan.images, signal);
+  if (!preview.ok) return failure(preview.reason === "unavailable"
+    ? "Chromium could not open the offline README preview. No edit was applied."
+    : "The selected images could not be verified in this README layout. No edit was applied.");
   let opened: EffectRecord | undefined;
   const result = await draft.change("apply", async (effect) => {
     const allowed = await currentReadmeSource(host, task, request, signal);
@@ -95,7 +102,8 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
     });
   });
   if (!opened) return failure(changed);
-  const summary = `Added ${request.count} selected images to README.md in the isolated task checkout. The source checkout is unchanged.`;
+  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
+    `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
   const ending = result === "unknown" ? { to: "unknown" as const, reason: "Check the local README draft before retrying." }
     : result === "applied" ? { to: "confirmed" as const, evidence: summary }
     : { to: "failed" as const, evidence: "The draft was not applied." };

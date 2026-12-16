@@ -132,6 +132,7 @@ it("drafts the four voice selections once in a separate checkout and records a v
   const effects = effectsForTask(db, taskId);
   expect(effects).toMatchObject([{
     state: "confirmed", category: "local-write", capabilityRef: CONTROLLED_CODE_TASK.ref, submitAttempts: 1,
+    reconciliationEvidence: expect.stringContaining("390 and 1280 px"),
   }]);
   const runs = allRows<{ run_id: string; task_revision: number }>(
     db, "SELECT run_id, task_revision FROM runs WHERE task_id = ?", taskId,
@@ -238,6 +239,18 @@ it("preserves checkout line endings when Git stores the README with LF", async (
   const readme = readFileSync(join(managedWorktreePath(worktreesDir, task.taskId, atlas.path), "README.md"), "utf8");
   expect(readme).toContain("\r\n");
   expect(readme).not.toMatch(/(?<!\r)\n/);
+});
+
+it("declines an unsupported HTML layout before submitting the README patch", async () => {
+  const { atlas, run, db } = setup();
+  const text = "# Project\n\nHere is a <span hidden>private</span> section.\n";
+  writeFileSync(join(atlas.path, "README.md"), text);
+  git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "use inline HTML");
+  const task = await run();
+  expect(task.state).toBe("failed");
+  expect(effectsForTask(db, task.taskId)).toEqual([]);
+  expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(text);
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
 });
 
 it("respects a local-write denial before creating a worktree", async () => {

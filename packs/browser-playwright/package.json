@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@clarkcant/contracts": "workspace:*",
+    "marked": "18.0.13",
     "playwright": "1.63.0"
   },
   "status": "implemented"

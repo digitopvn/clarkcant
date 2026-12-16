@@ -61,7 +61,7 @@ function maskRectangles(input: InspectionInput): Rectangle[] | undefined {
 }
 
 // Check bounds before decoding. A browser may display a partial PNG or only the first frame of an animation.
-function completePng(bytes: Buffer, width: number, height: number): boolean {
+export function completePng(bytes: Buffer, width: number, height: number): boolean {
   if (
     !fitsCaptureSize(width, height) || bytes.length < 45 ||
     bytes.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" ||
@@ -178,7 +178,7 @@ export async function inspectCaptures(artifacts: readonly InspectionInput[]): Pr
         results.push({ ok: false, sourceDigest, reason: "invalid" });
         continue;
       }
-      browser ??= await chromium.launch();
+      browser ??= await chromium.launch({ chromiumSandbox: true });
       decoder ??= await offlineDecoder(browser);
       const result = await decoder.page.evaluate(inspectPixels, {
         png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,

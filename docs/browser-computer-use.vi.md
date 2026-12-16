@@ -92,6 +92,10 @@ Khi trang đã ổn định, `observe()` có thể trả về tối đa 128 vùn
 
 Hàm loại ảnh đơn sắc cả trước và sau khi che rồi so sánh các ảnh kết quả để loại ảnh trùng toàn bộ điểm ảnh. Khi có `mask`, hàm mã hóa lại thành PNG mới ngay cả khi ảnh gốc nhỏ hơn. Hàm chỉ trả về WebP nếu tệp nhỏ hơn PNG tương ứng và giải mã ra đúng từng điểm ảnh. Khi không có `mask`, hàm vẫn có thể trả về PNG gốc. Hàm không tự phát hiện nội dung nhạy cảm. Máy chủ vẫn phải kiểm tra nội dung ảnh và quyền sử dụng trước khi lưu, chia sẻ hoặc gửi ảnh đến mô hình.
 
+Cả `inspectCaptures` và [bước kiểm tra ảnh trong README](../packs/browser-playwright/src/readme-images.ts) đều yêu cầu Chromium chạy trong môi trường cách ly của trình duyệt. Nếu không khởi động được thì không thể xác minh. Clark dựng bản Markdown dự kiến ngoại tuyến ở hai độ rộng 390 và 1280 pixel CSS, tắt JavaScript và chỉ tải các ảnh PNG sắp thêm. Clark kiểm tra thứ tự, khả năng giải mã và việc ảnh có vừa chiều ngang hay không. Bước này từ chối HTML trực tiếp ngoại trừ chú thích, không đánh giá các ảnh còn lại và không đảm bảo bố cục trên trang lưu trữ mã nguồn.
+
+Trên Ubuntu, [AppArmor có thể hạn chế không gian tên người dùng của Chromium](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). [Tác vụ kiểm tra CI](../.github/workflows/ci.yml) thử khởi động Chromium trong môi trường cách ly. Trên máy chạy CI tạm thời có giới hạn này, tác vụ chỉ cấp quyền cho đúng tệp thực thi Chromium không giao diện của Playwright. Clark không thay đổi chính sách hệ điều hành trên máy người dùng. Nếu không khởi động được môi trường cách ly, chức năng kiểm tra ảnh sẽ không khả dụng.
+
 ## 5. Managed browser profiles
 
 Mỗi profile gắn node, purpose, account/trust scope. Không tự attach user Chrome hoặc đọc hệ cookies cá nhân. Native profile import là future explicit workflow nếu làm, không mặc định.
