@@ -90,6 +90,16 @@ async function selectedTab(page: Page): Promise<string | null> {
   return page.locator('[role="tab"][data-selected="true"]').getAttribute("id");
 }
 
+function observedUploads(page: Page) {
+  const ids = new Map<string, string>();
+  page.on("response", async (response) => {
+    if (response.url() !== `${GATEWAY}/attachments` || response.request().method() !== "POST" || response.status() !== 201) return;
+    const { attachmentRef } = await response.json() as { attachmentRef: { filename: string; attachmentId: string } };
+    ids.set(attachmentRef.filename, attachmentRef.attachmentId);
+  });
+  return ids;
+}
+
 test("a spoken file question reaches the model with the selected file contents", async ({ page }) => {
   test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Use a recording asking for the code in the attachment.");
   test.setTimeout(90_000);
@@ -97,10 +107,13 @@ test("a spoken file question reaches the model with the selected file contents",
   // Generated after the recording was made. Neither the utterance nor the filename reveals the answer.
   const code = randomBytes(8).toString("hex").toUpperCase();
   const timing = voiceTurnTiming((text) => text.includes(code));
+  const ids = observedUploads(page);
   await page.locator("[data-attachment-input]").setInputFiles({
     name: "note.txt", mimeType: "text/plain", buffer: Buffer.from(`Verification code / Mã kiểm tra = ${code}\n`),
   });
   await expect(page.locator('[data-attachment-state="ready"]')).toHaveCount(1);
+  await expect.poll(() => Boolean(ids.get("note.txt"))).toBe(true);
+  const expectedId = ids.get("note.txt");
   let captured = false;
   let questionAt = 0;
   let receiptAt = 0;
@@ -117,8 +130,9 @@ test("a spoken file question reaches the model with the selected file contents",
       if (typeof payload !== "string" || !captured) return;
       const frame = JSON.parse(payload) as Record<string, unknown>;
       if (frame.type === "error" || frame.type === "denied") error = true;
-      if (frame.type === "attachments-used" && questionAt && Array.isArray(frame.attachmentIds) && frame.attachmentIds.length === 1) {
-        receiptAt = performance.now();
+      if (frame.type === "attachments-used" && questionAt && Array.isArray(frame.attachmentIds)) {
+        if (frame.attachmentIds.length !== 1 || frame.attachmentIds[0] !== expectedId || receiptAt) error = true;
+        else receiptAt = performance.now();
       }
       if (frame.type !== "transcript" || frame.final !== true || typeof frame.text !== "string") return;
       if (frame.role === "user" && !questionAt && /\b(tep|file|attachment)\b/.test(normaliseIntentText(frame.text))) {
@@ -164,12 +178,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
     const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + 8 * index } });
     files.push({ name: `${prefix}-${randomBytes(4).toString("hex")}.png`, mimeType: "image/png", buffer });
   }
-  const ids = new Map<string, string>();
-  page.on("response", async (response) => {
-    if (response.url() !== `${GATEWAY}/attachments` || response.request().method() !== "POST" || response.status() !== 201) return;
-    const { attachmentRef } = await response.json() as { attachmentRef: { filename: string; attachmentId: string } };
-    ids.set(attachmentRef.filename, attachmentRef.attachmentId);
-  });
+  const ids = observedUploads(page);
   const draft = "Keep this typed request separate";
   await page.locator("[data-composer]").fill(draft);
   await page.locator("[data-attachment-input]").setInputFiles(files);
