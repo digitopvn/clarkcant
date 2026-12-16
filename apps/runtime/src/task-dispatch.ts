@@ -59,7 +59,7 @@ import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
-import { currentReadmeSource, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
+import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -939,9 +939,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
+    const draftOwner = gallery && deps.ownerPrincipalId?.();
+    const draftAdmission = gallery && draftOwner && admission ? {
+      task, request: gallery, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
+      deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+      signal: stopped, granted: admission === "granted",
+    } : undefined;
+    const draftGit = async (args: readonly string[], cwd: string) => {
+      if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
+        throw new Error("The checkout is no longer authorized.");
+      }
+      return inspectionGit(args, cwd, stopped);
+    };
     if (gallery) {
       try {
-        if (!galleryHost || !admission) throw new Error("No local write admission.");
+        if (!galleryHost || !draftAdmission) throw new Error("No local write admission.");
         await currentReadmeSource(galleryHost, task, gallery, stopped);
         stopped.throwIfAborted();
       } catch {
@@ -958,13 +970,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
           : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
-              ...(gallery ? { git: inspectionGit } : {}) });
+              ...(gallery ? { git: draftGit, freshAt: gallery.head } : {}) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        await refuse(job, "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        await refuse(job, gallery ? invalidDraft : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
         return;
       }
       worktrees.push(made.worktree);
@@ -1070,17 +1082,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     try {
       if (gallery) {
         const tree = worktrees[0];
-        const principalId = deps.ownerPrincipalId?.();
-        if (!galleryHost || !tree || !principalId || !admission) {
+        if (!galleryHost || !tree || !draftAdmission) {
           await refuse(job, invalidDraft);
           return;
         }
         journal((j) => j.taskStarted({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }));
         const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
         const result = await runReadmeImages({
-          host: galleryHost, task, request: gallery, tree, principalId, runId, leaseId, epoch: lease.lease.epoch,
-          deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
-          signal, granted: admission === "granted",
+          ...draftAdmission, host: galleryHost, tree, runId, signal,
         }).catch(() => ({ kind: "file-diff" as const, verified: false, summary: invalidDraft.detail }));
         const outcome = await runDispatchedTask(deps.conductor, { taskId: job.taskId, collectEvidence: async () => result });
         journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));

@@ -32,6 +32,7 @@ export async function managedGitBytes(cwd: string, args: readonly string[], sign
   signal?.throwIfAborted();
   const { stdout } = await run("git", [
     "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
     // The status check inside worktree removal must also see a new file hidden by repository preferences.
     "-c", "status.showUntrackedFiles=all", "-C", cwd, ...args,
   ], {
@@ -45,8 +46,8 @@ export async function managedGitBytes(cwd: string, args: readonly string[], sign
   return stdout;
 }
 
-export async function inspectionGit(args: readonly string[], cwd: string): Promise<string> {
-  return (await managedGitBytes(cwd, args)).toString("utf8").trim();
+export async function inspectionGit(args: readonly string[], cwd: string, signal?: AbortSignal): Promise<string> {
+  return (await managedGitBytes(cwd, args, signal)).toString("utf8").trim();
 }
 
 /** Git's external-diff switch does not disable attribute filters. Never run those in a host inspection. */
@@ -69,9 +70,17 @@ export async function inspectReadmeSource(root: string, taskId: string, signal: 
   const entry = await git("ls-tree", head, "--", "README.md");
   if (!/^100(?:644|755) blob [0-9a-f]+\tREADME\.md$/.test(entry) ||
     await git("status", "--porcelain", "--", "README.md")) throw new Error("Choose a tracked, unchanged README.md.");
+  const file = join(root, "README.md");
+  const info = lstatSync(file);
+  if (!info.isFile() || info.size > 1024 * 1024 || await git("ls-files", "-v", "--", "README.md") !== "H README.md") {
+    throw new Error("Choose a regular tracked README.md without hidden index changes.");
+  }
   const bytes = await managedGitBytes(root, ["show", head + ":README.md"], signal);
-  if (bytes.length > 1024 * 1024) throw new Error("README.md is too large.");
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const local = await readFile(file, { signal });
+  if (bytes.length > 1024 * 1024 || local.length > 1024 * 1024) throw new Error("README.md is too large.");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const text = decoder.decode(local);
+  if (text.replaceAll("\r\n", "\n") !== decoder.decode(bytes).replaceAll("\r\n", "\n")) throw new Error("README.md changed.");
   return { repositoryId, head, branch, text };
 }
 
@@ -242,7 +251,7 @@ function canonical(path: string): string {
  * after a restart, continues from what it already did instead of losing it.
  */
 export async function ensureManagedWorktree(
-  input: { repoPath: string; worktreesDir: string; taskId: string } & RepoSafetyOptions,
+  input: { repoPath: string; worktreesDir: string; taskId: string; freshAt?: string } & RepoSafetyOptions,
 ): Promise<ManagedWorktreeOutcome> {
   const gitRun = input.git ?? admissionGit;
   let identity: RepoIdentity;
@@ -265,8 +274,10 @@ export async function ensureManagedWorktree(
 
   try {
     const repositoryId = managedRepositoryId(input.taskId, repo);
+    if (input.freshAt && (identity.headSha !== input.freshAt || existsSync(path))) throw new Error("A fresh checkout is required.");
     for (const candidate of [path, earlier]) {
       if (existsSync(candidate) && (await isRegisteredWorktree(gitRun, repo, candidate))) {
+        if (input.freshAt) throw new Error("This task already has a checkout.");
         const baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
         return {
           ok: true,
@@ -278,7 +289,9 @@ export async function ensureManagedWorktree(
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
     let baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
+    if (input.freshAt && baseSha !== undefined) throw new Error("This task was already admitted.");
     if (await branchExists(gitRun, repo, branch)) {
+      if (input.freshAt) throw new Error("This task branch already exists.");
       await gitRun(["worktree", "prune"], repo);
       await gitRun(["worktree", "add", path, branch], repo);
     } else {

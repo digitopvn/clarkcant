@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect } from "vitest";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
-import { createReadmeImagesTool } from "../src/readme-images-tool.ts";
+import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
@@ -67,7 +67,7 @@ function repository(projects: ProjectFinderDeps, name: string) {
   return { path, projectId: indexed.projectId, head: git(path, "rev-parse", "HEAD") };
 }
 
-function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.") {
+function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.", leaseTtlMs?: number) {
   const { conductor, runtime } = services;
   const { db, dataDir, identity: { nodeId, ownerPrincipalId: principalId } } = runtime;
   const projects: ProjectFinderDeps = {
@@ -77,6 +77,7 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
   const deps = { conductor, ownedRoots: projects.roots, worktreesDir: () => worktreesDir };
   dispatcher = createTaskDispatcher({
     ...deps, ...taskDispatchReports(services), projectRoots: projects.roots, ownerPrincipalId: () => principalId,
+    ...(leaseTtlMs === undefined ? {} : { leaseTtlMs }),
     readmeImages: { dataDir, projects },
   });
   expect(getCapability(conductor, CONTROLLED_CODE_TASK.ref, nodeId)?.effectCategory).toBe("local-write");
@@ -180,6 +181,53 @@ it("does not let the model choose between two repositories named in a single req
   expect(tasks()).toEqual([]);
 });
 
+it("rejects an intermediate junction or link outside the authorized root", () => {
+  const { projects } = setup();
+  const outside = join(dir, "outside");
+  mkdirSync(join(outside, "Atlas"), { recursive: true });
+  const link = join(dir, "projects", "redirect");
+  symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  expect(ownsReadmeProject(projects, join(link, "Atlas"))).toBe(false);
+});
+
+for (const instruction of ["Compare these with the Atlas README.", "Do not add these to the Atlas README.", "Đừng thêm vào README của Atlas."]) {
+  it("refuses a proposed write for: " + instruction, async () => {
+    const { tool, tasks } = setup("execute", instruction);
+    expect((await tool.execute({ project: "Atlas" })).text).toContain("No draft started");
+    expect(tasks()).toEqual([]);
+  });
+}
+
+it("does not create a checkout after its lease expired during source verification", async () => {
+  const { run, atlas, db } = setup("execute", undefined, 1);
+  const task = await run();
+  expect(task.state).toBe("failed");
+  expect(effectsForTask(db, task.taskId)).toEqual([]);
+  expect(git(atlas.path, "branch", "--list", managedBranchFor(task.taskId))).toBe("");
+});
+
+it("refuses a modified README hidden from status by the index", async () => {
+  const { atlas, tool, tasks } = setup();
+  git(atlas.path, "update-index", "--assume-unchanged", "README.md");
+  writeFileSync(join(atlas.path, "README.md"), "Uncommitted work");
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  await tool.execute({ project: "Atlas" });
+  expect(tasks()).toEqual([]);
+});
+
+it("preserves checkout line endings when Git stores the README with LF", async () => {
+  const { run, atlas, worktreesDir } = setup("execute", "Please add these screenshots to the Atlas README.");
+  writeFileSync(join(atlas.path, ".gitattributes"), "README.md text eol=crlf\n");
+  git(atlas.path, "add", ".gitattributes");
+  git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "checkout settings");
+  git(atlas.path, "checkout-index", "-f", "README.md");
+  const task = await run();
+  expect(task.state).toBe("succeeded");
+  const readme = readFileSync(join(managedWorktreePath(worktreesDir, task.taskId, atlas.path), "README.md"), "utf8");
+  expect(readme).toContain("\r\n");
+  expect(readme).not.toMatch(/(?<!\r)\n/);
+});
+
 it("respects a local-write denial before creating a worktree", async () => {
   const { atlas, run, db } = setup("deny");
   const task = await run();
@@ -189,7 +237,7 @@ it("respects a local-write denial before creating a worktree", async () => {
   expect(git(atlas.path, "status", "--porcelain")).toBe("");
 });
 
-for (const change of ["attachment", "branch"]) {
+for (const change of ["attachment", "branch", "task branch"]) {
   it(`refuses the approved edit if the ${change} changed while waiting`, async () => {
     const { atlas, run, db, files, dataDir, principalId, nodeId } = setup("ask");
     const task = await run();
@@ -199,7 +247,8 @@ for (const change of ["attachment", "branch"]) {
     );
     if (!approval) throw new Error("The README task did not request approval");
     if (change === "attachment") writeFileSync(join(blobsDir(dataDir), files[2]!.ref.blobRef), png(230));
-    else git(atlas.path, "switch", "-q", "-c", "another-branch");
+    else if (change === "branch") git(atlas.path, "switch", "-q", "-c", "another-branch");
+    else git(atlas.path, "branch", managedBranchFor(task.taskId));
     expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
       taskId: task.taskId, approvalId: approval.approval_id, decision: "granted",
       decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,

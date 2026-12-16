@@ -89,7 +89,7 @@ async function revision(tree: ManagedWorktree, signal: AbortSignal) {
   if (result.verdict !== "verified" || !result.digest || !result.ref) throw new Error("Check the task's checkout.");
   const head = await managedGitBytes(tree.repoPath, ["rev-parse", "--verify", "HEAD"], signal);
   if (head.toString().trim() !== tree.baseSha) throw new Error("The original repository has moved.");
-  return { ref: result.ref, key: `${result.ref}:${result.digest}` };
+  return { ref: result.ref, key: `${result.ref}:${result.digest}`, observation: result };
 }
 
 // Ignore rules can change outside the checkout while a decision is pending. A deleted tracked image is
@@ -253,6 +253,7 @@ async function openGallery(
     operation: GalleryEffect["operation"],
     authorize: (effect: GalleryEffect, signal: AbortSignal) => Promise<boolean>,
     stop = AbortSignal.timeout(30_000),
+    beforeWrite?: (effect: GalleryEffect) => boolean,
   ): Promise<"applied" | "undone" | "unchanged" | "denied" | "busy" | "stale" | "stopped" | "unknown" | "cleanup-pending"> {
     if (busy) return "busy";
     if (uncertain) return "unknown";
@@ -263,7 +264,7 @@ async function openGallery(
       const request: GalleryEffect = {
         operation, taskId: tree.taskId, repositoryId: tree.repositoryId, revision: current.key,
         paths: [...paths],
-        digest: digest(JSON.stringify([operation, current, digest(before), digest(after), images.map((i) => [i.path, i.digest])])),
+        digest: digest(JSON.stringify([operation, { ref: current.ref, key: current.key }, digest(before), digest(after), images.map((i) => [i.path, i.digest])])),
       };
       stop.throwIfAborted();
       const allowed = await Promise.race([
@@ -282,6 +283,8 @@ async function openGallery(
       if ((await revision(tree, stop)).key !== current.key) return "stale";
       await checkFiles(applied, stop);
       stop.throwIfAborted();
+      // Keep the lease check and submission record adjacent to the actual Git invocation.
+      if (beforeWrite && !beforeWrite(request)) return "denied";
       // A lost acknowledgement after this point is not a reason to repeat an effect.
       uncertain = true;
       await managedGitBytes(tree.path, [...args, "--", patch], stop);
@@ -300,5 +303,9 @@ async function openGallery(
       busy = false;
     }
   }
-  return { before, after, recoveryDigest, paths: [...paths], change, reconcile, get cleanupPending() { return cleanup !== undefined; } };
+  return {
+    before, after, recoveryDigest, paths: [...paths], change, reconcile,
+    get observation() { return { ...current.observation }; },
+    get cleanupPending() { return cleanup !== undefined; },
+  };
 }

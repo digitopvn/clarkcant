@@ -1,3 +1,5 @@
+import type { AttachmentRef } from "@clarkcant/contracts";
+
 import { type DecideDeps, decideToolFamily } from "./jev-decider.ts";
 
 /**
@@ -144,6 +146,29 @@ export function hintedFamilies(text: string): Set<string> {
     if (hit) families.add(family);
   }
   return families;
+}
+
+/** A restriction for this message only. Project selection and authorization belong to the draft tool. */
+export type ImageToolScope = "readme" | "attachments";
+
+export function imageToolScope(
+  text: string,
+  channel: "voice" | "chat",
+  refs: readonly AttachmentRef[],
+): ImageToolScope | undefined {
+  if (!refs.some((ref) => ref.kind === "image")) return;
+  if (/\bread\s?me\b/iu.test(text)) return "readme";
+  // Speech recognition can drop the destination entirely. Earlier turns, filenames and other prompt
+  // context cannot supply a request to search this machine or run a command.
+  if (channel !== "voice" || !refs.some((ref) => ref.mime === "image/png")) return;
+  const hints = hintedFamilies(text);
+  return hints.has("terminal") || hints.has("projects") ? undefined : "attachments";
+}
+
+/** Enforce the same boundary at execution even when the adapter cannot hide a tool. */
+export function withheldForImages(scope: ImageToolScope, tool: string): boolean {
+  return familyOf(tool) === "terminal" || tool === "find_project" || tool === "search_files" ||
+    (scope === "attachments" && tool === "draft_readme_images");
 }
 
 export interface ToolDisclosurePlan {

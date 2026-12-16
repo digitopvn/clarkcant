@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 
-import { taskIdSchema, type ConversationId, type IntentOrigin, type TurnOrigin } from "@clarkcant/contracts";
+import {
+  conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type IntentOrigin, type TurnOrigin,
+} from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, type TaskServiceDeps } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { CONTROLLED_CODE_TASK, inspectReadmeSource } from "@clarkcant/project-work";
@@ -41,6 +43,7 @@ export function ownsReadmeProject(projects: ProjectFinderDeps, path: string): bo
 
 function namedIn(text: string, name: string): boolean {
   if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name)) return false;
+  if (!text.includes(name.toLowerCase())) return false;
   const words = text.replace(/\bread\s?me(?:\.md)?\b/giu, " ");
   return new RegExp(`(?<![\\p{L}\\p{N}_.-])${name.replaceAll(".", "\\.")}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "iu").test(words);
 }
@@ -51,7 +54,11 @@ export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, me
   if (!record || record.hostWritten || record.delivery !== "accepted" ||
     (record.authorPrincipalId && record.authorPrincipalId !== principalId) || (record.origin && record.origin !== "person")) return;
   const text = personTextOf([record], tasks.nodeId).normalize();
-  if (!/\bread\s?me\b/iu.test(text)) return;
+  // A repository mention in a question, refusal or read-only request is not an instruction to edit it.
+  const words = " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
+  if (!/\bread\s?me\b/iu.test(text) ||
+    !/ (add|append|include|insert|put|embed|place|draft|thêm|chèn|đưa|gắn|bổ sung|soạn) /u.test(words) ||
+    / (no|not|never|don t|dont|without|leave|unchanged|read only|how|should|đừng|không|chưa|chỉ xem|giữ nguyên|có nên|làm sao) /u.test(words)) return;
   const refs = record.blocks.flatMap((block) => block.type === "attachment" ? [block.attachment] : []);
   if (!refs.length || refs.length > 8 || refs.some((ref) => ref.mime !== "image/png") ||
       refs.reduce((sum, ref) => sum + ref.sizeBytes, 0) > 8 * 1024 * 1024) return;
@@ -67,7 +74,8 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
     description: "When the person asks to add this message’s selected PNGs to a named project's README, " +
       "prepare the edit in an isolated local Git worktree. Pass just the project name as the person said it. " +
       "The node chooses image paths and preserves order. Never use commands to locate or copy uploaded files. " +
-      "This starts a task. Wait for its report. It never commits, pushes, or edits the original checkout.",
+      "This starts a background task. Acknowledge it immediately without polling. The host posts the result here. " +
+      "It never commits, pushes, or edits the original checkout.",
     promptSnippet: "draft_readme_images — draft a local README edit using this message's attached PNGs in order",
     parameters: {
       type: "object", additionalProperties: false, required: ["project"],
@@ -84,14 +92,15 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
       if (!dispatcher || !signal || signal.aborted || !messageId || (deps.origin() ?? "person") !== "person") return missing;
       try {
         const request = readmeRequest(tasks, conversationId, messageId, principalId);
-        if (!request || !namedIn(request.text, name)) return missing;
+        if (!request || !namedIn(request.text.toLowerCase(), name)) return missing;
         const { taskId, selection, count } = request;
         const existing = () => getTask(tasks.db, taskId);
         const prior = () => ({ text: `This message already has draft task ${taskId} (${existing()?.state}). No second task was started.` });
         if (existing()) return prior();
         const found = await resolveProject(deps.projects, { intent: name });
+        const text = request.text.toLowerCase();
         const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
-          [project.name, ...project.aliases].some((word) => namedIn(request.text, word.normalize())));
+          [project.name, ...project.aliases].some((word) => namedIn(text, word.normalize())));
         if (found.status !== "resolved" || named.length !== 1 || named[0]?.projectId !== found.project.projectId ||
           ![found.project.name, ...found.project.aliases].some((candidate) => candidate.normalize().toLowerCase() === name.toLowerCase())) {
           return { text: "No draft started. Ask which approved repository to use. The project name was missing or ambiguous." };
@@ -104,9 +113,9 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
           readmeRequest(tasks, conversationId, messageId, principalId)?.selection !== selection) return missing;
         const readmeImages: ImageRequest = { version: 1, messageId, projectId, repositoryId, head, branch, selection, count };
         createTask(tasks, {
-          taskId, conversationId: conversationId as ConversationId,
+          taskId, conversationId: conversationIdSchema.parse(conversationId),
           goal: `Draft README.md for ${name} with ${count} selected PNGs in an isolated checkout (${head.slice(0, 12)}).`,
-          principal: { principalId: principalId as never, nodeId: tasks.nodeId as never, kind: "user" },
+          principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
           resources: [{ kind: "repository", path }],
           origin: { kind: "interactive", principalId, turnOrigin: "person", readmeImages },
         });
@@ -114,7 +123,8 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
           !advanceResolving(tasks, taskId, { kind: "ready", executionNodeId: tasks.nodeId }).ok ||
           !applyTaskEvent(tasks, taskId, "dispatch.acknowledged").ok) throw new Error("Task refused");
         const queued = dispatcher.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: tasks.nodeId });
-        return { text: queued ? `Queued local README draft ${taskId} for ${name}. Wait for the task's result before reporting any edit.`
+        return { text: queued ? `Queued local README draft ${taskId} for ${name}. Tell the person it has started and end this turn now. ` +
+          "Do not poll or claim completion. The host will post the outcome in this conversation."
           : `The dispatcher refused draft ${taskId}. Check the task report.` };
       } catch {
         return { text: "No edit confirmed. Check the selected project and its tracked, unchanged README.md before trying again." };
