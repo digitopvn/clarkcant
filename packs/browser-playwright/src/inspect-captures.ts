@@ -7,6 +7,17 @@ import { chromium, type Browser } from "playwright";
 
 import { fitsCaptureSize, MAX_CAPTURE_BYTES, type BrowserCaptureArtifact } from "./capture.ts";
 
+type Rectangle = BrowserCaptureArtifact["provenance"]["bounds"];
+
+/** Host-selected areas relative to the top left of this exact image, after cropping. */
+export interface BrowserCaptureMask {
+  sourceDigest: Digest;
+  space: "image-px";
+  rectangles: readonly Rectangle[];
+}
+
+type InspectionInput = BrowserCaptureArtifact & { mask?: BrowserCaptureMask };
+
 export type BrowserCaptureInspection =
   | {
       ok: true;
@@ -21,6 +32,29 @@ export type BrowserCaptureInspection =
 
 function digest(bytes: Uint8Array): Digest {
   return digestSchema.parse(`sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+}
+
+// Only omission means unmasked. Snapshot the validated edges before handing work to the browser.
+function maskRectangles(input: InspectionInput): Rectangle[] | undefined {
+  if (!("mask" in input)) return [];
+  const mask = input.mask;
+  if (
+    !mask || mask.sourceDigest !== input.digest || mask.space !== "image-px" ||
+    !Array.isArray(mask.rectangles) || mask.rectangles.length === 0 || mask.rectangles.length > 128
+  ) return;
+  const rectangles: Rectangle[] = [];
+  for (const rect of mask.rectangles) {
+    if (!rect) return;
+    const { x, y, width, height } = rect;
+    if (
+      ![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 ||
+      x + width <= x || y + height <= y || x + width > input.width || y + height > input.height
+    ) return;
+    const left = Math.floor(x);
+    const top = Math.floor(y);
+    rectangles.push({ x: left, y: top, width: Math.ceil(x + width) - left, height: Math.ceil(y + height) - top });
+  }
+  return rectangles;
 }
 
 // Check bounds before decoding. A browser may display a partial PNG or only the first frame of an animation.
@@ -56,19 +90,20 @@ async function offlineDecoder(browser: Browser) {
 }
 
 // Runs only in the disposable decoder. The source site never sees the image or the comparison.
-async function inspectPixels({ png, width, height, seen }: {
-  png: string; width: number; height: number; seen: Set<string>;
+async function inspectPixels({ png, width, height, rectangles, maxBytes, seen }: {
+  png: string; width: number; height: number; rectangles: Rectangle[]; maxBytes: number; seen: Set<string>;
 }) {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return { reason: "unavailable" } as const;
+  const snapshot = () => new Uint32Array(context.getImageData(0, 0, width, height).data.buffer);
   const read = async (blob: Blob) => {
     const bitmap = await createImageBitmap(blob);
     try {
       if (bitmap.width !== width || bitmap.height !== height) return;
       context.globalCompositeOperation = "copy";
       context.drawImage(bitmap, 0, 0);
-      return new Uint32Array(context.getImageData(0, 0, width, height).data.buffer);
+      return snapshot();
     } finally {
       bitmap.close();
     }
@@ -77,41 +112,61 @@ async function inspectPixels({ png, width, height, seen }: {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   const source = new Blob([bytes], { type: "image/png" });
-  const pixels = await read(source).catch(() => undefined);
+  let pixels = await read(source).catch(() => undefined);
   if (!pixels) return { reason: "invalid" } as const;
-  if (pixels.every((pixel) => pixel === pixels[0])) return { reason: "blank" } as const;
+  const uniform = (data: Uint32Array) => data.every((pixel) => pixel === data[0]);
+  if (uniform(pixels)) return { reason: "blank" } as const;
+  if (rectangles.length) {
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = "#000";
+    for (const box of rectangles) context.fillRect(box.x, box.y, box.width, box.height);
+    pixels = snapshot();
+    if (uniform(pixels)) return { reason: "blank" } as const;
+  }
   const hash = await crypto.subtle.digest("SHA-256", pixels);
   const fingerprint = `${width}x${height}:${new Uint8Array(hash).join(",")}`;
   if (seen.has(fingerprint)) return { reason: "duplicate" } as const;
-  seen.add(fingerprint);
 
+  // Save the masked PNG before testing WebP. Decoding a candidate overwrites the canvas.
+  const fallback = rectangles.length ? await canvas.convertToBlob({ type: "image/png" }) : source;
   // Preserve even fine text edges. A smaller encoding is useful only when it round-trips pixel for pixel.
-  const encode = async () => {
+  const optimize = async () => {
     const webp = await canvas.convertToBlob({ type: "image/webp", quality: 1 });
-    if (webp.type !== "image/webp" || webp.size >= source.size) return;
+    if (webp.type !== "image/webp" || webp.size >= fallback.size || webp.size > maxBytes) return;
     const decoded = await read(webp);
     if (!decoded || !pixels.every((pixel, index) => pixel === decoded[index])) return;
-    const reader = new FileReader();
-    return new Promise<string>((resolve, reject) => {
-      reader.onload = () => resolve(String(reader.result).slice("data:image/webp;base64,".length));
-      reader.onerror = reject;
-      reader.readAsDataURL(webp);
-    });
+    return webp;
   };
-  return { webp: await encode().catch(() => undefined) };
+  const webp = await optimize().catch(() => undefined);
+  const output = webp ?? fallback;
+  if (!output.size || output.size > maxBytes) return { reason: "invalid" } as const;
+  const contentType: "image/webp" | "image/png" = webp ? "image/webp" : "image/png";
+  const encoded = output === source ? undefined : await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).slice(`data:${contentType};base64,`.length));
+    reader.onerror = reject;
+    reader.readAsDataURL(output);
+  });
+  seen.add(fingerprint);
+  return { contentType, encoded };
 }
 
 /**
- * Inspect private frames in memory, in order. This checks pixels only. It cannot recognize a login page,
- * redact private content, or authorize retention, publication or model transfer.
+ * Inspect private frames in memory, in order. Only the trusted host supplies masks. This cannot find
+ * sensitive content or authorize retention, publication or model transfer.
  */
-export async function inspectCaptures(artifacts: readonly BrowserCaptureArtifact[]): Promise<BrowserCaptureInspection[]> {
+export async function inspectCaptures(artifacts: readonly InspectionInput[]): Promise<BrowserCaptureInspection[]> {
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
   let decoder: Awaited<ReturnType<typeof offlineDecoder>> | undefined;
   try {
-    for (const { bytes, width, height, digest: sourceDigest, contentType } of artifacts) {
-      if (contentType !== "image/png" || !(bytes instanceof Uint8Array) || bytes.byteLength > MAX_CAPTURE_BYTES) {
+    // A later frame's mask must not disappear while an earlier frame is still being decoded.
+    const inputs = artifacts.map((artifact) => {
+      const { bytes, width, height, digest: sourceDigest, contentType } = artifact;
+      return { bytes, width, height, sourceDigest, contentType, rectangles: maskRectangles(artifact) };
+    });
+    for (const { bytes, width, height, sourceDigest, contentType, rectangles } of inputs) {
+      if (!rectangles || contentType !== "image/png" || !(bytes instanceof Uint8Array) || bytes.byteLength > MAX_CAPTURE_BYTES) {
         results.push({ ok: false, sourceDigest, reason: "invalid" });
         continue;
       }
@@ -123,16 +178,18 @@ export async function inspectCaptures(artifacts: readonly BrowserCaptureArtifact
       browser ??= await chromium.launch();
       decoder ??= await offlineDecoder(browser);
       const result = await decoder.page.evaluate(inspectPixels, {
-        png: original.toString("base64"), width, height, seen: decoder.seen,
+        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
       });
       if ("reason" in result) {
         results.push({ ok: false, sourceDigest, reason: result.reason });
+      } else if (rectangles.length && !result.encoded) {
+        results.push({ ok: false, sourceDigest, reason: "unavailable" });
       } else {
-        const output = result.webp ? Buffer.from(result.webp, "base64") : original;
+        const output = result.encoded ? Buffer.from(result.encoded, "base64") : original;
         results.push({
           ok: true, sourceDigest, width, height, bytes: output,
-          contentType: result.webp ? "image/webp" : "image/png",
-          digest: result.webp ? digest(output) : sourceDigest,
+          contentType: result.contentType,
+          digest: result.encoded ? digest(output) : sourceDigest,
         });
       }
     }

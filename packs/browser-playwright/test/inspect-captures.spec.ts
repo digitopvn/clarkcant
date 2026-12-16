@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { capturePng, MAX_CAPTURE_BYTES, readLayout, type BrowserCaptureArtifact } from "../src/capture.ts";
-import { inspectCaptures } from "../src/inspect-captures.ts";
+import { inspectCaptures, type BrowserCaptureMask } from "../src/inspect-captures.ts";
 
 const { it, settled } = trackedTests(60_000);
 let browser: Browser;
@@ -26,25 +26,26 @@ beforeAll(async () => {
     footer { height: 40px; width: 300px; background: white }
   </style><main>Text with thin edges · 123456789</main><footer></footer>`);
   await page.evaluate(async () => { await document.fonts.ready; });
+  frame = await capture(page, { kind: "viewport" });
+  blank = await capture(page, { kind: "rectangle", space: "viewport-css", x: 0, y: 200, width: 300, height: 40 });
+  tiny = await capture(page, { kind: "rectangle", space: "viewport-css", x: 299, y: 200, width: 2, height: 1 });
+  await page.close();
+}, 60_000);
+
+async function capture(page: Page, args: Record<string, unknown>) {
   const session = await page.context().newCDPSession(page);
   const layout = await readLayout(session);
   const observation = observationSchema.parse({
     observationId: "obs_pixels", targetId: "tgt_pixels", leaseEpoch: 1, capturedAt: nowInstant(),
     viewport: layout.layout.viewport, elementRefs: [], containsSensitiveInput: false,
   });
-  const capture = async (args: Record<string, unknown>) => {
-    const result = await capturePng({
-      page, session, args, observed: { ...layout, observation, version: "1" },
-      origin: page.url(), stillCurrent: () => !page.isClosed(),
-    });
-    if (!result.ok) throw new Error(result.message);
-    return result.artifact;
-  };
-  frame = await capture({ kind: "viewport" });
-  blank = await capture({ kind: "rectangle", space: "viewport-css", x: 0, y: 200, width: 300, height: 40 });
-  tiny = await capture({ kind: "rectangle", space: "viewport-css", x: 299, y: 200, width: 2, height: 1 });
-  await page.close();
-}, 60_000);
+  const result = await capturePng({
+    page, session, args, observed: { ...layout, observation, version: "1" },
+    origin: page.url(), stillCurrent: () => !page.isClosed(),
+  });
+  if (!result.ok) throw new Error(result.message);
+  return result.artifact;
+}
 
 afterAll(async () => {
   await settled();
@@ -57,16 +58,18 @@ function withBytes(bytes: Uint8Array): BrowserCaptureArtifact {
 }
 
 // Independently decode the delivered bytes and encode the pixels as canvas PNG for comparison.
-function canvasPng(bytes: Uint8Array) {
-  return decoder.evaluate(async (data) => {
+function canvasPng(bytes: Uint8Array, black: [number, number, number, number][] = []) {
+  return decoder.evaluate(async ({ data, black }) => {
     const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
     const canvas = document.createElement("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
     bitmap.close();
+    for (const rect of black) context.fillRect(...rect);
     return canvas.toDataURL("image/png").split(",")[1]!;
-  }, Buffer.from(bytes).toString("base64"));
+  }, { data: Buffer.from(bytes).toString("base64"), black });
 }
 
 it("rejects uniform frames and identical pixels across PNG encodings, preserving order and exact text edges", async () => {
@@ -110,4 +113,66 @@ it("refuses mismatched, corrupt and oversized captures without exposing their da
   expect(results.slice(0, -1)).toEqual(invalid.map(({ digest }) => ({ ok: false, sourceDigest: digest, reason: "invalid" })));
   expect(results.at(-1)).toMatchObject({ ok: true, sourceDigest: frame.digest });
   expect(await inspectCaptures([])).toEqual([]);
+});
+
+it("returns only the masked pixels in a fresh PNG for a small crop at fractional device scale", async () => {
+  const page = await browser.newPage({ offline: true, deviceScaleFactor: 1.25, viewport: { width: 100, height: 60 } });
+  await page.setContent("<!doctype html><style>html { background: linear-gradient(35deg, navy, darkred) }</style>");
+  const crop = await capture(page, { kind: "rectangle", space: "viewport-css", x: 27, y: 11, width: 8, height: 8 });
+  await page.close();
+  expect(crop.provenance.viewport.scale).toBe(1.25);
+  const mask: BrowserCaptureMask = {
+    sourceDigest: crop.digest, space: "image-px",
+    rectangles: [
+      { x: 0.25, y: 0.75, width: 1.25, height: 0.5 },
+      { x: 6.75, y: 2.5, width: 1.25, height: 5.5 },
+    ],
+  };
+  const expected = await canvasPng(crop.bytes, [[0, 0, 2, 2], [6, 2, 2, 6]]);
+  const [result] = await inspectCaptures([{ ...crop, mask }]);
+  if (!result?.ok) throw new Error("expected a masked crop");
+  expect(result).toMatchObject({ contentType: "image/png", sourceDigest: crop.digest, width: 8, height: 8 });
+  expect(result.bytes.byteLength).toBeGreaterThan(crop.bytes.byteLength);
+  expect(result.digest).toBe(withBytes(result.bytes).digest);
+  expect(await canvasPng(result.bytes)).toBe(expected);
+  expect(withBytes(crop.bytes).digest).toBe(crop.digest);
+});
+
+it("compares and optimizes the masked image and refuses uniform input or output", async () => {
+  const rectangles = [{ x: 0, y: 0, width: 300, height: 24 }];
+  const masked = (image: BrowserCaptureArtifact, boxes = rectangles) => ({
+    ...image, mask: { sourceDigest: image.digest, space: "image-px", rectangles: boxes } satisfies BrowserCaptureMask,
+  });
+  const expected = await canvasPng(frame.bytes, [[0, 0, 300, 24]]);
+  const changed = withBytes(Buffer.from(await canvasPng(frame.bytes, [[0, 0, 80, 10]]), "base64"));
+  const pending = inspectCaptures([
+    frame, masked(frame), masked(changed), masked(blank), masked(frame, [{ x: 0, y: 0, width: 600, height: 240 }]),
+  ]);
+  // Editing the shot list while the first image decodes must not change the requested masks.
+  rectangles.length = 0;
+  const [original, result, duplicate, empty, covered] = await pending;
+  expect(original?.ok).toBe(true);
+  if (!result?.ok) throw new Error("expected a masked frame");
+  expect(result).toMatchObject({ contentType: "image/webp", sourceDigest: frame.digest, width: 600, height: 240 });
+  expect(result.bytes.byteLength).toBeLessThan(Buffer.from(expected, "base64").length);
+  expect(result.digest).toBe(withBytes(result.bytes).digest);
+  expect(await canvasPng(result.bytes)).toBe(expected);
+  expect(duplicate).toEqual({ ok: false, sourceDigest: changed.digest, reason: "duplicate" });
+  expect(empty).toEqual({ ok: false, sourceDigest: blank.digest, reason: "blank" });
+  expect(covered).toEqual({ ok: false, sourceDigest: frame.digest, reason: "blank" });
+});
+
+it("rejects stale, empty or malformed masks in full without returning the original bytes", async () => {
+  const box = { x: 2, y: 3, width: 7, height: 6 };
+  const valid: BrowserCaptureMask = { sourceDigest: frame.digest, space: "image-px", rectangles: [box] };
+  const invalid = [
+    undefined, null, { ...valid, sourceDigest: blank.digest }, { ...valid, space: "viewport-css" },
+    { ...valid, rectangles: [] }, { ...valid, rectangles: Array.from({ length: 129 }, () => box) },
+    ...[
+      { x: -0.01 }, { y: -1 }, { width: 0 }, { height: -1 }, { x: NaN }, { y: Infinity },
+      { x: 594 }, { y: 234.1 }, { width: "5" }, { height: undefined },
+    ].map((bad) => ({ ...valid, rectangles: [box, { ...box, ...bad }] })),
+  ];
+  const results = await inspectCaptures(invalid.map((mask) => ({ ...frame, mask: mask as BrowserCaptureMask })));
+  expect(results).toEqual(invalid.map(() => ({ ok: false, sourceDigest: frame.digest, reason: "invalid" })));
 });
