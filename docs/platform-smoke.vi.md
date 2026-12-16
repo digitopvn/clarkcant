@@ -89,6 +89,11 @@ ranh giới đó trong container thật trên Linux với ba engine: Docker root
 cũng chạy trên runner macOS và Windows của CI, nhưng ở đó nó không tìm thấy engine nào nên skip các test chạy container
 thật. Vì vậy trên hai hệ điều hành này, các engine được **phủ bằng smoke nền tảng thủ công**, không phải bằng CI.
 
+Các máy chạy CI trên Linux thử tải [ảnh dịch vụ đã ghim](../apps/runtime/src/service-container.ts) từ
+[bộ nhớ đệm Docker Hub công khai của Google](https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images).
+Các engine kiểm tra cùng mã băm và có thể tải trực tiếp từ Docker Hub khi cần.
+[Cấu hình này](../.github/workflows/ci.yml) chỉ áp dụng cho CI. Bạn không cần cài đặt thêm trên máy cá nhân.
+
 **Vì sao không chạy trong CI.** Docker Desktop và Podman machine đều chạy Linux container bên trong một máy ảo Linux.
 Runner macOS do GitHub cung cấp chạy trên Apple silicon và không có ảo hóa lồng nhau, nên máy ảo đó không khởi động
 được. Docker trên runner Windows do GitHub cung cấp chỉ chạy Windows container, còn WSL 2, thứ cả hai engine dùng trên

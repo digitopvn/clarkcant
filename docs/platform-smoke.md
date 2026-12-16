@@ -89,6 +89,10 @@ boundary in real containers on Linux under three engines: rootful Docker (the `v
 on the macOS and Windows CI runners too, but there it finds no engine and skips its real-container tests. So on those
 two systems the engines are **covered by manual platform smoke**, not by CI.
 
+Linux CI runners try Google's [public Docker Hub cache](https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)
+for the [pinned service image](../apps/runtime/src/service-container.ts). The engines check the same digest and can
+fall back to Docker Hub. This [runner configuration](../.github/workflows/ci.yml) affects only CI. No local setup is required.
+
 **Why not in CI.** Docker Desktop and Podman machine both run Linux containers inside a Linux virtual machine. The
 GitHub-hosted macOS runners run on Apple silicon without nested virtualization, so that virtual machine cannot start.
 The GitHub-hosted Windows runner's Docker runs Windows containers only, and WSL 2, which both engines use on Windows,
