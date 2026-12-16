@@ -18,7 +18,7 @@ export const WEBSITE_CAPTURE_CAPABILITY = "browser.public-homepage@1" as Capabil
 
 /** Only an imperative with one complete public target qualifies. A dashboard or README clause
  * may describe the rest of the person's request, but cannot expand what this task can do. */
-function directCapture(text: string, name: string): boolean {
+function directCapture(text: string, name: string) {
   if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,99}$/u.test(name) || !text.includes(name)) return false;
   if (/(?:^| )(?:or|and|hay|hoặc|và|not|không|đừng)(?: |$)/u.test(name)) return false;
   const request = text.replaceAll(new RegExp("(?<![\\p{L}\\p{M}\\p{N}_-])" + name + "(?![\\p{L}\\p{M}\\p{N}_-])", "gu"), "@")
@@ -26,10 +26,12 @@ function directCapture(text: string, name: string): boolean {
     .replace(/(?: please| nhé| nha| giúp mình| giúp tôi)?[.!]?$/u, "");
   const action = /^(?:(?:take|capture) (?:(?:a|one|a few|some|several) )?screen ?shots? of |screenshot |capture |chụp (?:(?:một vài|một số|mấy|vài|một) )?(?:(?:ảnh|hình)(?: màn hình)? |màn hình |screen ?shots? )?(?:của )?)/u.exec(request);
   if (!action) return false;
-  const subject = request.slice(action[0].length)
+  const requested = request.slice(action[0].length);
+  const subject = requested
     .replace(/ (?:(?:for|to (?:add|put)(?: them| it)? (?:in|into|to)|and add (?:them|it) to) (?:the )?|(?:để )?(?:(?:đưa|thêm|chèn) )?vào )read ?me(?:\.md)?$/u, "")
     .replace(/ (?:and|và) (?:the )?(?:@(?:['’]s)? )?dashboard$/u, "");
-  return /^(?:the )?(?:@(?:['’]s)? (?:public )?(?:website|site|home ?page)|(?:public )?(?:website|site|home ?page|trang chủ|trang web)(?: công khai)? (?:(?:of|for|của) )?(?:(?:project|dự án) )?@)$/u.test(subject);
+  const valid = /^(?:the )?(?:@(?:['’]s)? (?:public )?(?:website|site|home ?page)|(?:public )?(?:website|site|home ?page|trang chủ|trang web)(?: công khai)? (?:(?:of|for|của) )?(?:(?:project|dự án) )?@)$/u.test(subject);
+  return valid && { dashboard: /\bdashboard\b/u.test(requested), readme: /\bread ?me\b/u.test(requested) };
 }
 
 /** Re-read this exact accepted message, including on replay after an approval. Neither the model
@@ -42,13 +44,15 @@ function captureRequest(
     (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId)) return;
   const text = personTextOf([record], deps.nodeId).normalize().toLowerCase().trim().replace(/ +/gu, " ");
   const exact = name.normalize().toLowerCase();
-  if (text.length > 512 || text.includes("@") || !directCapture(text, exact)) return;
+  if (text.length > 512 || text.includes("@")) return;
+  const steps = directCapture(text, exact);
+  if (!steps) return;
   const [project, other] = listProjects(deps.db, deps.nodeId, -1).filter((entry) =>
     [entry.name, ...entry.aliases].some((word) => directCapture(text, word.normalize().toLowerCase())));
   if (!project || other || ![project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === exact)) return;
   const key = [deps.nodeId, principalId, conversationId, messageId, WEBSITE_CAPTURE_CAPABILITY];
   const taskId = taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
-  return { taskId, mixed: /\b(?:dashboard|read ?me)\b/u.test(text) };
+  return { taskId, ...steps };
 }
 
 export function websiteCaptureRequested(
@@ -109,10 +113,11 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
         const request = () => captureRequest(tasks, conversationId, principalId, messageId, name);
         const selected = request();
         if (!selected) return missing;
-        const { taskId, mixed } = selected;
-        const pending = mixed ? reply(
-          " Phần dashboard và README vẫn chưa được thực hiện.", " Dashboard and README work is still pending.",
-        ).text : "";
+        const { taskId, dashboard, readme } = selected;
+        const pending = dashboard && readme
+          ? reply(" Chưa chụp dashboard hoặc sửa README.", " Dashboard and README work is still pending.").text
+          : dashboard ? reply(" Chưa chụp dashboard.", " No dashboard capture started.").text
+          : readme ? reply(" Chưa sửa README.", " No README edit started.").text : "";
         const prior = reply(
           "Tin nhắn này đã có tác vụ chụp trang chủ. Không tạo thêm tác vụ." + pending,
           "This message already has a homepage capture task. No duplicate started." + pending,

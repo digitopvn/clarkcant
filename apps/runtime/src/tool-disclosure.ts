@@ -164,11 +164,11 @@ export function imageToolScope(
   if (readme && /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:add|append|include|insert|put|embed|place|them|chen|dua|gan|bo sung) /u.test(folded)) return "readme";
   // Keep explicit addresses with the existing named-site browser. A reference to a screenshot
   // in a question or a file search is not an instruction to capture one.
-  const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:take (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
+  const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:(?:take|capture) (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
   if (command.test(folded) && / (?:website|web|webpage|site|home ?page|trang chu|trang web|dashboard) /u.test(folded)) {
     const address = /(?:^|\s)(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?[.!]?\s*$/iu;
     const subject = fold(text.replace(address, " ")).replace(command, "");
-    if (!address.test(text) || !/^(?:of |the |anh |man hinh |cua |trang chu |trang web |website |webpage |site |at |tai )*$/u.test(subject)) return "website";
+    if (!address.test(text) || !/^(?:of |the |anh |man hinh |cua |trang chu |trang web |website |webpage |home ?page |site |at |tai )*$/u.test(subject)) return "website";
   }
   if (!hasImages) return;
   if (readme) return "readme";

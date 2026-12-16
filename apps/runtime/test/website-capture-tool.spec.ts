@@ -168,6 +168,21 @@ it("blocks extra arguments, machine turns, missing read permission and denied ca
   expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
 });
 
+for (const [text, expected, other] of [
+  ["Screenshot the Multix website for the README.", "README", "dashboard"],
+  ["Screenshot the Multix website and dashboard.", "dashboard", "README"],
+] as const) {
+  it(`names only the requested unfinished step in ${text}`, async () => {
+    index("Multix", "first", true);
+    policy("media-capture", "ask");
+    const tool = createWebsiteCaptureTool(inputs(message(text, { surface: "voice" })), async () => "https://multix.invalid/");
+    const reply = await tool.execute({ project: "Multix" });
+    expect(reply.text.toLowerCase()).toContain(expected.toLowerCase());
+    expect(reply.text.toLowerCase()).not.toContain(other.toLowerCase());
+    expect(await dispatcher.drain(20_000)).toBe(true);
+  });
+}
+
 it("queues one review-only task for a mixed voice request, retaining neither a checkout resource nor a fallback URL", async () => {
   const projectId = index("Multix", "first", true);
   policy("media-capture", "ask");

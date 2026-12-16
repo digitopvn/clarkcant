@@ -238,7 +238,11 @@ describe("the model turn applies the plan through the adapter", () => {
   it("keeps mixed project and address captures out of other tools", () => {
     expect(imageToolScope("Take screenshots of the Atlas website and dashboard for the README at https://other.example", "voice", [])).toBe("website");
     expect(imageToolScope("Chụp ảnh trang chủ của Atlas tại https://other.example", "voice", [])).toBe("website");
-    expect(imageToolScope("Screenshot the website at example.org", "voice", [])).toBeUndefined();
+    for (const text of [
+      "Screenshot the website at example.org", "Screenshot the homepage at https://example.org",
+      "Capture a screenshot of the website at https://example.org", "Capture the home page at example.org",
+      "Chụp ảnh trang web tại https://example.org",
+    ]) expect(imageToolScope(text, "voice", []), text).toBeUndefined();
   });
 
   const websiteTools = () => ["ask_user", "stop_work", "capture_project_homepage", ...alternatives].map(tool);

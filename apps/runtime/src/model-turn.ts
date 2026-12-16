@@ -2202,6 +2202,8 @@ export async function createModelTurn(options: {
   async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
+    // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
+    if (imageToolScope(text, "chat", []) === "website") return false;
     await turn.preparing;
     if (!turn.inFlight || turn.stopped || !turn.streaming) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the

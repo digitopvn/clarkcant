@@ -119,6 +119,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
+import { imageToolScope } from "../tool-disclosure.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { type OwnedResources, ownedResources } from "../preflight.ts";
@@ -1357,12 +1358,12 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
        * Stop still cancels it while it waits. It does not cut the running turn off: joining was what the decider chose,
        * and taking the running turn's place was not.
        *
-       * A message with attachments is neither joined nor sent to the background: a steer and a background request both
-       * carry only its words, so it waits the same way, and is stored with its files and answered in a turn of its own
-       * that reads them.
+       * A steer and a background request carry only words. Attachments need their stored references and a website
+       * capture needs the accepted message id, so both wait for a turn of their own.
        */
-      if (action === "steer" || (action === "background" && attachedFiles)) {
-        if (!attachedFiles && (await control.steer(conversationId, text, composerSurface(request).origin))) {
+      const needsOwnTurn = attachedFiles || imageToolScope(text, "chat", []) === "website";
+      if (action === "steer" || (action === "background" && needsOwnTurn)) {
+        if (!needsOwnTurn && (await control.steer(conversationId, text, composerSurface(request).origin))) {
           return json(202, {
             accepted: true,
             resolution: "steered",
