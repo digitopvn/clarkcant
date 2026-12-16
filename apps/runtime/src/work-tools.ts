@@ -85,34 +85,45 @@ export function createWorkTools(input: {
       name: "stop_work",
       label: "Dừng một việc đang chạy",
       description:
-        "Stop one piece of running work by the id list_work showed. Use it when the user asks to stop something. " +
-        "Stopping is immediate; a background request that is stopped reports that in the conversation. Terminals " +
-        "are closed by the user from their card, not here.",
+        "Request a stop for one exact id from list_work. If the user's target is unclear, show the active jobs " +
+        "and ask which to cancel before calling this tool. Never use it to silence speech. A request is not " +
+        "confirmation that work stopped. Users close terminals from their cards.",
       parameters: {
         type: "object",
         additionalProperties: false,
         required: ["workId"],
         properties: { workId: { type: "string", description: "The id from list_work." } },
       },
-      promptSnippet: "stop_work — stop one running piece of work by id",
+      promptSnippet: "stop_work — request a stop for one identified job",
       execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
         const workId = typeof params.workId === "string" ? params.workId.trim() : "";
-        if (workId === "") return { text: "workId is required; call list_work to see the ids." };
-        const known = supervisor()
-          .list({ includeFinished: true })
-          .find((view) => view.workId === workId);
-        if (known?.kind === "terminal") {
+        const work = supervisor();
+        if (workId === "") {
+          const candidates = work.list(input.conversationId === undefined ? {} : { conversationId: input.conversationId })
+            .filter((view) => view.kind !== "terminal");
+          if (candidates.length > 1) {
+            return { text: ["Ask which job to cancel. No stop was requested.", ...candidates.map(describe)].join("\n") };
+          }
+          return { text: "workId is required; call list_work to see the ids." };
+        }
+        if (work.list({ includeFinished: true }).some((view) => view.workId === workId && view.kind === "terminal")) {
           return { text: `${workId} is a terminal; the user closes it from its card.` };
         }
-        const outcome = supervisor().cancel(workId);
+        const outcome = work.cancel(workId);
         switch (outcome) {
+          case "requested":
+            return { text: `Stop requested for ${workId}. Waiting for confirmation.` };
           case "stopped":
             return { text: `Stopped ${workId}.` };
           case "dequeued":
             return { text: `Removed ${workId} from the queue before it started.` };
           case "already-ended":
             return { text: `${workId} had already ended; nothing was stopped.` };
-          default:
+          case "failed":
+            return { text: `Could not confirm a stop request for ${workId}. Check its status with list_work.` };
+          case "ambiguous":
+            return { text: `More than one job has the id ${workId}. No stop was requested. Ask which job to cancel.` };
+          case "unknown":
             return { text: `No running work has the id ${workId}; call list_work to see the current ids.` };
         }
       },

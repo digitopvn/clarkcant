@@ -113,13 +113,47 @@ describe("what is running, and stopping one piece of it", () => {
     expect(JSON.stringify(response.body)).not.toMatch(/"pid"|"cwd"/);
   });
 
-  it("stops one piece of work by id and says what happened, and 404s an id it does not hold", async () => {
+  it("distinguishes a signal from removing a queued request and rejects an unknown id", async () => {
     const workId = held("c1");
+    const waiting = held("c2");
+    expect(await call("POST", `/work/${waiting}/cancel`)).toMatchObject({
+      status: 200, body: { workId: waiting, outcome: "dequeued" },
+    });
 
     const stopped = await call("POST", `/work/${workId}/cancel`);
-    expect(stopped).toMatchObject({ status: 200, body: { workId, outcome: "stopped" } });
+    expect(stopped).toMatchObject({ status: 200, body: { workId, outcome: "requested" } });
 
     const unknown = await call("POST", "/work/nope/cancel");
-    expect(unknown.status).toBe(404);
+    expect(unknown).toMatchObject({ status: 404, body: { code: "WORK_NOT_FOUND" } });
+  });
+
+  it("returns conflicts for an ambiguous owner and for a stop the owner refuses", async () => {
+    const workId = held("c1");
+    const work = nodeWork().list().find((entry) => entry.workId === workId);
+    if (!work) throw new Error("expected admitted work");
+    const owner = new AbortController();
+    const remove = nodeWork().addSource({
+      kind: "command",
+      list: () => [{ ...work, kind: "command" }],
+      cancel: () => {
+        owner.abort();
+        return true;
+      },
+    });
+    expect(await call("POST", `/work/${workId}/cancel`)).toMatchObject({
+      status: 409, body: { code: "WORK_AMBIGUOUS", workId },
+    });
+    expect(owner.signal.aborted).toBe(false);
+    remove();
+    expect(nodeWork().list().map((entry) => entry.workId)).toContain(workId);
+    nodeWork().addSource({
+      kind: "task",
+      list: () => [{ ...work, kind: "task", workId: "unavailable" }],
+      cancel: () => false,
+    });
+    expect(await call("POST", "/work/unavailable/cancel")).toMatchObject({
+      status: 409, body: { code: "WORK_STOP_FAILED", workId: "unavailable" },
+    });
+    await nodeWork().drain(1_000);
   });
 });

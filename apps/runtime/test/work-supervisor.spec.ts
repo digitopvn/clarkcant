@@ -79,7 +79,7 @@ describe("the work supervisor admits background work against a per-node limit", 
     const b = submit(supervisor, "conv-a", second.run);
     if (!a.accepted || !b.accepted) throw new Error("both should be admitted");
 
-    expect(supervisor.cancel(a.workId)).toBe("stopped");
+    expect(supervisor.cancel(a.workId)).toBe("requested");
     await flush();
 
     expect(first.aborted()).toBeInstanceOf(WorkAbort);
@@ -242,8 +242,24 @@ describe("the work supervisor lists and stops every kind of work through one pat
 
     expect(supervisor.list().map((view) => view.kind).sort()).toEqual(["background", "command"]);
     expect(supervisor.list({ conversationId: "conv-a" }).map((view) => view.workId)).toEqual(["cmd-1"]);
-    expect(supervisor.cancel("cmd-1")).toBe("stopped");
+    expect(supervisor.cancel("cmd-1")).toBe("requested");
     expect(stopped).toEqual(["cmd-1"]);
+  });
+
+  it("does not signal either owner of an ambiguous id", async () => {
+    const supervisor = createWorkSupervisor({ now: () => AT });
+    const held = heldRun();
+    const background = submit(supervisor, "conv-a", held.run);
+    if (!background.accepted) throw new Error("background should run");
+    const stopped: string[] = [];
+    supervisor.addSource(source("task", [
+      { workId: background.workId, kind: "task", title: "report", state: "running", startedAt: AT },
+    ], stopped));
+    expect(supervisor.cancel(background.workId)).toBe("ambiguous");
+    expect(stopped).toEqual([]);
+    expect(held.aborted()).toBeUndefined();
+    held.release();
+    await flush();
   });
 
   it("unregisters a source", () => {

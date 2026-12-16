@@ -52,8 +52,8 @@ export interface WorkView {
 export interface WorkSource {
   kind: Exclude<WorkKind, "background">;
   list(): WorkView[];
-  /** Stop one, answering whether it was running. */
-  cancel(workId: string): boolean;
+  /** A signal accepted (true) is a request. Only an owner that verified the end may answer "stopped". */
+  cancel(workId: string): boolean | "requested" | "stopped";
 }
 
 /**
@@ -122,7 +122,7 @@ export type SubmitOutcome =
       queued: number;
     };
 
-export type CancelOutcome = "stopped" | "dequeued" | "already-ended" | "unknown";
+export type CancelOutcome = "requested" | "stopped" | "dequeued" | "already-ended" | "unknown" | "failed" | "ambiguous";
 
 export interface WorkSupervisor {
   /** Admit one background request: running now, queued for a place, or refused because the queue is full. */
@@ -292,7 +292,8 @@ export function createWorkSupervisor(
       open.controller.abort(
         new WorkAbort(reason, reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng việc này"),
       );
-      return "stopped";
+      // The run can still be unwinding. Its settlement records the outcome, including a failed deadline.
+      return "requested";
     }
     return undefined;
   };
@@ -365,13 +366,25 @@ export function createWorkSupervisor(
     },
 
     cancel(workId) {
-      const own = cancelOpen(workId, "stopped");
-      if (own !== undefined) return own;
-      if (store.get(workId) !== undefined) return "already-ended";
+      // Resolve before acting. Trying each source's cancel as a lookup can stop a different owner or an unlisted task.
+      const background = store.get(workId);
+      let owner: WorkSource | undefined;
       for (const source of sources) {
-        if (source.cancel(workId)) return "stopped";
+        for (const view of source.list()) {
+          if (view.workId !== workId) continue;
+          if (background !== undefined || owner !== undefined) return "ambiguous";
+          owner = source;
+        }
       }
-      return "unknown";
+      if (background !== undefined) return cancelOpen(workId, "stopped") ?? "already-ended";
+      if (owner === undefined) return "unknown";
+      try {
+        const result = owner.cancel(workId);
+        if (result === false) return "failed";
+        return result === true ? "requested" : result;
+      } catch {
+        return "failed";
+      }
     },
 
     cancelBackground,
