@@ -1,4 +1,4 @@
-import { MAX_NORMALIZATION_CHANGES, MAX_RECOGNITION_TERMS, recognitionContextSchema } from "@clarkcant/contracts";
+import { MAX_NORMALIZATION_CHANGES, MAX_RECOGNITION_TERM_LENGTH, MAX_RECOGNITION_TERMS, recognitionContextSchema } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
 import { CODING_GLOSSARY, buildRecognitionContext, vocabularyFromText, vocabularyTerm } from "../src/coding-vocabulary.ts";
@@ -127,6 +127,76 @@ describe("normalising a code-switched utterance", () => {
 
   it("raises casing for a known name", () => {
     expect(normalized("dùng Json để lưu")).toBe("dùng JSON để lưu");
+  });
+});
+
+describe("spelling a project one letter at a time", () => {
+  const context = buildRecognitionContext({ repositories: ["Multix", "NorthWind"] });
+  const heard = (text: string) => normalizeTranscript(text, context);
+
+  it("restores complete names in a Vietnamese request and records only the letters that changed", () => {
+    const result = heard("Chụp một vài screenshot của M U L T I X website và M-U-L-T-I-X dashboard để đưa vào README.");
+    expect(result.text).toBe("Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.");
+    expect(result.changes).toEqual([
+      { from: "M U L T I X", to: "Multix", rule: "spacing", kind: "repository" },
+      { from: "M-U-L-T-I-X", to: "Multix", rule: "spacing", kind: "repository" },
+    ]);
+    expect(heard(result.text).changes).toEqual([]);
+  });
+
+  it("preserves negation and punctuation and still requires context", () => {
+    expect(heard("Do not edit the repo n o r t h w i n d.").text).toBe("Do not edit the repo NorthWind.");
+    expect(heard("Đừng sửa M-U-L-T-I-X, hãy mở NorthWind.").text).toBe("Đừng sửa Multix, hãy mở NorthWind.");
+    expect(heard("M U L T I X").text).toBe("M U L T I X");
+  });
+
+  it("leaves mishearings, incomplete and longer spellings, and written identifiers alone", () => {
+    for (const name of [
+      "Maltix", "Multits", "M U L T I", "M U L T I S", "M U L T I X Y", "A-M-U-L-T-I-X",
+      "M U L, T I X", "M.U.L.T.I.X", "src/M-U-L-T-I-X", "M-U-L-T-I-X.ts",
+      "/M-U-L-T-I-X", "@M-U-L-T-I-X", "--M-U-L-T-I-X", "M-U-L-T-I-X/",
+    ]) {
+      expect(heard(`mở repo ${name}`).text).toBe(`mở repo ${name}`);
+    }
+  });
+
+  it("never picks a known part of a longer spelling, even beyond the vocabulary limit", () => {
+    // The redactor drops unbroken runs of 32 ASCII letters before they enter the vocabulary.
+    const longest = "x".repeat(31);
+    const session = buildRecognitionContext({ repositories: ["MUL", "Tix", "Multix", longest, longest + "x"] });
+    const read = (text: string) => normalizeTranscript(text, session).text;
+    expect(read("repo M U L T I X")).toBe("repo Multix");
+    expect(read("repo M U L T I X S")).toBe("repo M U L T I X S");
+    expect(read("repo X M U L T I X")).toBe("repo X M U L T I X");
+    expect(read("file J S O N")).toBe("file JSON");
+    const letters = [...longest].join(" ");
+    expect(read(`repo ${letters}`)).toBe(`repo ${longest}`);
+    expect(read(`repo ${letters} x`)).toBe(`repo ${letters} x`);
+    const overlong = `repo ${"x ".repeat(MAX_RECOGNITION_TERM_LENGTH)}M U L T I X`;
+    expect(read(overlong)).toBe(overlong);
+  });
+
+  it("abstains when another session spelling could mean the same sequence of letters", () => {
+    for (const other of ["multiX", "multi-x"]) {
+      const session = buildRecognitionContext({ repositories: ["Multix"], symbols: [other] });
+      const result = normalizeTranscript("repo M U L T I X", session);
+      expect(result.text).toBe("repo M U L T I X");
+      expect(result.abstained).toEqual([{ start: 5, end: 16, text: "M U L T I X", candidates: expect.arrayContaining(["Multix", other]) }]);
+    }
+  });
+
+  it("keeps a project spelling ambiguous when the same word is a known alias", () => {
+    const session = buildRecognitionContext({ repositories: ["Playwrite"] });
+    const result = normalizeTranscript("repo P L A Y W R I T E", session);
+    expect(result.text).toBe("repo P L A Y W R I T E");
+    expect(result.abstained[0]?.candidates).toEqual(expect.arrayContaining(["Playwrite", "Playwright"]));
+  });
+
+  it("never infers a non-project name or constructs a command", () => {
+    const session = buildRecognitionContext({ repositories: ["rebase", "pnpm", "multi-x"], symbols: ["NorthWind"] });
+    for (const text of ["repo M U L T I X", "repo N O R T H W I N D", "chạy git R E B A S E", "chạy P N P M install"]) {
+      expect(normalizeTranscript(text, session).text).toBe(text);
+    }
   });
 });
 

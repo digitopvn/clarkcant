@@ -59,6 +59,20 @@ describe("settling an utterance", () => {
     expect(settled.provenance).toMatchObject({ utteranceId: "voice-1:s0", provider: "fake", contextApplied: true, abstained: 0, termCount: CONTEXT.terms.length });
   });
 
+  it("settles a spelled project locally on both recognition paths and preserves the original correction", async () => {
+    const context = buildRecognitionContext({ repositories: ["Multix"] });
+    const heard = "Không phải Maltix, là M U L T I X.";
+    const input = { utterance: utterance(heard), context };
+    const live = settleUtteranceNow(input);
+    const dedicated = await settleUtterance({ ...input, audio: AUDIO, retry: async () => "Multits" });
+    for (const settled of [live, dedicated]) {
+      expect(settled.heard).toBe(heard);
+      expect(settled.text).toBe("Không phải Maltix, là Multix.");
+      expect(settled.provenance.retry).toBeUndefined();
+      expect(settled.provenance.normalization).toEqual([{ from: "M U L T I X", to: "Multix", rule: "spacing", kind: "repository" }]);
+    }
+  });
+
   it("focuses the retry on its candidates but keeps indistinguishable symbol spellings ambiguous", async () => {
     const seen: Array<{ reason: string; first: string | undefined; bytes: number }> = [];
     const retry: UtteranceRetry = async ({ audio, context, reason }) => {

@@ -18,7 +18,7 @@ import {
  *   git stash); any other word, such as an ordinary word starting a sentence, keeps the capital it was written with. A
  *   term the vocabulary spells two ways by case alone (`UserService` and `userService`) keeps the case it was heard in.
  * - `spacing`: the term's own words, split the way speech splits them ("use effect" -> useEffect, "voice session dot
- *   ts" -> voice-session.ts).
+ *   ts" -> voice-session.ts), or all the letters of one repository name.
  * - `alias`: a mis-hearing recorded for that term and no other ("stale closer" -> stale closure).
  * - `near-match`: a single-character slip in one word of a long glossary, provider or model name ("playwrigt" ->
  *   Playwright). Never into a symbol, path, branch or package, whose near neighbours are other real names, and never
@@ -98,6 +98,9 @@ const TECHNICAL_CUES = new Set([
 const VIETNAMESE_LETTERS = /[àáãảạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]/iu;
 
 const SEPARATOR_BETWEEN_WORDS = /^[\s._/-]*$/u;
+const SPELLING_SEPARATOR = /^(?:[ \t]+|[ \t]*-[ \t]*)$/u;
+const SINGLE_ASCII_LETTER = /^[a-z]$/u;
+const MAX_JOINED_WORDS = 3;
 /** Terms shorter than this, once compacted, are never near-matched: a one-letter slip on a short word is a different word. */
 const NEAR_MATCH_MIN_LENGTH = 7;
 const MAX_FORM_WORDS = 6;
@@ -239,6 +242,21 @@ export function normalizeTranscript(input: string, context: RecognitionContext):
 function hitsBetween(tokens: readonly Token[], text: string, from: number, end: number, lexicon: Lexicon): Hit[] {
   const hits: Hit[] = [];
   for (let index = from; index < end; ) {
+    // Consume the entire spelling even when it is unknown. A shorter match at either end would invent a target.
+    let to = index + 1;
+    if (SINGLE_ASCII_LETTER.test(tokens[index]!.lower)) {
+      while (
+        to < end &&
+        SINGLE_ASCII_LETTER.test(tokens[to]!.lower) &&
+        SPELLING_SEPARATOR.test(text.slice(tokens[to - 1]!.end, tokens[to]!.start))
+      ) to += 1;
+    }
+    if (to - index > MAX_JOINED_WORDS) {
+      const candidates = spelledForms(tokens, text, index, to, lexicon);
+      if (candidates.length > 0) hits.push(withCaseVariantsOf({ from: index, to, candidates, near: false }, lexicon));
+      index = to;
+      continue;
+    }
     const hit = matchAt(tokens, text, index, end, lexicon);
     if (hit === undefined) {
       index += 1;
@@ -248,6 +266,23 @@ function hitsBetween(tokens: readonly Token[], text: string, from: number, end: 
     index = hit.to;
   }
   return hits;
+}
+
+/** Beyond the ordinary three-word join, only an exact repository spelling extends the known forms (e.g. acronyms). */
+function spelledForms(tokens: readonly Token[], text: string, from: number, to: number, lexicon: Lexicon): Form[] {
+  if (to - from > MAX_RECOGNITION_TERM_LENGTH) return [];
+  const letters = tokens.slice(from, to).map((token) => token.lower);
+  const forms = lexicon.forms.get(letters.join(" ")) ?? [];
+  // A bare path, handle or flag has no word before its prefix for embeddedInWord to detect.
+  const before = text[tokens[from]!.start - 1] ?? "";
+  const after = text[tokens[to - 1]!.end] ?? "";
+  if (JOINER.test(before) || (JOINER.test(after) && after !== "." && after !== ":")) return forms;
+  const spelling = letters.join("");
+  const sameLetters = lexicon.compacts.filter((entry) => entry.compact === spelling);
+  if (!sameLetters.some(({ term }) => term.kind === "repository" && term.text.toLowerCase() === spelling)) return forms;
+  // Other identifiers or aliases with these letters still make the spelling ambiguous.
+  const aliases = lexicon.forms.get(spelling)?.filter((form) => form.rule === "alias") ?? [];
+  return [...forms, ...aliases, ...sameLetters.map(({ term }): Form => ({ term, rule: "spacing" }))];
 }
 
 function withCaseVariantsOf(hit: Hit, lexicon: Lexicon): Hit {
@@ -268,7 +303,7 @@ function matchAt(tokens: readonly Token[], text: string, index: number, end: num
     const forms = lexicon.forms.get(key);
     if (forms !== undefined) form = { from: index, to: index + length, candidates: forms, near: false };
   }
-  for (let length = Math.min(3, end - index); length >= 1; length -= 1) {
+  for (let length = Math.min(MAX_JOINED_WORDS, end - index); length >= 1; length -= 1) {
     // A form at least as long as the words left to try wins: the longer exact match is the one the person said.
     if (form !== undefined && length <= form.to - index) return form;
     if (!joinedBySeparators(tokens, text, index, length)) continue;
