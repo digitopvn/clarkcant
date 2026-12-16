@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -184,6 +184,26 @@ function refOf(observed: ObserveResult, name: string): string {
 }
 
 describe("a click is judged by the answer to what it sent", () => {
+  it("keeps an interrupted submission uncertain without reading the person's page", async () => {
+    await onPage("/fetch-ok", async (driver, observed) => {
+      const takeover = (request: IncomingMessage) => {
+        if (request.url === "/saved") driver.setHumanTakeover(true);
+      };
+      server.on("request", takeover);
+      try {
+        const click = action(driver, observed, { arguments: { elementRef: refOf(observed, "Save by script") } });
+        const result = await driver.act(click, { approvalGranted: true });
+        expect(result).toMatchObject({ status: "unknown", verification: "not-observed", requiresReobservation: true });
+        expect(result.message).not.toContain("/saved");
+        driver.setHumanTakeover(false);
+        expect((await driver.act(click, { approvalGranted: true })).status).toBe("refused");
+        expect(hits["/saved"]).toBe(1);
+      } finally {
+        server.off("request", takeover);
+      }
+    });
+  });
+
   it("calls a form POST the server never answers unknown, and blocks sending it again until the page is observed", async () => {
     await onPage("/form-hang", async (driver, observed) => {
       const first = action(driver, observed, { arguments: { elementRef: refOf(observed, "Send application") } });
