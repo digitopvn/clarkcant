@@ -32,6 +32,19 @@ export function recordedDraft(deps: TaskServiceDeps, ownerPrincipalId: string, t
   if (!request || task.origin.readmeUndo) return;
   const selection = readmeRequest(deps, conversationId, request.messageId, ownerPrincipalId);
   if (selection?.taskId !== taskId || selection.selection !== request.selection || selection.count !== request.count) return;
+  const proof = verifiedReadmeRun(deps, taskId, request);
+  if (!proof) return;
+  const { run, effect, digest, endedAt } = proof;
+  const binding = readmeReviewBindingSchema.safeParse({
+    version: 1, conversationId, runId: run.runId, taskRevision: run.taskRevision, digest,
+  });
+  if (!binding.success) return;
+  return { task, request, run, binding: binding.data, endedAt, effect };
+}
+
+export function verifiedReadmeRun(
+  { db, nodeId }: TaskServiceDeps, taskId: string, request: { repositoryId: string; head: string },
+) {
   const [effect, other] = effectsForTask(db, taskId);
   if (!effect?.runId || other || effect.executorNodeId !== nodeId || effect.state !== "confirmed" ||
     effect.category !== "local-write" || effect.capabilityRef !== CONTROLLED_CODE_TASK.ref) return;
@@ -45,11 +58,7 @@ export function recordedDraft(deps: TaskServiceDeps, ownerPrincipalId: string, t
   if (run.taskId !== taskId || run.runId !== effect.runId || run.executionNodeId !== nodeId || !run.endedAt ||
     run.evidence.length !== 1 || diff?.kind !== "file-diff" || diff.verdict !== "verified" || !diff.digest ||
     diff.ref !== `git-diff:v1:${request.repositoryId}:${request.head}:${request.head}`) return;
-  const binding = readmeReviewBindingSchema.safeParse({
-    version: 1, conversationId, runId: run.runId, taskRevision: run.taskRevision, digest: diff.digest,
-  });
-  if (!binding.success) return;
-  return { task, request, run, binding: binding.data, endedAt: run.endedAt, effect };
+  return { run, effect, digest: diff.digest, endedAt: run.endedAt };
 }
 
 export function readmeTaskCard(services: ReviewServices, taskId: string, conversationId: string) {

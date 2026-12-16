@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
+import { attachNodeWork } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
@@ -203,6 +204,73 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   expect(effectsForTask(db, task.taskId)).toHaveLength(1);
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
 });
+
+for (const outcome of ["submitted", "confirmed"] as const) {
+  it(`recovers a ${outcome} README draft on boot only to the extent its evidence permits`, async () => {
+    const { run, dataDir, db, atlas, worktreesDir } = setup();
+    db.exec(`CREATE TEMP TRIGGER interrupt_task BEFORE UPDATE ON tasks
+      WHEN OLD.state = 'running' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+    if (outcome === "submitted") db.exec(`CREATE TEMP TRIGGER interrupt_write BEFORE UPDATE ON effects
+      WHEN OLD.state = 'submitted' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+    const task = await run();
+    expect(task.state).toBe("running");
+    expect(effectsForTask(db, task.taskId)).toMatchObject([{ state: outcome, submitAttempts: 1 }]);
+    const file = join(managedWorktreePath(worktreesDir, task.taskId, atlas.path), "README.md");
+    const changed = readFileSync(file);
+    expect(changed.toString()).not.toBe(original);
+    dispatcher.close();
+    services.runtime.close();
+    services = bootNodeServices({ dataDir, label: "README test" });
+    attachNodeWork({ services, env: {}, envLoaded: [] }).recover();
+    const restarted = services.runtime.db;
+    const confirmed = outcome === "confirmed";
+    expect(getTask(restarted, task.taskId)?.state).toBe(confirmed ? "succeeded" : "uncertain");
+    expect(effectsForTask(restarted, task.taskId)).toMatchObject([{
+      state: confirmed ? "confirmed" : "unknown", submitAttempts: 1,
+    }]);
+    const reviews = messagesSince(restarted, conversationId, 0).flatMap((message) => message.blocks)
+      .filter((block) => block.type === "task-summary-card" && block.readmeReview);
+    expect(reviews).toHaveLength(confirmed ? 1 : 0);
+    expect(readFileSync(file)).toEqual(changed);
+  });
+}
+
+for (const boundary of ["queued", "running", "verifying"] as const) {
+  it(`settles the interrupted ${boundary} Undo on reboot without repeating the write`, async () => {
+    const { db, tree, binding, check, undo, undoTasks, dataDir } = await reopenDraft();
+    // Abort the next task-state commit. Temporary triggers disappear with this connection.
+    db.exec(`CREATE TEMP TRIGGER interrupt_undo BEFORE UPDATE ON tasks
+      WHEN OLD.state = '${boundary}' AND json_extract(OLD.origin, '$.readmeUndo') IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+    await undo();
+    expect(await dispatcher.drain(60_000)).toBe(true);
+    const [interrupted] = undoTasks();
+    expect(interrupted?.state).toBe(boundary);
+    const id = interrupted!.taskId;
+    const effects = effectsForTask(db, id);
+    if (boundary === "queued") expect(effects).toEqual([]);
+    else expect(effects).toMatchObject([{ state: "confirmed", submitAttempts: 1 }]);
+    const after = readFileSync(join(tree, "README.md"), "utf8");
+    expect(after === original).toBe(boundary !== "queued");
+    dispatcher.close();
+    services.runtime.close();
+    services = bootNodeServices({ dataDir, label: "README test" });
+    const work = attachNodeWork({ services, env: {}, envLoaded: [] });
+    work.recover();
+    const restarted = services.runtime.db;
+    expect(getTask(restarted, id)?.state).toBe(boundary === "queued" ? "failed" : "succeeded");
+    const review = (await check()).body;
+    if (boundary === "queued") {
+      expect(review).toMatchObject({ status: "current", digest: binding.digest });
+      expect(review).not.toHaveProperty("undoAvailable", true);
+    } else expect(review).toEqual({ status: "undone", digest: binding.digest });
+    const count = messagesSince(restarted, conversationId, 0).length;
+    work.recover();
+    expect(messagesSince(restarted, conversationId, 0)).toHaveLength(count);
+    expect(effectsForTask(restarted, id)).toEqual(effects);
+    expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(after);
+  });
+}
 
 it("allows only a person to undo the reviewed draft once after restart, even with concurrent requests", async () => {
   const { db, task, binding, atlas, tree, undoTasks, check, undo } = await reopenDraft();

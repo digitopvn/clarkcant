@@ -8,6 +8,7 @@ import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
 import { machineBootId } from "../process-tree.ts";
+import { recoverReadmeTasks } from "../readme-task-recovery.ts";
 import { appendHostReply, startBackgroundWork } from "../routes/conversations.ts";
 import { createPackageJobHost, type PackageJobHost } from "../job-host.ts";
 import { listRunningCommands, setCommandJournal, stopCommand } from "../run-command.ts";
@@ -166,6 +167,7 @@ export function attachNodeWork(input: {
     addSource: (source) => void supervisor.addSource(source),
     recover: () => {
       packageJobs.recover();
+      recoverReadmeTasks(services);
       return recoverUnfinishedWork({
         db: runtime.db,
         nodeId,
