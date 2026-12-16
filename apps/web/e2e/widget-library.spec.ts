@@ -8,9 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
  *
  * The claims here are the ones that cannot be checked by reading the source.
  *
- *   - The library is a surface *beside* the conversation, not a destination that replaces it. AGENTS.md
- *     allows the conversation to remain the primary surface, so the composer has to still be mounted
- *     while the library is open.
+ *   - Opening the library from chat preserves the conversation and keeps its composer mounted.
  *   - A preview is the production renderer. The way to check that is not to look for a class name but
  *     to check that the *unavailable* path, which only the real renderer emits, is absent for a widget
  *     whose dataset the fixture supplies.
