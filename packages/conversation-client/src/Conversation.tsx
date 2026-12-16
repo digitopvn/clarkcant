@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   type NoticeOperationId,
@@ -21,7 +21,7 @@ import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx"
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
-import { DesktopChrome } from "./desktop-chrome.tsx";
+import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
 import { ConversationHeader } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
@@ -354,7 +354,9 @@ export function Conversation({
     t: localeState.t,
   });
 
+  const desktop = useDesktopWindow();
   const appIntents = useAppIntentSurfaces({
+    requestMode: desktop.ask,
     t: localeState.t,
     client,
     conversationId,
@@ -510,7 +512,15 @@ export function Conversation({
   });
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  const wasCollapsed = useRef(false);
+  useLayoutEffect(() => {
+    if (wasCollapsed.current && !desktop.collapsed && !voiceOpen) {
+      composerInput.current?.focus({ preventScroll: true });
+    }
+    wasCollapsed.current = desktop.collapsed;
+  }, [desktop.collapsed, voiceOpen]);
   const windowMode = windowModeFrom({
+    desktopMode: desktop.mode,
     compactSurface,
     voiceOpen,
     hasFocusedPin: focusedInstanceId !== undefined,
@@ -553,7 +563,7 @@ export function Conversation({
       // narrower than the input it sits over - so it is taken out of the way instead, which is also what the
       // mode means: while the microphone is open, the thing you talk to is not the text box.
       data-voice-open={voiceOpen ? "true" : "false"}
-      data-compact={compactSurface ? "true" : "false"}
+      data-compact={desktop.collapsed || compactSurface ? "true" : "false"}
       data-input-modality={modality}
       data-agent-state={agentState}
       data-window-mode={windowMode}
@@ -697,7 +707,7 @@ export function Conversation({
         The window's own chrome, when there is a window to be dragged and resized. It renders nothing in a
         browser, so this is one line rather than a branch around the whole conversation.
       */}
-      <DesktopChrome />
+      <DesktopControls windowState={desktop} voiceOpen={voiceOpen} orbProfile={orbProfile} />
       {/* The field parts around the ball, a little wider than it, so the glass never has dots showing through it. */}
       <DotGrid
         clearing={
@@ -822,6 +832,7 @@ export function Conversation({
         <VoiceOverlay
           client={client}
           startCollapsed={compactSurface}
+          onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
@@ -837,6 +848,7 @@ export function Conversation({
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
+            if (desktop.collapsed && focusComposer) desktop.ask({ type: "expand" });
             if (focusComposer || selectedFiles !== undefined) composerInput.current?.focus();
           }}
         />

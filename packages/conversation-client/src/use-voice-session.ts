@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
+import { desktopBridge } from "./desktop-compact.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
@@ -21,12 +22,7 @@ export interface VoiceSessionState {
   websiteReview: WebsiteReviewSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
-   * Whether this window is showing the compact surface only.
-   *
-   * A test hook, and named as one: `?cc-compact=1` puts a browser into the presentation the
-   * desktop window takes when it shrinks, so the browser suite can prove that surface without
-   * pretending to have a shell. Nothing changes it, because the real path into it is the window
-   * resizing rather than anything in the document.
+   * The browser-only voice bar preview. Desktop presentation never starts capture.
    */
   compactSurface: boolean;
   /**
@@ -100,7 +96,7 @@ export function useVoiceSession({
     if (voice !== undefined && !voiceOpen) setVoice(undefined);
   }, [voice, voiceOpen]);
   const [compactSurface] = useState(
-    () => new URLSearchParams(window.location.search).get("cc-compact") === "1",
+    () => desktopBridge() === undefined && new URLSearchParams(window.location.search).get("cc-compact") === "1",
   );
   const voiceRefreshTimer = useRef<number | undefined>(undefined);
 
@@ -139,14 +135,12 @@ export function useVoiceSession({
     }
   }, [client, conversationId, onConversationCreated, onOpenFailed, setVoiceOpen, t]);
 
-  /*
-   * The compact surface opens voice by itself.
-   *
-   * A desktop window shrinking to the voice bar is the same act as pressing the voice button, so
-   * it goes through the same path and gets a conversation to answer in.
-   */
+  // A rerender after End must not open another session, even in the browser preview.
+  const previewStarted = useRef(false);
   useEffect(() => {
-    if (compactSurface) void openVoice();
+    if (!compactSurface || previewStarted.current) return;
+    previewStarted.current = true;
+    void openVoice();
   }, [compactSurface, openVoice]);
 
   return {

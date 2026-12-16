@@ -345,15 +345,25 @@ function liveShellWindow() {
 
 
 /**
- * Whether the window is full screen or minimized, read off the window.
+ * The controller owns the mode. The OS owns full screen and minimize.
  *
  * Pushed to the renderer on every change as well as answered to a request, because the operating system can
  * change either one without asking the client: a keyboard shortcut, a click on the dock, a display going away.
  */
 function windowState(window) {
-  return { ok: true, fullScreen: window.isFullScreen(), minimized: window.isMinimized() };
+  return { ok: true, mode: windowController.currentMode(), fullScreen: window.isFullScreen(), minimized: window.isMinimized() };
 }
 
+// A mode can change without a resize (including a compositor clamping the requested size).
+// Publish the settled state for every caller, including spoken commands and notification clicks.
+async function publishWindowMode(request) {
+  const window = liveShellWindow();
+  const answer = await request;
+  if (answer.ok && window && window === liveShellWindow() && !window.webContents.isDestroyed()) {
+    window.webContents.send("desktop:windowStateChanged", windowState(window));
+  }
+  return answer;
+}
 
 /**
  * Answer a channel only after the call has passed review.
@@ -616,7 +626,7 @@ function registerHandlers() {
       // Out of the bar or the orb first, through the same controller as `desktop:restoreWindow`, so the two cannot
       // drift apart. A click while expanded leaves the window alone, as clicking any visible window would.
       try {
-        await windowController.restoreIfCollapsed();
+        await publishWindowMode(windowController.restoreIfCollapsed());
       } catch (cause) {
         process.stderr.write(`notification click: window not restored (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
@@ -718,10 +728,10 @@ function registerHandlers() {
     // channel's own behaviour (a full-screen window ignores new bounds, so the voice bar would never appear).
     return action.type === "set-always-on-top"
       ? await windowController.setPinned(action.value === true)
-      : await windowController.setMode(action.type === "enter-compact" ? "compact" : "normal", {
+      : await publishWindowMode(windowController.setMode(action.type === "enter-compact" ? "compact" : "normal", {
           exitFullScreen: true,
           reassertPin: true,
-        });
+        }));
   });
 
   /*
@@ -731,7 +741,8 @@ function registerHandlers() {
    * ask for geometry off the edge of the screen or larger than the display. The answer reports what the window actually
    * has afterwards, read back off the window, and which parts this desktop could not honour at all.
    */
-  handle("desktop:setWindowMode", async (mode) => windowController.setMode(mode));
+  handle("desktop:setWindowMode", async (mode) =>
+    publishWindowMode(windowController.setMode(mode, { exitFullScreen: mode === "orb" })));
 
   /*
    * A named size, with the mode left alone.
@@ -748,7 +759,7 @@ function registerHandlers() {
    * The remembered bounds live in this process, so a reload that loses the renderer's idea of where the window
    * was does not also lose the window's own position.
    */
-  handle("desktop:restoreWindow", async () => windowController.restore());
+  handle("desktop:restoreWindow", async () => publishWindowMode(windowController.restore()));
 
   /*
    * Bring the window forward.
@@ -792,7 +803,7 @@ function registerHandlers() {
    * track of for us; entering it from the voice bar grows the conversation first, because a full-screen voice
    * bar is a very large empty strip.
    */
-  handle("desktop:setFullScreen", async (value) => windowController.setFullscreen(value));
+  handle("desktop:setFullScreen", async (value) => publishWindowMode(windowController.setFullscreen(value)));
 
   /** The window part of the status, or `null` when there is no window left to describe. */
   async function describeShellWindow() {
@@ -1443,7 +1454,11 @@ async function runSmokeTest() {
     const call = async (name, ...args) => {
       try { return await bridge[name](...args); } catch (error) { return { threw: String(error) }; }
     };
-    return {
+    const modes = [];
+    const unsubscribe = bridge?.onWindowStateChanged?.((state) => {
+      if (state.ok && state.mode !== modes.at(-1)) modes.push(state.mode);
+    });
+    const result = {
       bridgePresent: bridge !== null,
       bridgeMethods: bridge === null ? [] : Object.keys(bridge).sort(),
       nodeReachable: typeof window.require !== "undefined" || typeof window.process !== "undefined",
@@ -1455,10 +1470,13 @@ async function runSmokeTest() {
       refusedNonBoolean: await call("setKeepRunningOnWindowClose", "yes"),
       compact: await call("setCompactMode", { type: "enter-compact" }),
       pinned: await call("setCompactMode", { type: "set-always-on-top", value: true }),
+      orb: await call("setWindowMode", "orb"),
       expanded: await call("setCompactMode", { type: "expand" }),
       refusedUnknownMode: await call("setCompactMode", { type: "become-a-toast" }),
       refusedNonBooleanFullScreen: await call("setFullScreen", "yes"),
     };
+    unsubscribe?.();
+    return { ...result, modes };
   })()`;
 
   // Read off the real window around the probe, so the compact checks compare Electron's own answers rather
@@ -1535,6 +1553,11 @@ async function runSmokeTest() {
         observed.compact.bounds.width < boundsBefore.width &&
         observed.compact.bounds.width >= COMPACT_MIN_SIZE.width &&
         observed.compact.mode === "compact",
+    ],
+    [
+      "the renderer sees compact, Orb and restore in order",
+      observed.orb?.mode === "orb" && observed.expanded?.mode === "normal" &&
+        observed.modes.slice(-3).join(",") === "compact,orb,normal",
     ],
     [
       "the minimum size Electron reports is the twenty by fifty floor",

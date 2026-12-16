@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
 
@@ -211,6 +211,8 @@ export interface VoiceOverlayProps {
    * be put into it too - without pretending to have a shell, and without the test inventing a second bar.
    */
   startCollapsed?: boolean | undefined;
+  /** Present while the native window is collapsed. Restoring it never reopens the voice socket. */
+  onRestoreWindow?: (() => void) | undefined;
   requires?: string;
   unblockedBy?: string;
   /**
@@ -235,6 +237,7 @@ export function VoiceOverlay({
   onWidgetActionResult,
   focusedInstanceId,
   startCollapsed = false,
+  onRestoreWindow,
   requires,
   unblockedBy,
   orbProfile,
@@ -253,9 +256,18 @@ export function VoiceOverlay({
    *
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
-  // The full-screen voice surface obscures the review. Hiding it again cannot restore a spoken reference.
-  const [collapsed, setCollapsed] = useState(startCollapsed || !!websiteReview);
+  // A full-screen voice surface or a native Orb hides the review. Restoring it cannot revive a spoken reference.
+  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview);
   const reviewCovered = useRef(false);
+  const nativeCollapsed = onRestoreWindow !== undefined;
+  const collapsed = minimized || nativeCollapsed;
+  const expandButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (nativeCollapsed) {
+      reviewCovered.current = true;
+      expandButton.current?.focus({ preventScroll: true });
+    }
+  }, [nativeCollapsed]);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
@@ -669,12 +681,14 @@ export function VoiceOverlay({
             type="button"
             className="cc-voice-action"
             data-voice-minimize="true"
+            ref={expandButton}
             aria-pressed={collapsed}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
             onClick={() => {
               if (collapsed) reviewCovered.current = true;
-              setCollapsed((current) => !current);
+              setMinimized(!collapsed);
+              onRestoreWindow?.();
             }}
           >
             <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>

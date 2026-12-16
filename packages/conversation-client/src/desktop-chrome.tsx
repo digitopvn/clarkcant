@@ -1,6 +1,7 @@
-import { type ReactElement, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  desktopBridge,
   hasCloseControl,
   hasDesktopChrome,
   hasWindowControls,
@@ -13,6 +14,8 @@ import {
   type WindowMode,
 } from "./desktop-compact.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { Orb } from "./Orb.tsx";
+import type { ResolvedOrbProfile } from "./orb-profile.ts";
 
 /**
  * The window's own chrome, for a window that has none.
@@ -25,18 +28,18 @@ import { useT } from "./i18n/locale-context.tsx";
  * come from the shell's answers (and from the window itself on mount, so a reload does not reset them), and full
  * screen from the window's own events, so a change the OS made shows here too.
  */
-export function DesktopChrome(): ReactElement | null {
-  const t = useT();
+export function useDesktopWindow() {
   const desktop = useMemo(() => hasDesktopChrome(), []);
   // Only when the shell has both verbs: a button an older shell cannot honour would be a fake control.
   const controls = useMemo(() => hasWindowControls(), []);
   const closable = useMemo(() => hasCloseControl(), []);
-  const [mode, setMode] = useState<WindowMode>("normal");
-  const [pinned, setPinned] = useState(false);
+  const [mode, setMode] = useState<WindowMode>();
+  const [pinned, setPinned] = useState<boolean>();
+  const revision = useRef(0);
   // Unknown until the shell answers: under native Wayland it says the window cannot be kept on top, and a pin drawn
   // before that answer would flash a control that cannot work. A shell that does not describe its window can pin.
   const [pinnable, setPinnable] = useState<boolean | undefined>(undefined);
-  const [fullScreen, setFullScreen] = useState(false);
+  const [fullScreen, setFullScreen] = useState<boolean>();
   // What the shell last refused, so a refusal is visible rather than silent.
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
@@ -45,36 +48,45 @@ export function DesktopChrome(): ReactElement | null {
     // The strip takes the top of the window, so the layout moves down for it rather than sitting underneath it.
     document.documentElement.dataset.windowChrome = "true";
     let cancelled = false;
-    // Where the window really is. A reload keeps the window's pin, and a toggle started from the default flipped it
-    // the wrong way.
+    // A startup snapshot may arrive after a button press or a push from the window.
+    const unsubscribe = subscribeWindowState((state) => {
+      setFullScreen(state.fullScreen);
+      if (state.mode !== undefined) {
+        revision.current += 1;
+        setMode(state.mode);
+        setProblem(undefined);
+      }
+    });
     void readShellWindow().then((current) => {
       if (cancelled) return;
       if (current === undefined) {
         setPinnable(true);
         return;
       }
-      setMode(current.mode);
-      setPinned(current.alwaysOnTop);
+      setMode((known) => known ?? current.mode);
+      setPinned((known) => known ?? current.alwaysOnTop);
       setPinnable(current.pinnable);
-      setFullScreen(current.fullScreen);
+      setFullScreen((known) => known ?? current.fullScreen);
     });
-    const unsubscribe = controls ? subscribeWindowState((state) => setFullScreen(state.fullScreen)) : () => {};
     return () => {
       cancelled = true;
       unsubscribe();
       delete document.documentElement.dataset.windowChrome;
     };
-  }, [desktop, controls]);
+  }, [desktop]);
 
-  const ask = useCallback((action: Parameters<typeof requestWindowMode>[0]) => {
-    void requestWindowMode(action).then((next) => {
-      setProblem(next.ok ? undefined : next.refused);
-      if (!next.ok) return;
+  const ask = useCallback(async (action: Parameters<typeof requestWindowMode>[0]) => {
+    const request = ++revision.current;
+    const next = await requestWindowMode(action);
+    if (request !== revision.current) return next;
+    setProblem(next.ok ? undefined : next.refused);
+    if (next.ok) {
       setMode(next.mode);
       setPinned(next.alwaysOnTop);
       // Leaving the voice bar or entering it takes the window out of full screen in the shell.
       if (action.type !== "set-always-on-top") setFullScreen(false);
-    });
+    }
+    return next;
   }, []);
 
   const minimize = useCallback(() => {
@@ -92,20 +104,53 @@ export function DesktopChrome(): ReactElement | null {
     void requestClose().then((next) => setProblem(next.ok ? undefined : next.refused));
   }, []);
 
+  return {
+    desktop, controls, closable, mode, pinned: pinned ?? false, pinnable, fullScreen: fullScreen ?? false,
+    collapsed: mode === "compact" || mode === "orb", problem, ask, minimize, toggleFullScreen, close,
+  };
+}
+
+/** The standalone strip used before the conversation mounts, including during onboarding. */
+export function DesktopChrome(): ReactElement {
+  return <DesktopControls windowState={useDesktopWindow()} />;
+}
+
+export function DesktopControls({ windowState, orbProfile, voiceOpen }: {
+  windowState: ReturnType<typeof useDesktopWindow>;
+  orbProfile?: ResolvedOrbProfile | undefined;
+  voiceOpen?: boolean;
+}): ReactElement | null {
+  const t = useT();
+  const { desktop, controls, closable, mode, pinned, pinnable, fullScreen, collapsed, problem, ask, minimize, toggleFullScreen, close } = windowState;
   if (!desktop) return null;
+  if (collapsed) {
+    // The voice overlay has its own restore button and local controls for the running session.
+    return (
+      <div className="cc-desktop-collapsed" data-desktop-mode={mode}>
+        {!voiceOpen && (
+          <button
+            type="button" autoFocus data-desktop-expand="true"
+            aria-label={t("shell.desktop.expandAria")} title={t("shell.desktop.expandTitle")}
+            onClick={() => ask({ type: "expand" })}
+          >
+            <Orb size={mode === "orb" ? 124 : 46} className="cc-orb" label=""
+              {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
+          </button>
+        )}
+        {problem !== undefined && <span role="alert">{problem}</span>}
+      </div>
+    );
+  }
 
-  const compact = mode === "compact";
-  // The label says only what is not the ordinary window, so the strip stays quiet when nothing is unusual.
-  const modeLabel = fullScreen ? t("shell.desktop.modeFullScreen") : compact ? t("shell.desktop.modeCompact") : undefined;
-
+  const showOrb = !voiceOpen && desktopBridge()?.setWindowMode !== undefined;
   return (
     <div className="cc-desktop-chrome" data-desktop-chrome="true">
       {/* The strip is the drag handle: a frameless window has nowhere else to be dragged by. */}
       <div className="cc-desktop-drag" aria-hidden="true" />
       {problem !== undefined && <span className="cc-desktop-problem">{problem}</span>}
-      {modeLabel !== undefined && (
-        <span className="cc-desktop-mode" data-desktop-mode={fullScreen ? "fullscreen" : mode}>
-          {modeLabel}
+      {fullScreen && (
+        <span className="cc-desktop-mode" data-desktop-mode="fullscreen">
+          {t("shell.desktop.modeFullScreen")}
         </span>
       )}
       <div className="cc-desktop-controls">
@@ -129,30 +174,16 @@ export function DesktopChrome(): ReactElement | null {
             <ChromeIcon name="pin" />
           </button>
         )}
-        {/* One place for the voice bar: shrink into it, or grow back out of it. */}
-        {compact ? (
-          <button
-            type="button"
-            className="cc-desktop-button"
-            data-desktop-expand="true"
-            aria-label={t("shell.desktop.expandAria")}
-            title={t("shell.desktop.expandTitle")}
-            onClick={() => ask({ type: "expand" })}
-          >
-            <ChromeIcon name="restore" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="cc-desktop-button"
-            data-desktop-compact="true"
-            aria-label={t("shell.desktop.compactAria")}
-            title={t("shell.desktop.compactTitle")}
-            onClick={() => ask({ type: "enter-compact" })}
-          >
-            <ChromeIcon name="bar" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="cc-desktop-button"
+          data-desktop-compact="true"
+          aria-label={t(showOrb ? "shell.desktop.orbAria" : "shell.desktop.compactAria")}
+          title={t(showOrb ? "shell.desktop.orbTitle" : "shell.desktop.compactTitle")}
+          onClick={() => ask({ type: showOrb ? "enter-orb" : "enter-compact" })}
+        >
+          <ChromeIcon name={showOrb ? "orb" : "bar"} />
+        </button>
         <span className="cc-desktop-separator" aria-hidden="true" />
         {controls && (
           <>
@@ -201,11 +232,12 @@ export function DesktopChrome(): ReactElement | null {
  * The controls' glyphs, drawn rather than typed: the text glyphs they replaced rendered at different sizes and
  * baselines per font, which is most of why the strip looked unfinished. `currentColor` so they follow the theme.
  */
-function ChromeIcon({ name }: { name: "pin" | "bar" | "minimize" | "maximize" | "restore" | "close" }): ReactElement {
+function ChromeIcon({ name }: { name: "pin" | "bar" | "orb" | "minimize" | "maximize" | "restore" | "close" }): ReactElement {
   const paths: Record<typeof name, ReactElement> = {
     close: <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />,
     pin: <path d="M6 2.5h4M7 2.5v4L5 9h6L9 6.5v-4M8 9v4.5" />,
     bar: <rect x="2.5" y="9.5" width="11" height="4" rx="2" />,
+    orb: <circle cx="8" cy="8" r="4.5" />,
     minimize: <path d="M3.5 8h9" />,
     maximize: <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />,
     restore: (

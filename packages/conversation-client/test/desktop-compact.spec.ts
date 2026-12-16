@@ -43,6 +43,22 @@ describe("whether there is a desktop shell at all", () => {
 });
 
 describe("asking the shell for a window mode", () => {
+  it("uses the named Orb verb only on a capable shell and respects the reply", async () => {
+    const modes: string[] = [];
+    const bridge = {
+      setCompactMode: async () => { throw new Error("the legacy channel has no Orb"); },
+      setWindowMode: async (mode: string) => {
+        modes.push(mode);
+        return { ok: true, mode: "orb", bounds: { x: 1, y: 2, width: 148, height: 148 }, alwaysOnTop: true };
+      },
+    };
+    expect(await requestWindowMode({ type: "enter-orb" }, scopeWith(bridge))).toMatchObject({
+      ok: true, mode: "orb", alwaysOnTop: true,
+    });
+    expect(modes).toEqual(["orb"]);
+    expect(await requestWindowMode({ type: "enter-orb" }, scopeWith({ setCompactMode: bridge.setCompactMode }))).toMatchObject({ ok: false });
+  });
+
   it("the compact state is derived from the shell's answer, not from the request", async () => {
     // The window reports what it actually has. If it says the window is still normal - because the OS refused,
     // or because the request never reached it - the client must believe the window rather than its own request.
@@ -184,9 +200,17 @@ describe("minimize and full screen", () => {
     const seen: unknown[] = [];
     const stop = subscribeWindowState((state) => seen.push(state), scope);
     push?.({ ok: true, fullScreen: true, minimized: false });
+    push?.({ ok: true, fullScreen: false, minimized: false, mode: "orb" });
+    push?.({ ok: true, fullScreen: false, minimized: true, mode: "other" });
+    push?.({ ok: true, fullScreen: false, minimized: false, mode: "compact" });
     push?.({ ok: true, fullScreen: "maybe" });
     push?.(null);
-    expect(seen).toEqual([{ fullScreen: true, minimized: false }]);
+    expect(seen).toEqual([
+      { fullScreen: true, minimized: false },
+      { fullScreen: false, minimized: false, mode: "orb" },
+      { fullScreen: false, minimized: true },
+      { fullScreen: false, minimized: false, mode: "compact" },
+    ]);
     stop();
     expect(unsubscribed).toBe(true);
   });
@@ -205,9 +229,10 @@ describe("the window strip's pin, mode and close", () => {
     expect(await readShellWindow(scope)).toEqual({ mode: "expanded", alwaysOnTop: true, fullScreen: true, pinnable: true });
   });
 
-  it("a mode the strip has no control for reads as a normal window", async () => {
+  it("keeps the Orb after a renderer reload and ignores unknown modes", async () => {
     const scope = scopeWith({ status: async () => ({ ok: true, window: { mode: "orb", alwaysOnTop: false } }) });
-    expect(await readShellWindow(scope)).toEqual({ mode: "normal", alwaysOnTop: false, fullScreen: false, pinnable: true });
+    expect(await readShellWindow(scope)).toEqual({ mode: "orb", alwaysOnTop: false, fullScreen: false, pinnable: true });
+    expect(await readShellWindow(scopeWith({ status: async () => ({ ok: true, window: { mode: "other" } }) }))).toBeUndefined();
   });
 
   it("a shell that cannot keep the window on top says so, so the strip can drop the pin", async () => {

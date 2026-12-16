@@ -7,7 +7,8 @@ import {
   hasWindowControls,
   requestFullScreen,
   requestMinimize,
-  requestWindowMode,
+  type WindowModeAction,
+  type WindowModeAnswer,
 } from "./desktop-compact.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
 import {
@@ -103,6 +104,8 @@ export interface AppIntentSurfacesState {
 }
 
 export interface AppIntentSurfacesDeps {
+  /** Use the same read-back as the strip, including on shells that predate mode events. */
+  requestMode: (action: WindowModeAction) => Promise<WindowModeAnswer>;
   /**
    * The translator, passed rather than read via `useT()`: this hook runs in `Conversation`'s own
    * body, before its `<LocaleProvider>` mounts.
@@ -174,6 +177,7 @@ export interface AppIntentSurfacesDeps {
  * drifting apart.
  */
 export function useAppIntentSurfaces({
+  requestMode,
   client,
   conversationId,
   replying = false,
@@ -238,6 +242,10 @@ export function useAppIntentSurfaces({
    */
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
+    const changeMode = async (type: "expand" | "enter-compact"): Promise<void> => {
+      const result = await requestMode({ type });
+      if (!result.ok) throw new Error(result.refused);
+    };
     // Minimize and full screen need a shell new enough to have them; an older one leaves both intents refused.
     const windowControls = hasWindowControls();
     return {
@@ -320,13 +328,8 @@ export function useAppIntentSurfaces({
       },
       ...(desktop
         ? {
-            expandWindow: () => {
-              void requestWindowMode({ type: "expand" });
-            },
-            setMinimal: () => {
-              // This build has one compact size, so "thu nhỏ" and "thu nhỏ tối thiểu" reach the same bar.
-              void requestWindowMode({ type: "enter-compact" });
-            },
+            expandWindow: () => changeMode("expand"),
+            setMinimal: () => changeMode("enter-compact"),
             quit: () => {
               window.close();
             },
@@ -350,6 +353,7 @@ export function useAppIntentSurfaces({
     };
   }, [
     openSettings,
+    requestMode,
     attachmentInput,
     restartSession,
     setVoiceOpen,
