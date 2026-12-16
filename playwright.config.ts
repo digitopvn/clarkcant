@@ -50,8 +50,12 @@ if (VOICE_WAV && process.env.CC_LIVE_PROVIDER !== "1") {
 if (VOICE_WAV && (!isAbsolute(VOICE_WAV) || !/\.wav$/i.test(VOICE_WAV) || !statSync(VOICE_WAV, { throwIfNoEntry: false })?.isFile())) {
   throw new Error("CC_LIVE_VOICE_WAV must be an absolute path to an existing WAV file.");
 }
-// The audio check must use Gemini Live's own input transcription. A local .env could
-// otherwise opt the node into a different recognizer even with a blank environment value.
+// A recording uses Live transcription unless this run explicitly requests the dedicated
+// recognizer. Never inherit the node's regular choice from the shell or a local .env.
+const WAV_RECOGNIZER = process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() ?? "";
+if (VOICE_WAV && WAV_RECOGNIZER && WAV_RECOGNIZER !== "gemini-transcribe") {
+  throw new Error("CC_LIVE_VOICE_RECOGNIZER must be gemini-transcribe or unset.");
+}
 const NODE_ENV_FILE_FLAG = LIVE_PROVIDER && !VOICE_WAV ? "" : " --no-env-file";
 // Failure reports can include the whole conversation as an accessibility snapshot.
 if (LIVE_PROVIDER) process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
@@ -147,7 +151,7 @@ export default defineConfig({
               CC_LIVE_PROVIDER_TEST: VOICE_WAV ? "0" : "1",
               CC_VOICE_FIXTURE: "0",
               CC_MODEL_FIXTURE: "0",
-              ...(VOICE_WAV ? { CC_VOICE_RECOGNIZER: "" } : {}),
+              ...(VOICE_WAV ? { CC_VOICE_RECOGNIZER: WAV_RECOGNIZER } : {}),
             }
           : {
               CC_VOICE_FIXTURE: "1",

@@ -6,6 +6,7 @@ import { appIntentDecisionSchema, hostControlReportSchema } from "@clarkcant/con
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import { matchAppIntent, normaliseIntentText } from "../../../packages/core/src/app-intents.ts";
+import { voiceTurnTiming } from "./voice-turn-timing.ts";
 
 // Gemini Live transcribes speech. The conversation model decides whether to call
 // control_app. Only the microphone journey exercises both halves (docs/voice-live-provider.md).
@@ -95,6 +96,7 @@ test("a spoken file question reaches the model with the selected file contents",
   await openApp(page);
   // Generated after the recording was made. Neither the utterance nor the filename reveals the answer.
   const code = randomBytes(8).toString("hex").toUpperCase();
+  const timing = voiceTurnTiming((text) => text.includes(code));
   await page.locator("[data-attachment-input]").setInputFiles({
     name: "note.txt", mimeType: "text/plain", buffer: Buffer.from(`Verification code / Mã kiểm tra = ${code}\n`),
   });
@@ -107,6 +109,7 @@ test("a spoken file question reaches the model with the selected file contents",
   let replied = false;
   page.on("websocket", (socket) => {
     if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    timing?.observe(socket);
     socket.on("framesent", ({ payload }) => {
       if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
     });
@@ -130,11 +133,13 @@ test("a spoken file question reaches the model with the selected file contents",
   await page.locator("[data-voice-attachments-open]").click();
   await expect.poll(() => ({ captured, heard: !!questionAt, stored: !!receiptAt, error, replied, exact: !!answeredAt }), { timeout: 65_000 })
     .toEqual({ captured: true, heard: true, stored: true, error: false, replied: true, exact: true });
+  await timing?.waitForAudio();
   await page.locator("[data-voice-end]").click();
   await expect(page.locator(".cc-voice")).toBeHidden();
   await page.reload();
   await expect(page.locator('[data-role="user"] [data-attachment-block]')).toHaveCount(1);
   await expect.poll(async () => (await page.locator('[data-role="assistant"]').first().innerText()).includes(code)).toBe(true);
+  timing?.report(questionAt, { attachmentReceipt: receiptAt });
   console.log(`Final transcript to file receipt: ${Math.round(receiptAt - questionAt)} ms, to exact answer: ${Math.round(answeredAt - questionAt)} ms`);
 });
 
@@ -181,6 +186,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
     const matches = answer.match(/[\w-]+\.png/gi) ?? [];
     return matches.length === order.length && names.every((name, i) => name === matches[i]);
   };
+  const timing = voiceTurnTiming(exactOrder);
 
   let captured = false;
   let heardAt = 0;
@@ -192,6 +198,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
   let failed = false;
   page.on("websocket", (socket) => {
     if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    timing?.observe(socket);
     socket.on("framesent", ({ payload }) => {
       if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) {
         captured = true;
@@ -244,6 +251,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
   } else await page.locator("[data-voice-attachments-open]").click();
   await expect.poll(() => ({ captured, heard: !!heardAt, stored: !!receiptAt, exact: !!answeredAt, failed }),
     { timeout: 90_000 }).toEqual({ captured: true, heard: true, stored: true, exact: true, failed: false });
+  await timing?.waitForAudio();
   await page.locator("[data-voice-end]").click();
   await expect(page.locator(".cc-voice")).toBeHidden();
   await expect(page.locator("[data-composer]")).toHaveValue(draft);
@@ -261,6 +269,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
       .toEqual([560, 200 + 8 * order[i]!]);
   }
   await expect.poll(async () => exactOrder(await page.locator('[data-role="assistant"]').first().innerText())).toBe(true);
+  timing?.report(heardAt, { attachmentReceipt: receiptAt });
   console.log(`Final transcript to ${order.length}-image receipt: ${Math.round(receiptAt - heardAt)} ms, to exact order: ${Math.round(answeredAt - heardAt)} ms`);
 }
 
@@ -272,8 +281,10 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
 
   // Observe the real socket before opening voice. Hold only checkpoints and the
   // issued control id so a failing assertion cannot print audio or transcripts.
+  const timing = voiceTurnTiming();
   let captured = false;
   let recognizedAt = 0;
+  let decisionAt = 0;
   let acceptedAt = 0;
   let transcribed = false;
   let recognizedRequest = false;
@@ -282,6 +293,7 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
   let replied = false;
   page.on("websocket", (socket) => {
     if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    timing?.observe(socket);
     socket.on("framesent", ({ payload }) => {
       if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
     });
@@ -291,7 +303,7 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
       if (frame.type === "error" && frame.code === "VOICE_ANSWER_FAILED") answerFailed = true;
       if (frame.type === "transcript" && frame.role === "assistant" && frame.final === true) replied = true;
       if (frame.type === "transcript" && frame.role === "user" && typeof frame.text === "string" && frame.text.trim()) {
-        // Only the live adapter emits the in-progress user line in this configuration.
+        // A real recognizer must emit an in-progress line before the completed request.
         if (frame.final === false) transcribed = true;
         if (frame.final === true && transcribed) {
           const words = normaliseIntentText(frame.text);
@@ -304,6 +316,7 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
       const decision = appIntentDecisionSchema.safeParse(frame.decision).data;
       if (decision?.kind === "intent" && decision.intent.kind === "settings.tab" && decision.intent.tab === "ai") {
         controlId = decision.controlId;
+        decisionAt = performance.now();
       }
     });
   });
@@ -327,6 +340,8 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
   await expect.poll(() => ({ agentDecision: Boolean(controlId), done, answerFailed, replied }), { timeout: 35_000 })
     .toEqual({ agentDecision: true, done: true, answerFailed: false, replied: true });
   await expect.poll(() => page.locator('#cc-tab-ai[aria-selected="true"]').isVisible()).toBe(true);
+  await timing?.waitForAudio();
+  timing?.report(recognizedAt, { controlDecision: decisionAt, acceptedPageReport: acceptedAt });
   console.log(`Final transcript to accepted page report: ${Math.round(acceptedAt - recognizedAt)} ms`);
 });
 

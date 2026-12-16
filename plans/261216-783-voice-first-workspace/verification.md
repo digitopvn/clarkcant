@@ -2,6 +2,8 @@
 
 Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](https://github.com/digitopvn/clarkcant/issues/796). Áp dụng quy tắc #784 cho mọi dòng. Đối chiếu chat với không gian làm việc trên cùng tác vụ. Chạy trên máy cá nhân, trình duyệt nối máy chủ và cặp máy độc lập khi phù hợp.
 
+[Bảy phép đo giọng nói trên Chromium](reports/voice-timing.md) tách độ trễ nhận dạng, trả lời và âm thanh. Chưa có kết quả p95 từ người thật.
+
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
 | UX-01 | M5 | #786 | Từ chối mic, thả ảnh, giữ bản nháp qua đăng nhập |
