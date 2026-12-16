@@ -34,17 +34,35 @@ const CAPTURE_PAGE = `<!doctype html>
 <html><head><title>Private page title</title><style>
   body { margin: 0; height: 1400px; background: #123456 }
   #chart { position: absolute; left: 24px; top: 512px; width: 100px; height: 60px; background: #fb6816 }
+  #plain { position: absolute; left: 10px; top: 632px; width: 60px; height: 40px; background: #1ec790 }
   nav { position: fixed; bottom: 0 }
 </style></head><body>
   <div data-testid="chart" id="chart" aria-label="Private chart name"></div>
+  <div id="plain"></div>
   <nav>
+    <button onclick="movePlain()">Reposition via stylesheet</button>
     <button onclick="document.getElementById('chart').style.left='124px'">Move</button>
     <button onclick="window.scrollTo(0, 0)">Scroll</button>
     <button onclick="document.body.style.height='100000px'">Grow</button>
     <button onclick="document.body.appendChild(document.createElement('input')).type='password'">Login</button>
     <button onclick="location.hash='elsewhere'">Route</button>
   </nav>
-  <script>window.scrollTo(0, 400)</script>
+  <script>
+    function movePlain() {
+      document.styleSheets[0].insertRule('#plain { left: 180px !important }');
+    }
+    if (location.search === '?during-observe') {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        movePlain();
+      });
+      observer.observe(document.getElementById('chart'), { attributes: true });
+    }
+    if (location.search === '?too-many-nodes') {
+      document.body.insertAdjacentHTML('beforeend', '<div hidden></div>'.repeat(17000));
+    }
+    window.scrollTo(0, 400);
+  </script>
 </body></html>`;
 
 /**
@@ -193,10 +211,57 @@ describe("in-memory browser capture", () => {
         const fullPage = await capture({ kind: "full-page" });
         await verify(fullPage, viewport.width, 1400, 25, 513);
         expect(fullPage.provenance.space).toBe("document-css");
+        const repeated = await capture({ kind: "full-page" });
+        expect(repeated.digest).toBe(fullPage.digest);
+        expect(repeated.provenance.layoutRevision).toBe(fullPage.provenance.layoutRevision);
       } finally {
         await browser.close();
       }
     }, path);
+  });
+
+  it("rejects all old crops when a stylesheet moves an element without an observation reference", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const rectangle = { kind: "rectangle", space: "viewport-css", x: 10, y: 232, width: 60, height: 40 };
+      const before = await driver.captureArtifact(screenshot(driver, observation, rectangle), allowed);
+      if (!before.ok) throw new Error(before.message);
+      const chart = await driver.findRefByName(observation, "Private chart name");
+      const move = await driver.findRefByName(observation, "Reposition via stylesheet");
+      const clicked = await driver.act(
+        action(driver, { observationId: observation.observationId, arguments: { elementRef: move } }),
+        { approvalGranted: false },
+      );
+      expect(clicked.status).toBe("applied");
+      for (const args of [rectangle, { kind: "viewport" }, { kind: "full-page" }, { kind: "element", elementRef: chart }]) {
+        const stale = await driver.captureArtifact(screenshot(driver, observation, args), allowed);
+        expect(stale.ok).toBe(false);
+        expect(stale).toMatchObject({ status: "refused", requiresReobservation: true });
+      }
+      const fresh = (await driver.observe()).observation;
+      const moved = await driver.captureArtifact(screenshot(driver, fresh, { ...rectangle, x: 180 }), allowed);
+      if (!moved.ok) throw new Error(moved.message);
+      expect(moved.artifact.digest).toBe(before.artifact.digest);
+      expect(moved.artifact.provenance.layoutRevision).not.toBe(before.artifact.provenance.layoutRevision);
+    }, path);
+  });
+
+  it("requires a fresh observation if layout changes while the driver is stamping references", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const first = await driver.captureArtifact(screenshot(driver, observation), allowed);
+      expect(first.ok).toBe(false);
+      expect(first).toMatchObject({ status: "refused", requiresReobservation: true });
+      const fresh = (await driver.observe()).observation;
+      expect((await driver.captureArtifact(screenshot(driver, fresh), allowed)).ok).toBe(true);
+    }, "/capture?during-observe");
+  });
+
+  it("keeps DOM observation available but refuses a capture when the layout cannot be measured in full", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      expect(observation.elementRefs.length).toBeGreaterThan(0);
+      const result = await driver.captureArtifact(screenshot(driver, observation), allowed);
+      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({ status: "refused", requiresReobservation: true });
+    }, "/capture?too-many-nodes");
   });
 
   it("requires a separate grant and keeps the action receipt and preview separate from the artifact", async () => {

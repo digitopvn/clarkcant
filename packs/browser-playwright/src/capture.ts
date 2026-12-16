@@ -47,13 +47,17 @@ export function refuseCapture(message: string, requiresReobservation = true): Br
   return { ok: false, status: "refused", message, requiresReobservation };
 }
 
-// Chromium's own layout counters change when it captures a tall page. Watch the document instead, in an isolated
-// world that the site's scripts cannot patch. Chromium reuses this world until the document is replaced.
-const DOCUMENT_REVISION = `
+// Chromium's layout counters advance on an unchanged full-page capture, while a CSSOM edit can move content
+// without a DOM mutation. Measure rendered fragments, including unreferenced elements and text, in an isolated
+// world. Reject oversized layouts instead of hashing a prefix and trusting the rest of the page.
+const DOCUMENT_REVISION = `(() => {
   if (typeof globalThis.captureRevision !== "number") {
     globalThis.captureRevision = 0;
     const changed = () => globalThis.captureRevision++;
-    new MutationObserver(changed).observe(document, {
+    new MutationObserver(records => {
+      // Observation stamps its own references between the two geometry reads.
+      if (records.some(record => record.attributeName !== "${REF_ATTRIBUTE}")) changed();
+    }).observe(document, {
       subtree: true, childList: true, attributes: true, characterData: true
     });
     document.addEventListener("scroll", event => {
@@ -61,9 +65,40 @@ const DOCUMENT_REVISION = `
     }, true);
     document.fonts.addEventListener("loadingdone", changed);
   }
-  [globalThis.captureRevision, window.devicePixelRatio,
-    document.fonts.status === "loaded" && !document.getAnimations().some(animation => animation.playState === "running")];
-`;
+  const geometry = [];
+  const references = [];
+  const range = document.createRange();
+  const roots = [document];
+  let budget = 16384;
+  for (const root of roots) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (--budget < 0) return null;
+      let fragments;
+      if (node.nodeType === Node.TEXT_NODE) {
+        range.selectNodeContents(node);
+        fragments = range.getClientRects();
+      } else {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+        fragments = node.getClientRects();
+        const ref = node.getAttribute("${REF_ATTRIBUTE}");
+        if (ref && /^el_[a-z0-9]{1,20}_[0-9]{1,3}$/.test(ref)) {
+          if (references.length >= 500) return null;
+          const { x, y, width, height } = node.getBoundingClientRect();
+          references.push([ref, { x, y, width, height }]);
+        }
+      }
+      budget -= fragments.length;
+      if (budget < 0) return null;
+      geometry.push(fragments.length);
+      for (const rect of fragments) geometry.push(rect.x, rect.y, rect.width, rect.height);
+    }
+  }
+  return {
+    revision: globalThis.captureRevision, scale: window.devicePixelRatio, geometry, references,
+    stable: document.fonts.status === "loaded" && !document.getAnimations().some(animation => animation.playState === "running")
+  };
+})()`;
 
 export async function readLayout(session: CDPSession) {
   const { frameTree } = await session.send("Page.getFrameTree");
@@ -77,26 +112,34 @@ export async function readLayout(session: CDPSession) {
     returnByValue: true,
     timeout: 1000,
   });
-  const revision: unknown = result.value;
-  if (!Array.isArray(revision) || typeof revision[0] !== "number" || typeof revision[1] !== "number") {
-    throw new Error("browser layout revision unavailable");
-  }
+  const sample = result.value as {
+    revision: number;
+    scale: number;
+    stable: boolean;
+    geometry: number[];
+    references: [string, Rect][];
+  } | null | undefined;
+  if (!sample || !Array.isArray(sample.geometry)) throw new Error("browser layout revision unavailable");
+  const fingerprint = createHash("sha256").update(JSON.stringify(sample.geometry)).digest("hex");
   const { cssContentSize, cssVisualViewport: view } = await session.send("Page.getLayoutMetrics");
   return {
-    layoutRevision: `${executionContextId}.${revision[0]}`,
-    viewport: { width: view.clientWidth, height: view.clientHeight, scale: revision[1] },
-    stable: revision[2] === true,
-    scroll: { x: view.pageX, y: view.pageY },
-    zoom: view.zoom ?? 1,
-    scale: view.scale,
-    document: cssContentSize,
+    elements: new Map(sample.references),
+    layout: {
+      layoutRevision: `${executionContextId}.${sample.revision}.${fingerprint}`,
+      viewport: { width: view.clientWidth, height: view.clientHeight, scale: sample.scale },
+      stable: sample.stable,
+      scroll: { x: view.pageX, y: view.pageY },
+      zoom: view.zoom ?? 1,
+      scale: view.scale,
+      document: cssContentSize,
+    },
   };
 }
 
 export interface CaptureObservation {
   observation: Observation;
   version: string;
-  layout: Awaited<ReturnType<typeof readLayout>>;
+  layout: Awaited<ReturnType<typeof readLayout>>["layout"];
   elements: Map<string, Rect>;
 }
 
@@ -152,7 +195,9 @@ export async function capturePng(input: {
     bounds = { x, y, width, height };
   } else if (source.kind === "element") {
     const rect = observed.elements.get(source.elementRef);
-    if (!rect) return refuseCapture("the element was not part of the observation");
+    if (!rect || !observation.elementRefs.includes(source.elementRef)) {
+      return refuseCapture("the element was not part of the observation");
+    }
     const x = Math.floor(rect.x);
     const y = Math.floor(rect.y);
     bounds = { x, y, width: Math.ceil(rect.x + rect.width) - x, height: Math.ceil(rect.y + rect.height) - y };
@@ -174,7 +219,8 @@ export async function capturePng(input: {
       const box = await element.boundingBox({ timeout: 1000 });
       if (!isDeepStrictEqual(box, observed.elements.get(source.elementRef))) return false;
     }
-    return isDeepStrictEqual(await readLayout(session), layout) && stillCurrent();
+    const current = await readLayout(session);
+    return isDeepStrictEqual(current.layout, layout) && isDeepStrictEqual(current.elements, observed.elements) && stillCurrent();
   };
   const stale = "the page changed or may contain sensitive input; observe again before capturing";
   if (!(await valid())) return refuseCapture(stale);

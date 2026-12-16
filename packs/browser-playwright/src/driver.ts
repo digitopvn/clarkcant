@@ -2,6 +2,7 @@
 /// <reference lib="dom.iterable" />
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   type AutomationAction,
@@ -451,11 +452,16 @@ export class BrowserDriver {
 
     this.#invalidateCapture();
     const generation = this.#captureGeneration;
-    const { elements, rectangles } = await page.evaluate((attribute: string) => {
+    // Bracket reference collection so a concurrent layout change never becomes the baseline for an earlier view.
+    // A page too large to verify can still be observed for ordinary DOM actions.
+    const measure = () => this.#session && !this.#humanTakeover && !this.#stopped &&
+      readLayout(this.#session).catch(() => undefined);
+    const before = await measure();
+    const elements = await page.evaluate((attribute: string) => {
       const selector = 'a[href], button, input, select, textarea, [role], [data-testid]';
       const nodes = [...document.querySelectorAll(selector)].slice(0, 500);
       let index = 0;
-      const elements = nodes.map((node) => {
+      return nodes.map((node) => {
         index += 1;
         const ref = `el_${Date.now().toString(36)}_${index}`;
         node.setAttribute(attribute, ref);
@@ -480,12 +486,6 @@ export class BrowserDriver {
           (tag === "button" && (lowerType === "submit" || (lowerType === "" && element.closest("form") !== null)));
         return { ref, tag, role: element.getAttribute("role"), name, type, submits };
       });
-      // Measure after stamping the whole page, so the browser can lay it out in one pass.
-      const rectangles = nodes.map((node) => {
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return { x, y, width, height };
-      });
-      return { elements, rectangles };
     }, REF_ATTRIBUTE);
 
     const refs = elements.map((element) => element.ref);
@@ -513,20 +513,16 @@ export class BrowserDriver {
     };
 
     this.#observations.set(observation.observationId, observation);
-    const layout = this.#session && !this.#humanTakeover && !this.#stopped &&
-      await readLayout(this.#session).catch(() => undefined);
-    if (layout && generation === this.#captureGeneration && !this.#humanTakeover && !this.#stopped) {
+    const after = before && await measure();
+    if (
+      before && after && generation === this.#captureGeneration && !this.#humanTakeover && !this.#stopped &&
+      isDeepStrictEqual(before.layout, after.layout)
+    ) {
       // Retain only the latest geometry, separate from the mutable observation returned to the caller.
-      const boxes: CaptureObservation["elements"] = new Map();
-      for (const [index, ref] of refs.entries()) {
-        const rect = rectangles[index];
-        if (rect) boxes.set(ref, rect);
-      }
       this.#captureObservation = {
         observation: structuredClone(observation),
         version: this.#targetVersion,
-        layout,
-        elements: boxes,
+        ...after,
       };
     }
     return { observation, elements, url: page.url(), title: await page.title() };
