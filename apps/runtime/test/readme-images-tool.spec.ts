@@ -163,6 +163,19 @@ it("drafts the four voice selections once in a separate checkout and records a v
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
 });
 
+for (const instruction of [
+  "Thêm mấy ảnh vừa rồi vào README của Atlas.",
+  "Add those same images to the README of Atlas.",
+]) {
+  it("accepts the corrected project and selection once: " + instruction, async () => {
+    const { run, tasks } = setup("execute", instruction);
+    const task = await run();
+    expect(task.state).toBe("succeeded");
+    expect(await run()).toEqual(task);
+    expect(tasks()).toHaveLength(1);
+  });
+}
+
 it("refuses an unnamed or different indexed project before creating a task", async () => {
   const { tool, tasks, projects } = setup();
   const other = repository(projects, "Orion");
@@ -195,6 +208,8 @@ for (const instruction of [
   "Compare these with the Atlas README.",
   "Add two images to the Atlas README.",
   "Do not add these to the Atlas README.",
+  "Add those same images to the README of Atlas only if I agree.",
+  "Đừng thêm mấy ảnh vừa rồi vào README của Atlas.",
   "Đừng thêm vào README của Atlas.",
   "Before you add these to the Atlas README, ask me to confirm.",
   "Wait before you add these to the Atlas README.",

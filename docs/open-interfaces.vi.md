@@ -211,6 +211,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
   lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
   Bản nháp gõ bằng chữ luôn được giữ riêng.
+- Để sửa đích sau khi gửi ảnh PNG bằng giọng nói, hãy đợi Clark trả lời rồi nói, chẳng hạn “Thêm mấy ảnh vừa rồi
+  vào README của Atlas.” Bạn có thể dùng lại ảnh một lần ở lượt nói kế tiếp trên cùng kết nối trong thời hạn hai
+  phút ban đầu. Node kiểm tra lại tin nhắn gần nhất của người dùng, thứ tự tệp và nội dung từng ảnh. Không dùng lại
+  ảnh khi đang chờ tương tác, đã có tin nhắn khác của người dùng hoặc đã có tác vụ README cho yêu cầu đầu tiên.
+  Nếu chấp nhận câu sửa, node lưu lại các tham chiếu trên tin nhắn mới và không gửi thêm biên nhận
+  `attachments-used`. Nếu không thể dùng lại ảnh, hãy kiểm tra yêu cầu trước rồi chọn lại ảnh.
 - Để tạo bản nháp README, hãy nêu tên một dự án Git cục bộ đã được lập chỉ mục, nhắc đến README và đính kèm
   [ảnh đã chọn](../apps/runtime/src/selected-images.ts) trong cùng một yêu cầu bằng chữ hoặc giọng nói. Gửi từ một
   đến tám ảnh PNG tĩnh theo thứ tự mong muốn, không trùng, không trống, tổng dung lượng tối đa 8 MiB. Chỉ host mới đặt

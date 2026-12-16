@@ -45,6 +45,7 @@ import { voiceCredential } from "../voice-live-check.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText } from "../voice-answer.ts";
+import { imageClarification } from "../voice-image-correction.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -338,7 +339,13 @@ export async function answerSpokenSentence(
   { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
-  const outcome = await handleUserMessage(services.conductor, {
+  const clarification = imageClarification(text, attachmentRefs);
+  const outcome = await handleUserMessage(clarification === undefined ? services.conductor : {
+    ...services.conductor,
+    composeFromIntent: async () => ({
+      text: clarification, block: { type: "text", format: "plain", content: clarification, streaming: false },
+    }),
+  }, {
     conversationId: conversationId as never,
     principal: {
       principalId: services.runtime.identity.ownerPrincipalId as never,
@@ -350,7 +357,7 @@ export async function answerSpokenSentence(
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>
-        block.type === "attachment" ? [block.attachment.attachmentId] : [])),
+        block.type === "attachment" ? [block.attachment.attachmentId] : []), message.messageId),
     }),
     // Spoken turns are answered briefly: the session has to read the answer out loud.
     note: widgetContext === undefined ? VOICE_ANSWER_NOTE : `${VOICE_ANSWER_NOTE} ${FOCUSED_WIDGET_NOTE}`,

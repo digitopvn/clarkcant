@@ -29,6 +29,10 @@ export interface ReadmeImagesToolDeps {
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+export function readmeTaskId(nodeId: string, principalId: string, conversationId: string, messageId: string) {
+  return taskIdSchema.parse("task_" + hash([nodeId, principalId, conversationId, messageId, "readme-images:1"]));
+}
+
 /** An intermediate directory can be a junction outside a lexically approved workspace. */
 export function ownsReadmeProject(projects: ProjectFinderDeps, path: string): boolean {
   const physical = realpathSync.native(path);
@@ -63,7 +67,7 @@ function directEdit(text: string, project: string, count: number): boolean {
   if (!selection || !destination) return false;
   const units = ["one một", "two hai", "three ba", "four bốn", "five năm", "six sáu", "seven bảy", "eight tám"];
   const counts = [String(count), ...(units[count - 1]?.split(" ") ?? [])];
-  const words = selection.split(" ");
+  const words = selection.replace(/^(?:those|the|these) same /u, "these ").replace(/ vừa (?:rồi|chọn|gửi)$/u, " này").split(" ");
   if (!words.every((word) => counts.includes(word) ||
     /^(these|the|this|my|all|selected|attached|images?|photos?|pictures?|screenshots?|files?|pngs?|mấy|các|những|ảnh|hình|chụp|màn|tệp|này|đã|chọn|đính|kèm)$/u.test(word))) return false;
   if (words.includes("this") && count !== 1) return false;
@@ -80,7 +84,7 @@ export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, me
   const refs = record.blocks.flatMap((block) => block.type === "attachment" ? [block.attachment] : []);
   if (!refs.length || refs.length > 8 || refs.some((ref) => ref.mime !== "image/png") ||
       refs.reduce((sum, ref) => sum + ref.sizeBytes, 0) > 8 * 1024 * 1024) return;
-  const taskId = taskIdSchema.parse("task_" + hash([tasks.nodeId, principalId, conversationId, messageId, "readme-images:1"]));
+  const taskId = readmeTaskId(tasks.nodeId, principalId, conversationId, messageId);
   const selection = hash([text, refs.map((ref) => [ref.attachmentId, ref.sha256, ref.filename])]);
   return { taskId, text, selection, count: refs.length };
 }
