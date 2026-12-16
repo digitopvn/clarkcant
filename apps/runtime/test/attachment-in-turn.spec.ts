@@ -167,6 +167,23 @@ describe("a text attachment reaching the turn", () => {
     expect(prompt).not.toContain("iVBORw0KGgo");
   });
 
+  it("numbers the person's selection even when upload and alphabetical order differ", async () => {
+    const adapter = await turnWithModel();
+    const first = await uploadText("z.txt", "one");
+    const second = await uploadText("c.txt", "two");
+    const third = await uploadText("a.txt", "three");
+    expect((await send("đọc tên các tệp theo thứ tự tôi chọn", [second, first, third])).status).toBe(200);
+
+    const prompt = adapter.allPrompts()[0] ?? "";
+    const positions = prompt.split("\n").filter((line) => [first, second, third].some((id) => line.includes(id)));
+    expect(positions).toEqual([
+      expect.stringMatching(/^1\. c\.txt /u),
+      expect.stringMatching(/^2\. z\.txt /u),
+      expect.stringMatching(/^3\. a\.txt /u),
+    ]);
+    expect(positions.map((line, index) => line.includes([second, first, third][index]!))).toEqual([true, true, true]);
+  });
+
   it("the inline budget is shared across attachments in one turn", async () => {
     const adapter = await turnWithModel();
     // Eight files, each over the whole per-turn budget, so the ceiling is the turn's and not each file's.
