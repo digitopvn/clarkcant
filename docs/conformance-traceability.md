@@ -39,6 +39,20 @@ also calls ([dev-lease.ts](../packages/widget-cli/src/dev-lease.ts)), proven wit
 one gap remains: `voiceClickParity` needs a voice session, whose prerequisite is a provider account
 (#4) — so `V12` remains `PARTIAL`, with that gap alone.
 
+## Workspace acceptance boundary
+
+[ADR-005](research/adr-005-voice-first-workspace.md) supersedes the requirement to display
+every capability inside a conversation. The rows below retain their original scope. V01
+covers the existing chat client. V17 covers the voice paths and limits recorded in that row.
+Neither establishes that the new workspace works with chat closed.
+
+The [scenario matrix](https://github.com/digitopvn/clarkcant/issues/796) adds pending
+checks to those baselines. V01 maps to UX-01, UX-02, UX-06 and UX-16 for entry, preserved
+work and non-speech access. V17 and T64–T68/T73 map to UX-03–UX-05 and UX-18 for real
+speech, corrected targets, interruption and cancellation. See ADR-005 for the remaining
+mappings. Scripted provider, native device, real speech and independent-host results must
+remain distinct. No existing status or external gate changes with this decision.
+
 ## Acceptance tests
 
 | ID | Status | Scenario | Evidence |

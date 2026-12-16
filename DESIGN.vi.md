@@ -3,17 +3,16 @@
 > [English](DESIGN.md) (mặc định) · Tiếng Việt
 
 > Trạng thái: canonical design direction cho UI/UX.
-> Cập nhật: 2026-10-05.
-> Phạm vi: web, desktop, conversation client, voice, host-owned cards, built-in widgets, custom widgets và marketplace.
+> Cập nhật: 2026-12-16.
+> Phạm vi: web, máy tính, giọng nói, vùng thao tác trực tiếp, chat, thẻ của ứng dụng chủ, widget tích hợp, widget tùy chỉnh và kho ứng dụng.
 
 ## 0. North Star
 
 ClarkCant phải cảm thấy **đơn giản hơn hệ thống đang chạy bên dưới**.
 
-Người dùng chỉ cần học hai thứ:
+**Một Clark, một không gian làm việc liền mạch.** Giọng nói là cách tương tác chính. Người dùng có thể thao tác trực tiếp với kết quả và mở khung chat đầy đủ chức năng khi cần. Họ không bắt buộc phải có mic hay mở bản ghi hội thoại.
 
-1. **Một khung hội thoại duy nhất** — nơi giao việc, xem kết quả, thao tác widget, thay đổi cài đặt, quản lý integrations và điều khiển app.
-2. **Một voice agent duy nhất** — cùng Clark, cùng context, cùng actions, không phải một sản phẩm khác.
+[ADR-005](docs/research/adr-005-voice-first-workspace.vi.md) mô tả mục tiêu. Giữ khả năng tương thích với giao diện hội thoại hiện có. Xem [bảng đối chiếu](docs/conformance-traceability.md) để biết hành vi đã kiểm thử.
 
 Pi session, Jev routing/decision, memory, node topology, tool registry, capability host, worker, package generation và policy engine là hạ tầng. Chúng không được biến thành navigation model mà user phải học.
 
@@ -29,16 +28,13 @@ AI phải làm ClarkCant đơn giản hơn theo thời gian, không phải phứ
 
 ## 1. Design principles bắt buộc
 
-### 1.1 Conversation is the app
+### 1.1 Luôn có thể tiếp cận công việc
 
-- Không thêm sidebar cố định chỉ để chứa navigation.
-- Không thêm session picker vào main UI. Các phiên trước và phiên chạy nền được gọi ra khi cần (`/sessions` hoặc hỏi Clark), và hiện thành một tin nhắn của agent kèm widget danh sách.
-- Không biến widgets thành một dashboard song song.
-- Mục tiêu không phải là giấu đi, mà là gọi ra được. Mọi thứ user có thể cần — phiên, đăng nhập/đăng xuất provider, model và thinking, cài đặt, chẩn đoán — đều gọi ra được bằng chat, voice hoặc slash command, và hiện thành tin nhắn của agent kèm widget UI (một mini app). Slash command, lời nói và voice cùng quy về một typed action.
-- Câu trả lời nào cần cấu trúc thì được ghép thành mini app: khi được nhờ so sánh benchmark của hai model, Clark nghiên cứu rồi trả lời bằng bảng, biểu đồ và sơ đồ ghép nối thành một bề mặt mạch lạc, không phải một bức tường chữ.
-- Settings là surface phụ, mở trên conversation và đóng lại về đúng vị trí cũ. Nút bánh răng, câu "mở cài đặt" gõ hay nói, và `/settings` (`/settings <tab>` cho một tab) đều mở cùng một hộp thoại đó.
-- Marketplace có thể có browser surface, nhưng phải mở từ chat/settings và không trở thành home screen thứ hai.
-- Mọi action quan trọng phải có đường chat và voice tương đương.
+- Khi đóng chat, dùng Orb hoặc điều khiển trực tiếp để gọi lại phiên cũ, việc đang chạy, đăng nhập, lựa chọn mô hình và mức suy luận, cài đặt hoặc chẩn đoán. Giữ thanh tiêu đề của chat, yêu cầu bằng ngôn ngữ tự nhiên và các lệnh như `/sessions`, `/settings <tab>`.
+- Hiển thị kết quả ngay nơi người dùng làm việc. Khung trên vùng làm việc, mục ghim, cửa sổ tách rời và tin nhắn chat có thể cùng tham chiếu một widget. Đổi chế độ xem vẫn giữ bản nháp và lựa chọn. Đóng khung không hủy tác vụ.
+- Cho phép mô tả công cụ mới, kết hợp các nguồn đã cấp quyền, sửa từng phần, lưu và biến tấu với dữ liệu khác. Ví dụ, nhóm khảo sát có thể ghép bản đồ với ghi chú kiểm tra, sửa bộ lọc rồi dùng lại ở địa điểm khác. Thử những cách kết hợp mới với cả lập trình viên lẫn người dùng phổ thông.
+- Cài đặt và kho ứng dụng là giao diện phụ. Khi đóng, trả người dùng về đúng vị trí và tiêu điểm cũ. Tránh thanh điều hướng cố định, bộ chọn phiên và bảng điều khiển song song.
+- Giọng nói, văn bản, lệnh, con trỏ, cảm ứng và bàn phím đều gọi cùng thao tác có kiểu xác định. Chỉ ứng dụng chủ hoặc nền tảng được hiển thị yêu cầu đặc quyền.
 
 ### 1.2 Progressive disclosure
 
@@ -156,8 +152,8 @@ Trên nền sáng, Orb giữ thân kính sẫm của chính nó. Phần lõi là
 
 Desktop host cần hỗ trợ bốn presentation modes, tất cả điều khiển được bằng click, keyboard, chat và voice:
 
-1. normal — conversation đầy đủ.
-2. expanded — conversation rộng/cao hơn cho task nhiều nội dung.
+1. normal — không gian làm việc có thể mở chat đầy đủ.
+2. expanded — thêm chỗ cho tác vụ nhiều nội dung hoặc chat.
 3. compact — thanh nhỏ cho composer/voice status/pinned widget controls.
 4. orb — minimal icon/orb luôn sẵn sàng gọi Clark.
 
@@ -176,10 +172,10 @@ Không cho widget tự gọi generic Electron IPC.
 
 ### 2.2 Pin vs detach
 
-- **Pin:** giữ widget trong không gian conversation; là presentation preference.
+- **Ghim:** giữ widget trong tầm tay khi đổi chế độ xem, chỉ là tùy chọn hiển thị.
 - **Detach:** đưa cùng logical widget instance sang host-owned floating window.
 - **Inline snapshot:** lịch sử bất biến.
-- **Một live owner:** inline/pin/detached không được tạo nhiều effect owners cho cùng instance.
+- **Một nơi điều khiển:** cùng một widget chỉ có một nơi được thực hiện tác động, dù hiện trên vùng làm việc, trong chat, ở mục ghim hay cửa sổ riêng.
 - Detach không tạo session mới.
 - Close detached window không xóa widget state.
 - Voice có thể focus widget đang pin/detach bằng semantic ID và label.
@@ -361,12 +357,12 @@ Onboarding mới nên có tối đa hai khoảnh khắc.
 
 **A. Welcome**
 - ClarkCant + orb.
-- Một câu: “Nói điều bạn muốn làm.”
+- Một câu: “Nói hoặc gõ điều bạn muốn làm.”
 - CTA Bắt đầu.
 - Secondary text nhỏ: “Clark mặc định tự thực thi việc bạn giao. Có thể đổi trong Settings.”
 
 **B. First useful action**
-- vào thẳng conversation;
+- hiển thị Orb cùng các cách nói, gõ hoặc chọn thao tác. Người dùng có thể gõ và thao tác trực tiếp mà không cần mở chat hay cấp quyền dùng mic.
 - nếu model chưa có, sample/local capabilities vẫn dùng được;
 - khi user cần model thật, inline setup card xuất hiện đúng lúc;
 - khi user mở voice lần đầu, inline/host setup voice xuất hiện đúng lúc;
@@ -407,7 +403,9 @@ Onboarding/setup checkpoint phải resumable. Đóng app giữa OAuth/key setup 
 
 ---
 
-## 6. Main conversation UX
+## 6. Khung chat
+
+Các tương tác dưới đây áp dụng khi mở chat. Giữ lịch sử, bản nháp, tệp đính kèm và lệnh dùng được khi tắt giọng nói. Mở chat để tiếp tục cùng công việc mà không lặp lại thao tác.
 
 ### 6.1 Header
 
@@ -731,12 +729,12 @@ chưa có.
 
 ## 7. Voice agent UX
 
-Voice là cùng Clark, không phải tab Settings hoặc app con.
+Cho phép bắt đầu từ Orb khi đóng chat. Nếu chưa dùng được giọng nói, giải thích lý do và giữ cách nhập văn bản, điều khiển trực tiếp cùng trạng thái công việc. Việc thu âm phải có sự đồng ý rõ ràng, có chỉ báo và có thể thu hồi. Thiết bị không hoạt động giữ im lặng khi nhận kết quả.
 
 ### 7.1 Entry
 
-- mic button trong composer;
-- Hey Clark;
+- nút trên Orb hoặc nút mic ở ô soạn thảo,
+- Hey Clark nếu đã bật trên thiết bị,
 - configurable shortcut;
 - chat command “bật voice”.
 
@@ -746,7 +744,7 @@ Voice surface có 3 mức:
 
 1. **Expanded:** orb, live state, transcript, waveform, controls.
 2. **Compact voice bar:** trạng thái + mute + end + expand.
-3. **Orb mode:** chỉ visual listening/speaking indicator; transcript mở khi user yêu cầu.
+3. **Chế độ Orb:** hiển thị trạng thái âm thanh thực, luôn cho phép tắt mic và kết thúc ngay trên thiết bị, mở bản ghi khi được yêu cầu.
 
 ### 7.3 Voice commands điều khiển app
 
@@ -775,7 +773,9 @@ Widget đang focus publish semantic summary:
 - available local actions;
 - available effect actions.
 
-Clark có thể nói “chọn ngày mai trên lịch” và gọi local view action, hoặc “tạo event ngày mai” và gọi server effect action.
+Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
+
+Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
 
 ---
 
@@ -926,7 +926,7 @@ UI phải nhìn khác nhau đủ để user hiểu “đang xem” vs “đang l
 
 Hiện repo đã có: overview/layout, metrics, filter, line/bar/donut, table, calendar, image, carousel, gallery, YouTube/video, CTA và note fixture.
 
-Đây là nền tốt nhưng chưa đủ cho “làm mọi thứ trong conversation”.
+Danh mục cung cấp các thành phần để người dùng tự ghép và biến tấu công cụ.
 
 ### 9.1 P0 — phải bổ sung
 
@@ -1237,7 +1237,7 @@ Package không được tự thay global app theme hoặc global shortcuts nếu
 
 ## 11. Settings redesign
 
-Settings vẫn là modal/surface trên conversation. Không biến thành admin console.
+Mở Cài đặt trên chế độ xem hiện tại và khôi phục trạng thái cùng tiêu điểm khi đóng.
 
 Sáu nhóm, đặt tên theo việc user muốn làm chứ không theo bộ phận của hệ thống:
 
@@ -1597,7 +1597,8 @@ Không dùng generic “Something went wrong” nếu backend có bounded reason
 
 - Minimum target nên hướng tới 40–44 px cho primary touch controls; token 24 px chỉ dùng dense desktop affordance có spacing đủ.
 - Focus visible.
-- Full keyboard path.
+- Dùng được hoàn toàn bằng bàn phím, có danh sách theo thứ tự với nhãn rõ ràng để thay cho điều hướng theo vị trí và kéo thả. Giữ tiêu điểm khi đổi bố cục.
+- Khi đóng chat và từ chối quyền dùng mic, người dùng trình đọc màn hình vẫn có thể chọn, chỉnh sửa, xem kết quả và dừng việc.
 - Text alternatives cho charts/images/complex widgets.
 - State không chỉ bằng màu.
 - Voice transcript accessible.
@@ -1671,8 +1672,8 @@ Target cảm nhận:
 
 Một UI change không complete nếu câu trả lời cho bất kỳ câu nào sau đây là “không”:
 
-1. User có thể hoàn thành bằng chat hoặc voice không?
-2. Main conversation vẫn là surface chính không?
+1. Người dùng có hoàn thành được khi đóng chat và trong tình huống riêng khi không thể nói không?
+2. Mở lại chat có khôi phục đúng công việc, lịch sử và bản nháp mà không lặp lại tác động không?
 3. Có tránh thêm navigation concept mới không cần thiết không?
 4. Control có phản hồi press/focus/loading/error rõ không?
 5. Transition có mượt và có lý do không?

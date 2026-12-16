@@ -25,7 +25,8 @@ Primary sources:
 `CLAUDE.md` includes this file and must remain aligned with it.
 
 If `docs/system-architecture.md` and `docs/system-architecture.png` disagree,
-the PNG is current and the prose must be fixed.
+follow the PNG and fix the prose. Its chat placement labels are superseded by
+[ADR-005](docs/research/adr-005-voice-first-workspace.md).
 
 ## Product philosophy
 
@@ -66,10 +67,10 @@ product usable.
 
 ### Radical simplicity outside, autonomy inside
 
-The user-facing mental model is intentionally tiny:
-
-1. one Clark;
-2. one conversation.
+Build for **one Clark, one continuous workspace**. Voice is the primary
+interaction. The canvas lets people work directly with results. Chat is an
+optional, fully functional view of the same work. Preserve existing history,
+commands, drafts, widgets and pins.
 
 Pi sessions, workers, Jev, memory, models, routing, nodes, package generations,
 and tools are implementation details unless progressive disclosure genuinely
@@ -81,20 +82,14 @@ AI must make the agent runtime simpler, not more complex: simple enough that
 anyone can open it and get work done without learning a single new concept or
 term. A new capability that asks the user to learn a new word is not finished.
 
-Simple outside does not mean hidden. Everything the user may need is
-summonable from the conversation and arrives as an **agent message with widget
-UIs (a mini app)**: past and background sessions, provider sign-in and
-sign-out, model and thinking, settings, diagnostics, results. Asking in words,
-by voice, or with a slash command (`/sessions`, `/login`, `/thinking`, ...)
-returns the same typed result in the same place.
+Make capabilities summonable with chat closed. Keep the equivalent chat
+path, including slash commands and agent messages with interactive widgets.
+Use the same typed actions, targets and results across views.
 
-Answers follow the same rule. When structure helps, Clark composes the reply as
-a mini app rather than a wall of text: "compare the benchmarks of model A and
-B" comes back researched, with tables, charts and diagrams wired into one
-coherent surface.
-
-What stays out of the default view is permanent chrome — dashboards, sidebars,
-pickers — not capability.
+Treat creative range as a product requirement for developers and general
+users alike. People must be able to describe a new tool, combine approved
+capabilities, edit individual parts, save it and remix it with different data.
+Generated UI never grants authority or supplies privileged controls.
 
 Autonomous execution is the default direction. Jev/policy is the escalation
 decision layer. Ask the user only when a meaningful human decision is required,
@@ -135,8 +130,8 @@ or vendor that provides it today. Prefer designs that get simpler as models get
 stronger.
 
 ClarkCant is not an "everything app". It does not try to own every feature; it
-orchestrates the best available models, tools, and extensions behind one simple
-conversation, and adopts better ones as they appear.
+orchestrates the best available models, tools, and extensions in one continuous
+workspace, and adopts better ones as they appear.
 
 ### Philosophy-change gate
 
@@ -232,28 +227,29 @@ Do not preload every linked document for every task.
 
 Before changing a visible flow, read `DESIGN.md`.
 
-- Conversation remains the primary surface; do not make dashboards, permanent
-  sidebars, session pickers, or runtime topology the default mental model.
-- Anything the user can do or inspect must be summonable in the conversation as
-  an agent message carrying widgets (chat, voice, or slash command), never only
-  reachable by hunting through a hidden screen.
-- Settings, marketplace, widget details, and diagnostics are secondary surfaces
-  and must preserve conversation state.
-- Important actions should be reachable through conversation and, where
-  supported, voice.
+- Keep dashboards, permanent sidebars, session pickers and runtime topology
+  out of the default experience.
+- Let people summon work, settings, marketplace, widget details and diagnostics
+  from the Orb, canvas and chat. Restore focus, workspace and conversation state
+  on return. Closing a view never cancels a job.
 - The animated Orb is ClarkCant's signature default identity. Do not remove it.
   Personalization may change bounded palette/effects/physics; reduced motion wins.
 - Prefer progressive disclosure for technical details.
 - Never ship fake controls, fake progress, invented permission/success state, or
   stale/sample data presented as live.
 - Errors should explain what failed, what was preserved, and what happens next.
-- Voice is another interaction mode for the same Clark. Text and voice should
-  converge on the same typed action semantics.
-- Pointer, keyboard, touch, and voice must remain independently usable; visible
-  focus and reduced-motion behavior are required.
+- Never require speech, microphone access or a visible transcript for core
+  journeys. Preserve independent text, keyboard, pointer, touch and supported
+  voice paths, screen-reader access, visible focus and reduced motion.
+- Keep capture explicit, visible and revocable. Interrupting speech stops
+  playback. Cancelling a run and emergency Stop remain distinct host actions.
 
 ## Trust and architecture invariants
 
+- Preserve local-only operation. In Mesh, one home owns workspace metadata.
+  Each node retains its resources, credentials, policy and execution authority.
+  Reuse NodeLink, scoped grants, leases and effect reconciliation. Attaching a
+  client, reopening a view or replaying state never grants rights or reruns work.
 - Jev/policy owns configurable escalation decisions; do not scatter ad-hoc
   confirmation policy across features.
 - Untrusted widgets/extensions do not receive raw secrets, generic Electron IPC,

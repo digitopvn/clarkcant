@@ -1,4 +1,4 @@
-# Agent — Conversation Platform Blueprint v2
+# ClarkCant — Workspace blueprint
 
 > English (default) · [Tiếng Việt](README.vi.md)
 
@@ -6,9 +6,9 @@
 
 ## Product decision
 
-**The conversation is the only interface the user needs to learn.** Desktop and web are clients of a runtime installed independently on a personal machine or a VPS. Paired runtimes can hand off work, exchange data they have been granted access to, and return results into the same conversation. Widgets are interactive areas inside the conversation and can be pinned; extensions extend capabilities through the conversation itself.
+**One Clark, one continuous workspace.** Voice leads. Users can manipulate results on the canvas, create and remix mini-apps, and use full chat whenever they choose. Every core journey needs a path without speech. Desktop, web and paired machines share one runtime family.
 
-The name “Agent” is only a working name; it does not lock in a brand, domain or npm scope.
+[ADR-005](research/adr-005-voice-first-workspace.md) supersedes the v2 chat placement rule and maps its acceptance checks to the new target. This decision does not enable the workspace or change existing evidence.
 
 ## Reading order
 
@@ -35,15 +35,15 @@ The JSON files in [examples](examples/) only illustrate **the app's own contract
 
 Latest user request → scope-lock → system-architecture → topic documents → implementation-plan. The v2 set **replaces** the v1 scope rather than stacking on top of it. Old UI screenshots are visual reference; they do not lock topology, navigation or security promises.
 
-[DESIGN.md](../DESIGN.md) owns the UI/UX direction; [system-architecture.png](system-architecture.png) is the current architecture diagram when it differs from the prose. These are design sources, not evidence that a feature has shipped. In particular, Autonomous is the target policy; the current command execution path still uses approval, see [model-turn.ts](../apps/runtime/src/model-turn.ts) and [gateway.ts](../apps/runtime/src/gateway.ts).
+[DESIGN.md](../DESIGN.md) owns the UI/UX direction; [system-architecture.png](system-architecture.png) takes precedence over the prose except for the chat placement labels superseded by ADR-005. These are design sources, not evidence that a feature has shipped. In particular, Autonomous is the target policy; the current command execution path still uses approval, see [model-turn.ts](../apps/runtime/src/model-turn.ts) and [gateway.ts](../apps/runtime/src/gateway.ts).
 
 ## Release scope
 
 - First desktop client: macOS Apple Silicon; shared web client for server nodes.
 - Headless runtime: Linux VPS; OCI image first, bundled Node runtime package + service installer later within the same release gate.
 - Nodes of the same owner pair and exchange task/message/artifact/status; no multi-master DB sync is needed.
-- Built-in rich widgets + custom sandboxed mini-apps/MCP Apps; pinned within the conversation space.
-- Install/setup/auth/reload through chat with consent and rollback, with clearly stated limits.
+- Built-in widgets and sandboxed mini-apps/MCP Apps share instance identity across workspace views and pins.
+- Setup, installation, authentication and reload remain accessible with chat open or closed, subject to consent and rollback limits.
 - Browser Use and Computer Use are key capabilities, with drivers packaged as extensions; permissions and lifecycle live in core.
 - Voice shares the task/action model; native mobile and a commercial marketplace are not part of this release.
 

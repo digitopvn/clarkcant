@@ -1,0 +1,32 @@
+# Ma trận nghiệm thu
+
+Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](https://github.com/digitopvn/clarkcant/issues/796). Áp dụng quy tắc #784 cho mọi dòng. Đối chiếu chat với không gian làm việc trên cùng tác vụ. Chạy trên máy cá nhân, trình duyệt nối máy chủ và cặp máy độc lập khi phù hợp.
+
+| Ca | Mốc | Chủ trì | Kết quả phải quan sát |
+| --- | --- | --- | --- |
+| UX-01 | M5 | #786 | Từ chối mic, thả ảnh, giữ bản nháp qua đăng nhập |
+| UX-02 | M5 | #786 | Tắt loa tại máy, vẫn đọc phụ đề, không tự bật lại mic |
+| UX-03 | M1 | #788 | Phân biệt getUserId và getUserID, chỉ giao một việc trên dev |
+| UX-04 | M1 | #788 | Bố cục đổi giữa câu không làm đổi mục tiêu |
+| UX-05 | M2, M8 | #795 | Ngắt tiếng, hỏi rõ việc cần hủy, xác minh tiến trình còn lại |
+| UX-06 | M9 | #787 | Mở lại 30 khung đúng tiêu điểm, ghim và bản nháp |
+| UX-07 | M6 | #789 | Liên kết ảnh, vị trí và chi phí, tách ảnh thiếu tọa độ |
+| UX-08 | M6 | #789 | Đổi thời lượng, tính chi phí và đánh dấu lệch âm thanh |
+| UX-09 | M10 | #791 | Đổi cột, đơn vị và dữ liệu với quyền mới |
+| UX-10 | M7 | #793 | Hoàn tác đúng chỉnh sửa, tách kết quả đến muộn |
+| UX-11 | M0, M12 | #785 | Giữ hai bản khi xung đột, không phát lại hiệu ứng |
+| UX-12 | M11 | #790 | Phân biệt xem cục bộ, tải lên và xử lý từ xa |
+| UX-13 | M12 | #792 | Mất máy GPU sau khi gửi, chỉ một lần tính phí |
+| UX-14 | M13 | #794 | Xem trên điện thoại, chú thích trên máy tính bảng, không giành âm thanh |
+| UX-15 | M2, M8 | #795 | Xác minh bản soát theo hàm băm, báo cũ khi nội dung đổi |
+| UX-16 | M9 | #787 | Tạo, sửa, phục hồi bằng bàn phím và trình đọc màn hình |
+| UX-17 | M3 | #786, #799, #795 | Đúng bốn ảnh, giữ nguyên tệp gốc |
+| UX-18 | M3 | #797, #788 | Chỉ lấy A và B khi con trỏ kết thúc ở C |
+| UX-19 | M9 | #798, #787 | Giữ số theo phiên bản, hỗ trợ loại trừ và hủy |
+| UX-20 | M4 | #800 | Chụp hai nguồn, chụp lại một vùng, xem README và hoàn tác |
+
+## Điều kiện M14
+
+Mỗi lần thử ghi thiết bị, commit, nhà cung cấp, nguồn âm thanh, trạng thái trước và sau, số tác động thật, lần hỏi lại, thời gian phục hồi, thao tác thủ công, CPU, bộ nhớ, token và chi phí trên mỗi lần thành công. Chỉ dùng âm thanh tự nguyện, ẩn danh và tách người nói giữa các tập. Ghi cả lỗi và mẫu số theo vùng giọng, nhóm lập trình viên và người dùng phổ thông. Giữ lại tình huống sáng tạo chưa cho người triển khai biết.
+
+Tối thiểu 200 câu Việt–Anh và 12 người nói. Đúng mục tiêu quan trọng và tham chiếu tự nhiên ≥95%, chọn rõ ràng ≥99%, hoàn thành ≥90% cho từng nhóm. Báo trung vị và p95 từ lúc nói xong đến phản hồi có ích (p95 ≤1,5 giây) và phản hồi chọn cục bộ (p95 <150 ms). Một thao tác không được phép, sai đích gây hại, ghi trùng hoặc mất lịch sử cũng chặn phát hành phần liên quan. Trạng thái chưa đo không được tính là đạt.

@@ -1,17 +1,19 @@
-# System Architecture v2 — Conversation Platform
+# System Architecture v2 — ClarkCant
 
 > English (default) · [Tiếng Việt](system-architecture.vi.md)
 
-**Date:** 16/09/2026, updated 19/09/2026 · **Status:** design; the implemented parts live in `apps/` and `packages/` of this repo, and the code is the source of truth for behavior — this document holds the boundaries, decisions and where each part lives. Latest overview diagram: [system-architecture.png](system-architecture.png); when the text and the diagram differ, the diagram wins and the text must be fixed to match.
+**Blueprint:** 16/09/2026, updated 16/12/2026 · **Status:** design; the implemented parts live in `apps/` and `packages/` of this repo, and the code is the source of truth for behavior — this document holds the boundaries, decisions and where each part lives. Latest overview diagram: [system-architecture.png](system-architecture.png); the diagram takes precedence except for the chat placement labels superseded by [ADR-005](research/adr-005-voice-first-workspace.md).
 **Scope:** [scope-lock.md](scope-lock.md). All APIs/types named `agent.*`, NodeLink and CapabilityPack below are proposed app contracts, not official Pi/MCP APIs.
 
 ## 1. Core architecture change
 
-There is no longer a "desktop app with a helper, and later we move the helper to a server" design. The product is a **portable runtime with many conversation clients** from the start. Desktop is a distribution made of runtime + Electron shell; server is the same runtime without Electron, with an optional web client. Running two nodes does not require a cloud account with the app developer.
+A portable runtime serves desktop and web. Desktop can run locally or connect to a server. The server runs the same runtime without Electron. Pairing machines does not require a ClarkCant cloud account.
 
 The core does not try to turn the whole network into one computer with a shared filesystem and database. Each node has its own identity, permissions, credentials and resources. Seamlessness lives in communication, delegation and presentation; not in hiding every difference or copying secrets around automatically.
 
-Where this goes next — replaceable agent runtimes, capability discovery, one consent before reach expands, standing work and self-improvement — is described as **target architecture, not shipped** in [adaptive-substrate.md](adaptive-substrate.md). This document keeps describing what runs now.
+**Workspace target.** Voice, canvas and optional full chat share one command gateway and typed actions. The Orb can summon work with chat closed. A scene references a conversation, run, widget instance or immutable artifact revision by scoped identity. Camera position, zoom and selection belong to the client. Capture the intended selection at input time and revalidate revision, grant and ownership before acting. A generated composition can arrange existing capabilities but cannot mint a grant, render trusted approval UI or create a second task engine.
+
+Where this goes next — replaceable agent runtimes, capability discovery, one consent before reach expands, standing work and self-improvement — is described as **target architecture, not shipped** in [adaptive-substrate.md](adaptive-substrate.md). The diagram below shows the existing conversation client and runtime boundaries.
 
 ## 2. Overview diagram
 
@@ -109,11 +111,12 @@ A remote task does not mean audio has to route through every VPS. The client can
 |---|---|---|
 | Owner / Principal | User, client, peer node or extension identity | Auth/policy of the node receiving the request |
 | Node | One runtime installation, with a key identity and capability inventory | The node itself |
+| Workspace and scenes (target) | Shared work and references for one context | One home for metadata, with separate per-client views |
 | Conversation | Timeline the user interacts with | One home node at a time |
 | Task | User goal, revisions, outcomes | The node that created the task; a child task on an execution node has lineage |
 | Run | A specific attempt on a task revision | Execution node |
 | Pi session | Agent context and session history | One worker owner; never on several nodes at once |
-| Resource | Workspace, file, browser profile, desktop, integration account | The node holding the resource |
+| Resource | Project directory, file, browser profile, desktop, integration account | The node holding the resource |
 | Delegation | Scope of work and capabilities delegated | Sender grant + receiver policy, intersected |
 | Surface snapshot | UI response at a point in time | Home conversation store |
 | Widget instance | Mini-app with persistent state, actions, connections | One instance owner node; user/account scoped |
@@ -842,7 +845,7 @@ The directories do not force dozens of services. Start the core modules in one r
 
 ## 15. Mandatory invariants for implementation
 
-- A conversation has one home authority; a run has one execution owner.
+- One home orders workspace metadata. Each conversation has one timeline authority and each run has one execution owner.
 - Retrying the same command does not create a second logical task; an unknown external effect is not replayed automatically.
 - A pack update/reload does not change permissions, silently change an action target or lose a continuation.
 - A pin does not turn on a task/camera/music/subscription without permission.
