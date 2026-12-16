@@ -132,13 +132,13 @@ describe("settling an utterance", () => {
     expect(unchanged.provenance.retry?.outcome).toBe("kept-original");
     expect(unchanged.text).toBe("sửa lỗi useEffect trong ui state");
     const settled = await settleUtterance({
-      utterance: utterance(text, { confidence: 0.8, spans: [{ start, end: text.length, confidence: 0.3 }] }),
+      utterance: utterance(text, { confidence: 0.8, spans: [{ start, end: start + "use effect".length, confidence: 0.3 }] }),
       context: CONTEXT,
       audio: AUDIO,
-      retry: async () => "sửa lỗi use effect trong use state",
+      retry: async () => "sửa lỗi useEffect trong ui state",
     });
     expect(settled.provenance.retry).toEqual({ reason: "low-confidence-technical-span", outcome: "used-retry" });
-    expect(settled.text).toBe("sửa lỗi useEffect trong useState");
+    expect(settled.text).toBe("sửa lỗi useEffect trong ui state");
     expect(settled.provenance.confidence).toEqual({ utterance: 0.8, lowestSpan: 0.3, lowSpans: 1 });
   });
 
@@ -171,10 +171,29 @@ describe("choosing between two readings", () => {
     expect(preferAlternative("đổi tên hàm get user ID cho rõ hơn", "đổi tên hàm getUserId cho rõ hơn", context)).toBe(false);
   });
 
-  it("accepts an unambiguous second reading of a shared alias only with the same surrounding words", () => {
+  it("keeps shared aliases ambiguous even when the recognizer picks a spelling on retry", () => {
     const context = buildRecognitionContext({ symbols: ["playWrite"] });
-    expect(preferAlternative("đừng sửa play write trong file", "đừng sửa Playwright trong file", context)).toBe(true);
+    expect(preferAlternative("đừng sửa play write trong file", "đừng sửa Playwright trong file", context)).toBe(false);
     expect(preferAlternative("đừng sửa play write trong file", "sửa Playwright trong file", context)).toBe(false);
+  });
+
+  it("can resolve a fuzzy spelling to an exact provider only when all surrounding words stay intact", () => {
+    const context = buildRecognitionContext({ providers: ["OpenCloud", "OpenClout"] });
+    const original = "đừng thử openclou trong dự án";
+    expect(preferAlternative(original, "đừng thử OpenCloud trong dự án", context)).toBe(true);
+    expect(preferAlternative(original, "thử OpenCloud trong dự án", context)).toBe(false);
+  });
+
+  it("cannot remove a negation by introducing a symbol inside a broad confidence span", async () => {
+    const text = "kiểm tra use effect rồi do not deploy";
+    const result = await settleUtterance({
+      utterance: utterance(text, { spans: [{ start: 0, end: text.length, confidence: 0.2 }] }),
+      context: buildRecognitionContext({ symbols: ["doNow"] }),
+      audio: AUDIO,
+      retry: async () => "kiểm tra use effect rồi do now deploy",
+    });
+    expect(result.text).toBe("kiểm tra useEffect rồi do not deploy");
+    expect(result.provenance.retry?.outcome).toBe("kept-original");
   });
 
   it("does not trade a changed command for additional vocabulary on a low-confidence retry", () => {

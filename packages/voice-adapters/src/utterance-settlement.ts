@@ -7,7 +7,7 @@ import {
 
 import type { SpeechRecognitionAdapter } from "./recognition.ts";
 import { type NormalizationResult, normalizeTranscript } from "./transcript-normalizer.ts";
-import { editDistance, wordErrorRate } from "./transcription-metrics.ts";
+import { wordErrorRate } from "./transcription-metrics.ts";
 
 /**
  * From a final recognition result to the canonical utterance.
@@ -177,57 +177,34 @@ function provenanceOf(
  *
  * - the retry must be the same sentence (at most half its words differ), so a retry that misheard everything cannot
  *   replace one that misheard one word;
- * - only one ambiguous span may resolve, to one of its original candidates. A second hearing cannot
- *   distinguish names that sound identical and differ only in case or separators;
- * - for low confidence, allow a local repair of a spoken symbol, keeping every other word unchanged.
+ * - an alias shared by multiple targets stays unresolved. A second spelling can only settle a
+ *   fuzzy match if it names an original candidate and leaves the surrounding words intact;
+ * - confidence alone cannot license replacing words. The retry may confirm a known normalization.
  */
 export function preferAlternative(
   original: string, alternative: string, context: RecognitionContext, lowTechnicalSpans: number | readonly RecognitionSpan[] = [],
 ): boolean {
   if (alternative.trim() === "" || wordErrorRate(original, alternative) > MAX_RETRY_DIVERGENCE) return false;
-  const source = original;
-  original = original.normalize("NFC");
-  alternative = alternative.normalize("NFC");
-  const before = normalizeTranscript(original, context);
-  const after = normalizeTranscript(alternative, context);
+  const source = original.normalize("NFC");
+  const retry = alternative.normalize("NFC");
+  const before = normalizeTranscript(source, context);
+  const after = normalizeTranscript(retry, context);
   if (before.abstained.length > 0) {
     if (after.abstained.length !== before.abstained.length - 1 || after.technical.length <= before.technical.length) return false;
-    return before.abstained.some(({ start, end, candidates }) =>
-      candidates.some((candidate) => {
-        if (original.slice(0, start) + candidate + original.slice(end) !== alternative) return false;
-        const spoken = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
-        return !context.terms.some((term) => spoken(term.text) === spoken(candidate) &&
-          (term.text !== candidate || term.kind === "command"));
-      }),
+    return before.abstained.some(({ start, end, candidates, near }) =>
+      near && candidates.some((candidate) => source.slice(0, start) + candidate + source.slice(end) === retry),
     );
   }
-  // Legacy callers with only a count have no position evidence for a repair.
-  if (typeof lowTechnicalSpans === "number" || !lowTechnicalSpans.length || source !== original) return false;
-  if (after.abstained.length !== 0 || after.technical.length !== before.technical.length + 1) return false;
+  if (typeof lowTechnicalSpans === "number" || source !== original || before.text !== after.text || source === retry) return false;
 
-  // The second pass may improve a split name ("ui state" to "use state"). Counting new
-  // vocabulary alone also rewarded dropping a negation or changing a command elsewhere.
-  return after.technical.some(({ start, end }) => {
-    const prefix = alternative.slice(0, start);
-    const suffix = alternative.slice(end);
-    const originalEnd = original.length - suffix.length;
-    if (originalEnd <= start || !original.startsWith(prefix) || !original.endsWith(suffix)) return false;
-    if (before.technical.some((span) => overlaps(span, { start, end: originalEnd }))) return false;
-    const heard = original.slice(start, originalEnd);
-    const retry = alternative.slice(start, end);
-    if (!after.changes.some((change) => change.kind === "symbol" && change.rule === "spacing" && change.from === retry)) return false;
-    if (!/^[a-z]+(?: [a-z]+)+$/u.test(heard) || !/^[a-z]+(?: [a-z]+)+$/u.test(retry)) return false;
-    const words = heard.split(" ");
-    const corrected = retry.split(" ");
-    if (words.length !== corrected.length) return false;
-    const changed = words.findIndex((word, index) => word !== corrected[index]);
-    if (changed < 0 || words.slice(changed + 1).join(" ") !== corrected.slice(changed + 1).join(" ")) return false;
-    const from = words[changed]!;
-    const to = corrected[changed]!;
-    const at = start + words.slice(0, changed).join(" ").length + (changed === 0 ? 0 : 1);
-    return lowTechnicalSpans.some((span) => span.start <= at && span.end >= at + from.length) &&
-      from[0] === to[0] && editDistance([...from], [...to]) <= 2;
-  });
+  // Consider only the exact technical span the provider marked uncertain. A broad span
+  // can also contain a negation, a different symbol, or an unrelated command.
+  return before.technical.some(({ start, end }) =>
+    lowTechnicalSpans.some((span) => span.start === start && span.end === end) &&
+    before.changes.some(({ from, to }) =>
+      source.slice(start, end) === from && source.slice(0, start) + to + source.slice(end) === retry,
+    ),
+  );
 }
 
 /** The session context with the uncertain candidates first and at full weight, for a retry. */

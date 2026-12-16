@@ -582,14 +582,16 @@ describe("a session with a dedicated recognizer", () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
-    const retry = Promise.withResolvers<string>();
-    const started = Promise.withResolvers<void>();
+    let finishRetry!: (text: string) => void;
+    let signalStart!: () => void;
+    const retry = new Promise<string>((resolve) => { finishRetry = resolve; });
+    const started = new Promise<void>((resolve) => { signalStart = resolve; });
     const client = await open({
       createRecognizer: () => recognizer,
       recognitionContext: async () => CONTEXT,
       utteranceRetry: () => {
-        started.resolve();
-        return retry.promise;
+        signalStart();
+        return retry;
       },
       answer: agent.answer,
     }, live);
@@ -597,17 +599,17 @@ describe("a session with a dedicated recognizer", () => {
     await settle();
     const first = "đổi tên biến voice session cho rõ hơn";
     recognizer.emit("voice-1:s0", first, true);
-    await started.promise;
+    await started;
     recognizer.fail();
     live.hear("khoan, giữ lại tên cũ");
     await settle();
-    retry.resolve(first);
+    finishRetry(first);
     await client.waitFor((control) => control["text"] === "ok 2", "the correction");
     expect(agent.asked).toEqual([first, "khoan, giữ lại tên cũ"]);
     expect(client.userLines().filter((line) => line.final).map((line) => line.text)).toEqual(agent.asked);
   });
 
-  it("recognizes an ambiguous alias again with its own audio, and keeps the reading that resolves it", async () => {
+  it("retries with the utterance's own audio but leaves a shared spoken alias unresolved", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
@@ -633,13 +635,14 @@ describe("a session with a dedicated recognizer", () => {
     recognizer.emit("voice-1:s0", "kiểm tra play write trong file này", true);
 
     await client.waitFor((control) => control["type"] === "transcript" && control["role"] === "assistant", "the answer");
-    expect(agent.asked).toEqual(["kiểm tra Playwright trong file này"]);
+    expect(agent.asked).toEqual(["kiểm tra play write trong file này"]);
     expect(retried).toEqual([{ audio: [9, 8, 7, 6], reason: "ambiguous-technical-span", first: "playWrite" }]);
     expect(provenance).toHaveLength(1);
-    expect(provenance[0]?.retry).toEqual({ reason: "ambiguous-technical-span", outcome: "used-retry" });
+    expect(provenance[0]?.retry).toEqual({ reason: "ambiguous-technical-span", outcome: "kept-original" });
+    expect(provenance[0]?.abstained).toBe(1);
     // The operator line names what happened, never what was said.
     const line = describeRecognition(provenance[0]!);
-    expect(line).toContain("retry=ambiguous-technical-span:used-retry");
+    expect(line).toContain("retry=ambiguous-technical-span:kept-original");
     expect(line).not.toContain("kiểm tra");
     expect(line).not.toContain("Playwright");
   });
