@@ -1,0 +1,190 @@
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { observationIdSchema, type AutomationAction } from "@clarkcant/contracts";
+import { afterAll, beforeAll, expect } from "vitest";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { contentFrame } from "../src/content-frame.ts";
+import { createDriver, type BrowserDriver, type BrowserCaptureRegion } from "../src/driver.ts";
+
+const { it, settled } = trackedTests(60_000);
+const server = createServer((request, response) => {
+  const intro = `<p>Introduction</p><h1>Getting started</h1><p>More text</p>`;
+  const content = `<h1>Welcome</h1><p>First paragraph</p><p>Second paragraph</p><h2>More</h2>`;
+  const guide = `<div class="layout">
+    <aside><h2>On this page</h2></aside>
+    ${request.url === "/column" ? `<main class="column">${content}</main>` : `<main><article>${content}</article></main>`}
+    <nav>Contents</nav>
+  </div>`;
+  const lead = `<div><h1>Welcome</h1><p>Read the guide</p></div>`;
+  const split = `<div class="lead">${lead}
+    <img width="160" height="174" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+  </div>`;
+  const cards = `<article class="cards"><h2>More articles</h2></article>`;
+  const pages: Record<string, string> = {
+    "/home": `<main>${intro}</main>`,
+    "/hero": `<header>${intro}</header><main></main>`,
+    "/split": `<main>${split}</main>`,
+    "/bleed": `<main class="bleed">${split}</main>`,
+    "/standalone": `<div class="lead">${lead}</div>${cards}`,
+    "/overlapping-cards": `${split}${cards}`,
+  };
+  const page = pages[request.url ?? ""] ?? guide;
+  response.writeHead(200, { "content-type": "text/html" });
+  response.end(`<!doctype html><style>
+    * { margin: 0 }
+    .layout, main { position: relative; height: 110vh }
+    body > main > h1 + p { height: 100vh }
+    header { height: 240px }
+    .lead { display: flex; gap: 40px; height: ${request.url === "/overlapping-cards" ? 120 : 220}px }
+    .bleed .lead img, .bleed .lead p { height: 100vh }
+    .cards { margin: 0; display: flow-root; height: 100vh }
+    article, .column { margin: 0 137px 0 179px; height: 100%; background: ivory }
+    nav, aside { position: absolute; top: 0; height: 100%; background: coral }
+    nav { left: 0; width: ${request.url === "/overlap" ? 180 : 179}px }
+    aside { right: 0; width: 137px }
+    h1 { height: 60px }
+    p { height: 32px }
+    h1 + p { margin-top: 11px }
+    p + p { margin-top: 12px }
+    h2 { margin-top: 23px; height: 36px }
+  </style><div style="height:48px">Site menu</div>${page}`);
+});
+let origin: string;
+let profileDir: string;
+let driver: BrowserDriver;
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no port assigned");
+  origin = `http://127.0.0.1:${address.port}`;
+  profileDir = mkdtempSync(join(tmpdir(), "clarkcant-framing-"));
+  const result = createDriver({
+    nodeId: "node_test", profileName: "framing", profileDir, allowedOrigins: [origin], deviceScaleFactor: 1.25,
+  });
+  if (!result.ok) throw new Error(result.refused);
+  driver = result.driver;
+  driver.startLease();
+});
+
+afterAll(async () => {
+  await settled();
+  await driver?.close();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (profileDir) await removeTestDirectory(profileDir);
+}, 60_000);
+
+function action(operation: "navigate" | "screenshot", args: Record<string, unknown>, id = "obs_none"): AutomationAction {
+  return {
+    operation, arguments: args, actionId: `act_${operation}`, observationId: observationIdSchema.parse(id),
+    targetId: driver.target.targetId, leaseEpoch: driver.leaseEpoch, expectedTargetVersion: driver.targetVersion,
+    consequential: false,
+  };
+}
+
+async function open(path: string) {
+  const navigation = await driver.act(action("navigate", { url: origin + path }), { approvalGranted: false });
+  if (navigation.status !== "applied") throw new Error(navigation.message);
+  const observed = await driver.observe();
+  if (!observed.captureRegions?.length || !observed.observation.viewport) throw new Error("no layout");
+  return { observed, regions: observed.captureRegions, viewport: observed.observation.viewport };
+}
+
+it("ends an overview before the next paragraph whether the headline is above or inside main", async () => {
+  const { observed, viewport, regions } = await open("/home");
+  expect(regions.at(-1)?.clipped).toBe(true);
+  expect(contentFrame(observed, "overview")).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: viewport.width, height: 48 + 32 + 60 + 5,
+  });
+  expect(contentFrame((await open("/hero")).observed, "overview")).toEqual(contentFrame(observed, "overview"));
+});
+
+it("keeps the complete illustration alongside the copy and refuses to cut it at the next article", async () => {
+  const { observed, viewport, regions } = await open("/split");
+  const main = regions.find(({ role }) => role === "main")!;
+  const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "overview");
+  expect(frame(regions)?.height).toBe(Math.floor((48 + 174 + viewport.height) / 2));
+  expect(frame(regions.filter((part) => part !== main))).toEqual(frame(regions));
+  expect(frame([...regions, main])).toBeUndefined();
+  expect(contentFrame((await open("/overlapping-cards")).observed, "overview")).toBeUndefined();
+});
+
+it("allows a side image extending below the viewport but refuses a cropped side edge", async () => {
+  const { observed, viewport, regions } = await open("/bleed");
+  const image = regions.find(({ role }) => role === "img")!;
+  expect(image.clipped).toBe(true);
+  expect(contentFrame(observed, "overview")?.height).toBe(48 + 60 + 5);
+  const bounds = { ...image.bounds, width: viewport.width - image.bounds.x };
+  const captureRegions = regions.map((part) => part === image ? { ...part, bounds } : part);
+  expect(contentFrame({ ...observed, captureRegions }, "overview")).toBeUndefined();
+});
+
+it("frames an unambiguous headline and paragraph before the first article without a main landmark", async () => {
+  const { observed, regions } = await open("/standalone");
+  const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "overview");
+  const title = regions.find(({ role }) => role === "heading")!;
+  const paragraph = regions.find(({ role }) => role === "paragraph")!;
+  expect(frame(regions)?.height).toBe(48 + Math.floor((60 + 11 + 32 + 220) / 2));
+  expect(frame([...regions, title])).toBeUndefined();
+  expect(frame(regions.filter((part) => part !== paragraph))).toBeUndefined();
+  expect(frame(regions.map((part) => part === paragraph ? { ...part, clipped: true } : part))).toBeUndefined();
+  expect(contentFrame(observed, "section")).toBeUndefined();
+});
+
+it("captures the first complete article section in CSS pixels between adjacent sidebars", async () => {
+  const { observed, viewport } = await open("/guide");
+  const frame = contentFrame(observed, "section");
+  if (!frame) throw new Error("expected an article");
+  expect(frame).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 179, y: 48, width: viewport.width - 179 - 137,
+    height: 60 + 11 + 32 + 12 + 32 + 11,
+  });
+  const result = await driver.captureArtifact(action("screenshot", frame, observed.observation.observationId), {
+    approvalGranted: false, captureAllowed: true,
+  });
+  if (!result.ok) throw new Error(result.message);
+  expect(result.artifact).toMatchObject({ width: frame.width, height: frame.height });
+  expect(contentFrame((await open("/column")).observed, "section")).toEqual(frame);
+  expect(contentFrame((await open("/overlap")).observed, "section")).toBeUndefined();
+});
+
+it("refuses missing, ambiguous, and incomplete sections without skipping to another heading", async () => {
+  const { observed, regions } = await open("/guide");
+  const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "section");
+  const main = regions.find((region) => region.role === "main")!;
+  const article = regions.find((region) => region.role === "article")!;
+  const headings = regions.filter((region) => region.role === "heading" && region.bounds.x === article.bounds.x);
+  const paragraph = regions.find((region) => region.role === "paragraph")!;
+  expect(frame([...regions].reverse())).toEqual(contentFrame(observed, "section"));
+  expect(headings).toHaveLength(2);
+  for (const region of [main, article, headings[0]!]) {
+    expect(frame([...regions, region])).toBeUndefined();
+  }
+  for (const region of [main, ...headings]) {
+    expect(frame(regions.filter((part) => part !== region))).toBeUndefined();
+  }
+  expect(frame(regions.filter((part) => part.role !== "paragraph"))).toBeUndefined();
+  for (const region of [...headings, paragraph]) {
+    expect(frame(regions.map((part) => part === region ? { ...part, clipped: true } : part))).toBeUndefined();
+  }
+});
+
+it("does not guess from absent, truncated or invalid layout hints", async () => {
+  const { observed, regions, viewport } = await open("/home");
+  const title = regions.find((region) => region.role === "heading")!;
+  const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "overview");
+  expect(frame([])).toBeUndefined();
+  expect(frame(regions.filter((part) => part.role !== "paragraph"))).toBeUndefined();
+  expect(frame(regions.filter((part) => part !== title))).toBeUndefined();
+  expect(frame([...regions, title])).toBeUndefined();
+  expect(frame(regions.map((part) => part === title ? { ...part, clipped: true } : part))).toBeUndefined();
+  expect(frame([...regions, ...Array<BrowserCaptureRegion>(128 - regions.length).fill(regions.at(-1)!)])).toBeUndefined();
+  for (const change of [{ x: -1 }, { y: 2.5 }, { height: 0 }, { width: Infinity }, { x: viewport.width }]) {
+    const invalid = { ...title, bounds: { ...title.bounds, ...change } };
+    expect(frame(regions.map((part) => part === title ? invalid : part))).toBeUndefined();
+  }
+});

@@ -106,6 +106,18 @@ Login có **human takeover state**. User thao tác trong managed preview/browser
 
 Browser preview không reuse main conversation WebContents. Link/redirect đi qua URL policy; raw CDP endpoint không đưa cho widget hoặc peer không có session grant. Embedded mini-app và browser automation target là hai security contexts khác nhau.
 
+### Kiểm tra trang chủ công khai của dự án
+
+Từ kho mã nguồn đã cài các gói phụ thuộc, Git, GitHub CLI đã đăng nhập và Chromium của Playwright chạy được trong môi trường cách ly, hãy dùng [lệnh kiểm tra](../tools/probe-project-website.mjs) với một dự án công khai mà bạn tin cậy. Thay hai đối số bằng thư mục gốc của kho cục bộ và đúng tên chủ sở hữu cùng tên kho trên GitHub.
+
+```sh
+node tools/probe-project-website.mjs <checkout> <owner/repo> --observe-homepage --capture
+```
+
+Lệnh lập chỉ mục thư mục đã chọn trong bộ nhớ và dùng `gh` để lấy thông tin trang chủ của kho công khai. Địa chỉ kho từ xa phải khớp. Git phải theo dõi README.md ở thư mục gốc và tệp này không được có thay đổi. Hai cờ cho phép quan sát và chụp ảnh riêng biệt trong lần chạy này. Liên kết trong README và nội dung trang không có quyền cấp phép. Nếu thiếu quyền, Clark không mở trang. [Máy thực thi](../apps/runtime/src/project-website.ts) kiểm tra lại danh tính kho, HEAD, nhánh và nội dung tệp gốc trước khi trả kết quả.
+
+Clark chỉ mở trang gốc HTTPS công khai sau khi kiểm tra và cố định địa chỉ IP. Clark kết nối trực tiếp vì [proxy HTTP tự phân giải tên miền](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md). Nếu mạng bắt buộc dùng proxy, bước kiểm tra có thể không thực hiện được. Trình duyệt dùng hồ sơ mới, tải một trang HTML, tắt JavaScript của trang, chặn chuyển hướng, nhập liệu và tài nguyên từ nguồn khác. Clark quan sát lại tối đa ba lần để chọn vùng có tiêu đề chính và từ chối bố cục không hỗ trợ, kể cả vùng chứa canvas chưa được vẽ. Báo cáo có kích thước, mã băm, dung lượng và thời gian. Ảnh chỉ nằm trong bộ nhớ để kiểm tra tại chỗ. Lệnh này không đánh giá được độ chính xác của nội dung động, không mở dashboard, lưu ảnh, sửa README hay cấp thêm quyền cho tiến trình nền hoặc phiên thoại.
+
 ## 6. Computer Use trên macOS
 
 App phải dẫn user cấp Accessibility và capture-related permissions qua OS-supported flow. Không dùng computer tool tự bấm cấp quyền. Signing/update có thể ảnh hưởng TCC, phải test binary đúng distribution, không chỉ CLI trong terminal dev [R15–R16].
