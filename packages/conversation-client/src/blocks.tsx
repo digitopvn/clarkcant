@@ -678,7 +678,7 @@ export interface BlockActions extends ModelPickerPort {
   /** What the node said about each stop request, keyed by task id. */
   taskStop?: Readonly<Record<string, TaskStopState>>;
   /** Only available while the displayed timeline belongs to the active conversation. */
-  readmeReview?: { conversationId: string; read: GatewayClient["reviewReadme"] };
+  readmeReview?: { conversationId: string; read: GatewayClient["reviewReadme"]; undo: GatewayClient["undoReadme"] };
   /**
    * Open an artifact from the snapshot of it in the transcript.
    *
@@ -1690,7 +1690,7 @@ export function TaskSummaryCardBlock({
               key={JSON.stringify([recorded.cardId, recorded.taskId, recorded.readmeReview])}
               taskId={recorded.taskId}
               binding={recorded.readmeReview}
-              read={review.read}
+              actions={review}
               t={t}
               locale={locale}
             />
@@ -1703,11 +1703,15 @@ export function TaskSummaryCardBlock({
   );
 }
 
-type ReviewState = ReadmeReviewResponse | { status: "idle" | "pending" | "failed" };
+type ReviewState = ReadmeReviewResponse | { status: "idle" | "pending" | "sending" | "unknown" | "failed" };
 
 const REVIEW_PHASE: Record<ReviewState["status"], SurfacePhase | undefined> = {
   idle: undefined,
   pending: "pending",
+  sending: "pending",
+  undoing: "pending",
+  undone: "success",
+  unknown: "partial",
   current: "success",
   stale: "partial",
   unavailable: "unavailable",
@@ -1716,11 +1720,11 @@ const REVIEW_PHASE: Record<ReviewState["status"], SurfacePhase | undefined> = {
 
 /** The snapshot lives only in this mounted card. A new binding gets a fresh component, even in the same row. */
 function ReadmeReview({
-  taskId, binding, read, t, locale,
+  taskId, binding, actions, t, locale,
 }: {
   taskId: string;
   binding: ReadmeReviewBinding;
-  read: GatewayClient["reviewReadme"];
+  actions: NonNullable<BlockActions["readmeReview"]>;
   t: (key: MessageKey) => string;
   locale: string;
 }): ReactElement {
@@ -1728,36 +1732,63 @@ function ReadmeReview({
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
 
-  async function check(): Promise<void> {
+  async function press(action: "read" | "undo"): Promise<void> {
     if (request.current !== undefined) return;
     const controller = new AbortController();
     request.current = controller;
-    setReview({ status: "pending" });
+    setReview({ status: action === "undo" ? "sending" : "pending" });
     try {
-      const result = await read(taskId, binding, controller.signal);
+      const result = await actions[action](taskId, binding, controller.signal);
       if (!controller.signal.aborted) setReview(result);
     } catch {
-      // A transport or schema error can include paths or patch text. Keep it out of the transcript.
-      if (!controller.signal.aborted) setReview({ status: "failed" });
+      // A lost reply may follow a completed write. Offer a fresh read, never replay the write.
+      if (!controller.signal.aborted) setReview({ status: action === "undo" ? "unknown" : "failed" });
     } finally {
       request.current = undefined;
     }
   }
 
-  const digest = binding.digest.replace("sha256:", "").slice(0, 12);
+  return <ReadmeReviewView review={review} onPress={press} t={t} locale={locale} />;
+}
+
+export function ReadmeReviewView({
+  review, onPress, t, locale,
+}: {
+  review: ReviewState;
+  onPress: (action: "read" | "undo") => void;
+  t: (key: MessageKey) => string;
+  locale: string;
+}): ReactElement {
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const digest = "digest" in review ? review.digest.replace("sha256:", "").slice(0, 12) : "";
   const phase = review.status === "current" && review.card.truncated ? "partial" : REVIEW_PHASE[review.status];
   return (
     <>
       <div className="cc-card-actions">
         <button
+          ref={checkButton}
           type="button"
           className="cc-action"
           data-readme-review={review.status}
-          aria-disabled={review.status === "pending"}
-          onClick={() => void check()}
+          aria-disabled={review.status === "pending" || review.status === "sending"}
+          onClick={() => onPress("read")}
         >
           {review.status === "idle" ? t("blocks.readmeReview.open") : t("blocks.readmeReview.check")}
         </button>
+        {review.status === "current" && review.undoAvailable === true && (
+          <button
+            type="button"
+            className="cc-action"
+            data-readme-undo="true"
+            onClick={() => {
+              // This button disappears with the snapshot as soon as the request starts.
+              checkButton.current?.focus();
+              onPress("undo");
+            }}
+          >
+            {t("blocks.readmeReview.undo")}
+          </button>
+        )}
         <LiveNote phase={phase}>
           {review.status === "current"
             ? fillMessage(t("blocks.readmeReview.snapshot"), {

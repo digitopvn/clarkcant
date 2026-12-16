@@ -1,7 +1,7 @@
 import { type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal, readmeReviewBindingSchema } from "@clarkcant/contracts";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
-import { reviewReadmeDraft } from "../readme-review.ts";
+import { reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { ownerHostText } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
@@ -167,7 +167,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     });
   }
 
-  if (segments.length === 3 && segments[0] === "tasks" && segments[2] === "readme-review" && request.method === "POST") {
+  if (segments.length === 3 && segments[0] === "tasks" && (segments[2] === "readme-review" || segments[2] === "readme-undo") && request.method === "POST") {
     const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     if (surface !== undefined) {
       const refusal = personOnlyRefusal(surface, request.method, request.path);
@@ -177,7 +177,8 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (!body.ok) return body.response;
     const binding = readmeReviewBindingSchema.safeParse(body.value);
     if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
-    return json(200, await reviewReadmeDraft(services, segments[1] ?? "", binding.data));
+    const handle = segments[2] === "readme-undo" ? undoReadmeDraft : reviewReadmeDraft;
+    return json(200, await handle(services, segments[1] ?? "", binding.data));
   }
 
   /*

@@ -1,10 +1,10 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { readmeReviewBindingSchema } from "@clarkcant/contracts";
+import { readmeReviewBindingSchema, readmeReviewResponseSchema } from "@clarkcant/contracts";
 import { GatewayClient } from "../src/api.ts";
-import { type BlockActions, CodeDiffCardBlock, TaskSummaryCardBlock, renderBlock } from "../src/blocks.tsx";
+import { type BlockActions, CodeDiffCardBlock, ReadmeReviewView, TaskSummaryCardBlock, renderBlock } from "../src/blocks.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { findAll } from "./block-helpers.ts";
@@ -65,13 +65,19 @@ function session(answer: unknown = current) {
   return { draw, client, requests };
 }
 
+function view(review: ComponentProps<typeof ReadmeReviewView>["review"], locale: "en" | "vi" = "en") {
+  return renderToStaticMarkup(createElement(ReadmeReviewView, {
+    review, locale, t: (key) => CATALOGS[locale][key], onPress: () => { throw new Error("render must not act"); },
+  }));
+}
+
 describe("reviewing a recorded README draft", () => {
   it("offers a keyboard button in the matching conversation without fetching or embedding the draft", () => {
     const { draw, requests } = session();
     const { html } = draw(summary);
     expect(html).toContain('data-readme-review="idle" aria-disabled="false">Review README changes</button>');
     expect(html).toContain('role="status" aria-live="polite"');
-    expect(html).not.toMatch(/code-diff|sha256:|run_draft|\/tasks\/|href=/u);
+    expect(html).not.toMatch(/data-readme-undo|code-diff|sha256:|run_draft|\/tasks\/|href=/u);
     expect(draw(summary, "conv_one", "conv_one", "vi").html).toContain("Xem thay đổi trong README");
     expect(requests).toHaveLength(0);
   });
@@ -89,6 +95,7 @@ describe("reviewing a recorded README draft", () => {
     const other = draw(summary, "conv_two");
     expect(other.html).not.toContain("data-readme-review");
     expect(await other.actions.readmeReview?.read(summary.taskId, binding)).toEqual({ status: "unavailable" });
+    expect(await other.actions.readmeReview?.undo(summary.taskId, binding)).toEqual({ status: "unavailable" });
     expect(requests).toHaveLength(0);
   });
 
@@ -148,5 +155,63 @@ describe("reviewing a recorded README draft", () => {
     const untrusted = { ...current, card: { ...current.card, owner: "widget" } };
     await expect(session(untrusted).client.reviewReadme(summary.taskId, binding)).rejects.toThrow();
     await expect(session({ ...current, status: "stale" }).client.reviewReadme(summary.taskId, binding)).rejects.toThrow();
+  });
+
+  it("offers Undo only for an explicitly reversible, current draft in both languages", () => {
+    for (const draft of [current, { ...current, undoAvailable: false }]) {
+      const html = view(readmeReviewResponseSchema.parse(draft));
+      expect(html).toContain("data-diff-keyboard");
+      expect(html).not.toContain("data-readme-undo");
+    }
+    const reversible = readmeReviewResponseSchema.parse({ ...current, undoAvailable: true });
+    expect(view(reversible)).toContain('data-readme-undo="true">Undo edit in the separate checkout</button>');
+    expect(view(reversible, "vi")).toContain('data-readme-undo="true">Hoàn tác chỉnh sửa trong bản sao riêng</button>');
+  });
+
+  it("clears the diff on press and lets the person check an unconfirmed result without resending Undo", () => {
+    expect(view({ status: "sending" })).toContain('data-readme-review="sending" aria-disabled="true"');
+    for (const review of [
+      { status: "sending" }, { status: "unknown" }, { status: "failed" }, { status: "unavailable" },
+      { status: "undoing", digest: binding.digest }, { status: "stale", digest: binding.digest },
+      { status: "undone", digest: binding.digest },
+    ] as const) {
+      const html = view(review);
+      expect(html).not.toMatch(/data-readme-undo|data-diff-keyboard|Previous line|No files were changed/u);
+      if (review.status !== "sending") expect(html).toContain('aria-disabled="false">Check README again</button>');
+      expect(html.includes("Restored the README")).toBe(review.status === "undone");
+      expect(view(review, "vi").includes("Đã khôi phục README")).toBe(review.status === "undone");
+    }
+    expect(view({ status: "undoing", digest: binding.digest })).toContain('data-surface-phase="pending"');
+    expect(view({ status: "unknown" })).toContain("Couldn’t confirm the undo.");
+  });
+
+  it("posts only the original binding for Undo and accepts the same outcomes on recheck", async () => {
+    for (const answer of [
+      { status: "undoing", digest: binding.digest }, { status: "undone", digest: binding.digest },
+      { status: "stale", digest: binding.digest }, { status: "unavailable" },
+    ]) {
+      const { draw, requests } = session(answer);
+      const action = draw(summary).actions.readmeReview!;
+      expect(await action.undo(summary.taskId, binding)).toEqual(answer);
+      expect(await action.read(summary.taskId, binding)).toEqual(answer);
+      expect(requests.map((request) => request.url)).toEqual([
+        "http://127.0.0.1:8765/tasks/task_draft/readme-undo",
+        "http://127.0.0.1:8765/tasks/task_draft/readme-review",
+      ]);
+      for (const request of requests) {
+        expect(request.method).toBe("POST");
+        expect(request.headers.get("authorization")).toBe("Bearer test");
+        expect(await request.json()).toEqual(binding);
+      }
+    }
+  });
+
+  it("never reports a different or malformed edit as undone", async () => {
+    const other = session({ status: "undone", digest: `sha256:${"d".repeat(64)}` });
+    expect(await other.client.undoReadme(summary.taskId, binding)).toEqual({ status: "unavailable" });
+    expect(await other.client.reviewReadme(summary.taskId, binding)).toEqual({ status: "unavailable" });
+    for (const answer of [current, { status: "undone" }, { status: "undone", digest: binding.digest, path: "/private" }]) {
+      await expect(session(answer).client.undoReadme(summary.taskId, binding)).rejects.toThrow();
+    }
   });
 });

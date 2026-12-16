@@ -3,11 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeReviewResponseSchema, taskRecordSchema } from "@clarkcant/contracts";
+import {
+  DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeReviewResponseSchema, readmeUndoResponseSchema, taskRecordSchema,
+} from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
 import {
   allRows, appendMessage, createConversation, effectsForTask, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
+  README_RECOVERY_PREFIX,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
@@ -19,6 +22,8 @@ import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finde
 import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
+import { ownerHostText } from "../src/host-text.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
@@ -69,6 +74,14 @@ function repository(projects: ProjectFinderDeps, name: string) {
   return { path, projectId: indexed.projectId, head: git(path, "rev-parse", "HEAD") };
 }
 
+function localWrite(decision: "execute" | "ask" | "deny") {
+  const stored = writeRegisteredPreference(services.conductor, {
+    principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision }] },
+  });
+  if (!stored.ok) throw new Error(stored.message);
+}
+
 function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.", leaseTtlMs?: number) {
   const { conductor, runtime } = services;
   const { db, dataDir, identity: { nodeId, ownerPrincipalId: principalId } } = runtime;
@@ -83,11 +96,7 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
     readmeImages: { dataDir, projects },
   });
   expect(getCapability(conductor, CONTROLLED_CODE_TASK.ref, nodeId)?.effectCategory).toBe("local-write");
-  const stored = writeRegisteredPreference(conductor, {
-    principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
-    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision }] },
-  });
-  if (!stored.ok) throw new Error(stored.message);
+  localWrite(decision);
   const atlas = repository(projects, "Atlas");
   createConversation(db, { conversationId, homeNodeId: nodeId, at: conductor.now() });
   const files = ["map", "overview", "detail", "zoom"].map((name, index) => {
@@ -119,8 +128,8 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
   return { atlas, files, tool, run, tasks, deps, db, principalId, nodeId, dataDir, projects, worktreesDir };
 }
 
-it("reviews the recorded draft after restart and never discloses a replacement edit", async () => {
-  const { run, dataDir, atlas, worktreesDir, principalId } = setup();
+async function reopenDraft() {
+  const { run, dataDir, atlas, worktreesDir, principalId, files } = setup();
   const roots = (paths: string[]) => setPreference(services.conductor, {
     principalId, key: "workspace.roots", scope: "global", value: paths, source: "user",
   });
@@ -132,17 +141,32 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   services = bootNodeServices({ dataDir, label: "README test" });
   const { db, identity } = services.runtime;
   expect(services.projects.roots()).toEqual([join(dir, "projects")]);
+  dispatcher = createTaskDispatcher({
+    conductor: services.conductor, ...taskDispatchReports(services), ownerPrincipalId: () => identity.ownerPrincipalId,
+    ownedRoots: () => services.projects.roots(), projectRoots: () => services.projects.roots(),
+    worktreesDir: () => worktreesDir, readmeImages: { dataDir, projects: services.projects },
+  });
+  services.taskDispatch = dispatcher;
   const blocks = messagesSince(db, conversationId, 0).flatMap((message) => message.blocks);
   const summary = blocks.find((block) => block.type === "task-summary-card");
   if (!summary?.readmeReview) throw new Error("The task did not issue a review reference");
   const binding = summary.readmeReview;
   expect(blocks.some((block) => block.type === "code-diff-card")).toBe(false);
-  const path = `/tasks/${task.taskId}/readme-review`;
-  const check = (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
-    method: "POST", path, query: {}, body: JSON.stringify(body),
+  const request = (action: "review" | "undo") => (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
+    method: "POST", path: `/tasks/${task.taskId}/readme-${action}`, query: {}, body: JSON.stringify(body),
     headers: { authorization: `Bearer ${identity.localToken}`, ...headers },
   });
-  expect(isPersonOnlyRoute("POST", path)).toBe(true);
+  const undoTasks = () => allRows<{ task_id: string }>(db,
+    "SELECT task_id FROM tasks WHERE conversation_id = ? AND task_id <> ?", conversationId, task.taskId,
+  ).map(({ task_id }) => taskRecordSchema.parse(getTask(db, task_id)));
+  const tree = managedWorktreePath(worktreesDir, task.taskId, atlas.path);
+  return { db, task, binding, atlas, files, dataDir, tree, roots, undoTasks, check: request("review"), undo: request("undo") };
+}
+
+it("reviews the recorded draft after restart and never discloses a replacement edit", async () => {
+  const { db, task, binding, atlas, dataDir, tree, roots, check } = await reopenDraft();
+  const { ownerPrincipalId: principalId } = services.runtime.identity;
+  expect(isPersonOnlyRoute("POST", `/tasks/${task.taskId}/readme-review`)).toBe(true);
   expect((await check(binding, { "x-clarkcant-surface": "relay" })).status).toBe(403);
   expect((await check({ ...binding, repoPath: atlas.path })).status).toBe(400);
   for (const altered of [
@@ -153,7 +177,6 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   expect(result).toMatchObject({ status: "current", baseSha: atlas.head, digest: binding.digest });
   if (result.status !== "current") throw new Error("The current draft was unavailable");
   expect(result.card.files).toHaveLength(5);
-  const tree = managedWorktreePath(worktreesDir, task.taskId, atlas.path);
   const readme = readFileSync(join(tree, "README.md"), "utf8");
   const links = [...readme.matchAll(/!\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]);
   expect(result.card.files.map((file) => file.path)).toEqual(["README.md", ...links]);
@@ -180,6 +203,116 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   expect(effectsForTask(db, task.taskId)).toHaveLength(1);
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
 });
+
+it("allows only a person to undo the reviewed draft once after restart, even with concurrent requests", async () => {
+  const { db, task, binding, atlas, tree, undoTasks, check, undo } = await reopenDraft();
+  const { digest, runId, taskRevision } = binding;
+  const countLocation = () => messagesSince(db, conversationId, 0).flatMap((message) => message.blocks)
+    .filter((block) => block.type === "text" && block.content.includes(tree)).length;
+  expect(countLocation()).toBe(1);
+  await sweepTaskWorktrees(services, { worktreesDir: join(services.runtime.dataDir, "worktrees") });
+  expect(countLocation()).toBe(1);
+  const checkouts = git(atlas.path, "worktree", "list", "--porcelain");
+  expect(checkouts.match(/^worktree /gm)).toHaveLength(2);
+  expect(isPersonOnlyRoute("POST", `/tasks/${task.taskId}/readme-undo`)).toBe(true);
+  expect((await undo(binding, { "x-clarkcant-surface": "relay" })).status).toBe(403);
+  expect((await undo({ ...binding, repoPath: atlas.path })).status).toBe(400);
+  for (const altered of [
+    { conversationId: "conv_other" }, { runId: "run_other" }, { taskRevision: taskRevision + 1 },
+    { digest: "sha256:" + "0".repeat(64) },
+  ]) expect((await undo({ ...binding, ...altered })).body).toEqual({ status: "unavailable" });
+
+  const readme = join(tree, "README.md");
+  const draft = readFileSync(readme, "utf8");
+  const edited = draft + "\nKeep this newer edit.\n";
+  writeFileSync(readme, edited);
+  expect((await undo()).body).toEqual({ status: "stale", digest });
+  expect(readFileSync(readme, "utf8")).toBe(edited);
+  expect(undoTasks()).toEqual([]);
+  writeFileSync(readme, draft);
+  expect(readmeReviewResponseSchema.parse((await check()).body)).toMatchObject({ status: "current", digest, undoAvailable: true });
+  // An ineligible source may still be reviewed. It must not consume the one reversal.
+  writeFileSync(join(atlas.path, "README.md"), original + "\nWork in progress.\n");
+  const dirty = readmeReviewResponseSchema.parse((await check()).body);
+  expect(dirty.status).toBe("current");
+  expect(dirty).not.toHaveProperty("undoAvailable", true);
+  expect((await undo()).body).toEqual({ status: "unavailable" });
+  expect(undoTasks()).toEqual([]);
+  writeFileSync(join(atlas.path, "README.md"), original);
+  const replies = (await Promise.all([undo(), undo()])).map((reply) => readmeUndoResponseSchema.parse(reply.body));
+  expect(replies).toContainEqual({ status: "undoing", digest });
+  for (const reply of replies) expect(reply).toEqual({ status: expect.stringMatching(/^(undoing|undone)$/), digest });
+  expect(await dispatcher.drain(60_000)).toBe(true);
+  expect((await undo()).body).toEqual({ status: "undone", digest });
+  expect((await check()).body).toEqual({ status: "undone", digest });
+  const tasks = undoTasks();
+  expect(tasks).toMatchObject([{
+    state: "succeeded", resources: task.resources, origin: { kind: "interactive", turnOrigin: "person",
+      readmeUndo: { version: 1, taskId: task.taskId, runId, taskRevision, digest } },
+  }]);
+  const undoId = tasks[0]!.taskId;
+  expect(messagesSince(db, conversationId, 0).at(-1)?.blocks).toMatchObject([
+    { type: "text", content: ownerHostText(services.runtime).tasks.draftUndone },
+  ]);
+  expect(effectsForTask(db, undoId)).toMatchObject([{
+    state: "confirmed", category: "local-write", capabilityRef: CONTROLLED_CODE_TASK.ref, submitAttempts: 1,
+  }]);
+  expect(effectsForTask(db, task.taskId)).toMatchObject([{ state: "confirmed", runId, submitAttempts: 1 }]);
+  expect(git(atlas.path, "worktree", "list", "--porcelain")).toBe(checkouts);
+  expect(git(atlas.path, "branch", "--list", managedBranchFor(undoId))).toBe("");
+  for (const path of [tree, atlas.path]) {
+    expect(readFileSync(join(path, "README.md"), "utf8")).toBe(original);
+    expect(git(path, "rev-parse", "HEAD")).toBe(atlas.head);
+    expect(git(path, "status", "--porcelain", "--ignored")).toBe("");
+  }
+});
+
+it("keeps a legacy draft reviewable without offering undo or creating a reversal task", async () => {
+  const { db, task, binding, tree, check, undo, undoTasks } = await reopenDraft();
+  const applied = readFileSync(join(tree, "README.md"), "utf8");
+  expect(db.prepare("DELETE FROM conditional_documents WHERE document_id = ?").run(README_RECOVERY_PREFIX + task.taskId).changes).toBe(1);
+  const review = readmeReviewResponseSchema.parse((await check()).body);
+  expect(review).toMatchObject({ status: "current", digest: binding.digest });
+  expect(review).not.toMatchObject({ undoAvailable: true });
+  expect((await undo()).body).toEqual({ status: "unavailable" });
+  expect(undoTasks()).toEqual([]);
+  expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(applied);
+});
+
+for (const change of ["attachment", "source HEAD", "local-write policy"]) {
+  it(`refuses undo when the ${change} changes while approval is pending`, async () => {
+    const { db, binding, atlas, tree, files, dataDir, check, undo, undoTasks } = await reopenDraft();
+    const applied = readFileSync(join(tree, "README.md"), "utf8");
+    localWrite("ask");
+    expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    const tasks = undoTasks();
+    expect(tasks).toMatchObject([{ state: "waiting_approval" }]);
+    const taskId = tasks[0]!.taskId;
+    expect((await check()).body).toEqual({ status: "undoing", digest: binding.digest });
+    const approval = oneRow<{ approval_id: string; operation_digest: string }>(
+      db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId,
+    );
+    if (!approval) throw new Error("Undo did not request approval");
+    if (change === "attachment") writeFileSync(join(blobsDir(dataDir), files[2]!.ref.blobRef), png(230));
+    else if (change === "source HEAD") {
+      git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "next");
+    } else localWrite("deny");
+    const { ownerPrincipalId: principalId, nodeId } = services.runtime.identity;
+    expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
+      taskId, approvalId: approval.approval_id, decision: "granted",
+      decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,
+    })).toMatchObject({ ok: true, redispatched: true });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, taskId)?.state).toBe("failed");
+    expect(effectsForTask(db, taskId)).toEqual([]);
+    expect((await undo()).body).toEqual({ status: "unavailable" });
+    expect(undoTasks()).toHaveLength(1);
+    expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(applied);
+    expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+    expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  });
+}
 
 it("drafts the four voice selections once in a separate checkout and records a verifiable diff", async () => {
   const { atlas, files, run, deps, db, principalId, nodeId, worktreesDir } = setup();

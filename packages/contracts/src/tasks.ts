@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { digestSchema, effectCategorySchema, instantSchema } from "./primitives.ts";
+import { digestSchema, effectCategorySchema, instantSchema, taskIdSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 
 /**
@@ -333,6 +333,14 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       branch: z.string().min(1).max(255),
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/).max(300),
+    }).optional(),
+    /** A new operation that may reverse only the confirmed changes of one earlier draft. */
+    readmeUndo: z.strictObject({
+      version: z.literal(1),
+      taskId: taskIdSchema,
+      runId: z.string().min(1).max(128),
+      taskRevision: z.int().nonnegative(),
+      digest: digestSchema,
     }).optional(),
     /** A local README draft. Ordered attachment references remain on the person's message. */
     readmeImages: z.strictObject({

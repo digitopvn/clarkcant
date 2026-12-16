@@ -737,13 +737,21 @@ export const codeDiffCardSchema = z.strictObject({
   updatedAt: instantSchema,
 });
 
+export const readmeUndoResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("undoing"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("undone"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("stale"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
+export type ReadmeUndoResponse = z.infer<typeof readmeUndoResponseSchema>;
+
 export const readmeReviewResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("current"), digest: digestSchema, baseSha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
     card: codeDiffCardSchema,
+    undoAvailable: z.boolean().optional(),
   }),
-  z.strictObject({ status: z.literal("stale"), digest: digestSchema }),
-  z.strictObject({ status: z.literal("unavailable") }),
+  ...readmeUndoResponseSchema.options,
 ]);
 export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
 

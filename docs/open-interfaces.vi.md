@@ -249,14 +249,27 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
 - Để xem ảnh chụp trang chủ công khai, ứng dụng của người dùng gọi `POST /tasks/{taskId}/website-preview`.
   Gửi nguyên trường `websitePreview` trong [thẻ kết quả](../packages/contracts/src/surfaces.ts) gồm `version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`. Trả về `image/png` với `Cache-Control: no-store`, mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng. Xem [cách chụp trang công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án).
-- Bản nháp cục bộ đã tạo thành công có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
-  trong `task-summary-card.readmeReview`. Khi người dùng yêu cầu kiểm tra, ứng dụng gửi nguyên đối tượng này
-  (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`) đến `POST /tasks/{taskId}/readme-review`.
-  Host kiểm tra yêu cầu ban đầu, chủ sở hữu, chính sách đọc và dự án rồi so sánh bản sửa Git đã ghi với thư mục
-  làm việc riêng. Chỉ trạng thái `current` trả về commit gốc cùng `code-diff-card` có thời điểm kiểm tra, các dòng
-  README đã đổi và đường dẫn ảnh PNG theo thứ tự. Nếu phiên bản đã đổi, `stale` trả về mã băm đã ghi. Nếu thiếu
-  quyền hoặc cấu trúc không được hỗ trợ, kết quả là `unavailable`. Cả hai đều không trả nội dung bản sửa.
-  Hãy kiểm tra lại sau khi sửa. Mở bản xem trước không cấp quyền phê duyệt, tạo commit hay gộp mã.
+- Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
+  trong `task-summary-card.readmeReview`. Cả [hai API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
+  đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
+  `digest`). Trường `digest` là mã băm của bản diff Git đã xác minh. Nếu gửi thêm trường như đường dẫn, bạn sẽ nhận
+  `400 INVALID_SCHEMA`. Yêu cầu qua MCP, WebSocket relay hoặc `clarkcant api` bị từ chối với mã `403 PERSON_ONLY`.
+- `POST /tasks/{taskId}/readme-review` kiểm tra yêu cầu ban đầu, chủ sở hữu, chính sách đọc và dự án rồi đối chiếu
+  thư mục làm việc riêng với bản diff đã lưu. Chỉ `current` trả về mã commit gốc `baseSha` cùng `code-diff-card`
+  có thời điểm kiểm tra, các dòng README đã đổi và đường dẫn ảnh PNG theo thứ tự. Hãy kiểm tra lại sau khi sửa.
+  Nếu bản diff đã đổi, kết quả là `stale`. Nếu tham chiếu không khớp, thiếu quyền hoặc cấu trúc không được hỗ trợ,
+  kết quả là `unavailable`.
+- Chỉ hiển thị nút hoàn tác khi nhận `current` kèm `undoAvailable: true`. Có thể vẫn xem được bản nháp khi nhánh
+  hoặc README gốc đã thay đổi. Sau khi dự án trở về trạng thái ban đầu, hãy kiểm tra lại trước khi hoàn tác.
+  Gửi nguyên tham chiếu trên đến
+  `POST /tasks/{taskId}/readme-undo`. Host kiểm tra lại bản nháp và áp dụng chính sách `local-write` hiện hành cho
+  một tác vụ riêng. Xem thay đổi không cấp quyền phê duyệt, tạo commit hay gộp mã.
+  Cả hai API đều có thể trả về `undoing` khi tác vụ đang chạy hoặc chờ duyệt. Chỉ `undone` mới xác nhận host
+  đã khôi phục README và xóa các ảnh PNG vừa thêm trong bản sao riêng. Hãy đối chiếu mã băm trong phản hồi
+  với tham chiếu. Chỉ `unavailable` không kèm mã băm.
+- Mỗi bản nháp chỉ có một tác vụ hoàn tác. Gửi lại yêu cầu sẽ không chạy lại tác vụ, kể cả khi tác vụ thất bại.
+  Nếu mất phản hồi, chọn **Kiểm tra lại README** để xem kết quả. Nếu vẫn chưa rõ kết quả ghi, hãy
+  kiểm tra thư mục làm việc riêng trước khi sửa tiếp.
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.

@@ -70,6 +70,8 @@ export interface HostText {
   tasks: {
     draftTitle: string;
     draftFiles: string;
+    draftUndone: string;
+    undoDraftGoal: (name: string, count: number) => string;
     draftSummary: (count: number) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
@@ -466,6 +468,8 @@ const VI: HostText = {
   tasks: {
     draftTitle: "Bản nháp README.md",
     draftFiles: "Các tệp đã thay đổi",
+    draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
+    undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
     draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
@@ -793,6 +797,8 @@ const EN: HostText = {
   tasks: {
     draftTitle: "README.md draft",
     draftFiles: "Changed files",
+    draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",
+    undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
     draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",

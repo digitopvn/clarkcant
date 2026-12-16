@@ -1,6 +1,6 @@
 import { advanceEffect, type EffectRecord, type TaskRecord } from "@clarkcant/contracts";
 import {
-  decideExecution, executionIntentOf, prepareEffect, readExecutionPolicy, type TaskServiceDeps,
+  decideExecution, executionIntentOf, markEffectUnknown, prepareEffect, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
 import {
   CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeImages, prepareReadmeGallery,
@@ -11,6 +11,7 @@ import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@
 import { attachmentBytesMatch } from "./attachments.ts";
 import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import { ownsReadmeProject, readmeRequest, type ImageRequest } from "./readme-images-tool.ts";
+import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
 
 export interface ImageDraftHost {
@@ -38,16 +39,24 @@ export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord
   return source;
 }
 
-interface DraftAdmission {
-  task: TaskRecord; request: ImageRequest; deps: TaskServiceDeps; principalId: string;
+export interface DraftGrant {
+  task: TaskRecord; deps: TaskServiceDeps; principalId: string;
   leaseId: string; epoch: number; signal: AbortSignal; granted: boolean;
 }
 
+type DraftAdmission = DraftGrant & { request: ImageRequest };
+
 export function mayWriteDraft(input: DraftAdmission, operationDigest: string): boolean {
-  const { task, request, signal, deps, principalId } = input;
-  const { taskId, conversationId } = task;
+  const { task, request, deps, principalId } = input;
+  const selected = readmeRequest(deps, task.conversationId, request.messageId, principalId);
+  return selected?.taskId === task.taskId && selected.selection === request.selection && selected.count === request.count &&
+    hasDraftGrant(input, operationDigest);
+}
+
+export function hasDraftGrant(input: DraftGrant, operationDigest: string): boolean {
+  const { task, signal, deps, principalId } = input;
+  const { taskId } = task;
   const live = getTask(deps.db, taskId);
-  const selected = readmeRequest(deps, conversationId, request.messageId, principalId);
   const decision = decideExecution({
     policy: readExecutionPolicy(deps, principalId),
     action: { kind: "effect", category: "local-write", operationDigest },
@@ -55,16 +64,15 @@ export function mayWriteDraft(input: DraftAdmission, operationDigest: string): b
   });
   return (decision.kind === "execute" || (decision.kind === "ask" && input.granted)) &&
     !signal.aborted && live?.state === "running" && live.revision === task.revision &&
-    live.executionNodeId === deps.nodeId && selected?.taskId === taskId && selected.selection === request.selection &&
-    selected.count === request.count && Boolean(deps.db.prepare(
+    live.executionNodeId === deps.nodeId && Boolean(deps.db.prepare(
       "SELECT 1 FROM leases WHERE lease_id=? AND holder_task_id=? AND epoch=? AND released_at IS NULL AND expires_at>?",
     ).get(input.leaseId, taskId, input.epoch, deps.now()));
 }
 
 /** Only the host writes reviewed bytes. Neither a worker shell nor a model receives the checkout or the blob store. */
 export async function runReadmeImages(input: DraftAdmission & { host: ImageDraftHost; tree: ManagedWorktree; runId: string }) {
-  const { host, task, tree, request, signal, deps, principalId, runId } = input;
-  const { taskId, conversationId } = task;
+  const { host, task, tree, request, signal, deps, principalId } = input;
+  const { conversationId } = task;
   const startedAt = deps.now();
   const failure = (summary: string) => ({ kind: "file-diff" as const, summary, verified: false });
   const changed = "Check the selected files and repository again. No draft edit was confirmed.";
@@ -88,14 +96,37 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   if (!preview.ok) return failure(preview.reason === "unavailable"
     ? "Chromium could not open the offline README preview. No edit was applied."
     : "The selected images could not be verified in this README layout. No edit was applied.");
+  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
+    `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
+  return changeReadmeDraft(input, {
+    draft, startedAt, summary, operation: "apply",
+    authorized: (digest) => mayWriteDraft(input, digest),
+    checkInputs: async () => {
+      const allowed = await currentReadmeSource(host, task, request, signal);
+      return allowed.text === source.text && attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
+    },
+  });
+}
+
+export async function changeReadmeDraft(input: DraftGrant & { runId: string }, change: {
+  draft: Awaited<ReturnType<typeof prepareReadmeGallery>>;
+  operation: "apply" | "undo";
+  startedAt: ReturnType<TaskServiceDeps["now"]>;
+  summary: string;
+  checkInputs: () => Promise<boolean>;
+  authorized: (digest: string) => boolean;
+}) {
+  const { task, deps, signal, runId } = input;
+  const { taskId } = task;
+  const { draft, startedAt, summary, operation, authorized } = change;
+  const changed = "The requested README change was not confirmed. Check the separate checkout before trying again.";
+  const failure = () => ({ kind: "file-diff" as const, summary: changed, verified: false });
   let opened: EffectRecord | undefined;
-  const result = await draft.change("apply", async (effect) => {
-    const allowed = await currentReadmeSource(host, task, request, signal);
-    return allowed.text === source.text && await attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal) &&
-      mayWriteDraft(input, effect.digest);
+  const result = await draft.change(operation, async (effect) => {
+    return await change.checkInputs() && authorized(effect.digest);
   }, signal, (effect) => {
-    return transaction(deps.db, () => {
-      if (effectsForTask(deps.db, taskId).length || !mayWriteDraft(input, effect.digest)) return false;
+    opened = transaction(deps.db, () => {
+      if (effectsForTask(deps.db, taskId).length || !authorized(effect.digest)) return;
       const prepared = prepareEffect(deps, {
         taskId, runId, executorNodeId: deps.nodeId, category: "local-write", capabilityRef: CONTROLLED_CODE_TASK.ref,
         intent: task.goal, operationDigest: effect.digest, externalSupportsDedup: false,
@@ -103,25 +134,27 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
       const submitted = advanceEffect(prepared, { to: "submitted", at: deps.now() });
       if (!submitted.ok) throw new Error("The edit could not be recorded.");
       upsertEffect(deps.db, submitted.effect);
-      opened = submitted.effect;
-      return true;
+      if (operation === "apply") recordReadmeRecovery(deps.db, submitted.effect, draft);
+      return submitted.effect;
     });
+    return opened !== undefined;
   });
-  if (!opened) return failure(changed);
-  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
-    `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
+  if (!opened) return failure();
+  const done = result === (operation === "apply" ? "applied" : "undone");
   const ending = result === "unknown" ? { to: "unknown" as const, reason: "Check the local README draft before retrying." }
-    : result === "applied" ? { to: "confirmed" as const, evidence: summary }
-    : { to: "failed" as const, evidence: "The draft was not applied." };
+    : done ? { to: "confirmed" as const, evidence: summary }
+    : { to: "failed" as const, evidence: changed };
+  // Reconciliation needs the task's effect.unknown event. If it is already uncertain, still settle the ledger row below.
+  if (ending.to === "unknown" && markEffectUnknown(deps, opened.effectId, ending.reason).ok) return failure();
   const settled = advanceEffect(opened, { ...ending, at: deps.now() });
   if (!settled.ok) throw new Error("The edit could not be settled.");
   transaction(deps.db, () => {
     upsertEffect(deps.db, settled.effect);
-    if (result === "applied") recordRun(deps.db, {
+    if (done) recordRun(deps.db, {
       runId, taskId, taskRevision: task.revision, executionNodeId: deps.nodeId,
       leaseEpoch: input.epoch, startedAt, endedAt: deps.now(), evidence: [draft.observation],
     });
   });
-  if (result !== "applied") return failure(changed);
+  if (!done) return failure();
   return { kind: "file-diff" as const, summary, verified: true };
 }
