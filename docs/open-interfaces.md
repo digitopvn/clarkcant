@@ -197,6 +197,9 @@ The origin stays with the work it started:
   playback from the duration of the audio it sent.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
+  The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more
+  files, use the arrows to move a file earlier or later, or remove it. Both typed messages and **Ask by voice** use
+  the order shown when sending. Moving files does not upload them again.
   Before sending audio, require `attachmentSelectionVersion: 1` in `ready`. The ordinary microphone sends no selection.
   Direct commands, widget actions, answers to pending questions or approvals and partial transcripts leave it pending.
   The first agent request reserves the files. The node rechecks ownership, conversation, metadata and content digest

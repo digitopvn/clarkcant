@@ -46,7 +46,7 @@ async function openApp(page: Page): Promise<void> {
 }
 
 /** A one-pixel PNG. Small enough to embed, real enough that a browser decodes it and reports a width. */
-const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/AP//AAA=";
+const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 const TEXT = { name: "ghi-chu.md", mimeType: "text/markdown", buffer: Buffer.from("# Ghi chú\nnội dung thử.\n") };
 const IMAGE = { name: "anh.png", mimeType: "image/png", buffer: Buffer.from(PNG_BASE64, "base64") };
@@ -246,22 +246,62 @@ test("the attachments are still in the timeline after a reload", async ({ page }
   await expect(page.locator("[data-attachment-block]").nth(1)).toContainText("anh.png");
 });
 
-test("speaking about four selected screenshots stores them once in order and preserves the draft", async ({ page }) => {
+test("speaking about four screenshots stores the corrected order once and preserves the draft", async ({ page }) => {
   await openApp(page);
   const draft = "Keep this as a separate typed request";
   await page.locator("[data-composer]").fill(draft);
   const files = [];
   for (const [index, name] of ["z.png", "c.png", "a.png", "b.png"].entries()) {
-    const buffer = await page.screenshot({ clip: { x: 0, y: 20 * index, width: 560, height: 200 } });
+    const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + 8 * index } });
     files.push({ name, mimeType: "image/png", buffer });
   }
-  await attach(page, files);
-  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(4);
+  let finishUpload!: () => void;
+  const uploadGate = new Promise<void>((resolve) => { finishUpload = resolve; });
+  await page.route("**/attachments", async (route) => { await uploadGate; await route.continue(); }, { times: 1 });
+  const transfers: string[] = [];
+  page.on("request", (request) => {
+    if (/^\/attachments(?:\/|$)/u.test(new URL(request.url()).pathname) && request.method() !== "OPTIONS") {
+      transfers.push(request.method());
+    }
+  });
   const speak = page.locator('[data-voice-attachments-open="true"]');
+  const previews = chips(page).locator("img");
+  let original: string[];
+  try {
+    await attach(page, files);
+    await expect(page.locator('[data-attachment-state="checking"]')).toHaveCount(4);
+    await expect(speak).toBeDisabled();
+    await expect.poll(() => previews.evaluateAll((nodes) => nodes.map((node) =>
+      node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [])))
+      .toEqual([[144, 51], [144, 53], [144, 56], [144, 58]]);
+    original = await previews.evaluateAll((nodes) => nodes.map((node) => (node as HTMLImageElement).src));
+    expect(original.every((url) => url.startsWith("blob:"))).toBe(true);
+    const later = page.getByRole("button", { name: "Đưa z.png ra sau" });
+    await later.press("Enter");
+    await expect(later).toBeFocused();
+    await expect(chips(page).nth(1)).toHaveAttribute("data-attachment-chip", "z.png");
+  } finally {
+    finishUpload();
+  }
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(4);
+  const earlier = page.getByRole("button", { name: "Đưa b.png lên trước" });
+  await earlier.press("Space");
+  await expect(earlier).toBeFocused();
+  await expect(earlier).toHaveAccessibleDescription("Vị trí 3 trong 4 tệp");
+  await expect(page.locator('[data-attachment-chips] [role="status"]')).toContainText("b.png · Vị trí 3 trong 4 tệp");
+  const ordered = ["c.png", "z.png", "b.png", "a.png"];
+  await expect(chips(page).locator(".cc-chip-name")).toHaveText(ordered);
+  expect(await previews.evaluateAll((nodes) => nodes.map((node) => (node as HTMLImageElement).src)))
+    .toEqual([original[1], original[0], original[3], original[2]]);
+  await expect(speak).toHaveAttribute("aria-description", ordered.join(", "));
   await expect(speak).toBeEnabled();
-  await speak.press("Enter");
-  await expect(page.locator('[data-voice-attachments="used"]')).toBeVisible({ timeout: 20_000 });
+  expect(transfers).toEqual(["POST", "POST", "POST", "POST"]);
   mkdirSync(EVIDENCE, { recursive: true });
+  await page.screenshot({ path: join(EVIDENCE, "attachment-order.png"), animations: "disabled" });
+  await speak.press("Enter");
+  const receipt = page.locator('[data-voice-attachments="used"]');
+  await expect(receipt).toBeVisible({ timeout: 20_000 });
+  await expect(receipt).toContainText(ordered.join(", "));
   await page.screenshot({ path: join(EVIDENCE, "voice-four-screenshots.png"), fullPage: true });
   await page.locator("[data-voice-end]").click();
   await expect(chips(page)).toHaveCount(0);
@@ -272,11 +312,78 @@ test("speaking about four selected screenshots stores them once in order and pre
   await expect(turns).not.toContainText(draft);
   const blocks = turns.locator("[data-attachment-block]");
   await expect(blocks).toHaveCount(4);
-  for (const [index, file] of files.entries()) {
-    await expect(blocks.nth(index)).toContainText(file.name);
+  for (const [index, name] of ordered.entries()) {
+    await expect(blocks.nth(index)).toContainText(name);
     await expect.poll(() => blocks.nth(index).locator("img").evaluate((image) =>
-      image instanceof HTMLImageElement ? image.naturalWidth : 0)).toBe(560);
+      image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : []))
+      .toEqual([560, 200 + 8 * files.findIndex((file) => file.name === name)]);
   }
+});
+
+test.describe("touch with reduced motion", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+
+  test("an animated file has a still preview and keeps every original frame when sent", async ({ page }) => {
+    // Keep the actual bytes handed to the browser. The app's policy allows blob images but forbids fetching their URLs.
+    type Observed = Window & { imageBlobs?: Map<string, Blob> };
+    await page.addInitScript(() => {
+      const images = new Map<string, Blob>();
+      (window as Observed).imageBlobs = images;
+      const create = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (object) => {
+        const url = create(object);
+        if (object instanceof Blob) images.set(url, object);
+        return url;
+      };
+    });
+    await openApp(page);
+    // Two one-pixel frames alternating red and blue every 100 ms.
+    const buffer = Buffer.from(
+      "R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==",
+      "base64",
+    );
+    const inspect = async (image: Element) => {
+      const blob = (window as Observed).imageBlobs?.get((image as HTMLImageElement).src);
+      if (!blob) throw new Error("No local image for this preview");
+      const data = await blob.arrayBuffer();
+      const decoder = new ImageDecoder({ data, type: blob.type });
+      try {
+        await decoder.tracks.ready;
+        return { frames: decoder.tracks.selectedTrack?.frameCount, bytes: [...new Uint8Array(data)] };
+      } finally {
+        decoder.close();
+      }
+    };
+    await attach(page, [{ name: "colour.gif", mimeType: "image/gif", buffer }]);
+    const preview = await chips(page).locator("img").evaluate(inspect);
+    await send(page, "xem ảnh này");
+    const sent = await page.locator("[data-attachment-image]").evaluate(inspect);
+    expect(sent).toEqual({ frames: 2, bytes: [...buffer] });
+    expect(preview.frames).toBe(1);
+  });
+
+  test("moving a file to the front keeps it in view and sends the typed request in that order", async ({ page }) => {
+    await openApp(page);
+    const buffer = await page.screenshot({ clip: { x: 15, y: 110, width: 360, height: 200 } });
+    await attach(page, [TEXT, { ...IMAGE, buffer }]);
+    await expect(chips(page).locator("img")).toHaveCount(1);
+    const earlier = page.getByRole("button", { name: "Đưa anh.png lên trước" });
+    await expect(earlier).toBeInViewport({ ratio: 1 });
+    const box = await earlier.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    await earlier.tap();
+    await expect(earlier).toBeDisabled();
+    await expect(earlier).toBeInViewport({ ratio: 1 });
+    await expect(chips(page).first()).toHaveAttribute("data-attachment-chip", IMAGE.name);
+    mkdirSync(EVIDENCE, { recursive: true });
+    await page.screenshot({ path: join(EVIDENCE, "attachment-touch.png") });
+    await send(page, "xem hai tệp này");
+    const blocks = page.locator("[data-attachment-block]");
+    await expect(blocks).toHaveCount(2, { timeout: 20_000 });
+    await expect(blocks.first()).toContainText(IMAGE.name);
+    await expect(blocks.last()).toContainText(TEXT.name);
+  });
 });
 
 test("an ordinary voice session leaves unsent files in the composer", async ({ page }) => {
@@ -353,11 +460,24 @@ test("a chip can be removed before sending", async ({ page }) => {
   await attach(page, [TEXT, IMAGE]);
   await expect(chips(page)).toHaveCount(2);
 
+  const preview = chips(page).locator("img");
+  await expect(preview).toHaveAttribute("src", /^blob:/u);
+  const url = await preview.evaluate((image) => (image as HTMLImageElement).src);
+  const readable = () => page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    return image.decode().then(() => true, () => false);
+  }, url);
+  expect(await readable()).toBe(true);
   await page.locator("[data-attachment-remove]").first().click();
   await expect(chips(page)).toHaveCount(1);
+  await expect(preview).toHaveAttribute("src", url);
+  await expect(page.locator("[data-attachment-remove]")).toBeFocused();
 
   await page.locator("[data-attachment-remove]").first().click();
   await expect(chips(page)).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect.poll(readable).toBe(false);
 
   // Nothing was sent, so nothing is in the timeline: removing a chip has to mean the file is not attached.
   await send(page, "không gửi tệp nào");

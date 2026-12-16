@@ -15,6 +15,7 @@ function composer(locale: "en" | "vi", chips: ConversationComposerBarProps["chip
     setDragging: () => undefined,
     addFiles: async () => undefined,
     chips,
+    onMoveChip: () => undefined,
     onRemoveChip: () => undefined,
     draft: "",
     setDraft: () => undefined,
@@ -56,6 +57,14 @@ describe("the composer's voice button", () => {
     expect(html).toContain('aria-description="nháp.txt, b.txt"');
     expect(html).toMatch(/data-voice-attachments-open="true"[^>]*aria-description=/u);
     expect(voiceButton(html)).toBe(voiceButton(composer(locale)));
+  });
+
+  it.each(["en", "vi"] as const)("names the order controls and leaves a single file uncluttered in %s", (locale) => {
+    expect(composer(locale, [ready])).not.toContain("cc-chip-move");
+    const html = composer(locale, [ready, { ...ready, id: "chip_2", filename: "b.png", attachmentId: "att_b" }]);
+    expect(html).toContain(CATALOGS[locale]["composer.attachments.order"]);
+    expect(html).toContain(CATALOGS[locale]["composer.attachments.earlier"].replace("{name}", "b.png"));
+    expect(html).toContain(CATALOGS[locale]["composer.attachments.later"].replace("{name}", ready.filename));
   });
 
   it.each(["failed", "checking"] as const)("requires every chip to be ready when another is %s", (state) => {
