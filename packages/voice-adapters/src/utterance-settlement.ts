@@ -191,8 +191,16 @@ export function preferAlternative(
   const after = normalizeTranscript(retry, context);
   if (before.abstained.length > 0) {
     if (after.abstained.length !== before.abstained.length - 1 || after.technical.length <= before.technical.length) return false;
+    // A vocabulary term can collide even if its hyphenated spelling did not qualify
+    // for the original fuzzy match. Check the full vocabulary, including aliases.
+    const spoken = (name: string): string => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
     return before.abstained.some(({ start, end, candidates, near }) =>
-      near && candidates.some((candidate) => source.slice(0, start) + candidate + source.slice(end) === retry),
+      near && candidates.some((candidate) => {
+        if (source.slice(0, start) + candidate + source.slice(end) !== retry) return false;
+        const name = spoken(candidate);
+        return !context.terms.some((term) => term.text !== candidate &&
+          (spoken(term.text) === name || term.aliases?.some((alias) => spoken(alias) === name)));
+      }),
     );
   }
   if (typeof lowTechnicalSpans === "number" || source !== original || before.text !== after.text || source === retry) return false;

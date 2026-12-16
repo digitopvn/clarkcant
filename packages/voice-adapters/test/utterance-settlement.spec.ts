@@ -184,6 +184,13 @@ describe("choosing between two readings", () => {
     expect(preferAlternative(original, "thử OpenCloud trong dự án", context)).toBe(false);
   });
 
+  it.each(["OpenClouD", "Open-Cloud"])("keeps fuzzy readings ambiguous next to %s", (other) => {
+    const context = buildRecognitionContext({ providers: ["OpenCloud", "OpenClout", other] });
+    const original = "đừng thử openclou trong dự án";
+    expect(preferAlternative(original, "đừng thử OpenCloud trong dự án", context)).toBe(false);
+    expect(preferAlternative(original, `đừng thử ${other} trong dự án`, context)).toBe(false);
+  });
+
   it("cannot remove a negation by introducing a symbol inside a broad confidence span", async () => {
     const text = "kiểm tra use effect rồi do not deploy";
     const result = await settleUtterance({
