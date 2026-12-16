@@ -60,6 +60,9 @@ import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
+import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
+import { websiteCaptureGoal } from "./website-capture-tool.ts";
+import type { ProjectFinderDeps } from "./project-finder.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -204,6 +207,7 @@ export interface WorkerModelSource {
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   readmeImages?: ImageDraftHost;
+  websiteProjects?: ProjectFinderDeps;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -620,7 +624,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   };
   let closing = false;
   /** Admitted runs, including host drafts that never spawn a worker. */
-  const active = new Map<string, { startedAt: string; capture: AbortController; hostDraft: boolean }>();
+  const active = new Map<string, { startedAt: string; capture: AbortController; hostRun: boolean }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -684,8 +688,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     reported.delete(job.taskId);
     const capture = new AbortController();
-    const hostDraft = task.origin?.kind === "interactive" && task.origin.readmeImages !== undefined;
-    active.set(job.taskId, { startedAt: at(), capture, hostDraft });
+    const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.websiteCapture);
+    active.set(job.taskId, { startedAt: at(), capture, hostRun });
     try {
       await runAdmitted(job, task, capture.signal);
     } finally {
@@ -768,6 +772,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
 
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
+    const website = task.origin?.kind === "interactive" ? task.origin.websiteCapture : undefined;
+    const websiteOwner = website && deps.ownerPrincipalId?.();
+    const invalidCapture = { code: "worker-failed", detail: "Check the public project website and capture permissions." } as const;
+    if ((website || job.capabilityRef === PUBLIC_HOMEPAGE.ref) &&
+      (!website || !websiteOwner || !deps.websiteProjects || job.executionNodeId !== deps.conductor.nodeId ||
+      job.capabilityRef !== PUBLIC_HOMEPAGE.ref || !validWebsiteTask(deps.conductor, task, websiteOwner, website) ||
+      getCapability(deps.conductor, job.capabilityRef, job.executionNodeId)?.effectCategory !== "media-capture")) {
+      freeLease();
+      await refuse(job, invalidCapture);
+      return;
+    }
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
@@ -784,7 +799,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * refuses it now, rather than asking a person to approve work that could never be done.
      */
     let launch: WorkerModelLaunch | undefined;
-    if (!gallery && deps.workerModel !== undefined) {
+    if (!gallery && !website && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
         launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
@@ -889,6 +904,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
+            website ? websiteCaptureGoal(website.name, website.origin, locale) :
             gallery ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
@@ -1017,7 +1033,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || gallery || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = browsing || gallery || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1082,17 +1098,27 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * the lease, the browser, the worktrees and the timer are still released below.
      */
     try {
-      if (gallery) {
+      if (gallery || website) {
         const tree = worktrees[0];
-        if (!galleryHost || !tree || !draftAdmission) {
-          await refuse(job, invalidDraft);
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
+        const capture = website && deps.websiteProjects && admission && websiteOwner ? {
+          deps: deps.conductor, projects: deps.websiteProjects, task, request: website, principalId: websiteOwner,
+          runId, signal, leaseId, epoch: lease.lease.epoch, granted: admission === "granted",
+        } : undefined;
+        const draft = gallery && galleryHost && tree && draftAdmission ? {
+          ...draftAdmission, host: galleryHost, tree, runId, signal,
+        } : undefined;
+        const run = capture
+          ? () => runWebsiteCapture(capture)
+          : draft && (() => runReadmeImages(draft));
+        if (!run) {
+          await refuse(job, website ? invalidCapture : invalidDraft);
           return;
         }
         journal((j) => j.taskStarted({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }));
-        const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
-        const result = await runReadmeImages({
-          ...draftAdmission, host: galleryHost, tree, runId, signal,
-        }).catch(() => ({ kind: "file-diff" as const, verified: false, summary: invalidDraft.detail }));
+        const result = await run().catch(() => capture
+          ? { kind: "screenshot" as const, verified: false, summary: invalidCapture.detail }
+          : { kind: "file-diff" as const, verified: false, summary: invalidDraft.detail });
         const interrupted = stopped.aborted && !result.verified ? { code: "stopped-during-run" } as const : undefined;
         const outcome = await runDispatchedTask(deps.conductor, {
           taskId: job.taskId,
@@ -1453,7 +1479,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         stopped.add(taskId);
         stopping.add(taskId);
         // The host can confirm a stop before submission. Once submitted the effect ledger decides what is known.
-        if (entry.hostDraft && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
+        if (entry.hostRun && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
         entry.capture.abort();
       }
       for (const { taskId, child } of liveChildren.values()) {

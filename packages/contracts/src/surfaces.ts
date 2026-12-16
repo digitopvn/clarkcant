@@ -635,6 +635,15 @@ export type ReadmeReviewBinding = z.infer<typeof readmeReviewBindingSchema>;
 export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
   readmeReview: readmeReviewBindingSchema.optional(),
+  /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
+  websitePreview: z.strictObject({
+    version: z.literal(1),
+    conversationId: conversationIdSchema,
+    digest: digestSchema,
+    width: z.int().positive().max(16384),
+    height: z.int().positive().max(16384),
+    expiresAt: instantSchema,
+  }).optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),

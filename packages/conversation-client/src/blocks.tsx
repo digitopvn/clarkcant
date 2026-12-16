@@ -50,6 +50,7 @@ import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
+import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "./i18n/messages.ts";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
 
@@ -561,6 +562,7 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
  * offers after a sign-in. Absent in a snapshot, where no picker is drawn.
  */
 export interface BlockActions extends ModelPickerPort {
+  websitePreview?: WebsitePreviewActions;
   onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied" }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
@@ -1693,6 +1695,9 @@ export function TaskSummaryCardBlock({
               locale={locale}
             />
           )}
+        {block.websitePreview !== undefined && actions?.websitePreview && (
+          <WebsitePreview block={block} actions={actions.websitePreview} t={t} locale={locale} />
+        )}
       </div>
     </section>
   );

@@ -49,6 +49,7 @@ import type { ServiceHost } from "./service-host.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
 import type { PackageJobHost } from "./job-host.ts";
 import type { BrowserTokenBroker } from "./browser-token-broker.ts";
+import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 import type { ChannelService } from "./channels/channel-service.ts";
@@ -498,10 +499,10 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
   }
   // The browser is registered so the dispatcher's policy gate can read its effect category, and never usable: only a
   // browser task the person asked for is dispatched to it, never a message the conductor routes on its own.
-  registerCapability(
+  for (const capability of [BROWSER_TASK_CAPABILITY, PUBLIC_HOMEPAGE]) registerCapability(
     { db: runtime.db, nodeId },
     {
-      ...BROWSER_TASK_CAPABILITY,
+      ...capability,
       executionNodeId: nodeId as never,
       readiness: {
         installed: false,

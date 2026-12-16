@@ -74,10 +74,10 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "start_browser_task", "find_runtime"],
+    tools: ["list_work", "stop_work", "start_browser_task", "capture_project_homepage", "find_runtime"],
     hints: [
       "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
-      "trinh duyet", "website", "web", "trang", "runtime", "worker", "dang chay", "running",
+      "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
     ],
     about: "background work: listing, stopping or starting tasks and browser tasks",
   },
@@ -148,20 +148,35 @@ export function hintedFamilies(text: string): Set<string> {
   return families;
 }
 
-/** A restriction for this message only. Project selection and authorization belong to the draft tool. */
-export type ImageToolScope = "readme" | "attachments" | "local-search";
+/** A restriction for this message only. The host tools still check the person's exact request. */
+export type ImageToolScope = "website" | "readme" | "attachments" | "local-search";
 
 export function imageToolScope(
   text: string,
   channel: "voice" | "chat",
   refs: readonly AttachmentRef[],
 ): ImageToolScope | undefined {
-  if (!refs.some((ref) => ref.kind === "image")) return;
-  if (/\bread\s?me\b/iu.test(text)) return "readme";
+  // Scope even a malformed or ambiguous capture before the model's first call. Keep a request to
+  // add already selected screenshots to a README on the existing attachment path.
+  const folded = fold(text);
+  const hasImages = refs.some((ref) => ref.kind === "image");
+  const readme = hasImages && /\bread\s?me\b/iu.test(text);
+  if (readme && /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:add|append|include|insert|put|embed|place|them|chen|dua|gan|bo sung) /u.test(folded)) return "readme";
+  // Keep explicit addresses with the existing named-site browser. A reference to a screenshot
+  // in a question or a file search is not an instruction to capture one.
+  const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:(?:take|capture) (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
+  if (command.test(folded) && / (?:website|web|webpage|site|home ?page|trang chu|trang web|dashboard) /u.test(folded)) {
+    const address = /(?:^|\s)(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?[.,!]?(?=\s|$)/iu;
+    const subject = fold(text.replace(address, " ")).replace(command, "");
+    const urlOnly = /^(?:(?:of|the|public|anh|man hinh|cua|trang chu|trang web|cong khai|website|webpage|home ?page|site|at|tai) )*(?:now )?(?:(?:please|nhe|nha|giup minh|giup toi) )?$/u;
+    if (!address.test(text) || !urlOnly.test(subject)) return "website";
+  }
+  if (!hasImages) return;
+  if (readme) return "readme";
   // Speech recognition can drop the destination entirely. Earlier turns, filenames and other prompt
   // context cannot supply a request to search this machine or run a command.
   if (channel !== "voice" || !refs.some((ref) => ref.mime === "image/png")) return;
-  const direct = fold(text).trim().replace(/^(?:clark )?(?:please |hay |lam on )?/, "");
+  const direct = folded.trim().replace(/^(?:clark )?(?:please |hay |lam on )?/, "");
   if (/^(?:run |execute |chay |thuc thi |(?:open|mo) (?:the )?terminal(?: |$))/.test(direct)) return;
   // Looking for a place to put a picture is not a request for a terminal or a filesystem search.
   if (/^(?:search|find|locate|tim|tim kiem) (?:for )?(?:the |my )?(?:files?|folders?|directories|directory|projects?|repos?|repository|tep|thu muc|du an)(?: |$)/.test(direct)) {
@@ -172,6 +187,8 @@ export function imageToolScope(
 
 /** Enforce the same boundary at execution even when the adapter cannot hide a tool. */
 export function withheldForImages(scope: ImageToolScope, tool: string): boolean {
+  if (scope === "website") return tool !== "capture_project_homepage" && tool !== "stop_work";
+  if (tool === "capture_project_homepage") return true;
   return familyOf(tool) === "terminal" ||
     (scope !== "local-search" && (tool === "find_project" || tool === "search_files")) ||
     (scope !== "readme" && tool === "draft_readme_images");

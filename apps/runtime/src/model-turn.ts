@@ -781,10 +781,12 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
+        if (turn.imageScope === "website") return { text: "Only the project's verified public homepage can be captured. Ask for clarification. Do not run another tool." };
         return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
       }
-      // Even an unexpected draft attempt that declines must not lead to a different checkout.
+      // Even an unexpected attempt that declines must not lead to a different checkout or capture.
       if (tool.name === "draft_readme_images") turn.imageScope = "readme";
+      if (tool.name === "capture_project_homepage") turn.imageScope = "website";
       turn.toolsUsed.add(tool.name);
       turn.toolSequence += 1;
       const toolCallId = `${tool.name}-${turn.toolSequence}`;
@@ -1358,7 +1360,7 @@ export async function createModelTurn(options: {
     // Keep the session's plan intact. A temporary restriction ends at the next message, including
     // when progressive disclosure is off or its planner returns no change.
     const scope = turn.imageScope;
-    const baseline = planned ?? turn.registeredTools;
+    const baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
     if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
@@ -2200,6 +2202,8 @@ export async function createModelTurn(options: {
   async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
+    // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
+    if (imageToolScope(text, "chat", []) === "website") return false;
     await turn.preparing;
     if (!turn.inFlight || turn.stopped || !turn.streaming) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
@@ -2579,6 +2583,10 @@ export async function createModelTurn(options: {
       // turn the session is prompted, and only while conditional instructions are on.
       const statesNonce = options.instructions !== undefined && !turn.nonceStated && !participant;
       const imageNote = turn.imageScope === undefined || turn.imageScope === "local-search" ? ""
+        : turn.imageScope === "website"
+          ? "For a direct request to screenshot one named project's website, use only capture_project_homepage with the exact project name. " +
+            "If queued, acknowledge one public homepage for review. Mention other work only if requested and clearly say it has not started. " +
+            "Do not poll, use a shell, search, open another browser, or claim completion. If unclear or refused, ask for the exact project name in words."
         : turn.imageScope === "readme" && (turn.activeTools ?? turn.registeredTools).includes("draft_readme_images")
           ? "For a README image edit, use draft_readme_images directly with the project name the person gave. " +
             "If queued, acknowledge the background task immediately without polling. If refused, ask for clarification. Never guess another checkout."

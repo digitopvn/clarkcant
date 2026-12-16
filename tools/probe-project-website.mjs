@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 // A local operator probe for the public part of the screenshot journey. No login, dashboard or model.
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
-import { promisify } from "node:util";
 
 import { indexDirectoryPath } from "../apps/runtime/src/project-finder.ts";
-import { captureProjectHomepage } from "../apps/runtime/src/project-website.ts";
+import { captureProjectHomepage, lookupPublicWebsite } from "../apps/runtime/src/project-website.ts";
 import { nowInstant } from "../packages/contracts/src/index.ts";
 import { migrate, openDatabase } from "../packages/storage/src/index.ts";
 
@@ -32,11 +30,7 @@ try {
     projects,
     async lookupPublicWebsite(remote, signal) {
       if (remote !== repository) return;
-      const { stdout } = await promisify(execFile)("gh", [
-        "repo", "view", "github.com/" + remote, "--json", "nameWithOwner,isPrivate,homepageUrl",
-      ], { cwd: dirname(process.execPath), windowsHide: true, timeout: 10_000, signal, maxBuffer: 8192 });
-      const metadata = JSON.parse(stdout);
-      if (metadata.isPrivate === false && metadata.nameWithOwner === repository) return metadata.homepageUrl;
+      return lookupPublicWebsite(remote, signal);
     },
     allowed(site, permission) {
       return site.projectId === index.projectId && site.repository === repository &&

@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ConversationId, Principal } from "@clarkcant/contracts";
+import { COMPOSER_SURFACE_HEADER, type ConversationId, type Principal } from "@clarkcant/contracts";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
+import { latestMessages } from "@clarkcant/storage";
 
 import { attachmentRefsForLastUserMessage, attachmentRefsForMessage } from "../src/attachments.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
@@ -38,11 +39,12 @@ afterEach(() => {
 });
 
 /** A node whose model turn runs on the fake adapter, wired the way the node wires it. */
-async function node(script: readonly string[]) {
+async function node(script: readonly string[], surface?: "composer") {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-route-attachments-"));
   services = bootNodeServices({ dataDir: dir, label: "test node" });
   const deps: GatewayDeps = { services, now: () => AT, newConversationId: () => "conv_route_attachments" };
   const adapter = new FakePiAdapter({ script: [...script] });
+  const promptedIds: (string | undefined)[] = [];
   const turn = await createModelTurn({
     env: ENV,
     cwd: process.cwd(),
@@ -50,10 +52,12 @@ async function node(script: readonly string[]) {
     model: () => ({ provider: "fake", id: "fake-model" }),
     attachments: {
       dataDir: dir,
-      refsFor: (id, messageId) =>
-        messageId === undefined
+      refsFor: (id, messageId) => {
+        promptedIds.push(messageId);
+        return messageId === undefined
           ? attachmentRefsForLastUserMessage({ db: services.runtime.db, conversationId: id })
-          : attachmentRefsForMessage({ db: services.runtime.db, conversationId: id, messageId }),
+          : attachmentRefsForMessage({ db: services.runtime.db, conversationId: id, messageId });
+      },
     },
   });
   if (turn === undefined) throw new Error("the model turn was not built");
@@ -76,7 +80,10 @@ async function node(script: readonly string[]) {
       method,
       path,
       query: {},
-      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      headers: {
+        authorization: `Bearer ${services.runtime.identity.localToken}`,
+        ...(surface ? { [COMPOSER_SURFACE_HEADER]: surface } : {}),
+      },
       body: body === undefined ? "" : JSON.stringify(body),
     });
   const created = await call("POST", "/conversations", { title: "tệp đính kèm" });
@@ -112,14 +119,14 @@ async function node(script: readonly string[]) {
   };
   const storedFiles = () =>
     attachmentRefsForLastUserMessage({ db: services.runtime.db, conversationId }).map((ref) => ref.attachmentId);
-  return { adapter, turn, steered, interrupted, backgrounded, conversationId, upload, send, sendStreamed, storedFiles };
+  return { adapter, turn, steered, interrupted, backgrounded, conversationId, upload, send, sendStreamed, storedFiles, promptedIds };
 }
 
-describe("a message's files on the plain route while a turn is answering", () => {
+describe("messages that need their own turn while another is answering", () => {
   /** A node with a first typed turn held answering until `open` is called. */
-  async function start(action: (typeof decision)["action"]) {
+  async function start(action: (typeof decision)["action"], surface?: "composer") {
     decision.action = action;
-    const built = await node(["câu trả lời đầu", "câu trả lời cho tin có tệp"]);
+    const built = await node(["câu trả lời đầu", "câu trả lời cho tin có tệp"], surface);
     let open: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       open = resolve;
@@ -140,11 +147,34 @@ describe("a message's files on the plain route while a turn is answering", () =>
       principal,
       text: "kể cho tôi nghe",
       messageId: "msg_first",
-      origin: "cli-api",
+      origin: surface ? "person" : "cli-api",
     });
     await vi.waitFor(() => expect(built.turn.answering()).toEqual([built.conversationId]));
     return { ...built, first, open: () => open() };
   }
+
+  it.each([["plain", "steer"], ["plain", "background"], ["streaming", "steer"]] as const)(
+    "keeps a website capture on its own accepted composer message (%s, %s)",
+    async (route, action) => {
+      const { adapter, promptedIds, send, sendStreamed, conversationId, backgrounded, interrupted, first, open } =
+        await start(action, "composer");
+      const text = "Screenshot the Atlas website.";
+      const sending = route === "plain" ? send({ text }) : sendStreamed({ text });
+      const acceptedId = await vi.waitFor(() => {
+        const [message] = latestMessages(services.runtime.db, conversationId, 1);
+        expect(message).toMatchObject({
+          role: "user", surface: "composer", origin: "person", delivery: "accepted", blocks: [{ type: "text", content: text }],
+        });
+        return message!.messageId;
+      }).finally(open);
+      expect((await first).stopped).toBeUndefined();
+      expect((await sending).status).toBe(200);
+      expect(interrupted).not.toHaveBeenCalled();
+      expect(backgrounded).not.toHaveBeenCalled();
+      expect(promptedIds).toEqual([undefined, acceptedId]);
+      expect(adapter.allPrompts()[1]).toContain("capture_project_homepage");
+    },
+  );
 
   it("refuses an attachment list that is not a list without joining the running turn", async () => {
     const { steered, interrupted, turn, conversationId, send, first, open } = await start("steer");

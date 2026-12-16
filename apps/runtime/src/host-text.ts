@@ -375,6 +375,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   show_view: "Show a view",
   start_browser_task: "Work in the browser",
   draft_readme_images: "Draft a README with the selected images",
+  capture_project_homepage: "Capture a public homepage for review",
   stop_work: "Stop running work",
   terminal_open: "Open a terminal",
   terminal_read: "Read the terminal",

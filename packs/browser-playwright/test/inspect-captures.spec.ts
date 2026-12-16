@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { crc32 } from "node:zlib";
 
 import { digestSchema, nowInstant, observationSchema } from "@clarkcant/contracts";
 import { chromium, type Browser, type Page } from "playwright";
-import { afterAll, beforeAll, expect } from "vitest";
+import { afterAll, beforeAll, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { capturePng, MAX_CAPTURE_BYTES, readLayout, type BrowserCaptureArtifact } from "../src/capture.ts";
@@ -89,6 +90,48 @@ it("rejects uniform frames and identical pixels across PNG encodings, preserving
   expect(small.bytes).toEqual(tiny.bytes);
   expect(small.bytes).not.toBe(tiny.bytes);
 });
+
+it("does not start a decoder after Stop", async () => {
+  const launch = vi.spyOn(chromium, "launch");
+  try {
+    const results = await inspectCaptures([frame], AbortSignal.abort());
+    expect(launch).not.toHaveBeenCalled();
+    expect(results).toEqual([{ ok: false, sourceDigest: frame.digest, reason: "unavailable" }]);
+  } finally {
+    launch.mockRestore();
+  }
+});
+
+for (const phase of ["launch", "decoding", "close"]) {
+  it(`closes the real decoder and discards the entire batch on Stop during ${phase}`, async () => {
+    // Observe the real launch promise so the test can check the browser has disconnected before the call settles.
+    const launch = vi.spyOn(chromium, "launch");
+    const controller = new AbortController();
+    const images = [frame, tiny];
+    let started: Browser | undefined;
+    try {
+      const pending = inspectCaptures(images, controller.signal);
+      if (phase === "launch") controller.abort();
+      const opening = launch.mock.results[0];
+      if (opening?.type !== "return") throw new Error("The decoder did not start.");
+      started = await opening.value;
+      if (phase === "decoding") {
+        started.once("context", (context) => context.once("page", (page) =>
+          page.once("domcontentloaded", () => controller.abort())));
+      }
+      if (phase === "close") started.once("disconnected", () => controller.abort());
+      const results = await pending;
+      expect(controller.signal.aborted).toBe(true);
+      expect(started.isConnected()).toBe(false);
+      expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+      expect(results.some((result) => result.ok || "bytes" in result)).toBe(false);
+      expect(results).toEqual(images.map(({ digest }) => ({ ok: false, sourceDigest: digest, reason: "unavailable" })));
+    } finally {
+      launch.mockRestore();
+      await started?.close();
+    }
+  });
+}
 
 it("refuses mismatched, corrupt and oversized captures without exposing their data or losing later frames", async () => {
   const badCrc = Buffer.from(frame.bytes);

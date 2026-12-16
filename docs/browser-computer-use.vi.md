@@ -108,6 +108,14 @@ Browser preview không reuse main conversation WebContents. Link/redirect đi qu
 
 ### Kiểm tra trang chủ công khai của dự án
 
+Nói hoặc gõ “Chụp ảnh trang chủ của Atlas.” Dùng đúng tên của một dự án đã lập chỉ mục trong thư mục được phép. [Công cụ của Clark](../apps/runtime/src/website-capture-tool.ts) cần tệp README.md được Git theo dõi và chưa sửa, địa chỉ kho GitHub khớp với kho công khai có trang chủ HTTPS, GitHub CLI đã lưu đăng nhập và Chromium chạy được trong môi trường cách ly. Clark chỉ tra cứu địa chỉ khi được phép đọc và không bị cấm chụp. Tác vụ tuân theo chính sách chụp của trang đó và kiểm tra lại quyền trong lúc chạy. Yêu cầu trực tiếp kèm URL vẫn dùng trình duyệt dành cho địa chỉ được chỉ định.
+
+Khi tác vụ hoàn tất, chọn **Xem trước ảnh chụp** để kiểm tra một ảnh tổng quan. Máy chạy Clark giữ tối đa bốn ảnh trong bộ nhớ, mỗi ảnh tối đa mười phút. Khởi động lại sẽ xóa các ảnh này. Cuộc trò chuyện lưu địa chỉ trang, kích thước, mã băm và hạn xem. Chỉ khi bạn chọn **Đính kèm vào tin nhắn tiếp theo**, Clark mới kiểm tra lại dữ liệu rồi lưu ảnh vào kho tệp đính kèm. Mô hình có thể đọc ảnh khi bạn gửi tin nhắn. Hãy kiểm tra thông tin riêng tư trước khi gửi.
+
+Để tạo bản nháp, hãy đính kèm ảnh vừa xem và nói “Thêm ảnh này vào README của Atlas.” Đây là một yêu cầu riêng. Tác vụ chụp trang chủ không đăng nhập, chụp dashboard được bảo vệ hay sửa kho mã. Nếu Clark nghe sai tên, hãy nói lại cả câu hoặc gõ yêu cầu. Dừng tác vụ sẽ loại bỏ ảnh chưa xác minh. Chỉ tắt tiếng trả lời thì tác vụ vẫn chạy.
+
+#### Kiểm tra cùng thao tác từ dòng lệnh
+
 Từ kho mã nguồn đã cài các gói phụ thuộc, Git, GitHub CLI đã đăng nhập và Chromium của Playwright chạy được trong môi trường cách ly, hãy dùng [lệnh kiểm tra](../tools/probe-project-website.mjs) với một dự án công khai mà bạn tin cậy. Thay hai đối số bằng thư mục gốc của kho cục bộ và đúng tên chủ sở hữu cùng tên kho trên GitHub.
 
 ```sh

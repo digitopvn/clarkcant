@@ -1,8 +1,12 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
+import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 
 import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver } from "@clarkcant/browser-playwright";
-import { observationIdSchema, type AutomationAction } from "@clarkcant/contracts";
+import { digestSchema, observationIdSchema, type AutomationAction, type Digest } from "@clarkcant/contracts";
 import { inspectReadmeSource, inspectionGit } from "@clarkcant/project-work";
 import { listProjects } from "@clarkcant/storage";
 
@@ -10,7 +14,15 @@ import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { pinnedSites } from "./task-browser.ts";
 
-type Website = { projectId: string; repository: string; head: string; branch: string; origin: string };
+export type Website = {
+  projectId: string;
+  repository: string;
+  repositoryId: string;
+  head: string;
+  branch: string;
+  readmeDigest: Digest;
+  origin: string;
+};
 type Refusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped";
 type Capture = { ok: false; reason: Refusal } | {
   ok: true;
@@ -29,8 +41,35 @@ export interface WebsiteCaptureHost {
 
 // Drop all remote syntax except the exact public forge name and the owner/repository identifier.
 function githubRepository(remote: string | undefined) {
-  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9][a-z0-9-]{0,38}\/[\w-][\w.-]{0,99}?)(?:\.git)?$/iu.exec(remote ?? "");
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9][a-z0-9-]{0,38}\/[\w-][\w.-]{0,99}?)(?:\.git)?$/i.exec(remote ?? "");
   return match?.[1];
+}
+
+/** Use the local GitHub CLI's own credentials, outside the checkout and without inheriting node secrets. */
+export async function lookupPublicWebsite(repository: string, signal: AbortSignal): Promise<string | undefined> {
+  const remote = "github.com/" + repository;
+  if (signal.aborted || githubRepository("https://" + remote) !== repository) return;
+  try {
+    const { stdout } = await promisify(execFile)("gh", [
+      "repo", "view", remote, "--json", "nameWithOwner,isPrivate,visibility,homepageUrl",
+    ], {
+      cwd: dirname(process.execPath), windowsHide: true, timeout: 10_000, signal, maxBuffer: 8192,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+        HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA,
+        LOCALAPPDATA: process.env.LOCALAPPDATA, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+        GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1",
+      },
+    });
+    const metadata = JSON.parse(stdout);
+    if (signal.aborted || metadata?.isPrivate !== false || metadata.visibility !== "PUBLIC" ||
+      metadata.nameWithOwner !== repository || typeof metadata.homepageUrl !== "string") return;
+    return publicHomepage(metadata.homepageUrl);
+  } catch {
+    // Diagnostics may include credentials or account details. Missing metadata never authorizes a fallback URL.
+    return;
+  }
 }
 
 /** Only an HTTPS homepage qualifies. Do not silently turn a route, dashboard or credential into authority. */
@@ -42,8 +81,7 @@ export function publicHomepage(value: string) {
   return url.origin;
 }
 
-function target(host: WebsiteCaptureHost, name: string) {
-  const { projects } = host;
+function target(projects: ProjectFinderDeps, name: string) {
   const exact = name.normalize().trim().toLowerCase();
   if (!exact) return;
   const [one, other] = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
@@ -53,46 +91,74 @@ function target(host: WebsiteCaptureHost, name: string) {
   return repository ? { projectId: one.projectId, path: one.path, repository } : undefined;
 }
 
+type WebsiteLookupHost = Pick<WebsiteCaptureHost, "projects" | "lookupPublicWebsite">;
+
+/** Capture and approval use the same local checks, including a fresh snapshot after the network request. */
+async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const project = target(host.projects, name);
+  if (!project) return { ok: false, reason: "project" } as const;
+  const { projectId, path, repository } = project;
+  const snapshot = async () => {
+    const current = target(host.projects, name);
+    if (current?.projectId !== projectId || current.path !== path || current.repository !== repository) return;
+    const remote = await inspectionGit(["config", "--local", "--get-all", "remote.origin.url"], path, signal);
+    if (githubRepository(remote) !== repository) return;
+    return inspectReadmeSource(path, taskId, signal);
+  };
+  const source = await snapshot();
+  if (!source) return { ok: false, reason: "project" } as const;
+  signal.throwIfAborted();
+  const origin = publicHomepage(await host.lookupPublicWebsite(repository, signal) ?? "");
+  signal.throwIfAborted();
+  if (!origin) return { ok: false, reason: "metadata" } as const;
+  const current = async () => {
+    const live = await snapshot();
+    return live?.repositoryId === source.repositoryId && live.head === source.head &&
+      live.branch === source.branch && live.text === source.text;
+  };
+  if (!await current()) return { ok: false, reason: "project" } as const;
+  signal.throwIfAborted();
+  const site = Object.freeze({
+    projectId, repository, repositoryId: source.repositoryId, head: source.head, branch: source.branch, origin,
+    readmeDigest: digestSchema.parse("sha256:" + createHash("sha256").update(source.text).digest("hex")),
+  });
+  return { ok: true, site, current } as const;
+}
+
+/** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
+export async function resolveProjectHomepage(
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal,
+): Promise<Readonly<Website> | undefined> {
+  try {
+    const result = await discover(host, name, taskId, signal);
+    return result.ok ? result.site : undefined;
+  } catch {
+    return;
+  }
+}
+
 /** Public overview only. Return bytes for local review, with no persistence or model transfer. */
 export async function captureProjectHomepage(
-  host: WebsiteCaptureHost, name: string, signal: AbortSignal,
+  host: WebsiteCaptureHost, name: string, signal: AbortSignal, taskId?: string,
 ): Promise<Capture> {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(35_000)]);
   let driver: BrowserDriver | undefined;
   const cancel = () => { driver?.stop("capture ended"); void driver?.close().catch(() => undefined); };
   stop.addEventListener("abort", cancel, { once: true });
   try {
-    stop.throwIfAborted();
-    const project = target(host, name);
-    if (!project) return { ok: false, reason: "project" };
-    const { projectId, path, repository } = project;
     const { projects } = host;
-    const id = projects.newId("task");
-    const snapshot = async () => {
-      const current = target(host, name);
-      if (current?.projectId !== projectId || current.path !== path || current.repository !== repository) return;
-      const remote = await inspectionGit(["config", "--local", "--get-all", "remote.origin.url"], path, stop);
-      if (githubRepository(remote) !== repository) return;
-      return inspectReadmeSource(path, id, stop);
-    };
-    const source = await snapshot();
-    if (!source) return { ok: false, reason: "project" };
-    const origin = publicHomepage(await host.lookupPublicWebsite(repository, stop) ?? "");
-    stop.throwIfAborted();
-    if (!origin) return { ok: false, reason: "metadata" };
-    const site = Object.freeze({ projectId, repository, head: source.head, branch: source.branch, origin });
-    const current = async () => {
-      const live = await snapshot();
-      return live?.repositoryId === source.repositoryId && live.head === source.head &&
-        live.branch === source.branch && live.text === source.text;
-    };
+    const id = taskId ?? projects.newId("task");
+    const result = await discover(host, name, id, stop);
+    if (!result.ok) return result;
+    const { site, current } = result;
+    const { origin } = site;
     const allowed = () => {
       stop.throwIfAborted();
       const granted = host.allowed(site, "observe") === true && host.allowed(site, "capture") === true;
       stop.throwIfAborted();
       return granted;
     };
-    if (!await current()) return { ok: false, reason: "project" };
     if (!allowed()) return { ok: false, reason: "permission" };
     const pinned = await pinnedSites([origin]);
     if (!pinned.ok || pinned.rules.length !== 1) return { ok: false, reason: "unavailable" };
@@ -134,7 +200,7 @@ export async function captureProjectHomepage(
       if (!allowed()) return { ok: false, reason: "permission" };
       await browser.close();
       driver = undefined;
-      const [inspected] = await inspectCaptures([capture.artifact]);
+      const [inspected] = await inspectCaptures([capture.artifact], stop);
       stop.throwIfAborted();
       if (!inspected?.ok || inspected.sourceDigest !== capture.artifact.digest) break;
       if (!await current()) return { ok: false, reason: "project" };
