@@ -150,6 +150,33 @@ describe("spelling a project one letter at a time", () => {
     expect(heard("M U L T I X").text).toBe("M U L T I X");
   });
 
+  it.each([{ repositories: [] }, { repositories: ["Ajson", "Ijson", "Jsoni"] }])(
+    "preserves articles and pronouns around an established acronym with repositories $repositories",
+    ({ repositories }) => {
+      const session = buildRecognitionContext({ repositories });
+      for (const text of ["open a J S O N file", "I J S O N encode this file", "the J S O N I use in this file"]) {
+        const result = normalizeTranscript(text, session);
+        expect(result.text).toBe(text.replace("J S O N", "JSON"));
+        expect(result.changes).toEqual([{ from: "J S O N", to: "JSON", rule: "spacing", kind: "glossary" }]);
+      }
+    },
+  );
+
+  it("does not start a project inside a spelling after another match took its first letter", () => {
+    const session = buildRecognitionContext({ repositories: ["Multix", "Mul"], symbols: ["FileB"] });
+    for (const text of ["open file B M U L T I X", "open file B M U L", "open file B-M-U-L-T-I-X", "open repo file B M U L T I X"]) {
+      expect(normalizeTranscript(text, session).text).toBe(text);
+    }
+  });
+
+  it("does not fold a possible English word into a competing project or infer a shorter project", () => {
+    const session = buildRecognitionContext({ repositories: ["Multix", "Amultix", "Multixi"] });
+    for (const text of ["open a M U L T I X repo", "open the repo M U L T I X I use"]) {
+      expect(normalizeTranscript(text, session).text).toBe(text);
+    }
+    expect(normalizeTranscript("open repo A-M-U-L-T-I-X", session).text).toBe("open repo Amultix");
+  });
+
   it("leaves mishearings, incomplete and longer spellings, and written identifiers alone", () => {
     for (const name of [
       "Maltix", "Multits", "M U L T I", "M U L T I S", "M U L T I X Y", "A-M-U-L-T-I-X",

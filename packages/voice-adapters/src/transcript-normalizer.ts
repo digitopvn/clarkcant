@@ -241,8 +241,23 @@ export function normalizeTranscript(input: string, context: RecognitionContext):
 /** Every match over tokens `from..end`, left to right, each with its spellings told apart only by case. */
 function hitsBetween(tokens: readonly Token[], text: string, from: number, end: number, lexicon: Lexicon): Hit[] {
   const hits: Hit[] = [];
+  let cursor = from;
+  const matchWordsUntil = (limit: number, insideSpelling = false): void => {
+    while (cursor < limit) {
+      const match = matchAt(tokens, text, cursor, limit, lexicon);
+      const hit = match === undefined ? undefined : withCaseVariantsOf(match, lexicon);
+      // A known acronym may still follow an article ("a J S O N file"), but a project must own the whole spelling.
+      if (hit === undefined || (insideSpelling && hit.candidates.some(({ term }) => term.kind === "repository"))) {
+        cursor += 1;
+        continue;
+      }
+      hits.push(hit);
+      cursor = hit.to;
+    }
+  };
+  // Locate complete spellings before matching ordinary words. Otherwise a match like FileB can take the first
+  // letter of "file B M U L T I X" and make the remaining letters look like a different project.
   for (let index = from; index < end; ) {
-    // Consume the entire spelling even when it is unknown. A shorter match at either end would invent a target.
     let to = index + 1;
     if (SINGLE_ASCII_LETTER.test(tokens[index]!.lower)) {
       while (
@@ -252,19 +267,18 @@ function hitsBetween(tokens: readonly Token[], text: string, from: number, end: 
       ) to += 1;
     }
     if (to - index > MAX_JOINED_WORDS) {
+      matchWordsUntil(index);
       const candidates = spelledForms(tokens, text, index, to, lexicon);
-      if (candidates.length > 0) hits.push(withCaseVariantsOf({ from: index, to, candidates, near: false }, lexicon));
-      index = to;
-      continue;
+      if (candidates.length > 0) {
+        hits.push(withCaseVariantsOf({ from: index, to, candidates, near: false }, lexicon));
+        cursor = to;
+      } else {
+        matchWordsUntil(to, true);
+      }
     }
-    const hit = matchAt(tokens, text, index, end, lexicon);
-    if (hit === undefined) {
-      index += 1;
-      continue;
-    }
-    hits.push(withCaseVariantsOf(hit, lexicon));
-    index = hit.to;
+    index = to;
   }
+  matchWordsUntil(end);
   return hits;
 }
 
@@ -280,6 +294,14 @@ function spelledForms(tokens: readonly Token[], text: string, from: number, to: 
   const spelling = letters.join("");
   const sameLetters = lexicon.compacts.filter((entry) => entry.compact === spelling);
   if (!sameLetters.some(({ term }) => term.kind === "repository" && term.text.toLowerCase() === spelling)) return forms;
+  // A space-separated "a" or "I" may be its own word beside a known name. A hyphen explicitly joins the letter.
+  const leadingWord = /^[ai]$/u.test(letters[0]!) && !text.slice(tokens[from]!.end, tokens[from + 1]!.start).includes("-");
+  const trailingWord = /^[ai]$/u.test(letters.at(-1)!) && !text.slice(tokens[to - 2]!.end, tokens[to - 1]!.start).includes("-");
+  if (lexicon.compacts.some(({ compact }) =>
+    (leadingWord && compact === spelling.slice(1)) ||
+    (trailingWord && compact === spelling.slice(0, -1)) ||
+    (leadingWord && trailingWord && compact === spelling.slice(1, -1)),
+  )) return [];
   // Other identifiers or aliases with these letters still make the spelling ambiguous.
   const aliases = lexicon.forms.get(spelling)?.filter((form) => form.rule === "alias") ?? [];
   return [...forms, ...aliases, ...sameLetters.map(({ term }): Form => ({ term, rule: "spacing" }))];
