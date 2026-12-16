@@ -304,6 +304,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         JSON.stringify({
           type: "auth",
           token: options.token,
+          playbackVersion: VOICE_PLAYBACK_VERSION,
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.

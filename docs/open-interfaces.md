@@ -179,11 +179,13 @@ The origin stays with the work it started:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. A client draws such a message as a quiet line from the
   host in its own language ("Approved — Clark carries on") rather than as the person's words, and treats any kind or
   version it does not know the same way; search and a new session's recap leave it out.
-- When `/voice` advertises `playbackVersion: 1` in `ready`, count every binary output frame on that socket, starting
+- To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
+  count every binary output frame on that socket, starting
   at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.
   Keep counting across interruptions. Drop queued sound on `playback-interrupted`, including late decodes.
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
-  on the node. This report cannot answer a pending question or stop a task. Older pages can omit it.
+  on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
+  playback from the duration of the audio it sent.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   Before sending audio, require `attachmentSelectionVersion: 1` in `ready`. The ordinary microphone sends no selection.

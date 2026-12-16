@@ -191,7 +191,7 @@ describe("files for one spoken request", () => {
     const h = harness();
     let used = 0;
     const session = await open(h, { conversationId: files.conversationId }, { onAttachmentsUsed: () => used++ });
-    expect(h.sent).toEqual([{ type: "auth", token: "a-token", conversationId: files.conversationId }]);
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", playbackVersion: 1, conversationId: files.conversationId }]);
     h.deliver(receipt);
     expect(used).toBe(0);
     await session.end();
@@ -202,7 +202,7 @@ describe("files for one spoken request", () => {
     let used = 0;
     const session = await open(h, files, { onAttachmentsUsed: () => used++ });
     expect(h.sent).toEqual([{
-      type: "auth", token: "a-token", conversationId: files.conversationId,
+      type: "auth", token: "a-token", playbackVersion: 1, conversationId: files.conversationId,
       attachmentSelection: { version: 1, attachmentIds: files.attachmentIds },
     }]);
     for (const final of [false, true]) h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "ghép lại", final }));

@@ -63,7 +63,7 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
- *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
  *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
@@ -635,28 +635,40 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let awaitingSpeech = false;
+    let replyNumber = 0;
     let outputFrames = 0;
-    let queuedAudio = false;
+    let reportsPlayback = false;
+    let queuedUntil = 0;
     let interruptedAt: number | undefined;
     const say = (text: string): void => {
+      replyNumber += 1;
       interruptedAt = undefined;
       awaitingSpeech = true;
       adapter?.speak(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
-    const silencePlayback = (raw: string): boolean => {
-      // The provider can report barge-in before the transcript that caused it. Only that next
-      // utterance can refer to the interrupted reply. A new reply starts a new playback window.
-      // Avoid carrying a stray provider interruption into a later, unrelated request.
-      const wasInterrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      interruptedAt = undefined;
-      if (!(awaitingSpeech || queuedAudio || wasInterrupted) || !bareStop(raw)) return false;
+    const playing = (): boolean => awaitingSpeech || performance.now() < queuedUntil;
+    const playbackAtOnset = (): number | undefined => {
+      // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
+      const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
+      return playing() || interrupted ? replyNumber : undefined;
+    };
+    const interruptPlayback = (): void => {
       awaitingSpeech = false;
-      queuedAudio = false;
-      if (!wasInterrupted) send({ type: "playback-interrupted" });
+      queuedUntil = 0;
+      if (!closing) send({ type: "playback-interrupted" });
+    };
+    const silencePlayback = (raw: string, onset: number | undefined): boolean => {
+      const target = onset ?? playbackAtOnset();
+      interruptedAt = undefined;
+      if (target === undefined || !bareStop(raw)) return false;
+      // A late final still refers to the original speech, even after drain or a subsequent reply.
+      if (target === replyNumber && playing()) interruptPlayback();
       return true;
     };
+    let livePlayback: number | undefined;
+    let interimPlayback: { id: string; reply: number | undefined } | undefined;
     let liveText = "";
     let userText = "";
     const keepUnanswered = (text: string): void => {
@@ -800,7 +812,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
-      const playbackOnly = silencePlayback(heard);
+      const playbackOnly = silencePlayback(heard, livePlayback);
+      livePlayback = undefined;
       recognitionQueue = recognitionQueue.then(() => {
         dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly);
       }).catch(dispatchFailed);
@@ -825,17 +838,22 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const onRecognized = (utterance: RecognizedUtterance): void => {
       if (closing || recognizer === undefined || settledUtterances.has(utterance.utteranceId)) return;
       if (!utterance.isFinal) {
+        if (utterance.text.trim() && interimPlayback?.id !== utterance.utteranceId) {
+          interimPlayback = { id: utterance.utteranceId, reply: playbackAtOnset() };
+        }
         pendingInterim = utterance.text;
         if (utterance.text.trim() !== "") send({ type: "transcript", role: "user", text: utterance.text, final: false });
         return;
       }
       markSettled(utterance.utteranceId);
+      const onset = interimPlayback?.id === utterance.utteranceId ? interimPlayback.reply : undefined;
+      if (interimPlayback?.id === utterance.utteranceId) interimPlayback = undefined;
       pendingInterim = "";
       liveShadow.delivered(utterance.text);
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
-      const playbackOnly = silencePlayback(utterance.text);
+      const playbackOnly = silencePlayback(utterance.text, onset);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -871,8 +889,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       pendingInterim = "";
       if (inProgress !== "") {
         liveText = inProgress;
+        livePlayback = interimPlayback?.reply ?? playbackAtOnset();
         armSettle();
       }
+      interimPlayback = undefined;
       void lost.stop().catch(() => undefined);
       process.stderr.write("voice: the dedicated recognizer stopped, so this session continues on the live session's transcription\n");
     };
@@ -1398,7 +1418,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
       const control = safeJson(data.toString());
       if (control?.["type"] === "playback-drained") {
-        if (control["version"] === VOICE_PLAYBACK_VERSION && control["through"] === outputFrames) queuedAudio = false;
+        if (reportsPlayback && control["version"] === VOICE_PLAYBACK_VERSION && control["through"] === outputFrames) queuedUntil = 0;
         return;
       }
       if (control?.["type"] === "end") {
@@ -1470,6 +1490,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const requested = message["conversationId"];
       conversationId = typeof requested === "string" && requested !== "" ? (requested as ConversationId) : undefined;
       performsWidgets = message["widgetPerform"] === WIDGET_PERFORM_VERSION;
+      reportsPlayback = message["playbackVersion"] === VOICE_PLAYBACK_VERSION;
 
       if (message["attachmentSelection"] !== undefined) {
         const parsed = voiceAttachmentSelectionSchema.safeParse(message["attachmentSelection"]);
@@ -1511,11 +1532,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       adapter.onPlaybackInterrupted?.(() => {
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
         // A provider may already be listening while the browser still has queued audio.
-        if (!awaitingSpeech && !queuedAudio) return;
+        if (!playing()) return;
         interruptedAt = performance.now();
-        awaitingSpeech = false;
-        queuedAudio = false;
-        if (!closing) send({ type: "playback-interrupted" });
+        interruptPlayback();
       });
       adapter.onAudio((pcm16) => {
         // Not ours to play: the agent did not ask for this to be said, so it is not said.
@@ -1524,7 +1543,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // inflate every chunk by a third and put a string conversion on the latency path.
         if (ws.readyState === ws.OPEN) {
           outputFrames += 1;
-          queuedAudio = true;
+          // Older pages cannot report drain. Estimate their remaining PCM16 queue at 24 kHz, mono.
+          queuedUntil = reportsPlayback ? Infinity : Math.max(queuedUntil, performance.now()) + pcm16.byteLength / 48;
           ws.send(pcm16, { binary: true });
         }
       });
@@ -1537,6 +1557,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         if (fragment.role === "user") {
+          if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
