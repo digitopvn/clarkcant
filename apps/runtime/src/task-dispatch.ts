@@ -45,6 +45,7 @@ import {
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
+  inspectionGit,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   workerCapabilitiesFor,
@@ -58,6 +59,7 @@ import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
+import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -201,6 +203,7 @@ export interface WorkerModelSource {
 
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
+  readmeImages?: ImageDraftHost;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -336,8 +339,8 @@ export interface TaskDispatcher {
     authorizedByApprovalId?: string;
   }): boolean;
   /**
-   * Stops every worker currently running (the whole process group, SIGTERM then SIGKILL) and fails anything still
-   * queued with a reason. Returns how many workers were stopped.
+   * Stops running tasks, including work performed by the host, and fails anything still queued with a reason.
+   * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
   /**
@@ -616,8 +619,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
   };
   let closing = false;
-  /** Tasks whose worker is running, by task id, with when it started — what `work()` lists. */
-  const active = new Map<string, { startedAt: string; capture: AbortController }>();
+  /** Admitted runs, including host drafts that never spawn a worker. */
+  const active = new Map<string, { startedAt: string; capture: AbortController; hostDraft: boolean }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -681,7 +684,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     reported.delete(job.taskId);
     const capture = new AbortController();
-    active.set(job.taskId, { startedAt: at(), capture });
+    const hostDraft = task.origin?.kind === "interactive" && task.origin.readmeImages !== undefined;
+    active.set(job.taskId, { startedAt: at(), capture, hostDraft });
     try {
       await runAdmitted(job, task, capture.signal);
     } finally {
@@ -763,12 +767,24 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
+    const galleryHost = deps.readmeImages;
+    const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
+    const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
+    if (gallery && (task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
+      task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
+      job.capabilityRef !== CONTROLLED_CODE_TASK.ref || plan.repositories.length !== 1 || task.resources?.length !== 1)) {
+      freeLease();
+      await refuse(job, invalidDraft);
+      return;
+    }
+
     /*
      * The model the worker runs, decided before the policy is asked about the task: a node with nothing to do the work
      * refuses it now, rather than asking a person to approve work that could never be done.
      */
     let launch: WorkerModelLaunch | undefined;
-    if (deps.workerModel !== undefined) {
+    if (!gallery && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
         launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
@@ -873,7 +889,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
-            browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
+            gallery ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
           const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
@@ -925,6 +941,29 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
+    const draftOwner = gallery && deps.ownerPrincipalId?.();
+    const draftAdmission = gallery && draftOwner && admission ? {
+      task, request: gallery, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
+      deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+      signal: stopped, granted: admission === "granted",
+    } : undefined;
+    const draftGit = async (args: readonly string[], cwd: string) => {
+      if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
+        throw new Error("The checkout is no longer authorized.");
+      }
+      return inspectionGit(args, cwd, stopped);
+    };
+    if (gallery) {
+      try {
+        if (!galleryHost || !draftAdmission) throw new Error("No local write admission.");
+        await currentReadmeSource(galleryHost, task, gallery, stopped);
+        stopped.throwIfAborted();
+      } catch {
+        freeLease();
+        await refuse(job, draftRefusal());
+        return;
+      }
+    }
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
@@ -932,13 +971,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId });
+          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+              ...(gallery ? { git: draftGit, freshAt: gallery.head } : {}) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        await refuse(job, "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
         return;
       }
       worktrees.push(made.worktree);
@@ -977,7 +1017,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = browsing || gallery || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1042,6 +1082,26 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * the lease, the browser, the worktrees and the timer are still released below.
      */
     try {
+      if (gallery) {
+        const tree = worktrees[0];
+        if (!galleryHost || !tree || !draftAdmission) {
+          await refuse(job, invalidDraft);
+          return;
+        }
+        journal((j) => j.taskStarted({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }));
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
+        const result = await runReadmeImages({
+          ...draftAdmission, host: galleryHost, tree, runId, signal,
+        }).catch(() => ({ kind: "file-diff" as const, verified: false, summary: invalidDraft.detail }));
+        const interrupted = stopped.aborted && !result.verified ? { code: "stopped-during-run" } as const : undefined;
+        const outcome = await runDispatchedTask(deps.conductor, {
+          taskId: job.taskId,
+          collectEvidence: async () => interrupted ? { ...result, summary: dispatchRefusalMessage(interrupted) } : result,
+        });
+        journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : outcome.outcome === "cancelled" ? "stopped" : "failed"));
+        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted);
+        return;
+      }
       const context = await taskContext(task, launch);
       const instructions = browsing ? "" : instructionsFor(plan, job.capabilityRef, launch, job.taskId);
       /*
@@ -1387,13 +1447,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return true;
     },
     stopAll() {
-      const stopped = liveChildren.size;
-      // Admitted and still being prepared: its worker is stopped as soon as it exists.
+      const stopped = new Set<string>();
       for (const [taskId, entry] of active) {
+        if (reported.has(taskId)) continue;
+        stopped.add(taskId);
         stopping.add(taskId);
+        // The host can confirm a stop before submission. Once submitted the effect ledger decides what is known.
+        if (entry.hostDraft && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
         entry.capture.abort();
       }
       for (const { taskId, child } of liveChildren.values()) {
+        stopped.add(taskId);
         stopping.add(taskId);
         void stopTree(child);
         stopEffectsOf(taskId);
@@ -1401,7 +1465,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // A queued task is failed with a reason rather than dropped: dropped, it would stay `dispatched` with nothing
       // behind it, which is the state this module exists to end.
       for (const job of queue.splice(0)) void track(refuse(job, { code: "stopped-before-start" }));
-      return stopped;
+      return stopped.size;
     },
     stop(taskId) {
       const queuedAt = queue.findIndex((job) => job.taskId === taskId);

@@ -65,6 +65,7 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
+import { type ImageToolScope, imageToolScope, withheldForImages } from "./tool-disclosure.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
 import { channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
@@ -418,6 +419,9 @@ interface Turn {
   registeredTools: readonly string[];
   /** The tools the session offers now, or undefined while it still offers everything it was created with. */
   activeTools: readonly string[] | undefined;
+  /** The session's progressive plan before any restriction specific to this message. */
+  plannedTools: readonly string[] | undefined;
+  imageScope: ImageToolScope | undefined;
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -776,6 +780,11 @@ function withActivity(
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
+      if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
+        return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
+      }
+      // Even an unexpected draft attempt that declines must not lead to a different checkout.
+      if (tool.name === "draft_readme_images") turn.imageScope = "readme";
       turn.toolsUsed.add(tool.name);
       turn.toolSequence += 1;
       const toolCallId = `${tool.name}-${turn.toolSequence}`;
@@ -1099,6 +1108,9 @@ export async function createModelTurn(options: {
     channel: () => "voice" | "chat";
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
+    /** The inbound message, distinct from the reply. A queued request owns its own selection. */
+    userMessageId?: () => string | undefined;
+    signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
@@ -1287,6 +1299,8 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       messageId: () => turn.messageId,
+      userMessageId: () => turn.userMessageId,
+      signal: () => turn.abort?.signal,
       origin: () => turn.origin,
       allowed: () => turn.allowed,
     }) ?? [];
@@ -1320,45 +1334,43 @@ export async function createModelTurn(options: {
    * Apply this turn's tool plan, when there is one.
    *
    * The adapter is only called when the set actually changes, because every change rebuilds the system prompt the
-   * provider caches. A plan that throws leaves the tools as they were: offering what the session already offers is
-   * always a safe answer.
+   * provider caches. A failed plan keeps the previous session plan. Turn-specific restrictions still apply.
    */
   const discloseTools = async (turn: Turn, conversationId: string, text: string): Promise<void> => {
     const usedLastTurn = [...turn.toolsUsed];
     turn.toolsUsed.clear();
-    if (options.toolDisclosure === undefined || turn.registeredTools.length === 0) return;
-    let active: readonly string[] | undefined;
-    try {
-      ({ active } = await options.toolDisclosure({
-        conversationId,
-        text,
-        registered: turn.registeredTools,
-        current: turn.activeTools,
-        usedLastTurn,
-      }));
-    } catch {
-      options.onToolDisclosureFailed?.({ conversationId, reason: "plan-failed" });
-      return;
+    if (turn.registeredTools.length === 0) return;
+    let planned = turn.plannedTools;
+    if (options.toolDisclosure !== undefined) {
+      try {
+        const plan = await options.toolDisclosure({
+          conversationId,
+          text,
+          registered: turn.registeredTools,
+          current: planned,
+          usedLastTurn,
+        });
+        planned = plan.active ?? planned ?? turn.registeredTools;
+      } catch {
+        options.onToolDisclosureFailed?.({ conversationId, reason: "plan-failed" });
+      }
     }
+    // Keep the session's plan intact. A temporary restriction ends at the next message, including
+    // when progressive disclosure is off or its planner returns no change.
+    const scope = turn.imageScope;
+    const baseline = planned ?? turn.registeredTools;
+    const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
-    if (active === undefined) {
-      turn.activeTools = offered;
-      return;
+    if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
+      try {
+        await adapter.setActiveTools(turn.sessionId, active);
+      } catch {
+        options.onToolDisclosureFailed?.({ conversationId, reason: "apply-failed" });
+        return;
+      }
     }
-    const same = active.length === offered.length && active.every((name) => offered.includes(name));
-    if (same) {
-      turn.activeTools = [...active];
-      return;
-    }
-    try {
-      await adapter.setActiveTools(turn.sessionId, active);
-    } catch {
-      // Applying is part of the plan: one that cannot be applied leaves the session offering what it offered, and the
-      // turn goes ahead with that rather than failing over a narrower prompt it never needed.
-      options.onToolDisclosureFailed?.({ conversationId, reason: "apply-failed" });
-      return;
-    }
-    turn.activeTools = [...active];
+    turn.plannedTools = planned;
+    turn.activeTools = active;
   };
   const budget = modelBudgetFromEnv(options.env);
   const turnLimitMs = (): number | undefined => options.turnLimitMs?.() ?? budget.maxWallClockMs;
@@ -1821,6 +1833,8 @@ export async function createModelTurn(options: {
       uiSeen: new Map(),
       registeredTools: [],
       activeTools: undefined,
+      plannedTools: undefined,
+      imageScope: undefined,
       toolsUsed: new Set(),
       preparing: undefined,
       touched: [],
@@ -1997,6 +2011,7 @@ export async function createModelTurn(options: {
       turn.uiSeen.clear();
       // A new session starts with every tool its brief names, so a disclosure plan starts over with it.
       turn.activeTools = undefined;
+      turn.plannedTools = undefined;
       turn.sessionCreatedAtMs = Date.now();
       turn.answered = 0;
       turn.recentTexts = [];
@@ -2496,13 +2511,9 @@ export async function createModelTurn(options: {
       try {
         // Read once, before the prompt, from the message the conductor has already stored — this turn's own message by
         // its id, never the newest one: a turn that waited may start after a later message was stored.
-        attachmentPart =
-          options.attachments === undefined
-            ? ""
-            : attachmentBrief({
-                refs: options.attachments.refsFor(input.conversationId, input.userMessageId),
-                dataDir: options.attachments.dataDir,
-              });
+        const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
+        turn.imageScope = imageToolScope(input.text, turn.channel, refs);
+        attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
         [recap, memoryPart, referencePart] = await Promise.all([
           // A participant's session starts without the conversation's history: the recap is the owner's thread, not theirs.
@@ -2567,8 +2578,13 @@ export async function createModelTurn(options: {
       // The session's instruction code, said once in the host's own guidance before any block can carry it: on the first
       // turn the session is prompted, and only while conditional instructions are on.
       const statesNonce = options.instructions !== undefined && !turn.nonceStated && !participant;
+      const imageNote = turn.imageScope === undefined || turn.imageScope === "local-search" ? ""
+        : turn.imageScope === "readme" && (turn.activeTools ?? turn.registeredTools).includes("draft_readme_images")
+          ? "For a README image edit, use draft_readme_images directly with the project name the person gave. " +
+            "If queued, acknowledge the background task immediately without polling. If refused, ask for clarification. Never guess another checkout."
+          : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
-        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : ""].filter((part) => part !== "").join("\n\n"),
+        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote].filter((part) => part !== "").join("\n\n"),
         input.note,
       );
       // What the session had been told before this prompt was put together, so a prompt that is not sent leaves the

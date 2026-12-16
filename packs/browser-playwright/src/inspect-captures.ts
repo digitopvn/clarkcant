@@ -16,7 +16,10 @@ export interface BrowserCaptureMask {
   rectangles: readonly Rectangle[];
 }
 
-type InspectionInput = BrowserCaptureArtifact & { mask?: BrowserCaptureMask };
+// Uploaded PNGs share the offline decoder without claiming to be browser observations.
+type InspectionInput = Pick<BrowserCaptureArtifact, "bytes" | "width" | "height" | "digest" | "contentType"> & {
+  mask?: BrowserCaptureMask;
+};
 
 export type BrowserCaptureInspection =
   | {

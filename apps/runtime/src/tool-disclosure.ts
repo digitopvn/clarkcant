@@ -1,3 +1,5 @@
+import type { AttachmentRef } from "@clarkcant/contracts";
+
 import { type DecideDeps, decideToolFamily } from "./jev-decider.ts";
 
 /**
@@ -59,8 +61,8 @@ export interface ToolFamily {
  */
 export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
   projects: {
-    tools: ["find_project", "search_files", "search_directory"],
-    hints: ["project", "du an", "repo", "repository", "file", "files", "tep", "thu muc", "folder", "directory", "code", "ma nguon", "source"],
+    tools: ["find_project", "search_files", "search_directory", "draft_readme_images"],
+    hints: ["project", "du an", "repo", "repository", "readme", "read me", "file", "files", "tep", "thu muc", "folder", "directory", "code", "ma nguon", "source"],
     about: "finding a project, files or folders on this machine",
   },
   terminal: {
@@ -144,6 +146,35 @@ export function hintedFamilies(text: string): Set<string> {
     if (hit) families.add(family);
   }
   return families;
+}
+
+/** A restriction for this message only. Project selection and authorization belong to the draft tool. */
+export type ImageToolScope = "readme" | "attachments" | "local-search";
+
+export function imageToolScope(
+  text: string,
+  channel: "voice" | "chat",
+  refs: readonly AttachmentRef[],
+): ImageToolScope | undefined {
+  if (!refs.some((ref) => ref.kind === "image")) return;
+  if (/\bread\s?me\b/iu.test(text)) return "readme";
+  // Speech recognition can drop the destination entirely. Earlier turns, filenames and other prompt
+  // context cannot supply a request to search this machine or run a command.
+  if (channel !== "voice" || !refs.some((ref) => ref.mime === "image/png")) return;
+  const direct = fold(text).trim().replace(/^(?:clark )?(?:please |hay |lam on )?/, "");
+  if (/^(?:run |execute |chay |thuc thi |(?:open|mo) (?:the )?terminal(?: |$))/.test(direct)) return;
+  // Looking for a place to put a picture is not a request for a terminal or a filesystem search.
+  if (/^(?:search|find|locate|tim|tim kiem) (?:for )?(?:the |my )?(?:files?|folders?|directories|directory|projects?|repos?|repository|tep|thu muc|du an)(?: |$)/.test(direct)) {
+    return "local-search";
+  }
+  return "attachments";
+}
+
+/** Enforce the same boundary at execution even when the adapter cannot hide a tool. */
+export function withheldForImages(scope: ImageToolScope, tool: string): boolean {
+  return familyOf(tool) === "terminal" ||
+    (scope !== "local-search" && (tool === "find_project" || tool === "search_files")) ||
+    (scope !== "readme" && tool === "draft_readme_images");
 }
 
 export interface ToolDisclosurePlan {

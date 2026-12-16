@@ -321,6 +321,17 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
      * the dispatcher uses this list and never reads sites back out of the goal's text.
      */
     sites: z.array(z.string().min(1).max(300)).min(1).max(8).optional(),
+    /** A local README draft. Ordered attachment references remain on the person's message. */
+    readmeImages: z.strictObject({
+      version: z.literal(1),
+      messageId: z.string().min(1).max(128),
+      projectId: z.string().min(1).max(128),
+      repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+      branch: z.string().min(1).max(255),
+      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      selection: z.string().regex(/^[a-f0-9]{64}$/),
+      count: z.number().int().min(1).max(8),
+    }).optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's
      * machine surfaces. Absent on tasks created before it was recorded, which are read as the person's.

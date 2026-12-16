@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import type { ConversationId, Principal } from "@clarkcant/contracts";
+import { attachmentRefSchema, type ConversationId, type Principal } from "@clarkcant/contracts";
+import type { ModelTurnEvent } from "@clarkcant/core";
 import { FakePiAdapter, type ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { type DecideDeps } from "../src/jev-decider.ts";
@@ -16,6 +18,7 @@ import {
   planToolDisclosure,
   toolDisclosureFromEnv,
 } from "../src/tool-disclosure.ts";
+import { png } from "./fixtures/selected-images.ts";
 
 /**
  * Which tools a turn is offered.
@@ -199,6 +202,88 @@ describe("the model turn applies the plan through the adapter", () => {
     description: name,
     parameters: { type: "object", properties: {} },
     execute: async () => ({ text: name }),
+  });
+
+  const images = [40, 90, 140, 190].map((shade) => {
+    const bytes = png(shade);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    return attachmentRefSchema.parse({
+      attachmentId: `att_${shade}`, filename: `${shade}.png`, mime: "image/png", kind: "image",
+      sizeBytes: bytes.length, sha256: `sha256:${digest}`, blobRef: `${digest.slice(0, 32)}.png`,
+    });
+  });
+  const attachments = {
+    dataDir: process.cwd(),
+    refsFor: (_conversationId: string, messageId: string | undefined) => messageId === "msg_images" ? images : [],
+  };
+  const message = {
+    conversationId: "c1" as ConversationId, principal: PRINCIPAL, channel: "voice" as const,
+  };
+  const request = { ...message, userMessageId: "msg_images", attached: true as const, messageId: "m1" };
+  const localTools = ["find_project", "search_files", "run_command", "terminal_open", "terminal_run", "terminal_read"];
+  const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);
+
+  it.each(["Thêm mấy ảnh này vào. của", "Thêm mấy ảnh này vào dễ ở mở của",
+    "Thêm mấy ảnh này vào dự án Atlas.", "Add these pictures to my project.",
+    "Find a place for these pictures.", "Tìm chỗ để thêm ảnh này vào dự án Atlas."])(
+    "keeps an incomplete spoken image request on the attachments from the first call (%s)", async (text) => {
+      const adapter = new CountingAdapter({ script: ["Which destination?", { callTool: { name: "run_command", params: {} } }] });
+      const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
+      await turn!.answer({ ...request, text });
+      expect(adapter.activeToolNames("fake-session-1")).toEqual(["ask_user", "read_attachment"]);
+      expect(adapter.allPrompts()[0]).toContain("If the destination is unclear, ask");
+      await turn!.answer({ ...message, text: "Chạy git status", messageId: "m2", userMessageId: "msg_next" });
+      expect(adapter.activeToolNames("fake-session-1")).toEqual(imageTools().map(({ name }) => name));
+      expect(adapter.allPrompts()[1]).toBe("Chạy git status");
+    },
+  );
+
+  it.each(["Find the project Atlas.", "Tìm thư mục Atlas."])("keeps an explicit local lookup separate from running a command (%s)", async (text) => {
+    const adapter = new CountingAdapter({ script: ["OK"] });
+    const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
+    await turn!.answer({ ...request, text });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["ask_user", "read_attachment", "find_project", "search_files"]);
+  });
+
+  it.each(["all", "progressive"] as const)("offers the direct README tool even after a command, with disclosure %s", async (mode) => {
+    const adapter = new CountingAdapter({ script: ["OK", "OK", "OK"] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools,
+      ...(mode === "progressive" ? { toolDisclosure: async (input) => planToolDisclosure({ mode, ...input }) } : {}),
+    });
+    await turn!.answer({ ...request, text: "Run git status" });
+    expect(adapter.activeToolNames("fake-session-1")).toContain("run_command");
+    await turn!.answer({ ...request, text: "Thêm ảnh vào read me của Atlas", messageId: "m2" });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["ask_user", "read_attachment", "draft_readme_images"]);
+    expect(adapter.allPrompts()[1]).toContain("draft_readme_images");
+    await turn!.answer({ ...message, text: "Thanks", messageId: "m3", userMessageId: "msg_next" });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(imageTools().map(({ name }) => name));
+  });
+
+  it("blocks fallback calls before and after a refused README draft even if the SDK cannot narrow tools", async () => {
+    class FailingAdapter extends CountingAdapter {
+      override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
+    }
+    const calls = [...localTools, "draft_readme_images", ...localTools].map((name) => ({ name, params: {} }));
+    const adapter = new FailingAdapter({ script: [
+      { callTools: calls, reply: "Which project?" },
+      { callTools: calls.slice(localTools.length), reply: "Which files?" },
+      { callTool: { name: "run_command", params: {} }, reply: "Done." },
+    ] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter, attachments,
+      extraTools: () => imageTools().map((entry) => entry.name === "draft_readme_images"
+        ? { ...entry, execute: async () => ({ text: "No draft started. Ask which project to use." }) } : entry),
+    });
+    const ran: string[] = [];
+    const onEvent = (event: ModelTurnEvent) => { if (event.type === "tool-start") ran.push(event.name); };
+    await turn!.answer({ ...request, channel: "chat", text: "Add these to README.md", onEvent });
+    expect(ran).toEqual(["draft_readme_images"]);
+    // Without a selection the model may still attempt a draft. Its refusal must end the search for that turn.
+    await turn!.answer({ ...message, text: "Add these to README.md", messageId: "m2", userMessageId: "msg_empty", onEvent });
+    expect(ran).toEqual(["draft_readme_images", "draft_readme_images"]);
+    await turn!.answer({ ...message, text: "Run git status", messageId: "m3", userMessageId: "msg_next", onEvent });
+    expect(ran.at(-1)).toBe("run_command");
   });
 
   it("narrows on the first turn, grows when asked, and leaves the tools alone otherwise", async () => {

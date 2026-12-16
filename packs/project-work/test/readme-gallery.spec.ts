@@ -53,6 +53,25 @@ afterEach(async () => {
 });
 
 describe("the host's local README gallery", () => {
+  it("refuses the prepared patch when the write permission expires before Git runs", async () => {
+    const tree = await checkout();
+    const source = image();
+    const draft = await prepareReadmeGallery(tree, "Screenshots", [source]);
+    let approved = "";
+    let checked = "";
+    const result = await draft.change("apply", async (effect) => {
+      approved = effect.digest;
+      return true;
+    }, undefined, (effect) => {
+      checked = effect.digest;
+      return false;
+    });
+    expect(checked).toMatch(/^sha256:/);
+    expect(checked).toBe(approved);
+    expect(result).toBe("denied");
+    expect(git(tree.path, "status", "--porcelain")).toBe("");
+  });
+
   it("previews, authorizes the exact edit once, checks replay and undoes without changing the original checkout", async () => {
     const tree = await checkout();
     const source = image();

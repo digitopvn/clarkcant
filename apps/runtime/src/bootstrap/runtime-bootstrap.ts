@@ -346,6 +346,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       conditionalInstructions: () => nodeConditionalInstructions(process.env, deps.services),
       // A task that changes a repository works in a worktree kept here, never in the person's own tree.
       worktreesDir: () => join(deps.services.runtime.dataDir, "worktrees"),
+      readmeImages: { dataDir: deps.services.runtime.dataDir, projects: deps.services.projects },
       // The same command path the conversation uses, so a worker's command is decided and recorded the same way.
       commandDeps: () => wiring.command.deps,
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.

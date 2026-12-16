@@ -599,6 +599,14 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         // "Do this on example.com": a browser task, offered only where its worker runs a model (see the function).
         ...(browserTasks === undefined ? {} : { browserTasks }),
+        ...(turn.userMessageId && turn.signal && deps.services().taskDispatch ? {
+          readmeImages: {
+            tasks: deps.services().conductor, projects: deps.services().projects,
+            conversationId: turn.conversationId, principalId: search.principalId,
+            origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+            dispatcher: () => deps.services().taskDispatch,
+          },
+        } : {}),
         // The same action as the Settings buttons, so a spoken or typed "uninstall it" and a click are one path.
         packages: {
           packages: packageInstallDepsOf(deps.services()),

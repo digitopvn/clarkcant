@@ -74,6 +74,7 @@ import type { SessionSearchDeps } from "./session-search.ts";
 import { createSearchHistoryTool } from "./session-search.ts";
 import { type AutomationToolDeps, createAutomationTools } from "./automation-tools.ts";
 import { type BrowserTaskToolDeps, createBrowserTaskTool } from "./browser-task-tool.ts";
+import { createReadmeImagesTool, type ReadmeImagesToolDeps } from "./readme-images-tool.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
@@ -255,6 +256,7 @@ export function createNodeTools(input: {
    * Absent means `start_browser_task` is not registered: a node that runs no background task has no browser to give.
    */
   browserTasks?: BrowserTaskToolDeps;
+  readmeImages?: ReadmeImagesToolDeps;
   /**
    * The maps' tile policy (`map-tiles-tool.ts`), when this turn belongs to a node that holds one.
    *
@@ -350,6 +352,7 @@ export function createNodeTools(input: {
     ...(input.ui === undefined ? [] : [createInspectUiTool(input.ui)]),
     ...(input.automations === undefined ? [] : createAutomationTools(input.automations)),
     ...(input.browserTasks === undefined ? [] : [createBrowserTaskTool(input.browserTasks)]),
+    ...(input.readmeImages === undefined ? [] : [createReadmeImagesTool(input.readmeImages)]),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
