@@ -1,9 +1,11 @@
 import { type Database, inTransaction } from "../db.ts";
 
+export const README_RECOVERY_PREFIX = "readme-recovery:";
+
 /** A stopped turn is not enough: queued, parked and uncertain tasks can still resume. */
 export function conversationHasUnsettledWork(db: Database, id: string): boolean {
   return db.prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND state NOT IN ('succeeded','failed','cancelled') LIMIT 1").get(id) !== undefined
-    || db.prepare("SELECT 1 FROM effects WHERE task_id IN (SELECT task_id FROM tasks WHERE conversation_id = ?) AND state IN ('prepared','submitted','uncertain') LIMIT 1").get(id) !== undefined
+    || db.prepare("SELECT 1 FROM effects WHERE task_id IN (SELECT task_id FROM tasks WHERE conversation_id = ?) AND state IN ('prepared','submitted','unknown') LIMIT 1").get(id) !== undefined
     || db.prepare("SELECT 1 FROM work_runs WHERE conversation_id = ? AND ended_at IS NULL LIMIT 1").get(id) !== undefined
     || db.prepare("SELECT 1 FROM jobs WHERE conversation_id = ? AND status IN ('queued','running','waiting') LIMIT 1").get(id) !== undefined;
 }
@@ -21,6 +23,8 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     UNION SELECT instance_id FROM widget_semantic_state WHERE conversation_id = ?`).all(id, id, id) as {instance_id: string}[];
   const tasks = "SELECT task_id FROM tasks WHERE conversation_id = ?";
   const runs = `SELECT run_id FROM runs WHERE task_id IN (${tasks})`;
+  db.prepare("DELETE FROM conditional_documents WHERE document_id IN (SELECT ? || task_id FROM tasks WHERE conversation_id = ?)")
+    .run(README_RECOVERY_PREFIX, id);
   for (const sql of [
     `DELETE FROM approvals WHERE task_id IN (${tasks})`,
     `DELETE FROM evidence WHERE run_id IN (${runs})`,

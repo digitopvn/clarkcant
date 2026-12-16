@@ -1,9 +1,11 @@
 import type { Instant, MessageBlock } from "@clarkcant/contracts";
 
+import { getTask } from "@clarkcant/storage";
+
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { readmeTaskCard } from "./readme-review.ts";
+import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -28,7 +30,9 @@ export function taskDispatchReports(
 ): Pick<TaskDispatcherDeps, "onWorktreeKept" | "onWaitingApproval"> & { onSettled: (input: TaskSettledReport) => void } {
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
+      const origin = getTask(services.runtime.db, taskId)?.origin;
       appendHostReply(services, {
+        ...(origin?.kind === "interactive" && origin.readmeImages ? { messageId: draftLocationMessageId(taskId) } : {}),
         conversationId,
         text: ownerHostText(services.runtime).tasks.worktreeKept(taskId, [{ path, branch }]),
         at: new Date().toISOString() as Instant,
@@ -43,7 +47,9 @@ export function taskDispatchReports(
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
-      const report: MessageBlock = review ?? { type: "text", format: "plain", content: text, streaming: false };
+      const origin = outcome === "succeeded" ? getTask(services.runtime.db, taskId)?.origin : undefined;
+      const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
+      const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
       appendHostReply(services, { conversationId, blocks: [report, ...(blocks ?? [])], at });
       // The pointer for a person who is not looking at that conversation. A task with an effect whose outcome is unknown
       // is reported as that effect, under the same key: it is the one thing the person has to do something about, and
@@ -54,7 +60,7 @@ export function taskDispatchReports(
       } catch (cause) {
         process.stderr.write(`inbox: could not read the effects of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
-      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? message, ...(reason === undefined ? {} : { reason }), at, language }));
+      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? message, ...(reason === undefined ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
       // The files its worker wrote go back with the answer, read now, before the task's worktree is taken away.

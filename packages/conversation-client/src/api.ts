@@ -23,6 +23,7 @@ import type {
   ProviderSignInView,
   ReadmeReviewBinding,
   ReadmeReviewResponse,
+  ReadmeUndoResponse,
   SseEvent,
   TableFilterValue,
   TableSort,
@@ -96,6 +97,7 @@ import {
   readNodeViewList,
   readmeReviewBindingSchema,
   readmeReviewResponseSchema,
+  readmeUndoResponseSchema,
   semverSchema,
   suggestionSchema,
   taskIdSchema,
@@ -2145,6 +2147,16 @@ export class GatewayClient {
     const recorded = readmeReviewBindingSchema.parse(binding);
     const answer = readmeReviewResponseSchema.parse(
       await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review`, recorded, signal === undefined ? {} : { signal }),
+    );
+    if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    return answer;
+  }
+
+  /** Ask the host to undo only the edit recorded on the original task. */
+  async undoReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeUndoResponse> {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const answer = readmeUndoResponseSchema.parse(
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-undo`, recorded, signal === undefined ? {} : { signal }),
     );
     if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
     return answer;

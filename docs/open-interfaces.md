@@ -243,14 +243,26 @@ The origin stays with the work it started:
   references stay on the message. This metadata grants no write permission.
 - To view a public homepage capture, the person's client calls `POST /tasks/{taskId}/website-preview`.
   Send the [summary card](../packages/contracts/src/surfaces.ts) field `websitePreview` unchanged (`version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`). Returns `image/png` with `Cache-Control: no-store`, `403` for a machine surface or `410` for an expired, mismatched or unavailable preview. See [public captures](browser-computer-use.md#check-a-public-project-homepage).
-- A successful local draft can include a [review reference](../packages/contracts/src/surfaces.ts) in
-  `task-summary-card.readmeReview`. To check the changes, the person's client sends that object unchanged
-  (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`) to `POST /tasks/{taskId}/readme-review`.
-  The host checks the original request, owner, read policy and project, then compares the recorded Git diff with
-  the isolated checkout. Only `current` returns the base commit and a dated `code-diff-card` with changed README
-  lines and ordered PNG paths. A different revision returns `stale` with the recorded digest. Missing access or
-  an unsupported layout returns `unavailable`. Neither returns patch contents. The preview is a snapshot.
-  Recheck it after editing. Opening it grants no approval, commit or merge authority.
+- A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
+  `task-summary-card.readmeReview`. Both [person-only routes](../apps/runtime/src/routes/control.ts) use the
+  original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
+  The digest identifies the verified Git diff. Extra fields such as a path return `400 INVALID_SCHEMA`.
+  MCP, the WebSocket relay and `clarkcant api` are refused with `403 PERSON_ONLY`.
+- `POST /tasks/{taskId}/readme-review` checks the original request, owner, read policy and project, then compares
+  the draft checkout with the recorded diff. Only `current` returns `baseSha` and a dated `code-diff-card` with
+  changed README lines and ordered PNG paths. Recheck after editing. A changed diff returns `stale`.
+  A mismatched reference, missing access or unsupported layout returns `unavailable`.
+- Offer Undo only for `current` with `undoAvailable: true`. A draft may still be readable after the original
+  branch moves or the original README changes. Restore the original source state and check again before Undo.
+  Send the same reference unchanged to
+  `POST /tasks/{taskId}/readme-undo`. The host rechecks the draft and applies the current `local-write` policy
+  to a separate task. Review grants no approval, commit or merge authority.
+  Both routes can return `undoing` while the task runs or awaits approval.
+  Only `undone` confirms that the host restored the README and removed the added PNGs in the draft checkout.
+  Check each returned digest against the reference. Only `unavailable` omits it.
+- The host allows one Undo task per draft. Repeated requests cannot start another attempt, even after failure.
+  If the reply is lost, use **Check README again** to read the result. If the write outcome remains unknown,
+  inspect the draft checkout before making further changes.
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.

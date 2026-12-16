@@ -1055,6 +1055,9 @@ export function useBlockActions({
           read: (taskId, binding, signal) => binding.conversationId === conversationId
             ? client.reviewReadme(taskId, binding, signal)
             : Promise.resolve({ status: "unavailable" }),
+          undo: (taskId, binding, signal) => binding.conversationId === conversationId
+            ? client.undoReadme(taskId, binding, signal)
+            : Promise.resolve({ status: "unavailable" }),
         },
       }),
       onArtifactOpen: ({ artifactId }) => openArtifact(artifactId),

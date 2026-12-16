@@ -1,32 +1,50 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
   readmeReviewBindingSchema, readmeReviewResponseSchema, runRecordSchema, taskSummaryCardSchema,
-  type ReadmeReviewBinding, type ReadmeReviewResponse,
+  isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
+  type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
 } from "@clarkcant/contracts";
-import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
+import {
+  advanceResolving, applyTaskEvent, createTask, decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps,
+} from "@clarkcant/core";
 import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId } from "@clarkcant/project-work";
 import { effectsForTask, getProject, getTask, oneRow, parseJson } from "@clarkcant/storage";
 
 import { ownerHostText } from "./host-text.ts";
-import { ownedReadmeSourcePath } from "./readme-images-task.ts";
+import { currentReadmeSource, ownedReadmeSourcePath } from "./readme-images-task.ts";
 import { readmeRequest } from "./readme-images-tool.ts";
+import { readReadmeRecovery } from "./readme-recovery.ts";
 import type { NodeServices } from "./services.ts";
 
 type ReviewServices = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
 /** Only the local host's completed image draft can issue a review pointer. No Git I/O at settlement. */
-function recordedDraft(services: ReviewServices, taskId: string, conversationId: string) {
-  const { db, identity: { ownerPrincipalId, nodeId } } = services.runtime;
+export function recordedDraft(deps: TaskServiceDeps, ownerPrincipalId: string, taskId: string, conversationId: string) {
+  const { db, nodeId } = deps;
   const task = getTask(db, taskId);
   if (task?.state !== "succeeded" || task.executionNodeId !== nodeId || task.homeNodeId !== nodeId ||
     task.conversationId !== conversationId || task.origin?.kind !== "interactive" ||
     task.origin.principalId !== ownerPrincipalId || task.origin.turnOrigin !== "person") return;
   const request = task.origin.readmeImages;
-  if (!request) return;
-  const selection = readmeRequest(services.conductor, conversationId, request.messageId, ownerPrincipalId);
+  if (!request || task.origin.readmeUndo) return;
+  const selection = readmeRequest(deps, conversationId, request.messageId, ownerPrincipalId);
   if (selection?.taskId !== taskId || selection.selection !== request.selection || selection.count !== request.count) return;
+  const proof = verifiedReadmeRun(deps, taskId, request);
+  if (!proof) return;
+  const { run, effect, digest, endedAt } = proof;
+  const binding = readmeReviewBindingSchema.safeParse({
+    version: 1, conversationId, runId: run.runId, taskRevision: run.taskRevision, digest,
+  });
+  if (!binding.success) return;
+  return { task, request, run, binding: binding.data, endedAt, effect };
+}
+
+export function verifiedReadmeRun(
+  { db, nodeId }: TaskServiceDeps, taskId: string, request: { repositoryId: string; head: string },
+) {
   const [effect, other] = effectsForTask(db, taskId);
   if (!effect?.runId || other || effect.executorNodeId !== nodeId || effect.state !== "confirmed" ||
     effect.category !== "local-write" || effect.capabilityRef !== CONTROLLED_CODE_TASK.ref) return;
@@ -40,15 +58,11 @@ function recordedDraft(services: ReviewServices, taskId: string, conversationId:
   if (run.taskId !== taskId || run.runId !== effect.runId || run.executionNodeId !== nodeId || !run.endedAt ||
     run.evidence.length !== 1 || diff?.kind !== "file-diff" || diff.verdict !== "verified" || !diff.digest ||
     diff.ref !== `git-diff:v1:${request.repositoryId}:${request.head}:${request.head}`) return;
-  const binding = readmeReviewBindingSchema.safeParse({
-    version: 1, conversationId, runId: run.runId, taskRevision: run.taskRevision, digest: diff.digest,
-  });
-  if (!binding.success) return;
-  return { task, request, run, binding: binding.data, endedAt: run.endedAt };
+  return { run, effect, digest: diff.digest, endedAt: run.endedAt };
 }
 
 export function readmeTaskCard(services: ReviewServices, taskId: string, conversationId: string) {
-  const draft = recordedDraft(services, taskId, conversationId);
+  const draft = recordedDraft(services.conductor, services.runtime.identity.ownerPrincipalId, taskId, conversationId);
   if (!draft) return;
   const { run, binding, endedAt } = draft;
   const copy = ownerHostText(services.runtime).tasks;
@@ -63,6 +77,37 @@ export function readmeTaskCard(services: ReviewServices, taskId: string, convers
   return card.success ? card.data : undefined;
 }
 
+export function draftLocationMessageId(taskId: string) {
+  return "msg_" + createHash("sha256").update("readme-location:1:" + taskId).digest("hex");
+}
+
+export function readmeUndoId(taskId: string) {
+  return taskIdSchema.parse("task_" + createHash("sha256").update("readme-undo:1:" + taskId).digest("hex"));
+}
+
+function reference(taskId: string, { runId, taskRevision, digest }: ReadmeReviewBinding) {
+  return { version: 1 as const, taskId: taskIdSchema.parse(taskId), runId, taskRevision, digest };
+}
+
+// A second click or a lost response observes the same operation, even after its checkout is gone.
+function previousUndo(services: ReviewServices, taskId: string, binding: ReadmeReviewBinding): ReadmeUndoResponse | undefined {
+  const { db, identity: { nodeId, ownerPrincipalId } } = services.runtime;
+  const undo = getTask(db, readmeUndoId(taskId));
+  if (!undo) return;
+  const unavailable = { status: "unavailable" } as const;
+  if (undo.origin?.kind !== "interactive" || undo.origin.principalId !== ownerPrincipalId ||
+    undo.origin.turnOrigin !== "person" || undo.homeNodeId !== nodeId || undo.executionNodeId !== nodeId ||
+    undo.conversationId !== binding.conversationId || !isDeepStrictEqual(undo.origin.readmeUndo, reference(taskId, binding))) return unavailable;
+  const [effect, other] = effectsForTask(db, undo.taskId);
+  if (other || effect?.state === "unknown" || undo.state === "uncertain") return unavailable;
+  if (!isTerminal(undo.state)) return { status: "undoing", digest: binding.digest };
+  if (undo.state === "succeeded" && effect?.state === "confirmed" && effect.executorNodeId === nodeId &&
+    effect.category === "local-write" && effect.capabilityRef === CONTROLLED_CODE_TASK.ref) {
+    return { status: "undone", digest: binding.digest };
+  }
+  return unavailable;
+}
+
 /** A fresh, private read each time. Neither patch text nor checkout paths enter the conversation. */
 export async function reviewReadmeDraft(
   services: ReviewServices, taskId: string, binding: ReadmeReviewBinding,
@@ -72,7 +117,7 @@ export async function reviewReadmeDraft(
   const host = { projects, dataDir: runtime.dataDir };
   try {
     const allowed = () => {
-      const draft = recordedDraft(services, taskId, binding.conversationId);
+      const draft = recordedDraft(conductor, runtime.identity.ownerPrincipalId, taskId, binding.conversationId);
       if (!draft || !isDeepStrictEqual(draft.binding, binding)) return;
       const decision = decideExecution({
         policy: readExecutionPolicy(conductor, runtime.identity.ownerPrincipalId),
@@ -86,17 +131,30 @@ export async function reviewReadmeDraft(
     };
     const draft = allowed();
     if (!draft) return unavailable;
+    const pending = previousUndo(services, taskId, binding);
+    if (pending && pending.status !== "unavailable") return pending;
     const { request, run, repoPath } = draft;
-    const result = await checkReadmeDiff(run, {
-      taskId, runId: binding.runId, taskRevision: binding.taskRevision,
-      repoPath, worktreesDir: join(runtime.dataDir, "worktrees"),
-    }, conductor.now);
+    // The checkout can still be inspected when the original branch has moved or the owner has local edits.
+    // Do not spend the one reversal on a known-ineligible source.
+    const checkpoint = readReadmeRecovery(runtime.db, taskId);
+    const [result, eligible] = await Promise.all([
+      checkReadmeDiff(run, {
+        taskId, runId: binding.runId, taskRevision: binding.taskRevision,
+        repoPath, worktreesDir: join(runtime.dataDir, "worktrees"),
+      }, conductor.now),
+      !pending && checkpoint?.effectId === draft.effect.effectId &&
+        currentReadmeSource(host, draft.task, request, AbortSignal.timeout(10_000)).then(() => true, () => false),
+    ]);
     if (result.status === "unavailable") return unavailable;
     if (allowed()?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
+    const settled = previousUndo(services, taskId, binding);
+    if (settled && settled.status !== "unavailable") return settled;
     if (result.status === "stale") return { status: "stale", digest: binding.digest };
     if (result.files.length !== request.count + 1) return unavailable;
+    const recovery = eligible && !settled ? readReadmeRecovery(runtime.db, taskId) : undefined;
     return readmeReviewResponseSchema.parse({
       status: "current", digest: binding.digest, baseSha: request.head,
+      ...(recovery && isDeepStrictEqual(recovery, checkpoint) ? { undoAvailable: true } : {}),
       card: {
         type: "code-diff-card", owner: "host", cardId: run.runId, truncated: false,
         summary: ownerHostText(runtime).tasks.draftFiles, updatedAt: result.live.observedAt, files: result.files,
@@ -104,6 +162,40 @@ export async function reviewReadmeDraft(
     });
   } catch {
     // A revoked root, a missing checkout or an unreadable Git result must not reveal local details.
+    return unavailable;
+  }
+}
+
+/** A person can request one reversal. The dispatcher obtains its own lease and policy decision. */
+export async function undoReadmeDraft(
+  services: ReviewServices & Pick<NodeServices, "taskDispatch">, taskId: string, binding: ReadmeReviewBinding,
+): Promise<ReadmeUndoResponse> {
+  const unavailable = { status: "unavailable" } as const;
+  const { conductor, taskDispatch, runtime: { identity: { ownerPrincipalId, nodeId } } } = services;
+  try {
+    const review = await reviewReadmeDraft(services, taskId, binding);
+    if (review.status !== "current") return review;
+    if (!review.undoAvailable || !taskDispatch) return unavailable;
+    const prior = previousUndo(services, taskId, binding);
+    if (prior) return prior;
+    const draft = recordedDraft(conductor, ownerPrincipalId, taskId, binding.conversationId);
+    if (!draft || !isDeepStrictEqual(draft.binding, binding) || !draft.task.resources) return unavailable;
+    const project = getProject(conductor.db, draft.request.projectId);
+    if (!project) return unavailable;
+    const id = readmeUndoId(taskId);
+    createTask(conductor, {
+      taskId: id, conversationId: binding.conversationId,
+      goal: ownerHostText(services.runtime).tasks.undoDraftGoal(project.name, draft.request.count),
+      principal: { kind: "user", principalId: principalIdSchema.parse(ownerPrincipalId), nodeId: nodeIdSchema.parse(nodeId) },
+      resources: draft.task.resources,
+      origin: { kind: "interactive", principalId: ownerPrincipalId, turnOrigin: "person", readmeUndo: reference(taskId, binding) },
+    });
+    if (!applyTaskEvent(conductor, id, "resolve.start").ok ||
+      !advanceResolving(conductor, id, { kind: "ready", executionNodeId: nodeId }).ok ||
+      !applyTaskEvent(conductor, id, "dispatch.acknowledged").ok ||
+      !taskDispatch.dispatch({ taskId: id, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: nodeId })) return unavailable;
+    return { status: "undoing", digest: binding.digest };
+  } catch {
     return unavailable;
   }
 }

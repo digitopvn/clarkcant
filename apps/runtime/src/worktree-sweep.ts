@@ -1,8 +1,9 @@
 import { isTerminal, type Instant } from "@clarkcant/contracts";
 import { findManagedWorktrees, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
-import { getTask } from "@clarkcant/storage";
+import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 
 import { ownerHostText } from "./host-text.ts";
+import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -34,6 +35,12 @@ export async function sweepTaskWorktrees(
     const task = getTask(services.runtime.db, worktree.taskId);
     if (task === undefined || !isTerminal(task.state)) continue;
     if (!worktree.dirty) {
+      // An interrupted reverse patch can leave an apparently clean checkout pending reconciliation.
+      if (task.origin?.kind === "interactive" && task.origin.readmeImages) {
+        const undo = getTask(services.runtime.db, readmeUndoId(task.taskId));
+        if (undo && (!isTerminal(undo.state) || effectsForTask(services.runtime.db, undo.taskId)
+          .some(({ state }) => state === "submitted" || state === "unknown"))) continue;
+      }
       const removed = await removeManagedWorktree({ repoPath: worktree.repoPath, path: worktree.path });
       if (removed.removed) {
         sweep.removed.push(worktree.path);
@@ -42,6 +49,9 @@ export async function sweepTaskWorktrees(
       }
     }
     sweep.kept.push({ taskId: task.taskId, path: worktree.path, branch: worktree.branch });
+    // A successful host draft already has a result notice and one location in the conversation.
+    if (task.state === "succeeded" && task.origin?.kind === "interactive" && task.origin.readmeImages &&
+      messageById(services.runtime.db, task.conversationId, draftLocationMessageId(task.taskId))) continue;
     const entry = keptByTask.get(task.taskId) ?? { task, worktrees: [] };
     entry.worktrees.push(worktree);
     keptByTask.set(task.taskId, entry);

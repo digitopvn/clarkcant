@@ -63,6 +63,7 @@ import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHos
 import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
+import { runReadmeUndo } from "./readme-undo.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -688,7 +689,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     reported.delete(job.taskId);
     const capture = new AbortController();
-    const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.websiteCapture);
+    const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.readmeUndo || task.origin.websiteCapture);
     active.set(job.taskId, { startedAt: at(), capture, hostRun });
     try {
       await runAdmitted(job, task, capture.signal);
@@ -772,11 +773,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
 
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
+    const undo = task.origin?.kind === "interactive" ? task.origin.readmeUndo : undefined;
+    const hostDraft = gallery || undo;
     const website = task.origin?.kind === "interactive" ? task.origin.websiteCapture : undefined;
     const websiteOwner = website && deps.ownerPrincipalId?.();
     const invalidCapture = { code: "worker-failed", detail: "Check the public project website and capture permissions." } as const;
     if ((website || job.capabilityRef === PUBLIC_HOMEPAGE.ref) &&
-      (!website || !websiteOwner || !deps.websiteProjects || job.executionNodeId !== deps.conductor.nodeId ||
+      (!website || hostDraft || !websiteOwner || !deps.websiteProjects || job.executionNodeId !== deps.conductor.nodeId ||
       job.capabilityRef !== PUBLIC_HOMEPAGE.ref || !validWebsiteTask(deps.conductor, task, websiteOwner, website) ||
       getCapability(deps.conductor, job.capabilityRef, job.executionNodeId)?.effectCategory !== "media-capture")) {
       freeLease();
@@ -786,7 +789,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
-    if (gallery && (task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
+    if (hostDraft && ((gallery && undo) || task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
       task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
       job.capabilityRef !== CONTROLLED_CODE_TASK.ref || plan.repositories.length !== 1 || task.resources?.length !== 1)) {
       freeLease();
@@ -799,7 +802,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * refuses it now, rather than asking a person to approve work that could never be done.
      */
     let launch: WorkerModelLaunch | undefined;
-    if (!gallery && !website && deps.workerModel !== undefined) {
+    if (!hostDraft && !website && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
         launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
@@ -905,7 +908,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
             website ? websiteCaptureGoal(website.name, website.origin, locale) :
-            gallery ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
+            hostDraft ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
           const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
@@ -957,12 +960,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
-    const draftOwner = gallery && deps.ownerPrincipalId?.();
-    const draftAdmission = gallery && draftOwner && admission ? {
-      task, request: gallery, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
+    const draftOwner = hostDraft && deps.ownerPrincipalId?.();
+    const grant = draftOwner && admission ? {
+      task, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
       deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       signal: stopped, granted: admission === "granted",
     } : undefined;
+    const draftAdmission = grant && gallery ? { ...grant, request: gallery } : undefined;
     const draftGit = async (args: readonly string[], cwd: string) => {
       if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
         throw new Error("The checkout is no longer authorized.");
@@ -983,7 +987,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
-    for (const repository of plan.repositories) {
+    for (const repository of undo ? [] : plan.repositories) {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
@@ -1033,7 +1037,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || gallery || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1098,7 +1102,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * the lease, the browser, the worktrees and the timer are still released below.
      */
     try {
-      if (gallery || website) {
+      if (hostDraft || website) {
         const tree = worktrees[0];
         const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
         const capture = website && deps.websiteProjects && admission && websiteOwner ? {
@@ -1108,8 +1112,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         const draft = gallery && galleryHost && tree && draftAdmission ? {
           ...draftAdmission, host: galleryHost, tree, runId, signal,
         } : undefined;
+        const reversal = undo && galleryHost && grant ? { ...grant, host: galleryHost, runId, signal } : undefined;
         const run = capture
           ? () => runWebsiteCapture(capture)
+          : reversal ? () => runReadmeUndo(reversal)
           : draft && (() => runReadmeImages(draft));
         if (!run) {
           await refuse(job, website ? invalidCapture : invalidDraft);
