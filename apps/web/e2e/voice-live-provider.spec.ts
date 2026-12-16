@@ -145,7 +145,7 @@ test("four spoken image references keep the selected order through storage and r
   await openApp(page);
   await expect(page.locator('[data-role="user"]')).toHaveCount(0);
   // Capture only the empty test app. The filenames do not exist when the WAV is recorded.
-  const files = [];
+  const files: { name: string; mimeType: string; buffer: Buffer }[] = [];
   for (const [index, prefix] of ["z", "c", "a", "b"].entries()) {
     const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + 8 * index } });
     files.push({ name: `${prefix}-${randomBytes(4).toString("hex")}.png`, mimeType: "image/png", buffer });
