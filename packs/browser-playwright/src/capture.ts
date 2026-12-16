@@ -242,6 +242,7 @@ function fits(rect: Rect, area: { width: number; height: number }): boolean {
 
 export async function capturePng(input: {
   page: Page;
+  staticDocument?: boolean;
   session: CDPSession;
   observed: CaptureObservation;
   args: Record<string, unknown>;
@@ -285,6 +286,24 @@ export async function capturePng(input: {
     );
     if (page.frames().length !== 1) return stale("a nested frame was present");
     if ((await secrets.count()) > 0) return stale("a sensitive input was present");
+    // Without page scripts a visible canvas can be completely empty while the surrounding text
+    // still passes a nonblank pixel check. Ignore missing assets outside the proposed crop.
+    if (input.staticDocument && await page.evaluate(({ bounds, fullPage }) => {
+      const x = bounds.x - (fullPage ? scrollX : 0);
+      const y = bounds.y - (fullPage ? scrollY : 0);
+      const nodes = document.querySelectorAll('canvas, video, img, dialog[open], [aria-modal="true"], [aria-busy="true"]');
+      return Array.from(nodes).some((node) => {
+        if (node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0) return false;
+        if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+        const box = node.getBoundingClientRect();
+        // Chromium lays out an unscripted canvas as a zero-sized inline fallback.
+        if (node instanceof HTMLCanvasElement && (!box.width || !box.height)) {
+          return box.left >= x && box.left < x + bounds.width && box.top >= y && box.top < y + bounds.height;
+        }
+        return box.width > 0 && box.height > 0 && box.left < x + bounds.width && box.right > x &&
+          box.top < y + bounds.height && box.bottom > y;
+      });
+    }, { bounds, fullPage })) return stale("the static view contained incomplete or obscured content");
     if (source.kind === "element") {
       const element = page.locator(`[${REF_ATTRIBUTE}="${source.elementRef}"]`);
       if ((await element.count()) !== 1 || !(await element.isVisible())) return stale("the element was not uniquely visible");

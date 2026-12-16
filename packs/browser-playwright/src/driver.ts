@@ -62,6 +62,8 @@ export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult
 export interface DriverProfile {
   target: AutomationTarget;
   allowedOrigins: string[];
+  /** Exactly one public document. No cookies from another session, input, active content or foreign assets. */
+  publicDocument?: string;
   downloadRoot?: string;
   /** Ask sites for their reduced-motion layout before the first navigation. */
   reducedMotion?: boolean;
@@ -91,6 +93,8 @@ export interface ObserveResult {
   observation: Observation;
   /** Bounded, untrusted hints in viewport CSS pixels. Use only with this observation's screenshot action. */
   captureRegions?: BrowserCaptureRegion[];
+  /** Control boxes from the same layout, used only to avoid cropping through a button or link. */
+  captureControls?: BrowserCaptureRegion["bounds"][];
   /** What each stamped reference is, in the order the page lists them. */
   elements: ObservedElement[];
   /** Where the page is now, so a caller can hold it to the declared origins. */
@@ -224,6 +228,7 @@ export class BrowserDriver {
   #session: CDPSession | undefined;
   #captureObservation: CaptureObservation | undefined;
   #captureGeneration = 0;
+  #publicLoaded = false;
   /** The browser start under way, shared by every caller that needs the page meanwhile and awaited by `close`. */
   #launching: Promise<Page> | undefined;
   #closed = false;
@@ -323,21 +328,39 @@ export class BrowserDriver {
    * somewhere undeclared with `204 No Content`: a navigation answered that way does not happen, so the page stays where
    * it was. Only documents are held, through the page's own DevTools session, so a page's other requests are never
    * waited on — Playwright's `route` holds every request until the page's own thread is free to describe it, which
-   * delays a submission a busy page sent. Redirect hops are held too.
+   * delays a submission a busy page sent. Redirect hops are held too. The public-document profile cannot
+   * submit anything. Hold its subresources too, permitting only static assets from this exact origin.
    */
   async #stopForeignDocuments(page: Page, context: BrowserContext): Promise<void> {
     const session: CDPSession = await context.newCDPSession(page);
+    const document = this.#profile.publicDocument ? new URL(this.#profile.publicDocument) : undefined;
+    let started = false;
     session.on("Fetch.requestPaused", (event) => {
-      const answer = this.#documentAllowed(event.request.url)
+      let allowed = this.#documentAllowed(event.request.url);
+      if (document) {
+        const url = URL.parse(event.request.url);
+        const main = event.resourceType === "Document";
+        allowed = !event.redirectedRequestId && !!url && !url.username && !url.password && url.origin === document.origin &&
+          event.request.method === "GET" && (main ? !started && url.href === document.href :
+            ["Stylesheet", "Font", "Image"].includes(event.resourceType));
+        if (main && allowed) started = true;
+      }
+      const answer = allowed
         ? session.send("Fetch.continueRequest", { requestId: event.requestId })
+        : document ? session.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
         : session.send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 204 });
       // A request whose page closed or navigated on meanwhile has nobody left to answer.
       answer.catch(() => undefined);
     });
-    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
+    await session.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*", ...(document ? {} : { resourceType: "Document" as const }), requestStage: "Request" }],
+    });
     this.#session = session;
     // Even a page-initiated reload at the same URL replaces the document the host saw.
-    page.on("framenavigated", () => this.#invalidateCapture());
+    page.on("framenavigated", () => {
+      this.#publicLoaded = false;
+      this.#invalidateCapture();
+    });
   }
 
   /**
@@ -355,14 +378,21 @@ export class BrowserDriver {
   }
 
   async #launch(): Promise<Page> {
-    mkdirSync(this.#profileDir, { recursive: true });
-    const context = await chromium.launchPersistentContext(this.#profileDir, {
+    const isolated = this.#profile.publicDocument !== undefined;
+    if (!isolated) mkdirSync(this.#profileDir, { recursive: true });
+    const context = await chromium.launchPersistentContext(isolated ? "" : this.#profileDir, {
       headless: true,
+      ...(isolated ? {
+        chromiumSandbox: true, javaScriptEnabled: false, serviceWorkers: "block" as const,
+        acceptDownloads: false, reducedMotion: "reduce" as const, timeout: 10_000,
+      } : {}),
       ...(this.#profile.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
       ...(this.#profile.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: this.#profile.deviceScaleFactor }),
-      ...(this.#hostResolverRules.length === 0
-        ? {}
-        : { args: [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] }),
+      args: [
+        // An HTTP proxy would resolve the hostname itself instead of using the checked address.
+        ...(isolated ? ["--proxy-server=direct://"] : []),
+        ...(this.#hostResolverRules.length ? [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] : []),
+      ],
     });
     this.#context = context;
     let page: Page;
@@ -458,6 +488,9 @@ export class BrowserDriver {
     this.#unresolved.clear();
     const page = await this.#ensurePage();
     await this.#leaveIfOutside(page);
+    if (this.#profile.publicDocument && !this.#publicLoaded && page.url() !== "about:blank") {
+      await page.goto("about:blank");
+    }
 
     this.#invalidateCapture();
     const generation = this.#captureGeneration;
@@ -525,6 +558,7 @@ export class BrowserDriver {
     const after = before && await measure();
     if (
       before && after && generation === this.#captureGeneration && !this.#humanTakeover && !this.#stopped &&
+      (!this.#profile.publicDocument || (this.#publicLoaded && page.url() === this.#profile.publicDocument)) &&
       isDeepStrictEqual(before.layout, after.layout)
     ) {
       // Retain only the latest geometry, separate from the mutable observation returned to the caller.
@@ -540,7 +574,14 @@ export class BrowserDriver {
       current.layout.stable && !containsSensitiveInput && page.frames().length === 1
       ? structuredClone(current.layout.regions)
       : [];
-    return { observation, elements, url: page.url(), title, captureRegions };
+    const captureControls = this.#profile.publicDocument && current && captureRegions.length
+      ? elements.flatMap(({ ref, tag, role }) => {
+          const bounds = current.elements.get(ref);
+          return bounds && (tag === "a" || tag === "button" || role === "button" || role === "link") &&
+            bounds.width > 0 && bounds.height > 0 ? [{ ...bounds }] : [];
+        })
+      : undefined;
+    return { observation, elements, url: page.url(), title, captureRegions, ...(captureControls && { captureControls }) };
   }
 
   /**
@@ -556,6 +597,7 @@ export class BrowserDriver {
     contentType: "image/png";
     viewport: { width: number; height: number };
   }> {
+    if (this.#profile.publicDocument) throw new Error("Public capture requires an artifact grant.");
     const page = await this.#ensurePage();
     const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     const bytes = await page.screenshot({ type: "png" });
@@ -606,6 +648,7 @@ export class BrowserDriver {
     try {
       const result = await capturePng({
         page, session, observed, args: request.arguments, origin: new URL(url).origin, stillCurrent,
+        staticDocument: this.#profile.publicDocument !== undefined,
       });
       return stillCurrent() ? result : refuseCapture("capture was interrupted; observe again");
     } catch {
@@ -615,6 +658,10 @@ export class BrowserDriver {
   }
 
   async act(action: AutomationAction, options: { approvalGranted: boolean; captureAllowed?: boolean }): Promise<ActResult> {
+    if (this.#profile.publicDocument && action.operation !== "screenshot" &&
+      (action.operation !== "navigate" || action.arguments.url !== this.#profile.publicDocument)) {
+      return { status: "refused", verification: "not-applicable", message: "Public capture is read-only.", requiresReobservation: false };
+    }
     if (action.operation === "screenshot") {
       const result = await this.captureArtifact(action, {
         approvalGranted: options.approvalGranted,
@@ -688,7 +735,16 @@ export class BrowserDriver {
 
       const page = await this.#ensurePage();
       try {
-        await page.goto(url, { waitUntil: "domcontentloaded" });
+        if (this.#profile.publicDocument) {
+          this.#publicLoaded = false;
+          this.#invalidateCapture();
+          const response = await page.goto(url, { waitUntil: "load", timeout: 15_000 });
+          if (response?.status() !== 200 || page.url() !== url ||
+            !/^text\/html(?:;|$)/i.test(response.headers()["content-type"] ?? "")) {
+            throw new Error("The requested public page was unavailable.");
+          }
+          this.#publicLoaded = true;
+        } else await page.goto(url, { waitUntil: "domcontentloaded" });
         // Navigation replaces every reference stamped on the previous document.
         this.#bumpTargetVersion();
         // Where the page ended, not where it was sent: a redirect or a script may have moved it on.
@@ -1034,6 +1090,8 @@ export function createDriver(input: {
   nodeId: string;
   allowedOrigins: string[];
   profileDir: string;
+  /** Use a fresh disposable profile that can only load this document and its own passive assets. */
+  publicDocument?: string;
   downloadRoot?: string;
   reducedMotion?: boolean;
   deviceScaleFactor?: number;
@@ -1043,6 +1101,13 @@ export function createDriver(input: {
   hostResolverRules?: readonly string[];
 }): { ok: true; driver: BrowserDriver } | { ok: false; refused: string } {
   const scale = input.deviceScaleFactor;
+  if (input.publicDocument !== undefined) {
+    const page = URL.parse(input.publicDocument);
+    if (!page || !["http:", "https:"].includes(page.protocol) || page.username || page.password || page.search || page.hash ||
+      input.allowedOrigins.length !== 1 || input.allowedOrigins[0] !== page.origin || page.href !== input.publicDocument) {
+      return { ok: false, refused: "Choose one exact public document on the approved origin." };
+    }
+  }
   if (scale !== undefined && (!Number.isFinite(scale) || scale < 1 || scale > 3)) {
     return { ok: false, refused: "the managed device scale must be between 1 and 3" };
   }
@@ -1064,6 +1129,7 @@ export function createDriver(input: {
       profile: {
         target,
         allowedOrigins: input.allowedOrigins,
+        ...(input.publicDocument === undefined ? {} : { publicDocument: input.publicDocument }),
         ...(input.reducedMotion === true ? { reducedMotion: true } : {}),
         ...(scale === undefined ? {} : { deviceScaleFactor: scale }),
         ...(input.downloadRoot === undefined ? {} : { downloadRoot: input.downloadRoot }),
