@@ -150,6 +150,7 @@ export {
   type RemoveOutcome,
 } from "./managed-worktree.ts";
 export * from "./worktree-diff.ts";
+export * from "./readme-gallery.ts";
 export * from "./worktree.ts";
 
 export const EXECUTION_STATUS = "descriptors-real-implementations-supplied-by-worker";
