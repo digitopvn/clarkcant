@@ -102,6 +102,13 @@ const CAPTURE_PAGE = `<!doctype html>
     if (location.search === '?motion' || location.search === '?always-moving') {
       document.body.className = location.search.slice(1);
     }
+    if (location.search === '?landmarks') {
+      document.getElementById('chart').setAttribute('role', 'figure');
+      document.querySelector('main').style.cssText = 'height: 1200px; width: 300px';
+      document.body.insertAdjacentHTML('beforeend',
+        '<aside style="position:absolute;top:490px;left:301px;width:80px;height:60px">Private note</aside>' +
+        '<h1 style="position:fixed;top:0;opacity:0">Hidden</h1><p role="private-label">Private caption</p>');
+    }
     if (location.search === '?too-much-generated-content') {
       document.styleSheets[0].insertRule('main::before { content: "' + 'x'.repeat(70000) + '" !important }');
     }
@@ -228,6 +235,27 @@ describe("in-memory browser capture", () => {
   const path = "/capture/private-path?token=secret#fragment";
   const screenshot = (driver: BrowserDriver, observation: Observation, args: Record<string, unknown> = {}) =>
     action(driver, { observationId: observation.observationId, operation: "screenshot", arguments: args });
+
+  it("offers bounded CSS regions without selectors or page text, then rejects a moved crop", async () => {
+    await withFixture(async ({ driver }) => {
+      const { observation, captureRegions } = await driver.observe();
+      const figure = captureRegions?.find((region) => region.role === "figure");
+      if (!figure) throw new Error("expected a visible chart");
+      expect(figure).toEqual({ role: "figure", bounds: { x: 24, y: 112, width: 100, height: 60 }, clipped: false });
+      expect(captureRegions).toContainEqual({ role: "complementary", bounds: { x: 301, y: 90, width: 80, height: 60 }, clipped: false });
+      expect(captureRegions?.find((region) => region.role === "main")?.clipped).toBe(true);
+      expect(JSON.stringify(captureRegions)).not.toMatch(/private|hidden|heading|chart|selector/i);
+      const crop = screenshot(driver, observation, { kind: "rectangle", space: "viewport-css", ...figure.bounds });
+      figure.bounds.x = 301;
+      expect((await driver.captureArtifact(crop, allowed)).ok).toBe(true);
+      const elementRef = await driver.findRefByName(observation, "Move");
+      const moved = await driver.act(action(driver, {
+        observationId: observation.observationId, operation: "click", arguments: { elementRef },
+      }), { approvalGranted: false });
+      expect(moved.status).toBe("applied");
+      expect(await driver.captureArtifact(crop, allowed)).toMatchObject({ ok: false, requiresReobservation: true });
+    }, "/capture?landmarks");
+  });
 
   it("respects site motion preferences and keeps scrolled CSS crops aligned at fractional and double density", async () => {
     const crop = { kind: "rectangle", space: "viewport-css", x: 24, y: 112, width: 100, height: 60 };

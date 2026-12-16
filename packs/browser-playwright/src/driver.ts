@@ -26,12 +26,13 @@ import {
   capturePng,
   readLayout,
   refuseCapture,
+  type BrowserCaptureRegion,
   type BrowserCaptureResult,
   type CaptureObservation,
 } from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
 
-export type { BrowserCaptureArtifact, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
+export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
 
 /**
  * Playwright-backed browser driver.
@@ -88,6 +89,8 @@ export interface ObservedElement {
 
 export interface ObserveResult {
   observation: Observation;
+  /** Bounded, untrusted hints in viewport CSS pixels. Use only with this observation's screenshot action. */
+  captureRegions?: BrowserCaptureRegion[];
   /** What each stamped reference is, in the order the page lists them. */
   elements: ObservedElement[];
   /** Where the page is now, so a caller can hold it to the declared origins. */
@@ -531,7 +534,13 @@ export class BrowserDriver {
         ...after,
       };
     }
-    return { observation, elements, url: page.url(), title: await page.title() };
+    const title = await page.title();
+    const current = this.#captureObservation;
+    const captureRegions = current?.observation.observationId === observation.observationId &&
+      current.layout.stable && !containsSensitiveInput && page.frames().length === 1
+      ? structuredClone(current.layout.regions)
+      : [];
+    return { observation, elements, url: page.url(), title, captureRegions };
   }
 
   /**

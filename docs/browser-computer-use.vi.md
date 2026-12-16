@@ -84,6 +84,12 @@ Máy chủ tin cậy có thể gọi [`BrowserDriver.captureArtifact`](../packs/
 
 Khi chụp thành công, kết quả gồm ảnh PNG trong bộ nhớ, kích thước, mã băm SHA-256 và thông tin nguồn gồm địa chỉ gốc, vùng hiển thị, vị trí cuộn, độ thu phóng và phiên bản bố cục. Đường gọi `act` thông thường bỏ ảnh và chỉ trả biên nhận. Bản xem trước khi tiếp quản vẫn tách riêng. Mọi ảnh thô đều là dữ liệu riêng tư. Lệnh chụp chưa che được mọi nội dung nhạy cảm và không cấp quyền lưu, chia sẻ hay gửi điểm ảnh đến mô hình.
 
+Khi tạo hồ sơ trình duyệt, máy chủ có thể đặt `reducedMotion: true`. Trang hỗ trợ tùy chọn này có thể hiển thị bố cục tĩnh. Nếu hiệu ứng vẫn chạy, trình điều khiển vẫn từ chối chụp. Tùy chọn `deviceScaleFactor` nhận giá trị từ 1 đến 3. Tọa độ và kích thước ảnh vẫn tính bằng pixel CSS. Các thông số này chỉ áp dụng cho trình duyệt, không mô tả màn hình vật lý.
+
+Khi trang đã ổn định, `observe()` có thể trả về tối đa 128 vùng trong `captureRegions`. Mỗi vùng có vai trò, tọa độ nguyên và dấu hiệu cho biết vùng có bị cắt ở mép khung nhìn hay không. Vùng này chỉ giúp chọn khung ảnh. Không dùng nó để nhấp, xác nhận nội dung bên dưới lớp phủ hoặc cấp quyền. Dùng đúng lượt quan sát và quan sát lại trước khi đổi vùng cắt.
+
+[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) đối chiếu mã băm và kích thước từng tệp PNG rồi giải mã trong một phiên Chromium riêng không kết nối mạng. Hàm loại ảnh đơn sắc và ảnh trùng toàn bộ điểm ảnh trong cùng một lần kiểm tra. Chỉ dùng WebP khi tệp nhỏ hơn và giải mã ra đúng từng điểm ảnh. Máy chủ vẫn phải kiểm tra nội dung, vùng cần chụp, dữ liệu riêng tư và quyền lưu hoặc chia sẻ từng ảnh.
+
 ## 5. Managed browser profiles
 
 Mỗi profile gắn node, purpose, account/trust scope. Không tự attach user Chrome hoặc đọc hệ cookies cá nhân. Native profile import là future explicit workflow nếu làm, không mặc định.
