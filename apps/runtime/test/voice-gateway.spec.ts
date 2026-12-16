@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,6 +21,7 @@ import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { answerQuestion, createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import {
   attachVoiceGateway,
@@ -331,6 +332,11 @@ describe("one spoken turn with selected files", () => {
   }
 
   async function askWithImages(text = incomplete) {
+    for (const name of ["Atlas", "Research and Development"]) {
+      const path = join(dir, name);
+      mkdirSync(path);
+      expect(indexDirectoryPath({ ...services.projects, roots: () => [dir] }, path).ok).toBe(true);
+    }
     const first = await upload("a.png", png(50));
     const second = await upload("b.png", png(190));
     const refs = [second, first];
@@ -349,6 +355,7 @@ describe("one spoken turn with selected files", () => {
 
   it.each([
     { request: incomplete, prompt: /2 ảnh vào đâu\?.*mấy ảnh vừa rồi.*tên dự án/u, text: correction },
+    { request: incomplete, prompt: /2 ảnh vào đâu/u, text: "Add those same images to the Research and Development README." },
     {
       request: "Add these images to the README for.",
       prompt: /Where.*2 selected images\?.*those same images.*project name/u,
@@ -373,6 +380,10 @@ describe("one spoken turn with selected files", () => {
   it.each([
     "Add those same images to the canvas, not the README.",
     "Add those same images to the README of Atlas only if I agree.",
+    "Add those same images to the README of Atlas after I confirm.",
+    "Add those same images to the README of Atlas when I say go.",
+    "Thêm mấy ảnh vừa rồi vào README của Atlas sau khi mình đồng ý.",
+    "Add those same images to the README of a different project.",
     "Thêm mấy ảnh vừa rồi vào README của Atlas nếu mình đồng ý.",
   ])("does not reattach images when the destination is conditional or negated: %s", async (text) => {
     const { client, refs } = await askWithImages();

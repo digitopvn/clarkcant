@@ -46,7 +46,7 @@ import {
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
-import { mayRepeatImages, repeatsImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
+import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
 /**
@@ -1279,7 +1279,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (answer === undefined) return;
 
       // Reserve before queuing. Two closely spaced finals must never send the same selection twice.
-      const correction = !selection && previous && repeatsImages(text) ? previous : undefined;
+      const destination = !selection && previous ? correctionTarget(options.services, text, previous) : undefined;
+      const correction = destination ? previous : undefined;
       const reserved = selection ?? correction;
       selection = undefined;
       let accepted = false;
@@ -1302,7 +1303,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               if (closing || ws.readyState !== ws.OPEN || Date.parse(now()) >= reserved.expiresAt) return false;
               // Another client can reopen a question without sending a new user message during the file read.
               if (correction && (waiting || waitingWidget || waitingIntent || options.pendingFor?.(askIn) ||
-                !mayRepeatImages(options.services, askIn, correction))) return false;
+                !mayRepeatImages(options.services, askIn, correction) ||
+                correctionTarget(options.services, text, correction) !== destination)) return false;
               const resolved = selectedRefs(askIn, ids);
               return resolved.ok && isDeepStrictEqual(resolved.refs, reserved.refs);
             };

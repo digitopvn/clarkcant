@@ -4,7 +4,7 @@ import type { AttachmentRef } from "@clarkcant/contracts";
 import { getTask, latestMessages } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
-import { readmeTaskId } from "./readme-images-tool.ts";
+import { readmeDestination, readmeTaskId } from "./readme-images-tool.ts";
 import type { NodeServices } from "./services.ts";
 
 export type SpokenFiles = { refs: AttachmentRef[]; expiresAt: number };
@@ -32,13 +32,14 @@ export function imageClarification(text: string, refs: readonly AttachmentRef[] 
 
 /** A destination correction must refer explicitly to the same images. Never infer it from recency alone. */
 export function repeatsImages(text: string): boolean {
-  const request = text.normalize().trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!]$/u, "")
-    .replace(/\bread\s?me(?:\.md)?\b/gu, "readme");
-  const en = /^(?:please )?(?:add|put|insert) (?:those|the|these) same (?:images|screenshots|pictures|photos) (?:to|in|into) (?:the )?(?:readme (?:for|of) (.+)|(.+?)(?:['’]s)? readme)(?: please)?$/u.exec(request);
-  const vi = /^(?:hãy )?(?:thêm|đưa|chèn) (?:các |mấy |những )?(?:ảnh|hình)(?: chụp)? vừa (?:rồi|chọn|gửi) vào (?:tệp |file )?readme (?:của|cho) (.+?)(?: nhé| nha)?$/u.exec(request);
-  const name = en?.[1] ?? en?.[2] ?? vi?.[1];
-  return !!name && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name) &&
-    !/(?:^| )(?:not|never|instead|unless|if|only|or|and|không|đừng|nếu|hoặc|hay|và|nhưng|readme)(?: |$)/u.test(name);
+  const request = text.normalize().trim().toLowerCase().replace(/\s+/gu, " ");
+  return /\bread\s?me\b/u.test(request) &&
+    (/^(?:please )?(?:add|put|insert) (?:those|the|these) same (?:images|screenshots|pictures|photos) (?:to|in|into) /u.test(request) ||
+     /^(?:hãy )?(?:thêm|đưa|chèn) (?:các |mấy |những )?(?:ảnh|hình)(?: chụp)? vừa (?:rồi|chọn|gửi) vào /u.test(request));
+}
+
+export function correctionTarget(services: NodeServices, text: string, previous: PreviousImages) {
+  return repeatsImages(text) ? readmeDestination(services.conductor, text, previous.refs.length) : undefined;
 }
 
 /** The socket supplies the original id. A newer user turn, including one on another client, invalidates the binding. */

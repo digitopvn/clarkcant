@@ -74,6 +74,17 @@ function directEdit(text: string, project: string, count: number): boolean {
   return /^(?:the |file |tệp )?(?:readme (?:for |of |của |cho )?(?:the |dự án |project )?@(?: project)?|@(?:['’]s| project)? readme)(?: nhé| nha| please)?$/u.test(destination);
 }
 
+/** Both a correction and a draft require the entire destination to match one indexed project. */
+export function readmeDestination(tasks: Pick<TaskServiceDeps, "db" | "nodeId">, text: string, count: number) {
+  const lower = text.normalize().toLowerCase();
+  const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
+    [project.name, ...project.aliases].some((word) => namedIn(lower, word.normalize())));
+  const [project] = named;
+  if (!project || named.length !== 1) return;
+  return [project.name, ...project.aliases].some((word) => directEdit(lower, word.normalize(), count))
+    ? project.projectId : undefined;
+}
+
 /** Re-read the exact ordered selection, even when a newer turn has already arrived. */
 export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, messageId: string, principalId: string) {
   const record = messageById(tasks.db, conversationId, messageId);
@@ -120,10 +131,7 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
         const prior = () => ({ text: `This message already has draft task ${taskId} (${existing()?.state}). No second task was started.` });
         if (existing()) return prior();
         const found = await resolveProject(deps.projects, { intent: name });
-        const text = request.text.toLowerCase();
-        const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
-          [project.name, ...project.aliases].some((word) => namedIn(text, word.normalize())));
-        if (found.status !== "resolved" || named.length !== 1 || named[0]?.projectId !== found.project.projectId ||
+        if (found.status !== "resolved" || readmeDestination(tasks, request.text, count) !== found.project.projectId ||
           ![found.project.name, ...found.project.aliases].some((candidate) => candidate.normalize().toLowerCase() === name.toLowerCase())) {
           return { text: "No draft started. Ask which approved repository to use. The project name was missing or ambiguous." };
         }
