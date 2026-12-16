@@ -43,6 +43,12 @@ While Clark reads a question aloud, say “stop” or “dừng” on its own. C
 
 Use the microphone settings above with a different WAV. Ask “Read the attached file and tell me its exact verification code.” Change the filter to `--grep "spoken file question"`. The test uploads a text file with a new random value, speaks through the microphone, waits for the storage receipt, and checks the exact answer before and after reload. The model provider receives the file contents. The recording contains no answer. Run each microphone test separately with the matching recording.
 
+## Check the order of four screenshots
+
+Use the same microphone settings and a WAV with one sentence such as “Please list the exact filenames of the four attached images in my selected order.” Set `CC_LIVE_SCREENSHOTS=1` only for this run and use `--grep "four spoken"`. This explicitly allows the test to attach four in-memory screenshots of the empty test app to a live model turn. Clear the variable afterwards.
+
+The test gives the images random names, moves the second ahead of the first, then speaks. It checks the four upload IDs against one storage receipt, the exact answer in the corrected order, and the separate typed draft. After reload it requires a single user turn, each filename and decoded image size in order, and the same answer. A second sentence may become a separate turn. This checks names and selection order, not image understanding or access to a desktop file manager.
+
 ## Run only the text tests
 
 Leave `CC_LIVE_PROVIDER_TEST=1` set, unset `CC_LIVE_VOICE_WAV`, then run `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. In PowerShell, clear the path with `Remove-Item Env:CC_LIVE_VOICE_WAV`. These tests submit completed sentences to `POST /voice-live/utterance` and check Settings and Home against the click path. They bypass speech recognition. Clear the opt-in variables before running other suites.
@@ -51,4 +57,4 @@ Leave `CC_LIVE_PROVIDER_TEST=1` set, unset `CC_LIVE_VOICE_WAV`, then run `ak hos
 
 Check the pass count. A skip supplies no evidence. Record the date, outcome and audio source (human or synthesized) separately from fixture results in [V17](conformance-traceability.md). A file-backed microphone cannot verify physical microphone quality. Synthesized speech is a smoke test and cannot establish accuracy across human speakers.
 
-The live tests disable screenshots, traces and video. Treat the test node's local conversation data as private. Keep keys, bearer URLs, recordings, transcripts and page captures out of reports and commits.
+The live tests disable automatic screenshots, traces and video. Treat the test node's local conversation data as private. Keep keys, bearer URLs, recordings, transcripts and page captures out of reports and commits.

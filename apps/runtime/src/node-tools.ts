@@ -675,7 +675,8 @@ export function createReadAttachmentTool(input: {
     description:
       "Read a file the user attached to this conversation, by the attachment id you were given in the " +
       "prompt. Use it when a text file's content was too long to include, when you need to re-read it, or " +
-      "when the user asks about a picture they attached: an image comes back as the image itself, so answer " +
+      "when the user needs the visual content of a picture. For filenames and selected positions, use the " +
+      "numbered list in the prompt without reading file contents. An image comes back as the image itself, so answer " +
       "from what you see in it rather than from its file name. It only accepts an id from this conversation: " +
       "it cannot open any other file, and it takes no path.",
     parameters: {

@@ -138,6 +138,92 @@ test("a spoken file question reaches the model with the selected file contents",
   console.log(`Final transcript to file receipt: ${Math.round(receiptAt - questionAt)} ms, to exact answer: ${Math.round(answeredAt - questionAt)} ms`);
 });
 
+test("four spoken image references keep the selected order through storage and reload", async ({ page }) => {
+  test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1" || process.env.CC_LIVE_SCREENSHOTS !== "1",
+    "Opt in to sending screenshots of the empty test app and a recording asking for the filenames.");
+  test.setTimeout(120_000);
+  await openApp(page);
+  await expect(page.locator('[data-role="user"]')).toHaveCount(0);
+  // Capture only the empty test app. The filenames do not exist when the WAV is recorded.
+  const files: { name: string; mimeType: string; buffer: Buffer }[] = [];
+  for (const [index, prefix] of ["z", "c", "a", "b"].entries()) {
+    const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + 8 * index } });
+    files.push({ name: `${prefix}-${randomBytes(4).toString("hex")}.png`, mimeType: "image/png", buffer });
+  }
+  const ids = new Map<string, string>();
+  page.on("response", async (response) => {
+    if (response.url() !== `${GATEWAY}/attachments` || response.request().method() !== "POST" || response.status() !== 201) return;
+    const { attachmentRef } = await response.json() as { attachmentRef: { filename: string; attachmentId: string } };
+    ids.set(attachmentRef.filename, attachmentRef.attachmentId);
+  });
+  const draft = "Keep this typed request separate";
+  await page.locator("[data-composer]").fill(draft);
+  await page.locator("[data-attachment-input]").setInputFiles(files);
+  const chips = page.locator('[data-attachment-chip][data-attachment-state="ready"]');
+  await expect(chips).toHaveCount(4);
+  await expect.poll(() => ids.size).toBe(4);
+  await chips.nth(1).locator(".cc-chip-move").first().press("Enter");
+  const order = [1, 0, 2, 3];
+  const names = order.map((i) => files[i]!.name);
+  await expect(chips.locator(".cc-chip-name")).toHaveText(names);
+  const expectedIds = names.map((name) => ids.get(name));
+  expect(expectedIds.every(Boolean) && new Set(expectedIds).size === 4).toBe(true);
+  const exactOrder = (answer: string) => {
+    const matches = answer.match(/[\w-]+\.png/gi) ?? [];
+    return matches.length === 4 && names.every((name, i) => name === matches[i]);
+  };
+
+  let captured = false;
+  let heardAt = 0;
+  let receiptAt = 0;
+  let receipts = 0;
+  let answeredAt = 0;
+  let failed = false;
+  page.on("websocket", (socket) => {
+    if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      if (frame.type === "error" || frame.type === "denied") failed = true;
+      if (frame.type === "attachments-used") {
+        receipts++;
+        const used = frame.attachmentIds;
+        if (heardAt && Array.isArray(used) && used.length === 4 && expectedIds.every((id, i) => id === used[i])) {
+          receiptAt = performance.now();
+        } else failed = true;
+      }
+      if (!captured || frame.type !== "transcript" || frame.final !== true || typeof frame.text !== "string") return;
+      if (frame.role === "user" && !heardAt && /\b(anh|hinh|images|screenshots)\b/.test(normaliseIntentText(frame.text))) {
+        heardAt = performance.now();
+      }
+      if (frame.role === "assistant" && receiptAt && !answeredAt && exactOrder(frame.text)) answeredAt = performance.now();
+    });
+  });
+  await page.locator("[data-voice-attachments-open]").click();
+  await expect.poll(() => ({ captured, heard: !!heardAt, stored: !!receiptAt, exact: !!answeredAt, failed }),
+    { timeout: 90_000 }).toEqual({ captured: true, heard: true, stored: true, exact: true, failed: false });
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator(".cc-voice")).toBeHidden();
+  await expect(page.locator("[data-composer]")).toHaveValue(draft);
+  expect(receipts).toBe(1);
+  await page.reload();
+  const turns = page.locator('[data-role="user"]');
+  await expect(turns).toHaveCount(1);
+  const blocks = turns.locator("[data-attachment-block]");
+  await expect(blocks).toHaveCount(4);
+  for (const [i, name] of names.entries()) {
+    await expect.poll(async () => (await blocks.nth(i).innerText()).includes(name)).toBe(true);
+    await expect.poll(() => blocks.nth(i).locator("img").evaluate((image) =>
+      image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : []))
+      .toEqual([560, 200 + 8 * order[i]!]);
+  }
+  await expect.poll(async () => exactOrder(await page.locator('[data-role="assistant"]').first().innerText())).toBe(true);
+  console.log(`Final transcript to four-image receipt: ${Math.round(receiptAt - heardAt)} ms, to exact order: ${Math.round(answeredAt - heardAt)} ms`);
+});
+
 test("microphone audio reaches Gemini Live, control_app and the AI settings tab", async ({ page }) => {
   test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Opt in with CC_LIVE_PROVIDER=1 and an approved CC_LIVE_VOICE_WAV.");
   test.setTimeout(90_000);

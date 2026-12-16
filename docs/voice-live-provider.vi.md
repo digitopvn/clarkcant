@@ -43,6 +43,12 @@ Trong lúc Clark đọc câu hỏi, chỉ nói “dừng” hoặc “stop”. K
 
 Giữ cấu hình mic ở trên và đổi tệp WAV. Hãy nói “Hãy đọc tệp đính kèm và trả lời chính xác mã kiểm tra trong đó.” Đổi bộ lọc thành `--grep "spoken file question"`. Bài kiểm thử tải lên tệp văn bản chứa mã ngẫu nhiên mới, phát câu hỏi qua mic, chờ xác nhận đã lưu rồi kiểm tra mã trong câu trả lời trước và sau khi tải lại trang. Nhà cung cấp mô hình nhận nội dung tệp. Bản ghi âm không có đáp án. Chạy riêng từng bài kiểm thử mic với bản ghi phù hợp.
 
+## Kiểm tra thứ tự bốn ảnh chụp
+
+Giữ cấu hình mic và dùng một tệp WAV có đúng một câu như “Bạn hãy liệt kê chính xác tên bốn ảnh đính kèm theo đúng thứ tự tôi đã chọn.” Đặt `CC_LIVE_SCREENSHOTS=1` riêng cho lần chạy này và dùng `--grep "four spoken"`. Biến này cho phép gửi bốn ảnh chụp màn hình trống của ứng dụng kiểm thử từ bộ nhớ cùng yêu cầu đến mô hình thật. Bỏ biến sau khi chạy.
+
+Bài kiểm thử đặt tên ngẫu nhiên, đưa ảnh thứ hai lên đầu rồi phát câu nói. Bài kiểm thử đối chiếu bốn mã tệp với một biên nhận lưu, kiểm tra chính xác tên theo thứ tự đã sửa trong câu trả lời và kiểm tra bản nháp gõ riêng. Sau khi tải lại, kết quả phải có đúng một lượt người dùng, đủ tên và kích thước ảnh đã giải mã theo thứ tự đã chọn, cùng câu trả lời như trước. Câu thứ hai có thể tạo lượt mới. Bài này kiểm tra tên và thứ tự, chưa đánh giá khả năng hiểu nội dung ảnh hay truy cập trình quản lý tệp của hệ điều hành.
+
 ## Chỉ chạy hai bài kiểm thử bằng văn bản
 
 Giữ `CC_LIVE_PROVIDER_TEST=1`, bỏ biến `CC_LIVE_VOICE_WAV`, rồi chạy `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. Trong PowerShell, dùng `Remove-Item Env:CC_LIVE_VOICE_WAV` để bỏ đường dẫn. Hai bài này gửi câu hoàn chỉnh đến `POST /voice-live/utterance` rồi so sánh kết quả mở Cài đặt và về màn hình chính với kết quả khi bấm nút. Cách này bỏ qua bước nhận dạng giọng nói. Hãy bỏ các biến kích hoạt kiểm thử trực tiếp trước khi chạy bộ kiểm thử khác.
@@ -51,4 +57,4 @@ Giữ `CC_LIVE_PROVIDER_TEST=1`, bỏ biến `CC_LIVE_VOICE_WAV`, rồi chạy `
 
 Kiểm tra số bài đã đạt. Bài bị bỏ qua không cung cấp bằng chứng. Ghi ngày chạy, kết quả và nguồn âm thanh (giọng người hoặc giọng tổng hợp) vào [V17](conformance-traceability.md), tách riêng với kết quả giả lập. Mic phát từ tệp không kiểm tra được chất lượng mic vật lý. Giọng tổng hợp chỉ giúp kiểm tra nhanh luồng xử lý và không thể chứng minh độ chính xác trên nhiều người nói.
 
-Bộ kiểm thử trực tiếp tắt tính năng chụp màn hình, ghi vết và quay video. Dữ liệu hội thoại trên nút kiểm thử là dữ liệu riêng tư. Không đưa khóa, URL chứa mã xác thực, bản ghi âm, bản chép lời hay ảnh chụp trang vào báo cáo hoặc commit.
+Bộ kiểm thử trực tiếp tắt tính năng tự động chụp màn hình, ghi vết và quay video. Dữ liệu hội thoại trên nút kiểm thử là dữ liệu riêng tư. Không đưa khóa, URL chứa mã xác thực, bản ghi âm, bản chép lời hay ảnh chụp trang vào báo cáo hoặc commit.
