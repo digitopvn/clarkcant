@@ -211,6 +211,13 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
   lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
   Bản nháp gõ bằng chữ luôn được giữ riêng.
+- Để tạo bản nháp README, hãy nêu tên một dự án Git cục bộ đã được lập chỉ mục, nhắc đến README và đính kèm
+  [ảnh đã chọn](../apps/runtime/src/selected-images.ts) trong cùng một yêu cầu bằng chữ hoặc giọng nói. Gửi từ một
+  đến tám ảnh PNG tĩnh theo thứ tự mong muốn, không trùng, không trống, tổng dung lượng tối đa 8 MiB. Chỉ host mới đặt
+  trường tùy chọn [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) trên tác vụ `interactive`.
+  Phiên bản 1 gắn tin nhắn và dự án với kho mã, nhánh, HEAD, mã băm của lựa chọn và số ảnh. Các tham chiếu đến
+  tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi. API công khai không
+  có thêm thao tác hay trường dữ liệu đầu vào nào.
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.

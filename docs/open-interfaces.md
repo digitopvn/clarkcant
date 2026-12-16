@@ -206,6 +206,12 @@ The origin stays with the work it started:
   within two minutes of authentication. Invalid selections end the session without a text-only retry.
   Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
   The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
+- For a README draft, name one indexed local Git project and its README in the same typed or spoken request as the
+  [selection](../apps/runtime/src/selected-images.ts). Attach one to eight distinct, nonblank static PNGs in the
+  desired order, totaling at most 8 MiB. Only the host sets the optional
+  [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) on an `interactive` task. Version 1 binds
+  the message and project to the repository, branch, HEAD, selection digest and count. The ordered attachment
+  references stay on the message. This metadata grants no write permission and adds no public action or request field.
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
