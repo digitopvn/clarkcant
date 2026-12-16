@@ -207,6 +207,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let ended: (() => void) | undefined;
   /** Sending is gated on this, so nothing is transmitted before the node has accepted the session. */
   let capturing = false;
+  let captureStarted = false;
 
   /** Scheduled playback, kept so barge-in can silence the queue rather than talk over the user. */
   const playing = new Set<AudioBufferSourceNode>();
@@ -327,7 +328,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         }
         case "attachments-used": {
           const ids = control["attachmentIds"];
-          if (pendingFiles !== undefined && capturing && Array.isArray(ids)
+          // End stops input immediately. A stored turn can still be acknowledged before the socket ends.
+          if (pendingFiles !== undefined && captureStarted && Array.isArray(ids)
             && ids.length === pendingFiles.attachmentIds.length
             && pendingFiles.attachmentIds.every((id, index) => id === ids[index])) {
             pendingFiles = undefined;
@@ -494,6 +496,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     silent.gain.value = 0;
     capture.connect(silent).connect(context.destination);
     capturing = true;
+    captureStarted = true;
     setState("listening");
   }
 

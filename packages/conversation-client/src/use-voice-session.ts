@@ -74,7 +74,10 @@ export function useVoiceSession({
 }: VoiceSessionDeps): VoiceSessionState {
   // The selection belongs to this opening only. Closing or leaving its conversation discards it.
   const [voice, setVoice] = useState<{ client: GatewayClient; conversationId: string; files?: VoiceAttachments }>();
-  const voiceOpen = voice?.client === client && voice.conversationId === conversationId;
+  // Home clears the visible conversation while ordinary voice finishes its read-back.
+  // A file grant ends immediately on leaving the conversation that owns the files.
+  const voiceOpen = voice?.client === client &&
+    (voice.conversationId === conversationId || (voice.files === undefined && conversationId === undefined));
   const setVoiceOpen = useCallback((open: boolean) => {
     if (!open) setVoice(undefined);
     else if (conversationId !== undefined) setVoice((current) => current ?? { client, conversationId });

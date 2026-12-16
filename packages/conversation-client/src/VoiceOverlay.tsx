@@ -278,9 +278,10 @@ export function VoiceOverlay({
         events: {
           onState: setState,
           onAttachmentsUsed: () => {
+            // The receipt only clears the original chip ids, even when the overlay has just closed.
+            onAttachmentsUsed?.();
             if (signal.aborted) return;
             setFilesUsed(true);
-            onAttachmentsUsed?.();
             onAnswered?.();
           },
           onTranscript: (update) => {
@@ -363,14 +364,15 @@ export function VoiceOverlay({
       });
   };
 
-  // Start once per opening. A language change or a later chip must never retry a selection.
+  // The owner unmounts this overlay on a conversation switch. Home can clear the visible id
+  // during an ordinary spoken command. Keep its socket alive to deliver the read-back.
   // During React's development effect replay the first signal is already cancelled by the microtask.
   useEffect(() => {
     const controller = new AbortController();
     opening.current = controller;
     queueMicrotask(() => start(controller.signal));
     return endSession;
-  }, [client, conversationId, endSession]);
+  }, [client, endSession]);
 
   const toggleMute = useCallback((): void => {
     const next = !muted;

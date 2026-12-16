@@ -39,7 +39,7 @@ interface Frame {
  * node does - and it means `end` does not sit through its two-second fallback waiting for an acknowledgement that
  * a stub never sends.
  */
-function harness(attachmentSelectionVersion?: number): {
+function harness(attachmentSelectionVersion?: number, autoEnd = true): {
   sent: Frame[];
   tracks: { enabled: boolean; stopped: number; stop(): void }[];
   deliver: (data: string | ArrayBuffer | Blob) => void;
@@ -78,7 +78,7 @@ function harness(attachmentSelectionVersion?: number): {
       }
       const frame = JSON.parse(payload) as Frame;
       sent.push(frame);
-      if (frame.type === "end") {
+      if (frame.type === "end" && autoEnd) {
         emit("message", { data: JSON.stringify({ type: "ended", recordedMessages: 0 }) });
       }
     },
@@ -209,6 +209,20 @@ describe("files for one spoken request", () => {
     h.deliver(receipt);
     expect(used).toBe(1);
     await session.end();
+  });
+
+  it("honours a stored-message receipt in flight while End stops capture", async () => {
+    const h = harness(1, false);
+    let used = 0;
+    const session = await open(h, files, { onAttachmentsUsed: () => used++ });
+    const ending = session.end();
+    expect(h.sent.at(-1)).toEqual({ type: "end" });
+    expect(h.tracks[0]?.stopped).toBe(1);
+    h.deliver(receipt);
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 1 }));
+    await ending;
+    h.deliver(receipt);
+    expect(used).toBe(1);
   });
 
   it.each([undefined, 2])("stops before microphone permission with unsupported file version %s", async (version) => {
