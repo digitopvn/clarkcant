@@ -85,6 +85,12 @@ Lần `site-spoken-13` dùng giọng tổng hợp “Take several screenshots of
 
 Lần chạy đầy đủ trên nhánh #826 trước thay đổi cuối về URL có 8.957 kiểm thử đạt, 39 bỏ qua và 1 chưa thực hiện. Chromium có 574 ca đạt, 7 bỏ qua và 1 hết thời gian tại bộ chọn sơ đồ trong thư viện. Khi chạy riêng tệp này ở `cd82e0c1`, cả 5 ca đều đạt trong 13,7 giây. Lần chạy riêng không thay thế kết quả của bộ đầy đủ.
 
+## Kiểm tra chéo trước khi gộp
+
+- [#828](https://github.com/digitopvn/clarkcant/pull/828) trên `codex/795-undo-readme` đã khôi phục đúng README sau khi mất phản hồi HTTP. Lần `undo-live-3` gửi một yêu cầu ghi, xác minh sau 9,348 giây và để lại hai cây Git sạch. Khởi động lại giữa lúc ghi được kiểm tra riêng. Đã tái hiện lỗi kiểm thử với `core.autocrlf=true`. Ở `a008e389`, kiểm thử so sánh từng byte với tệp thực trong cây làm việc và cả 363 ca liên quan đều đạt.
+- [#829](https://github.com/digitopvn/clarkcant/pull/829) trên `codex/788-spelled-project` kiểm tra đánh vần tên kho ngay trên máy. Lần `site-spoken-14` đã nhận MULTIX liền chữ từ nhà cung cấp nên chưa chứng minh nhánh ghép chữ rời bằng giọng nói. Rà soát đã phát hiện mạo từ, đại từ và cụm viết tắt kỹ thuật đặt sát nhau có thể làm sai đích. [Hướng dẫn song ngữ](https://github.com/digitopvn/clarkcant-web/pull/176) chỉ áp dụng cho bản dựng có thay đổi này.
+- Lần `site-spoken-18` dùng **văn bản** để kiểm tra chuyển sang dự án khác. Trong bản sao tạm của Vitest tại `9d748de`, Clark chụp trang chủ 1280 × 638 sau 19,961 giây rồi tạo bản nháp sau 15,425 giây. Ảnh trong Git khớp mã băm khi xem trước. README chỉ thêm bốn dòng, kho gốc vẫn sạch. Pi ghi 60.881 token, khoảng 0,00938 USD. [#830](https://github.com/digitopvn/clarkcant/issues/830) xử lý phần trang trí bằng HTML. Git thông thường còn báo một liên kết bị đổi kiểu trên Windows. [#831](https://github.com/digitopvn/clarkcant/issues/831) phải kiểm tra lại toàn bộ thay đổi và hoàn tác.
+
 ## Thứ tự tiếp theo
 
 1. Kiểm tra CI, rà soát độc lập và chạy lại trên mã gộp của từng PR. Dùng `corepack pnpm exec vitest run packs/project-work/test packs/browser-playwright/test --maxWorkers=1` và [phép thử bằng giọng nói](../../../docs/voice-live-provider.vi.md). Dùng `ak host gate --` cho lệnh nặng. Kiểm tra hồi quy bằng `corepack pnpm verify:full`.
