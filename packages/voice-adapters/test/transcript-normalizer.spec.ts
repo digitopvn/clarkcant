@@ -162,6 +162,14 @@ describe("spelling a project one letter at a time", () => {
     },
   );
 
+  it("preserves adjacent glossary terms even when their letters form a single run", () => {
+    const session = buildRecognitionContext({ repositories: ["Multix"] });
+    expect(normalizeTranscript("check the node J S A P I in this file", session).text)
+      .toBe("check the Node.js API in this file");
+    expect(normalizeTranscript("check the node J S J S O N parser in this file", session).text)
+      .toBe("check the Node.js JSON parser in this file");
+  });
+
   it("does not start a project inside a spelling after another match took its first letter", () => {
     const session = buildRecognitionContext({ repositories: ["Multix", "Mul"], symbols: ["FileB"] });
     for (const text of ["open file B M U L T I X", "open file B M U L", "open file B-M-U-L-T-I-X", "open repo file B M U L T I X"]) {

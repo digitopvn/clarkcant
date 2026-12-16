@@ -242,12 +242,17 @@ export function normalizeTranscript(input: string, context: RecognitionContext):
 function hitsBetween(tokens: readonly Token[], text: string, from: number, end: number, lexicon: Lexicon): Hit[] {
   const hits: Hit[] = [];
   let cursor = from;
-  const matchWordsUntil = (limit: number, insideSpelling = false): void => {
+  const matchWordsUntil = (limit: number, spellingStart = limit): void => {
     while (cursor < limit) {
-      const match = matchAt(tokens, text, cursor, limit, lexicon);
+      let match = matchAt(tokens, text, cursor, limit, lexicon);
+      // A known alias can cross the boundary ("node J S A P I"). A guessed join like FileB cannot.
+      if (match && cursor < spellingStart && match.to > spellingStart &&
+        !match.candidates.every(({ rule }) => rule === "alias")) {
+        match = matchAt(tokens, text, cursor, spellingStart, lexicon);
+      }
       const hit = match === undefined ? undefined : withCaseVariantsOf(match, lexicon);
       // A known acronym may still follow an article ("a J S O N file"), but a project must own the whole spelling.
-      if (hit === undefined || (insideSpelling && hit.candidates.some(({ term }) => term.kind === "repository"))) {
+      if (hit === undefined || (hit.to > spellingStart && hit.candidates.some(({ term }) => term.kind === "repository"))) {
         cursor += 1;
         continue;
       }
@@ -267,13 +272,13 @@ function hitsBetween(tokens: readonly Token[], text: string, from: number, end: 
       ) to += 1;
     }
     if (to - index > MAX_JOINED_WORDS) {
-      matchWordsUntil(index);
       const candidates = spelledForms(tokens, text, index, to, lexicon);
       if (candidates.length > 0) {
+        matchWordsUntil(index);
         hits.push(withCaseVariantsOf({ from: index, to, candidates, near: false }, lexicon));
         cursor = to;
       } else {
-        matchWordsUntil(to, true);
+        matchWordsUntil(to, index);
       }
     }
     index = to;
