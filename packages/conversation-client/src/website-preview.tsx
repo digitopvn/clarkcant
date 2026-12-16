@@ -33,6 +33,7 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
     <ScreenshotReview
       key={JSON.stringify([card.cardId, card.taskId, shots])}
       taskId={card.taskId}
+      cardId={card.cardId}
       shots={shots}
       actions={actions}
       t={t}
@@ -65,8 +66,9 @@ const PAIR_COPY: Partial<Record<State, MessageKey>> = {
   attaching: "blocks.website.pairAttaching", draft: "blocks.website.pairDraft", declined: "blocks.website.pairDeclined",
 };
 
-function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & {
+function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: PreviewProps & {
   taskId: string;
+  cardId: string;
   shots: WebsiteShot[];
 }): ReactElement {
   const expires = Date.parse(shots[0]!.preview.expiresAt);
@@ -119,9 +121,24 @@ function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & 
   const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
   const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot)}`;
   const attachedIndex = submitted?.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
+  const list = useRef<HTMLOListElement>(null);
+  const single = useRef<HTMLDivElement>(null);
+  const unregister = useRef<(() => void) | undefined>(undefined);
+  const { reviews } = actions;
+  useLayoutEffect(() => {
+    const element = list.current ?? single.current;
+    if (!open || !element || !reviews) return;
+    // The history changes even when Undo restores the very same array of shots.
+    unregister.current = reviews.register(element, taskId, cardId, history.at(-1)!, state === "ready");
+    return () => {
+      unregister.current?.();
+      unregister.current = undefined;
+    };
+  }, [reviews, open, taskId, cardId, history, state]);
 
   function edit(change: Parameters<typeof editWebsiteShots>[1]): void {
     if (busy || inDraft) return;
+    unregister.current?.();
     if (change === "overview" || change === "section") {
       // Undo mounts a fresh reader. A previously decoded image cannot make it ready.
       setReads((previous) => {
@@ -136,12 +153,14 @@ function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & 
   }
 
   function record(shot: WebsiteShot, result: ReadState): void {
+    if (state === "ready" && result !== "ready") unregister.current?.();
     setReads((previous) => ({ ...previous, [shot.slot]: result }));
     if (!pair && result !== "ready") setStage(result);
   }
 
   async function attach(): Promise<void> {
     if (!canAttach || attaching.current) return;
+    unregister.current?.();
     const controller = new AbortController();
     attaching.current = controller;
     setStage("attaching");
@@ -202,6 +221,7 @@ function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & 
             aria-disabled={busy}
             onClick={() => {
               if (busy) return;
+              unregister.current?.();
               setReads({});
               setStage(open ? inDraft ? receipt : "closed" : "open");
             }}
@@ -215,11 +235,25 @@ function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & 
       </div>
       {open && pair && (
         <>
-          <ol className="cc-website-shots" aria-label={t("blocks.website.order")}>
+          <ol ref={list} className="cc-website-shots" aria-label={t("blocks.website.order")}>
             {selected.map((shot, index) => (
               <li key={shot.slot} data-website-shot={shot.slot}>
                 <div className="cc-card-actions">
                   <strong>{label(shot, index)}</strong>
+                  {both && state === "ready" && actions.retake && (
+                    <button
+                      type="button" className="cc-action" data-website-retake={shot.slot}
+                      aria-label={`${t("blocks.website.retake")} ${label(shot, index)}`}
+                      aria-disabled={actions.replying}
+                      onClick={() => {
+                        if (!actions.replying && list.current) {
+                          actions.retake?.(fillMessage(t("blocks.website.retakeMessage"), { index: index + 1 }), list.current);
+                        }
+                      }}
+                    >
+                      {t("blocks.website.retake")}
+                    </button>
+                  )}
                   {both && !inDraft && (
                     <button
                       type="button" className="cc-action" data-website-omit={shot.slot}
@@ -237,7 +271,7 @@ function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & 
           <span role="status" className="cc-sr-only">{selected.map(label).join(", ")}</span>
         </>
       )}
-      {open && !pair && image(selected[0]!, t("blocks.website.alt"))}
+      {open && !pair && <div ref={single}>{image(selected[0]!, t("blocks.website.alt"))}</div>}
       {open && !inDraft && (
         <div className="cc-card-actions">
           {pair && both && (

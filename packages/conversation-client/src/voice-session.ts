@@ -11,11 +11,13 @@ import {
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
+  websiteReviewSchema,
 } from "@clarkcant/contracts";
 
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import type { WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * The browser's half of a live voice session.
@@ -132,6 +134,8 @@ export interface StartVoiceSessionOptions {
   attachmentIds?: readonly string[];
   /** The initial files are candidates. Only explicitly picked ones may be used. */
   pickWhileSpeaking?: boolean;
+  /** The one visible pair at open, plus a local check run only when the node finalizes a retake. */
+  websiteReview?: WebsiteReviewSelection;
   /** Cancel while the connection or microphone permission is pending. */
   signal?: AbortSignal;
   events: VoiceSessionEvents;
@@ -182,6 +186,11 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     || (options.pickWhileSpeaking && (selection?.data?.attachmentIds.length ?? 0) < 2)) {
     throw new Error(CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
   }
+  const websiteReview = options.websiteReview && websiteReviewSchema.safeParse(options.websiteReview.review).data;
+  if (options.websiteReview && (selection || !websiteReview || websiteReview.conversationId !== options.conversationId)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
+  }
+  let reviewCurrent = options.websiteReview?.current;
   let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
   let picks = options.pickWhileSpeaking ? {
     ids: new Set<string>(), sequence: 0, through: 0,
@@ -282,6 +291,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   const stopCapture = (): void => {
     capturing = false;
     picks = undefined;
+    reviewCurrent = undefined;
     capture?.disconnect();
     capture = undefined;
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -326,6 +336,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           playbackVersion: VOICE_PLAYBACK_VERSION,
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
+          ...(websiteReview && { websiteReview }),
           ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
@@ -351,6 +362,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       switch (control?.["type"]) {
         case "ready": {
           if (ready) return;
+          if (websiteReview && control["websiteReviewVersion"] !== websiteReview.version) {
+            fail(CATALOGS[readStoredLocale()]["voice.reviewUnsupported"]);
+            return;
+          }
           if (pendingFiles !== undefined && control["attachmentSelectionVersion"] !== VOICE_ATTACHMENT_SELECTION_VERSION) {
             fail(CATALOGS[readStoredLocale()]["voice.filesUnsupported"]);
             return;
@@ -365,6 +380,16 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           void beginCapture().then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
+          return;
+        }
+        case "freeze-website-review": {
+          if (!websiteReview || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const requestId = control["requestId"];
+          const check = reviewCurrent;
+          reviewCurrent = undefined;
+          if (typeof requestId !== "string" || !requestId.length || requestId.length > 128 || Object.keys(control).length !== 2) return;
+          const current = !muted && !options.signal?.aborted && check?.() === true;
+          socket.send(JSON.stringify({ type: "website-review-current", requestId, current }));
           return;
         }
         case "freeze-attachment-picks": {
@@ -602,7 +627,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     setMuted(next: boolean): void {
       muted = next;
       // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
-      if (muted) picks = undefined;
+      if (muted) {
+        picks = undefined;
+        reviewCurrent = undefined;
+      }
       // Both layers: the track stops producing and the sender stops sending. A mute that depends
       // on one of them is a mute that fails when that one is the broken one.
       for (const track of stream?.getTracks() ?? []) track.enabled = !next;

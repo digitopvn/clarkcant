@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { websiteReviewSchema } from "@clarkcant/contracts";
 
 import { GatewayClient } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
@@ -41,11 +42,12 @@ interface Frame {
  * a stub never sends.
  */
 function harness(attachmentSelectionVersion?: number, {
-  autoEnd = true, playbackVersion, attachmentPickVersion, sampleRate = 16000, autoEchoPicks = true,
+  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, sampleRate = 16000, autoEchoPicks = true,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
   attachmentPickVersion?: number | undefined;
+  websiteReviewVersion?: number | undefined;
   sampleRate?: number;
   autoEchoPicks?: boolean;
 } = {}): {
@@ -117,7 +119,7 @@ function harness(attachmentSelectionVersion?: number, {
         // made the first version of this harness hang.
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
-            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
+            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, websiteReviewVersion,
           }) });
         });
       }
@@ -182,7 +184,7 @@ function harness(attachmentSelectionVersion?: number, {
 
 async function open(
   h: ReturnType<typeof harness>,
-  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "signal" | "mediaDevices"> = {},
+  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "signal" | "mediaDevices"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -204,6 +206,78 @@ async function open(
     ...options,
   });
 }
+
+describe("the website review at voice open", () => {
+  const review = websiteReviewSchema.parse({
+    version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_site", revision: "rev_1",
+    shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
+  });
+  const conversationId = review.conversationId;
+  const freeze = JSON.stringify({ type: "freeze-website-review", requestId: "request_1" });
+
+  it("sends only the opening review, then confirms it once and only on a freeze request", async () => {
+    const h = harness(undefined, { websiteReviewVersion: 1 });
+    let checks = 0;
+    const session = await open(h, { conversationId, websiteReview: { review, current: () => ++checks > 0 } });
+    h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "Chụp lại số hai", final: false }));
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", playbackVersion: 1, conversationId, websiteReview: review }]);
+    expect(checks).toBe(0);
+    h.deliver(freeze);
+    h.deliver(freeze);
+    expect(h.sent.slice(1)).toEqual([
+      { type: "website-review-current", requestId: "request_1", current: true },
+      { type: "website-review-current", requestId: "request_1", current: false },
+    ]);
+    expect(checks).toBe(1);
+    await session.end();
+  });
+
+  it.each(["changed", "muted", "malformed"])("rejects an opening review that was %s before the final", async (reason) => {
+    const h = harness(undefined, { websiteReviewVersion: 1 });
+    let current = true;
+    const session = await open(h, { conversationId, websiteReview: { review, current: () => current } });
+    if (reason === "changed") current = false;
+    if (reason === "muted") { session.setMuted(true); session.setMuted(false); }
+    if (reason === "malformed") h.deliver(JSON.stringify({ type: "freeze-website-review", requestId: 1 }));
+    h.deliver(freeze);
+    expect(h.sent.at(-1)).toEqual({ type: "website-review-current", requestId: "request_1", current: false });
+    await session.end();
+  });
+
+  it.each([undefined, 2])("leaves the microphone off when the review version is %s", async (websiteReviewVersion) => {
+    const h = harness(undefined, { websiteReviewVersion });
+    const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
+    await expect(open(h, { conversationId, websiteReview: { review, current: () => true }, mediaDevices: { getUserMedia } }))
+      .rejects.toThrow(CATALOGS.vi["voice.reviewUnsupported"]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(h.contextClosed()).toBe(true);
+  });
+
+  it("rejects a different conversation or simultaneous file selection before opening the socket", async () => {
+    const h = harness(1, { websiteReviewVersion: 1 });
+    const websiteReview = { review, current: () => true };
+    await expect(open(h, { conversationId: "conv_other", websiteReview })).rejects.toThrow();
+    await expect(open(h, { conversationId, attachmentIds: ["att_one"], websiteReview })).rejects.toThrow();
+    expect(h.sent).toEqual([]);
+  });
+
+  it("cannot confirm a freeze racing overlay dismissal or the transport's final acknowledgement", async () => {
+    const h = harness(undefined, { autoEnd: false, websiteReviewVersion: 1 });
+    const controller = new AbortController();
+    const current = vi.fn(() => true);
+    const session = await open(h, { conversationId, websiteReview: { review, current }, signal: controller.signal });
+    controller.abort();
+    h.deliver(freeze);
+    expect(h.sent.at(-1)).toEqual({ type: "website-review-current", requestId: "request_1", current: false });
+    const ending = session.end();
+    h.deliver(freeze);
+    expect(h.sent.at(-1)).toEqual({ type: "end" });
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 0 }));
+    await ending;
+    expect(current).not.toHaveBeenCalled();
+    expect(h.tracks[0]?.stopped).toBe(1);
+  });
+});
 
 describe("files for one spoken request", () => {
   const files = { conversationId: "conv_files", attachmentIds: ["att_z", "att_a"] };

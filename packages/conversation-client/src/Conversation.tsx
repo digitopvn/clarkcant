@@ -56,6 +56,7 @@ import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnSend } from "./use-turn-send.ts";
 import { useBlockActions } from "./use-block-actions.ts";
+import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
 
@@ -183,6 +184,7 @@ export function Conversation({
   } = useConversationTimeline(client, initialConversationId, onTimelineChange);
   /** The view state of this conversation's transcript surfaces, for the session (`surface-view-state.tsx`). */
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
+  const websiteReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
 
   const blocks = timeline?.messages ?? [];
   const pins = timeline?.pins ?? [];
@@ -334,6 +336,7 @@ export function Conversation({
     voiceOpen,
     setVoiceOpen,
     selectedFiles,
+    websiteReview,
     openVoiceWithFiles,
     compactSurface,
     openVoice,
@@ -341,6 +344,7 @@ export function Conversation({
   } = useVoiceSession({
     client,
     conversationId,
+    websiteReviews,
     onConversationCreated: (id) => {
       setConversationId(id);
       onConversationReady?.(id);
@@ -476,7 +480,9 @@ export function Conversation({
     timeline,
     applyTimeline,
     setError,
-    send: (text) => void send(text),
+    send: (text, options) => void send(text, options),
+    websiteReviews,
+    replying: busy || actionRunning || voiceOpen,
     t: localeState.t,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
@@ -670,7 +676,7 @@ export function Conversation({
           setDraft={setDraft}
           placeholder={placeholder}
           busy={busy || actionRunning}
-          onSubmit={() => void send(draft)}
+          onSubmit={() => void send(draft, { readWebsiteReview: () => websiteReviews.capture()?.review })}
           onStop={() => {
             stopConversation();
             // Back to where the next message is written: the Stop button turns back into Send, which is disabled
@@ -819,6 +825,7 @@ export function Conversation({
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
+          {...(websiteReview && { websiteReview })}
           {...(selectedFiles === undefined ? {} : {
             selectedFiles,
             onAttachmentsUsed: (attachmentIds: readonly string[]) =>

@@ -2,12 +2,16 @@ import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import type { WebsiteReviews } from "./website-reviews.ts";
 
 export interface WebsitePreviewActions {
   conversationId: string;
   read: GatewayClient["websitePreview"];
   addFiles: AttachmentComposerState["addFiles"];
   chips: AttachmentComposerState["chips"];
+  reviews?: WebsiteReviews;
+  retake?: (text: string, list: HTMLElement) => void;
+  replying?: boolean;
 }
 
 const FILENAMES = {

@@ -12,6 +12,7 @@ import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * Voice, as its own screen.
@@ -162,6 +163,7 @@ export interface VoiceOverlayProps {
   conversationId?: string;
   /** The files chosen at open, independent of later changes in the composer. */
   selectedFiles?: VoiceFiles;
+  websiteReview?: WebsiteReviewSelection;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
@@ -224,6 +226,7 @@ export function VoiceOverlay({
   client,
   conversationId,
   selectedFiles,
+  websiteReview,
   onAttachmentsUsed,
   onClose,
   onAnswered,
@@ -336,6 +339,7 @@ export function VoiceOverlay({
         signal,
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
+        ...(websiteReview && !selectedFiles && { websiteReview }),
         events: {
           onState: setState,
           onPicksFrozen: () => setPicksFrozen(true),

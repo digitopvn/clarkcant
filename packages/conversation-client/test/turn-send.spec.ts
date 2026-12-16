@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { websiteReviewSchema } from "@clarkcant/contracts";
+import type { MessageOptions } from "../src/api.ts";
 
 /**
  * The send lifecycle, without a browser.
@@ -69,6 +71,7 @@ function harness(
   const carried: (readonly Chip[])[] = [];
   const dispatched: unknown[] = [];
   const streams: (() => void)[] = [];
+  const messages: MessageOptions[] = [];
   const asked: unknown[] = [];
   const pending: unknown[] = [];
   const ran: unknown[] = [];
@@ -83,7 +86,8 @@ function harness(
     },
     // A live page's next conversation is a new one; the fixed harness only ever shows one.
     createConversation: async () => ({ conversationId: options.live === true ? "conv_2" : "conv_1" }),
-    streamMessage: async (_target: string, _text: string, handlers: { onDone: (result: unknown) => void }) => {
+    streamMessage: async (_target: string, _text: string, handlers: { onDone: (result: unknown) => void }, message: MessageOptions) => {
+      messages.push(message);
       await new Promise<void>((done) => streams.push(done));
       handlers.onDone({ resolution: "model", timeline: { messages: [] } });
     },
@@ -135,12 +139,54 @@ function harness(
     screen.conversationId = id;
     render();
   };
-  return { render, dispatched, streams, asked, pending, ran, notices, cleared, draft, screen, carried, open };
+  return { render, dispatched, streams, messages, asked, pending, ran, notices, cleared, draft, screen, carried, open };
 }
 
 const READY: Chip = { id: "chip_1", filename: "a.png", mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: "att_1" };
 /** A file attached for the next message while a command was being read. */
 const FILE: Chip = { id: "chip_2", filename: "bao-cao.pdf", mime: "application/pdf", sizeBytes: 20, state: "ready", attachmentId: "att_2" };
+
+describe("sending a numbered retake", () => {
+  const review = websiteReviewSchema.parse({
+    version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_1", revision: "rev_1",
+    shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
+  });
+
+  it("reads the typed request's visible review before clearing the draft", async () => {
+    const { render, streams, messages, draft } = harness([]);
+    draft.value = "Chụp lại ảnh số 2.";
+    const sending = render().send(draft.value, { readWebsiteReview: () => draft.value ? review : undefined });
+    expect(messages[0]?.websiteReview).toEqual(review);
+    expect(draft.value).toBe("");
+    streams[0]?.();
+    await sending;
+  });
+
+  it("keeps the draft and its attachments when the review button sends its own request", async () => {
+    const { render, streams, messages, dispatched, draft } = harness([READY]);
+    draft.value = "keep writing";
+    const sending = render().send("Retake screenshot 1.", { references: [], readWebsiteReview: () => review });
+    expect(messages[0]).toEqual({ websiteReview: review, attachmentIds: [], references: [] });
+    streams[0]?.();
+    await sending;
+    expect(draft.value).toBe("keep writing");
+    expect(dispatched).toEqual([]);
+  });
+
+  it.each([
+    { text: "What time is it?", chips: [] },
+    { text: "Retake screenshot 3.", chips: [] },
+    { text: "Retake screenshot 1.", chips: [READY] },
+  ])("does not select the preview for $text with $chips", async ({ text, chips }) => {
+    const { render, streams, messages } = harness(chips);
+    const readWebsiteReview = vi.fn(() => review);
+    const sending = render().send(text, { readWebsiteReview });
+    expect(readWebsiteReview).not.toHaveBeenCalled();
+    expect(messages[0]).not.toHaveProperty("websiteReview");
+    streams[0]?.();
+    await sending;
+  });
+});
 
 describe("when a send ends", () => {
   it("hands back exactly the chips it carried, so chips added meanwhile stay", async () => {

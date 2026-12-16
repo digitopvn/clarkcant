@@ -31,6 +31,7 @@ import type {
   WidgetDefinition,
   TimelinePageQuery,
   TimelineWindow,
+  WebsiteReview,
   WidgetFixture,
 } from "@clarkcant/contracts";
 
@@ -98,6 +99,8 @@ import {
   readmeReviewBindingSchema,
   readmeReviewResponseSchema,
   readmeUndoResponseSchema,
+  websiteReviewSchema,
+  websiteRetakeIntent,
   semverSchema,
   suggestionSchema,
   taskIdSchema,
@@ -1005,6 +1008,7 @@ export function parseInboxResponse(raw: unknown): InboxRead {
 export interface MessageOptions {
   demo?: boolean;
   attachmentIds?: readonly string[];
+  websiteReview?: WebsiteReview;
   /** What the person picked after `/` or `@`, whose tokens are still in the text. */
   references?: readonly ComposerReference[];
 }
@@ -1015,9 +1019,12 @@ export interface MessageOptions {
  * Empty lists are omitted rather than sent: a node that predates a field validates it when it is present, and an empty
  * list is not worth an extra rule on either side.
  */
-function messageBody(text: string, options: MessageOptions): Record<string, unknown> {
+function messageBody(conversationId: string, text: string, options: MessageOptions): Record<string, unknown> {
+  const websiteReview = options.websiteReview?.conversationId === conversationId && !options.attachmentIds?.length
+    && typeof websiteRetakeIntent(text) === "object" ? websiteReviewSchema.safeParse(options.websiteReview).data : undefined;
   return {
     text,
+    ...(websiteReview && { websiteReview }),
     ...(options.demo === true ? { demo: true } : {}),
     ...(options.attachmentIds === undefined || options.attachmentIds.length === 0
       ? {}
@@ -1128,7 +1135,7 @@ export class GatewayClient {
       events: VoiceSessionEvents;
     } & Pick<
       StartVoiceSessionOptions,
-      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking" | "signal"
+      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "signal"
     >,
   ): Promise<VoiceSession> {
     return startVoiceSession({ ...options, nodeBaseUrl: this.#baseUrl, token: this.#token });
@@ -1361,7 +1368,7 @@ export class GatewayClient {
     text: string,
     options: MessageOptions = {},
   ): Promise<SendMessageResult> {
-    return this.#call("POST", `/conversations/${conversationId}/messages`, messageBody(text, options));
+    return this.#call("POST", `/conversations/${conversationId}/messages`, messageBody(conversationId, text, options));
   }
 
   /**
@@ -1425,7 +1432,7 @@ export class GatewayClient {
         // sends none.
         [WIDGET_PERFORM_HEADER]: String(WIDGET_PERFORM_VERSION),
       },
-      body: JSON.stringify(messageBody(text, options)),
+      body: JSON.stringify(messageBody(conversationId, text, options)),
       ...(listeners.signal === undefined ? {} : { signal: listeners.signal }),
     });
 
