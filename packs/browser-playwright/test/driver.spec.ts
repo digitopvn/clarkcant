@@ -35,12 +35,20 @@ const CAPTURE_PAGE = `<!doctype html>
   body { margin: 0; height: 1400px; background: #123456 }
   #chart { position: absolute; left: 24px; top: 512px; width: 100px; height: 60px; background: #fb6816 }
   #plain { position: absolute; left: 10px; top: 632px; width: 60px; height: 40px; background: #1ec790 }
+  main::before, main::after {
+    position: absolute; left: 10px; width: 30px; height: 30px; overflow: hidden; background: red;
+  }
+  main::before { top: 450px; content: "" }
+  main::after { top: 480px; content: "Private generated text" }
   nav { position: fixed; bottom: 0 }
 </style></head><body>
+  <main></main>
   <div data-testid="chart" id="chart" aria-label="Private chart name"></div>
   <div id="plain"></div>
   <nav>
     <button onclick="movePlain()">Reposition via stylesheet</button>
+    <button onclick="document.styleSheets[0].insertRule('main::before { left: 160px !important }')">Shift before</button>
+    <button onclick="document.styleSheets[0].insertRule('main::after { transform: translateX(150px) }')">Shift after</button>
     <button onclick="document.getElementById('chart').style.left='124px'">Move</button>
     <button onclick="window.scrollTo(0, 0)">Scroll</button>
     <button onclick="document.body.style.height='100000px'">Grow</button>
@@ -60,6 +68,9 @@ const CAPTURE_PAGE = `<!doctype html>
     }
     if (location.search === '?too-many-nodes') {
       document.body.insertAdjacentHTML('beforeend', '<div hidden></div>'.repeat(17000));
+    }
+    if (location.search === '?too-much-generated-content') {
+      document.styleSheets[0].insertRule('main::before { content: "' + 'x'.repeat(70000) + '" !important }');
     }
     window.scrollTo(0, 400);
   </script>
@@ -255,13 +266,40 @@ describe("in-memory browser capture", () => {
     }, "/capture?during-observe");
   });
 
-  it("keeps DOM observation available but refuses a capture when the layout cannot be measured in full", async () => {
+  it("rejects stale rectangles after CSS moves generated content without moving its host", async () => {
     await withFixture(async ({ driver, observation }) => {
-      expect(observation.elementRefs.length).toBeGreaterThan(0);
-      const result = await driver.captureArtifact(screenshot(driver, observation), allowed);
-      expect(result.ok).toBe(false);
-      expect(result).toMatchObject({ status: "refused", requiresReobservation: true });
-    }, "/capture?too-many-nodes");
+      for (const [name, y] of [["Shift before", 50], ["Shift after", 80]] as const) {
+        const crop = { kind: "rectangle", space: "viewport-css", x: 10, y, width: 30, height: 30 };
+        const request = screenshot(driver, observation, crop);
+        const original = await driver.captureArtifact(request, allowed);
+        if (!original.ok) throw new Error(original.message);
+        const elementRef = await driver.findRefByName(observation, name);
+        const click = action(driver, { observationId: observation.observationId, arguments: { elementRef } });
+        expect((await driver.act(click, { approvalGranted: false })).status).toBe("applied");
+        const stale = await driver.captureArtifact(request, allowed);
+        expect(stale.ok).toBe(false);
+        expect(stale).toMatchObject({ status: "refused", requiresReobservation: true });
+        observation = (await driver.observe()).observation;
+        const moved = await driver.captureArtifact(screenshot(driver, observation, { ...crop, x: 160 }), allowed);
+        if (!moved.ok) throw new Error(moved.message);
+        expect(moved.artifact.digest).toBe(original.artifact.digest);
+        expect(JSON.stringify(moved.artifact.provenance)).not.toContain("Private generated text");
+        const empty = await driver.captureArtifact(screenshot(driver, observation, crop), allowed);
+        if (!empty.ok) throw new Error(empty.message);
+        expect(empty.artifact.digest).not.toBe(original.artifact.digest);
+      }
+    }, path);
+  });
+
+  it("keeps DOM observation available but refuses a capture when the layout cannot be measured in full", async () => {
+    for (const limit of ["too-many-nodes", "too-much-generated-content"]) {
+      await withFixture(async ({ driver, observation }) => {
+        expect(observation.elementRefs.length).toBeGreaterThan(0);
+        const result = await driver.captureArtifact(screenshot(driver, observation), allowed);
+        expect(result.ok).toBe(false);
+        expect(result).toMatchObject({ status: "refused", requiresReobservation: true });
+      }, `/capture?${limit}`);
+    }
   });
 
   it("requires a separate grant and keeps the action receipt and preview separate from the artifact", async () => {

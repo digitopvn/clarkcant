@@ -67,6 +67,17 @@ const DOCUMENT_REVISION = `(() => {
   }
   const geometry = [];
   const references = [];
+  // Generated boxes have no DOM client rects. Include their owning node and resolved layout properties,
+  // even when the host has no box of its own (display: contents).
+  const generated = [];
+  const properties = [
+    "content", "display", "visibility", "position", "top", "right", "bottom", "left",
+    "width", "height", "box-sizing", "margin", "padding", "border-width",
+    "transform", "transform-origin", "translate", "rotate", "scale", "offset",
+    "float", "order", "align-self", "justify-self", "vertical-align", "writing-mode",
+    "font", "line-height", "letter-spacing", "word-spacing", "white-space", "text-indent"
+  ];
+  let styleBudget = 65536;
   const range = document.createRange();
   const roots = [document];
   let budget = 16384;
@@ -81,6 +92,17 @@ const DOCUMENT_REVISION = `(() => {
       } else {
         if (node.shadowRoot) roots.push(node.shadowRoot);
         fragments = node.getClientRects();
+        for (const pseudo of ["::before", "::after"]) {
+          const style = getComputedStyle(node, pseudo);
+          if (style.content === "none" || style.content === "normal" || style.display === "none") continue;
+          if (--budget < 0) return null;
+          const values = properties.map(property => style.getPropertyValue(property));
+          for (const value of values) {
+            styleBudget -= value.length + 1;
+            if (styleBudget < 0) return null;
+          }
+          generated.push([geometry.length, pseudo, values]);
+        }
         const ref = node.getAttribute("${REF_ATTRIBUTE}");
         if (ref && /^el_[a-z0-9]{1,20}_[0-9]{1,3}$/.test(ref)) {
           if (references.length >= 500) return null;
@@ -93,6 +115,13 @@ const DOCUMENT_REVISION = `(() => {
       geometry.push(fragments.length);
       for (const rect of fragments) geometry.push(rect.x, rect.y, rect.width, rect.height);
     }
+  }
+  // Generated content may include private text. Compare only in this document's isolated world, never send
+  // the text or a content digest to the host. A change advances the same revision as a DOM mutation.
+  const signature = JSON.stringify(generated);
+  if (globalThis.generatedLayout !== signature) {
+    globalThis.generatedLayout = signature;
+    globalThis.captureRevision++;
   }
   return {
     revision: globalThis.captureRevision, scale: window.devicePixelRatio, geometry, references,
