@@ -1,20 +1,18 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 
-import { ATTACHMENT_LIMITS, taskIdSchema, taskSummaryCardSchema, type SurfacePhase } from "@clarkcant/contracts";
-import { GatewayError, type GatewayClient } from "./api.ts";
+import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase } from "@clarkcant/contracts";
+import { GatewayError } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
-import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import {
+  attachWebsiteShots, editWebsiteShots, validWebsiteSelection, websiteAttachmentState, websiteShotReceipt,
+  type WebsitePreviewActions, type WebsiteShot,
+} from "./website-preview-shots.ts";
 
-export interface WebsitePreviewActions {
-  conversationId: string;
-  read: GatewayClient["websitePreview"];
-  addFiles: AttachmentComposerState["addFiles"];
-  chips: AttachmentComposerState["chips"];
-}
+export { websiteAttachmentState, type WebsitePreviewActions };
 
 interface PreviewProps {
   actions: WebsitePreviewActions;
@@ -26,13 +24,16 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   block: Record<string, unknown>;
 }): ReactElement | null {
   const card = taskSummaryCardSchema.safeParse(block).data;
-  if (!card?.websitePreview || card.websitePreview.conversationId !== actions.conversationId ||
-    !taskIdSchema.safeParse(card.taskId).success) return null;
+  if (!card || !taskIdSchema.safeParse(card.taskId).success) return null;
+  const { websitePreview, websiteShots } = card;
+  if (websiteShots && (websitePreview || card.outcome !== "succeeded" || card.evidence !== "verified")) return null;
+  const shots: WebsiteShot[] = websiteShots ?? (websitePreview ? [{ slot: "single", preview: websitePreview }] : []);
+  if (!validWebsiteSelection(shots) || shots.some(({ preview }) => preview.conversationId !== actions.conversationId)) return null;
   return (
-    <Screenshot
-      key={JSON.stringify([card.cardId, card.taskId, card.websitePreview])}
+    <ScreenshotReview
+      key={JSON.stringify([card.cardId, card.taskId, shots])}
       taskId={card.taskId}
-      binding={card.websitePreview}
+      shots={shots}
       actions={actions}
       t={t}
       locale={locale}
@@ -40,73 +41,66 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   );
 }
 
-/** The preview URL is never a source of attachment bytes. Recheck permission, expiry and identity at the press. */
 export async function attachWebsitePreview(
   taskId: string, binding: WebsitePreviewBinding, current: () => WebsitePreviewActions, signal: AbortSignal,
 ): Promise<File | undefined> {
-  const owner = () => {
-    signal.throwIfAborted();
-    const actions = current();
-    if (actions.conversationId !== binding.conversationId || Date.parse(binding.expiresAt) <= Date.now()) {
-      throw new GatewayError(410, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
-    }
-    return actions;
-  };
-  const start = owner();
-  if (start.chips.length >= ATTACHMENT_LIMITS.maxPerMessage) return;
-  const png = await start.read(taskId, binding, signal);
-  const composer = owner();
-  if (composer.chips.length >= ATTACHMENT_LIMITS.maxPerMessage) return;
-  const file = new File([png], "website-screenshot.png", { type: "image/png" });
-  await composer.addFiles([file]);
-  return file;
-}
-
-/** A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. */
-export function websiteAttachmentState(chips: WebsitePreviewActions["chips"], file: File): "attaching" | "draft" | "declined" {
-  const chip = chips.find((entry) => entry.localImage === file);
-  if (chip?.state === "checking") return "attaching";
-  return chip?.state === "ready" && chip.attachmentId ? "draft" : "declined";
+  const files = await attachWebsiteShots(taskId, [{ slot: "single", preview: binding }], current, signal);
+  return files?.[0];
 }
 
 const PHASE = {
   closed: undefined, loading: "pending", ready: "success", attaching: "pending", draft: "needs-action",
   expired: "unavailable", unavailable: "unavailable", failed: "error", declined: "error", full: "needs-action",
+  blocked: "error", partial: "partial",
 } satisfies Record<string, SurfacePhase | undefined>;
 type State = keyof typeof PHASE;
+type ReadState = "ready" | "failed" | "unavailable";
 
-function failure(cause: unknown): State {
+function failure(cause: unknown): "unavailable" | "failed" {
   return cause instanceof GatewayError && (cause.status === 403 || cause.status === 410) ? "unavailable" : "failed";
 }
 
-function Screenshot({ taskId, binding, actions, t, locale }: PreviewProps & {
+const PAIR_COPY: Partial<Record<State, MessageKey>> = {
+  loading: "blocks.website.checking", ready: "blocks.website.pairReady", full: "blocks.website.pairFull",
+  attaching: "blocks.website.pairAttaching", draft: "blocks.website.pairDraft", declined: "blocks.website.pairDeclined",
+};
+
+function ScreenshotReview({ taskId, shots, actions, t, locale }: PreviewProps & {
   taskId: string;
-  binding: WebsitePreviewBinding;
+  shots: WebsiteShot[];
 }): ReactElement {
-  const expires = Date.parse(binding.expiresAt);
-  const [state, setState] = useState<State>(() => expires <= Date.now() ? "expired" : "closed");
-  const [submitted, setSubmitted] = useState<File>();
-  const receipt = submitted && websiteAttachmentState(actions.chips, submitted);
+  const expires = Date.parse(shots[0]!.preview.expiresAt);
+  const pair = shots.length === 2;
+  const [history, setHistory] = useState<readonly WebsiteShot[][]>([shots]);
+  const selected = history.at(-1)!;
+  const both = selected.length === 2;
+  const [reads, setReads] = useState<Partial<Record<WebsiteShot["slot"], ReadState>>>({});
+  const [stage, setStage] = useState<State | "open">(() => expires <= Date.now() ? "expired" : "closed");
+  const [submitted, setSubmitted] = useState<File[]>();
+  const receipt = submitted && websiteShotReceipt(actions.chips, submitted);
   const attaching = useRef<AbortController | undefined>(undefined);
   const current = useRef(actions);
   const explanation = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (state === "attaching" && receipt && receipt !== "attaching") {
-      if (receipt === "draft" && document.activeElement === attachButton.current) toggle.current?.focus();
-      setState(receipt);
+    if (stage === "attaching" && receipt && receipt !== "attaching") {
+      if (receipt !== "declined" && document.activeElement === attachButton.current) toggle.current?.focus();
+      setStage(receipt);
     }
+    if (stage === "draft" && receipt === "partial") setStage("partial");
     if (receipt === "declined") {
       setSubmitted(undefined);
-      if (state === "draft") setState("closed");
+      if (stage === "draft" || stage === "partial") setStage("closed");
     }
-  }, [state, receipt]);
+  }, [stage, receipt]);
   useLayoutEffect(() => { current.current = actions; }, [actions]);
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
       attaching.current?.abort();
-      setState("expired");
+      setStage("expired");
+      setSubmitted(undefined);
     }, Math.max(0, expires - Date.now()));
     return () => {
       clearTimeout(timer);
@@ -114,36 +108,86 @@ function Screenshot({ taskId, binding, actions, t, locale }: PreviewProps & {
     };
   }, [expires]);
 
-  const canAttach = state === "ready" || state === "declined" || state === "full";
-  const open = state === "loading" || canAttach || state === "attaching";
-  const imageUrl = useObjectUrls(async (_, signal) => {
-    try {
-      const png = await actions.read(taskId, binding, signal);
-      signal.throwIfAborted();
-      return URL.createObjectURL(png);
-    } catch (cause) {
-      if (!signal.aborted) setState((previous) => previous === "loading" ? failure(cause) : previous);
-      throw cause;
+  const pending = selected.some(({ slot }) => !reads[slot]);
+  const ready = selected.every(({ slot }) => reads[slot] === "ready");
+  const inDraft = receipt === "draft" || receipt === "partial";
+  const reviewState = pending ? "loading" : !ready ? "blocked" : inDraft ? receipt : "ready";
+  const state: State = stage === "open" ? reviewState : stage;
+  const open = stage === "open" || state === "attaching" || state === "declined" || state === "full";
+  const busy = state === "attaching";
+  const canAttach = open && ready && !inDraft && !busy;
+  const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
+  const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot)}`;
+  const attachedIndex = submitted?.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
+
+  function edit(change: Parameters<typeof editWebsiteShots>[1]): void {
+    if (busy || inDraft) return;
+    if (change === "overview" || change === "section") {
+      // Undo mounts a fresh reader. A previously decoded image cannot make it ready.
+      setReads((previous) => {
+        const next = { ...previous };
+        delete next[change];
+        return next;
+      });
+      undo.current?.focus();
     }
-  }, open ? [binding.digest] : []);
-  const url = open ? imageUrl(binding.digest) : undefined;
+    setHistory((previous) => editWebsiteShots(previous, change));
+    setStage("open");
+  }
+
+  function record(shot: WebsiteShot, result: ReadState): void {
+    setReads((previous) => ({ ...previous, [shot.slot]: result }));
+    if (!pair && result !== "ready") setStage(result);
+  }
 
   async function attach(): Promise<void> {
-    if (!canAttach || attaching.current || receipt === "draft") return;
+    if (!canAttach || attaching.current) return;
     const controller = new AbortController();
     attaching.current = controller;
-    setState("attaching");
+    setStage("attaching");
+    let rejected: WebsiteShot | undefined;
     try {
-      const file = await attachWebsitePreview(taskId, binding, () => current.current, controller.signal);
+      const files = await attachWebsiteShots(taskId, selected, () => current.current, controller.signal, (shot) => { rejected = shot; });
       if (controller.signal.aborted) return;
-      if (file) setSubmitted(file);
-      else setState("full");
+      if (files) setSubmitted(files);
+      else setStage("full");
     } catch (cause) {
-      if (!controller.signal.aborted) setState(failure(cause));
+      if (controller.signal.aborted) return;
+      if (document.activeElement === attachButton.current) toggle.current?.focus();
+      if (pair && rejected) {
+        record(rejected, failure(cause));
+        setStage("open");
+      } else setStage(failure(cause));
     } finally {
       attaching.current = undefined;
     }
   }
+
+  function image(shot: WebsiteShot, alt: string) {
+    const status = reads[shot.slot];
+    if (status === "failed" || status === "unavailable") {
+      return <span className="cc-freshness">{t(`blocks.website.${status}`)}</span>;
+    }
+    return (
+      <Screenshot
+        taskId={taskId} binding={shot.preview} actions={actions} t={t} locale={locale}
+        alt={alt} onRead={(result) => record(shot, result)}
+      />
+    );
+  }
+
+  function statusMessage() {
+    if (state === "closed") return null;
+    if (state === "partial") {
+      const shot = selected[attachedIndex];
+      return shot ? fillMessage(t("blocks.website.partial"), { name: name(shot) }) : null;
+    }
+    if (state === "blocked" && !selected.some(({ slot }) => reads[slot] === "ready")) {
+      return t("blocks.website.noneReady");
+    }
+    return t((both && PAIR_COPY[state]) || `blocks.website.${state}`);
+  }
+  const message = statusMessage();
 
   return (
     <>
@@ -155,55 +199,122 @@ function Screenshot({ taskId, binding, actions, t, locale }: PreviewProps & {
             className="cc-action"
             data-website-preview={state}
             aria-expanded={open}
-            aria-disabled={state === "attaching"}
+            aria-disabled={busy}
             onClick={() => {
-              if (state !== "attaching") setState(open ? "closed" : "loading");
+              if (busy) return;
+              setReads({});
+              setStage(open ? inDraft ? receipt : "closed" : "open");
             }}
           >
-            {open ? t("blocks.website.hide") : t("blocks.website.open")}
+            {open ? t("blocks.website.hide") : t(both ? "blocks.website.review" : "blocks.website.open")}
           </button>
         )}
         <LiveNote phase={PHASE[state]} data-website-status={state}>
-          {state === "closed" ? null : <span id={explanation}>{t(`blocks.website.${state}`)}</span>}
+          {message && <span id={explanation}>{message}</span>}
         </LiveNote>
       </div>
-      {url && (
-        <figure className="cc-card-preview">
-          <img
-            data-website-preview-image="true"
-            src={url}
-            width={binding.width}
-            height={binding.height}
-            alt={t("blocks.website.alt")}
-            onLoad={({ currentTarget }) => {
-              const matches = currentTarget.naturalWidth === binding.width && currentTarget.naturalHeight === binding.height;
-              setState((previous) => previous === "loading" ? (matches ? "ready" : "failed") : previous);
-            }}
-            onError={() => setState("failed")}
-          />
-          <figcaption>
-            {fillMessage(t("blocks.website.caption"), {
-              width: binding.width, height: binding.height,
-              time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(expires),
-            })}
-          </figcaption>
-        </figure>
+      {open && pair && (
+        <>
+          <ol className="cc-website-shots" aria-label={t("blocks.website.order")}>
+            {selected.map((shot, index) => (
+              <li key={shot.slot} data-website-shot={shot.slot}>
+                <div className="cc-card-actions">
+                  <strong>{label(shot, index)}</strong>
+                  {both && !inDraft && (
+                    <button
+                      type="button" className="cc-action" data-website-omit={shot.slot}
+                      aria-label={`${t("blocks.website.omit")} ${label(shot, index)}`}
+                      aria-disabled={busy} onClick={() => edit(shot.slot)}
+                    >
+                      {t("blocks.website.omit")}
+                    </button>
+                  )}
+                </div>
+                {image(shot, label(shot, index))}
+              </li>
+            ))}
+          </ol>
+          <span role="status" className="cc-sr-only">{selected.map(label).join(", ")}</span>
+        </>
       )}
-      {((canAttach && receipt !== "draft") || state === "attaching") && (
+      {open && !pair && image(selected[0]!, t("blocks.website.alt"))}
+      {open && !inDraft && (
         <div className="cc-card-actions">
-          <button
-            ref={attachButton}
-            type="button"
-            className="cc-action"
-            data-website-attach={state}
-            aria-describedby={explanation}
-            aria-disabled={state === "attaching"}
-            onClick={() => void attach()}
-          >
-            {t("blocks.website.attach")}
-          </button>
+          {pair && both && (
+            <button type="button" className="cc-action" data-website-swap="" aria-disabled={busy} onClick={() => edit("swap")}>
+              {t("blocks.website.swap")}
+            </button>
+          )}
+          {pair && (
+            <button
+              ref={undo} type="button" className="cc-action" data-website-undo=""
+              aria-disabled={busy || history.length < 2}
+              onClick={() => { if (history.length > 1) edit("undo"); }}
+            >
+              {t("blocks.website.undo")}
+            </button>
+          )}
+          {(canAttach || busy) && (
+            <button
+              ref={attachButton}
+              type="button"
+              className="cc-action"
+              data-website-attach={state}
+              aria-describedby={explanation}
+              aria-disabled={busy}
+              onClick={() => void attach()}
+            >
+              {t(both ? "blocks.website.pairAttach" : "blocks.website.attach")}
+            </button>
+          )}
         </div>
       )}
     </>
+  );
+}
+
+/** One reader per mounted shot. Removing a shot releases its URL without disturbing its sibling. */
+function Screenshot({ taskId, binding, actions, alt, onRead, t, locale }: PreviewProps & {
+  taskId: string;
+  binding: WebsitePreviewBinding;
+  alt: string;
+  onRead: (result: ReadState) => void;
+}): ReactElement | null {
+  const imageUrl = useObjectUrls(async (_, signal) => {
+    try {
+      // Let a reader discarded on mount cancel before issuing its authenticated request.
+      await Promise.resolve();
+      signal.throwIfAborted();
+      const png = await actions.read(taskId, binding, signal);
+      signal.throwIfAborted();
+      return URL.createObjectURL(png);
+    } catch (cause) {
+      if (!signal.aborted) onRead(failure(cause));
+      throw cause;
+    }
+  }, [binding.digest]);
+  const url = imageUrl(binding.digest);
+  if (!url) return null;
+  return (
+    <figure className="cc-card-preview">
+      <img
+        data-website-preview-image="true"
+        src={url}
+        width={binding.width}
+        height={binding.height}
+        alt={alt}
+        onLoad={({ currentTarget }) => {
+          const matches = currentTarget.naturalWidth === binding.width && currentTarget.naturalHeight === binding.height;
+          onRead(matches ? "ready" : "failed");
+        }}
+        onError={() => onRead("failed")}
+      />
+      <figcaption>
+        {fillMessage(t("blocks.website.caption"), {
+          width: binding.width, height: binding.height,
+          time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(Date.parse(binding.expiresAt)),
+        })}
+      </figcaption>
+    </figure>
   );
 }

@@ -5,8 +5,8 @@ Mốc đối chiếu là `ae71a759`. Chưa có kịch bản nào được xác n
 
 | Giai đoạn | Điều kiện qua mốc | Trạng thái |
 | --- | --- | --- |
-| [M0–M1](phase-01-baseline-and-voice.md) | Build lặp lại, thống nhất quy tắc, kiểm chứng giọng nói và đích thao tác | Đang làm |
-| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | [Đã gộp sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356) và [kiểm tra bố cục](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7782935629). Đang thử chọn trong lúc nói. |
+| [M0–M1](phase-01-baseline-and-voice.md) | Build lặp lại, thống nhất quy tắc, kiểm chứng giọng nói và đích thao tác | [Đã đo độ trễ](reports/voice-timing.md). Cần đo với người thật và kiểm tra lại cách nhận tên dự án. |
+| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | [Đã gộp sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356) và [kiểm tra bố cục](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7782935629). [Đã chụp trang chủ](https://github.com/digitopvn/clarkcant/pull/826). Đang thử đổi thứ tự ảnh, hoàn tác và kiểm tra trên kho khác. |
 | [M5–M14](phase-03-platform.md) | Không gian làm việc, công cụ, thiết bị và kiểm thử phát hành | Chưa đạt |
 
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.

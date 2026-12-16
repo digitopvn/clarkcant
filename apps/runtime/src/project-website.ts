@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 
 import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver } from "@clarkcant/browser-playwright";
 import { digestSchema, observationIdSchema, type AutomationAction, type Digest } from "@clarkcant/contracts";
@@ -22,6 +22,7 @@ export type Website = {
   branch: string;
   readmeDigest: Digest;
   origin: string;
+  guidePath?: string;
 };
 type Refusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped";
 type Capture = { ok: false; reason: Refusal } | {
@@ -81,6 +82,27 @@ export function publicHomepage(value: string) {
   return url.origin;
 }
 
+const restrictedTopics = new Set([
+  "account", "admin", "auth", "billing", "checkout", "dashboard", "internal", "login", "logout", "ops", "private",
+  "settings", "sign", "signin", "signout", "user", "invite", "key", "keys", "password", "secret", "session", "token",
+  "activate", "confirm", "create", "delete", "disable", "enable", "pay", "payment", "publish", "remove", "reset",
+  "revoke", "submit", "subscribe", "unsubscribe", "update",
+]);
+
+// Compare the literal destination before URL normalization can discard a port or traversal.
+// Only a short topic slug in a guide directory is eligible, never an arbitrary route.
+async function documentedGuide(markdown: string, origin: string) {
+  const { readmeLinks } = await import("@clarkcant/browser-playwright");
+  for (const link of readmeLinks(markdown)) {
+    if (link.slice(0, origin.length).toLowerCase() !== origin) continue;
+    const path = link.slice(origin.length);
+    const topic = /^\/(?:docs\/)?guides?\/([a-z]{2,16}(?:-[a-z]{2,16}){0,4})\/?$/.exec(path)?.[1];
+    if (!topic || topic.split("-").some((word) => restrictedTopics.has(word))) continue;
+    return path;
+  }
+  return;
+}
+
 function target(projects: ProjectFinderDeps, name: string) {
   const exact = name.normalize().trim().toLowerCase();
   if (!exact) return;
@@ -94,17 +116,23 @@ function target(projects: ProjectFinderDeps, name: string) {
 type WebsiteLookupHost = Pick<WebsiteCaptureHost, "projects" | "lookupPublicWebsite">;
 
 /** Capture and approval use the same local checks, including a fresh snapshot after the network request. */
-async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal) {
+async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide: boolean) {
   signal.throwIfAborted();
   const project = target(host.projects, name);
   if (!project) return { ok: false, reason: "project" } as const;
   const { projectId, path, repository } = project;
   const snapshot = async () => {
-    const current = target(host.projects, name);
-    if (current?.projectId !== projectId || current.path !== path || current.repository !== repository) return;
-    const remote = await inspectionGit(["config", "--local", "--get-all", "remote.origin.url"], path, signal);
-    if (githubRepository(remote) !== repository) return;
-    return inspectReadmeSource(path, taskId, signal);
+    try {
+      const current = target(host.projects, name);
+      if (current?.projectId !== projectId || current.path !== path || current.repository !== repository) return;
+      const remote = await inspectionGit(["config", "--local", "--get-all", "remote.origin.url"], path, signal);
+      if (githubRepository(remote) !== repository) return;
+      return await inspectReadmeSource(path, taskId, signal);
+    } catch {
+      // A dirty or missing source invalidates the review even if one document has already succeeded.
+      signal.throwIfAborted();
+      return;
+    }
   };
   const source = await snapshot();
   if (!source) return { ok: false, reason: "project" } as const;
@@ -112,6 +140,7 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
   const origin = publicHomepage(await host.lookupPublicWebsite(repository, signal) ?? "");
   signal.throwIfAborted();
   if (!origin) return { ok: false, reason: "metadata" } as const;
+  const guidePath = includeGuide ? await documentedGuide(source.text, origin) : undefined;
   const current = async () => {
     const live = await snapshot();
     return live?.repositoryId === source.repositoryId && live.head === source.head &&
@@ -121,6 +150,7 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
   signal.throwIfAborted();
   const site = Object.freeze({
     projectId, repository, repositoryId: source.repositoryId, head: source.head, branch: source.branch, origin,
+    ...(guidePath ? { guidePath } : {}),
     readmeDigest: digestSchema.parse("sha256:" + createHash("sha256").update(source.text).digest("hex")),
   });
   return { ok: true, site, current } as const;
@@ -128,19 +158,41 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
 
 /** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
 export async function resolveProjectHomepage(
-  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal,
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide = false,
 ): Promise<Readonly<Website> | undefined> {
   try {
-    const result = await discover(host, name, taskId, signal);
+    const result = await discover(host, name, taskId, signal, includeGuide);
     return result.ok ? result.site : undefined;
   } catch {
     return;
   }
 }
 
+/** Revalidate a review after the optional document has settled, including a failed navigation. */
+export async function stillCurrentWebsite(
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, expected: Readonly<Website>,
+): Promise<boolean> {
+  const current = await resolveProjectHomepage(host, name, taskId, signal, expected.guidePath !== undefined);
+  return isDeepStrictEqual(current, expected);
+}
+
 /** Public overview only. Return bytes for local review, with no persistence or model transfer. */
-export async function captureProjectHomepage(
+export function captureProjectHomepage(
   host: WebsiteCaptureHost, name: string, signal: AbortSignal, taskId?: string,
+): Promise<Capture> {
+  return captureProjectDocument(host, name, signal, taskId, { purpose: "overview" });
+}
+
+/** Require the same documented guide at capture time. A changed link never falls back to another page. */
+export function captureProjectGuide(
+  host: WebsiteCaptureHost, name: string, signal: AbortSignal, taskId: string, guidePath: string,
+): Promise<Capture> {
+  return captureProjectDocument(host, name, signal, taskId, { purpose: "section", guidePath });
+}
+
+async function captureProjectDocument(
+  host: WebsiteCaptureHost, name: string, signal: AbortSignal, taskId: string | undefined,
+  document: { purpose: "overview" } | { purpose: "section"; guidePath: string },
 ): Promise<Capture> {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(35_000)]);
   let driver: BrowserDriver | undefined;
@@ -149,10 +201,13 @@ export async function captureProjectHomepage(
   try {
     const { projects } = host;
     const id = taskId ?? projects.newId("task");
-    const result = await discover(host, name, id, stop);
+    const result = await discover(host, name, id, stop, document.purpose === "section");
     if (!result.ok) return result;
     const { site, current } = result;
     const { origin } = site;
+    if (document.purpose === "section" && (!site.guidePath || site.guidePath !== document.guidePath)) {
+      return { ok: false, reason: "metadata" };
+    }
     const allowed = () => {
       stop.throwIfAborted();
       const granted = host.allowed(site, "observe") === true && host.allowed(site, "capture") === true;
@@ -165,9 +220,10 @@ export async function captureProjectHomepage(
     const { createDriver, contentFrame, inspectCaptures } = await import("@clarkcant/browser-playwright");
     if (!await current()) return { ok: false, reason: "project" };
     if (!allowed()) return { ok: false, reason: "permission" };
-    const page = origin + "/";
+    const page = origin + (document.purpose === "section" ? document.guidePath : "/");
     const made = createDriver({
-      profileName: id, profileDir: "", nodeId: projects.nodeId, allowedOrigins: [origin],
+      profileName: document.purpose === "section" ? projects.newId("guide") : id,
+      profileDir: "", nodeId: projects.nodeId, allowedOrigins: [origin],
       publicDocument: page, hostResolverRules: pinned.rules,
     });
     if (!made.ok) return { ok: false, reason: "unavailable" };
@@ -187,7 +243,7 @@ export async function captureProjectHomepage(
       if (!allowed()) return { ok: false, reason: "permission" };
       const view = await browser.observe();
       if (view.url !== page || view.observation.containsSensitiveInput) break;
-      const frame = contentFrame(view, "overview");
+      const frame = contentFrame(view, document.purpose);
       if (!frame) continue;
       if (!allowed()) return { ok: false, reason: "permission" };
       const capture = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId),

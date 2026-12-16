@@ -241,8 +241,15 @@ The origin stays with the work it started:
   [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) on an `interactive` task. Version 1 binds
   the message and project to the repository, branch, HEAD, selection digest and count. The ordered attachment
   references stay on the message. This metadata grants no write permission.
-- To view a public homepage capture, the person's client calls `POST /tasks/{taskId}/website-preview`.
-  Send the [summary card](../packages/contracts/src/surfaces.ts) field `websitePreview` unchanged (`version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`). Returns `image/png` with `Cache-Control: no-store`, `403` for a machine surface or `410` for an expired, mismatched or unavailable preview. See [public captures](browser-computer-use.md#check-a-public-project-homepage).
+- For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s
+  [summary card](../packages/contracts/src/surfaces.ts) carries `websitePreview` for one image or `websiteShots`
+  for a verified pair. The pair contains two `{ slot, preview }` entries in order, `overview` (homepage) then
+  `section` (guide). Each image has a distinct digest and both expire together.
+  The person’s client calls `POST /tasks/{taskId}/website-preview` once per image. Send the unchanged
+  `websitePreview` or individual `websiteShots[i].preview` object as the body (`version: 1`, `conversationId`,
+  `digest`, `width`, `height`, `expiresAt`). Each response is `image/png` with `Cache-Control: no-store`,
+  `403` for a machine surface or `410` for an expired, mismatched or unavailable preview.
+  Before uploading attachments, fetch and verify each selected PNG again in the person’s chosen order.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. Both [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
@@ -303,7 +310,7 @@ The origin stays with the work it started:
   steer), interrupts it, or runs in the background. Its `references` are checked before that decision, so a reference
   that is not available is refused with `400 REFERENCE_NOT_AVAILABLE` and the running turn is left as it was. A
   message with a different origin and a typed message during a spoken turn cannot join the active turn.
-  Attachments and requests to capture an indexed project's homepage require their own stored message.
+  Attachments and requests to capture an indexed project's website require their own stored message.
   They cannot join the active turn or run in the background. If one of those choices is unavailable, the message
   waits for a turn of its own with its original sender and files. Stop cancels it while it waits. A running turn is interrupted only when the decider chose that, when the
   new message carries references, or when a background run has no worker to take it. A message sent to the background
@@ -313,7 +320,7 @@ The origin stays with the work it started:
   answered after it the way the next point describes. Two quick messages after a model switch are both answered.
 - Every other way a turn starts (the streaming route, an approval's continuation, an answered question, voice) never
   sends a running turn a second prompt. Bare text of the same origin, with no attachments, references, guidance or
-  data, can join the active reply unless it is speech or a request to capture a project homepage. When it joins, the
+  data, can join the active reply unless it is speech or a request to capture a project website. When it joins, the
   message response and the stream's `done` event report `resolution: "steered"` with no message ids (`clarkcant ask`
   says so on stderr). Typed words never join a spoken turn. Anything else waits for the running turn to end and then
   becomes a turn of its own, reading its own attachments and references. A waiting message holds its HTTP request (or

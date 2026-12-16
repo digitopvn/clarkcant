@@ -907,7 +907,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
-            website ? websiteCaptureGoal(website.name, website.origin, locale) :
+            website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath) :
             hostDraft ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);

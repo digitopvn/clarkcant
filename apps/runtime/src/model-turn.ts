@@ -781,7 +781,7 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
-        if (turn.imageScope === "website") return { text: "Only the project's verified public homepage can be captured. Ask for clarification. Do not run another tool." };
+        if (turn.imageScope === "website") return { text: "Only the project's verified public homepage and an eligible same-site guide can be captured. Ask for clarification. Do not run another tool." };
         return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
       }
       // Even an unexpected attempt that declines must not lead to a different checkout or capture.
@@ -2585,7 +2585,7 @@ export async function createModelTurn(options: {
       const imageNote = turn.imageScope === undefined || turn.imageScope === "local-search" ? ""
         : turn.imageScope === "website"
           ? "For a direct request to screenshot one named project's website, use only capture_project_homepage with the exact project name. " +
-            "If queued, acknowledge one public homepage for review. Mention other work only if requested and clearly say it has not started. " +
+            "If queued, acknowledge only the public views listed in the tool receipt for review. Mention other work only if requested and clearly say it has not started. " +
             "Do not poll, use a shell, search, open another browser, or claim completion. If unclear or refused, ask for the exact project name in words."
         : turn.imageScope === "readme" && (turn.activeTools ?? turn.registeredTools).includes("draft_readme_images")
           ? "For a README image edit, use draft_readme_images directly with the project name the person gave. " +

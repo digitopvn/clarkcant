@@ -15,6 +15,29 @@ type Result =
 
 const origin = "https://readme.invalid/";
 
+/** Literal inline Markdown destinations in reading order. Never open the rendered HTML or any link.
+ * The host still has to validate the address and obtain a grant for each document. */
+export function readmeLinks(markdown: string): string[] {
+  if (Buffer.byteLength(markdown) > 1024 * 1024) return [];
+  const links: string[] = [];
+  const parser = new Marked({
+    gfm: true,
+    renderer: {
+      link({ raw, href }) {
+        // Exclude reference definitions, auto-linked text and destinations rewritten by Markdown.
+        if (raw.endsWith("](" + href + ")")) links.push(href);
+        return "";
+      },
+    },
+  });
+  try {
+    parser.parse(markdown, { async: false });
+    return links;
+  } catch {
+    return [];
+  }
+}
+
 // Only the proposed local images have a loader. No repository path is opened and no existing
 // image, remote badge or link destination is contacted. Reject raw HTML that could change layout.
 function render(markdown: string, files: ReadonlyMap<string, Buffer>) {

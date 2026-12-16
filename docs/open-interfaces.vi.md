@@ -247,8 +247,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   trường tùy chọn [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) trên tác vụ `interactive`.
   Phiên bản 1 gắn tin nhắn và dự án với kho mã, nhánh, HEAD, mã băm của lựa chọn và số ảnh. Các tham chiếu đến
   tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
-- Để xem ảnh chụp trang chủ công khai, ứng dụng của người dùng gọi `POST /tasks/{taskId}/website-preview`.
-  Gửi nguyên trường `websitePreview` trong [thẻ kết quả](../packages/contracts/src/surfaces.ts) gồm `version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`. Trả về `image/png` với `Cache-Control: no-store`, mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng. Xem [cách chụp trang công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án).
+- Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
+  [thẻ kết quả](../packages/contracts/src/surfaces.ts) của host có trường `websitePreview` nếu có một ảnh hoặc
+  `websiteShots` nếu có hai ảnh đã xác minh. Cặp ảnh gồm hai phần tử `{ slot, preview }` theo thứ tự
+  `overview` (trang chủ) rồi đến `section` (trang hướng dẫn). Hai ảnh có mã băm khác nhau và hết hạn cùng lúc.
+  Ứng dụng của người dùng gọi `POST /tasks/{taskId}/website-preview` riêng cho từng ảnh. Gửi nguyên đối tượng
+  `websitePreview` hoặc từng `websiteShots[i].preview` trong phần thân yêu cầu (`version: 1`, `conversationId`,
+  `digest`, `width`, `height`, `expiresAt`). Mỗi lần gọi trả về `image/png` với `Cache-Control: no-store`,
+  mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng.
+  Trước khi tải tệp đính kèm lên, hãy đọc và kiểm tra lại từng ảnh PNG theo thứ tự người dùng đã chọn.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [hai API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
@@ -311,7 +318,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đang chạy, ngắt lượt đó, hoặc chạy nền. `references` của nó được kiểm tra trước quyết định đó, nên một tham chiếu
   không còn dùng được bị từ chối với `400 REFERENCE_NOT_AVAILABLE` và lượt đang chạy được giữ nguyên. Một tin nhắn có
   nguồn khác hoặc tin nhắn gõ khi đang nói sẽ không nhập vào lượt đang chạy. Tin nhắn có tệp đính kèm và yêu cầu
-  chụp trang chủ của dự án đã lập chỉ mục cần được lưu riêng. Cả hai đều không thể nhập vào lượt đang chạy hoặc
+  chụp trang web của dự án đã lập chỉ mục cần được lưu riêng. Cả hai đều không thể nhập vào lượt đang chạy hoặc
   chuyển sang chạy nền. Nếu bộ quyết định chọn cách xử lý không dùng được, tin nhắn sẽ chờ đến lượt riêng
   và giữ nguyên nguồn gốc cùng các tệp đính kèm. Bạn có thể bấm Dừng trong lúc chờ. Lượt đang chạy chỉ bị ngắt khi bộ quyết định chọn ngắt, khi tin nhắn mới có tham chiếu,
   hoặc khi chạy nền mà không có worker nào nhận. Tin nhắn được chuyển sang làn chạy nền được ghi vào nhật ký audit cùng
@@ -321,7 +328,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   được trả lời sau nó như mục tiếp theo mô tả. Hai tin nhắn gửi liên tiếp ngay sau khi đổi model đều được trả lời.
 - Mọi cách khác để bắt đầu một lượt (route streaming, phần tiếp tục sau khi duyệt, một câu hỏi đã được trả lời, giọng
   nói) không bao giờ gửi prompt thứ hai cho một lượt đang chạy. Văn bản thuần cùng nguồn gốc, không có tệp đính kèm, tham
-  chiếu, chỉ dẫn hay dữ liệu có thể nhập vào lượt đang chạy, trừ lời nói và yêu cầu chụp trang chủ dự án. Khi đó,
+  chiếu, chỉ dẫn hay dữ liệu có thể nhập vào lượt đang chạy, trừ lời nói và yêu cầu chụp trang web dự án. Khi đó,
   câu trả lời đó trả lời luôn tin nhắn này, và phản hồi của tin nhắn cùng event `done` của stream báo
   `resolution: "steered"` và không có message id nào (`clarkcant ask` báo điều này trên stderr). Chữ gõ không bao giờ
   nhập vào một lượt nói. Mọi tin nhắn khác chờ lượt đang chạy kết thúc rồi trở thành một lượt riêng, đọc tệp đính kèm và
