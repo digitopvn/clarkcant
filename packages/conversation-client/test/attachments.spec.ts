@@ -11,6 +11,7 @@ import {
   readyAttachmentIds,
   readyChipIds,
   toBase64,
+  voiceAttachments,
   type AttachmentChip,
 } from "../src/attachments.ts";
 
@@ -80,6 +81,26 @@ describe("what the composer refuses before any upload", () => {
 });
 
 describe("the chip list", () => {
+  it("offers a voice request only when every visible file is ready", () => {
+    const ready = chip({ state: "ready", attachmentId: "att_1" });
+    expect(voiceAttachments([])).toBeUndefined();
+    for (const state of ["checking", "failed", "ready"] as const) {
+      expect(voiceAttachments([ready, chip({ id: "chip_2", state })])).toBeUndefined();
+    }
+  });
+
+  it("selects files in chip order and clears only the submitted chips, even with duplicate names and stored files", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const second = { ...first, id: "chip_2", attachmentId: "att_a" };
+    const duplicate = { ...first, id: "chip_3" };
+    const chips = [first, second, duplicate];
+    const selection = voiceAttachments(chips)!;
+    expect(selection.attachmentIds).toEqual(["att_z", "att_a"]);
+    expect(selection.filenames).toEqual(["ghi-chu.md", "ghi-chu.md"]);
+    const later = { ...first, id: "chip_4" };
+    expect(attachmentReducer([...chips, later], { type: "sent", chipIds: selection.chipIds })).toEqual([later]);
+  });
+
   it("a chip can be removed before the message is sent", () => {
     const added = attachmentReducer([], { type: "add", chips: [chip(), chip({ id: "chip_2", filename: "b.txt" })] });
     expect(added).toHaveLength(2);

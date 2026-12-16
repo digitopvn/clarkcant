@@ -1,13 +1,19 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { type AppIntentDecision, type Instant, nodeIdSchema, instantSchema, type VoiceState } from "@clarkcant/contracts";
-import { createConversation, migrate, messagesSince, openDatabase } from "@clarkcant/storage";
+import { createConversation, deleteAttachmentsForConversation, migrate, messagesSince, openDatabase } from "@clarkcant/storage";
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { NodeServices } from "../src/services.ts";
+import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { blobsDir } from "../src/blobs.ts";
+import { handleRequest } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import {
   attachVoiceGateway,
   interpretDecision,
@@ -209,6 +215,104 @@ function connect(url: string) {
 }
 
 let context: Awaited<ReturnType<typeof startGateway>> | undefined;
+
+describe("one spoken turn with selected files", () => {
+  let dir: string;
+  let services: NodeServices;
+  let adapter: FakeAdapter;
+  let clock: Instant;
+  let url: string;
+  let gateway: VoiceGateway;
+  let server: Server;
+  let token: string;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "cc-voice-selection-"));
+    services = bootNodeServices({ dataDir: dir, label: "voice attachments" });
+    token = services.runtime.identity.localToken;
+    createConversation(services.runtime.db, {
+      conversationId: CONVERSATION, homeNodeId: services.conductor.nodeId, title: "voice", at: AT,
+    });
+    clock = AT;
+    adapter = new FakeAdapter();
+    server = createServer();
+    gateway = attachVoiceGateway({
+      server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
+      answer: (input) => answerSpokenSentence(services, input),
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
+  });
+
+  afterEach(async () => {
+    await gateway.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    services.runtime.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function upload(name: string) {
+    const response = await handleRequest({ services }, {
+      method: "POST", path: "/attachments", query: {}, headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        filename: name, conversationId: CONVERSATION, mime: "text/plain", contentBase64: Buffer.from(name).toString("base64"),
+      }),
+    });
+    expect(response.status).toBe(201);
+    return (response.body as { attachmentRef: { attachmentId: string; blobRef: string } }).attachmentRef;
+  }
+
+  async function openSelection(attachmentIds: string[], conversationId: string = CONVERSATION, version = 1) {
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId, attachmentSelection: { version, attachmentIds } });
+    return client;
+  }
+
+  it("stores the exact order once, even when the next sentence arrives while the files are being checked", async () => {
+    const files = await Promise.all(["a.txt", "b.txt", "c.txt", "d.txt"].map(upload));
+    const ids = files.reverse().map((file) => file.attachmentId);
+    const client = await openSelection(ids);
+    expect(await client.control("ready")).toMatchObject({ control: { attachmentSelectionVersion: 1 } });
+    sayFor(adapter, "So sánh bốn tệp này");
+    sayFor(adapter, "Cảm ơn");
+    await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
+    const turns = () => messagesSince(services.runtime.db, CONVERSATION, 0).filter((message) => message.role === "user");
+    await expect.poll(() => turns().length).toBe(2);
+    expect(turns().map((turn) => turn.blocks.flatMap((block) =>
+      block.type === "attachment" ? [block.attachment.attachmentId] : []))).toEqual([ids, []]);
+    expect(client.received.filter((msg) => !msg.binary && msg.control["type"] === "attachments-used")).toHaveLength(1);
+  });
+
+  it("rejects unavailable, malformed and cross-conversation selections before opening the provider", async () => {
+    const { attachmentId } = await upload("private.txt");
+    for (const [ids, conversation, version] of [
+      [[attachmentId], "conv_elsewhere", 1], [[attachmentId], CONVERSATION, 2], [[attachmentId, attachmentId], CONVERSATION, 1],
+      [[], CONVERSATION, 1], [["att_unknown"], CONVERSATION, 1], [[attachmentId], "", 1],
+    ] as [string[], string, number][]) {
+      const client = await openSelection(ids, conversation, version);
+      await expect(client.control("denied")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+      await client.closed;
+    }
+    expect(adapter.connected).toBe(0);
+  });
+
+  it.each(["expired", "modified", "missing", "revoked"])("refuses a %s file without falling back to a text-only request", async (reason) => {
+    const { attachmentId, blobRef } = await upload("chart.txt");
+    const client = await openSelection([attachmentId]);
+    await client.control("ready");
+    const path = join(blobsDir(dir), blobRef);
+    if (reason === "modified") writeFileSync(path, "other.txt");
+    if (reason === "missing") rmSync(path);
+    if (reason === "revoked") deleteAttachmentsForConversation(services.runtime.db, CONVERSATION);
+    if (reason === "expired") clock = instantSchema.parse("2026-09-17T03:02:00.000Z");
+    sayFor(adapter, "Describe this attachment");
+    await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(messagesSince(services.runtime.db, CONVERSATION, 0)).toHaveLength(0);
+    expect(client.received.some((msg) => !msg.binary && msg.control["type"] === "attachments-used")).toBe(false);
+  });
+});
 
 afterEach(async () => {
   if (context === undefined) return;

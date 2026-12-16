@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -87,6 +88,55 @@ async function openVoice(page: Page): Promise<void> {
 async function selectedTab(page: Page): Promise<string | null> {
   return page.locator('[role="tab"][data-selected="true"]').getAttribute("id");
 }
+
+test("a spoken file question reaches the model with the selected file contents", async ({ page }) => {
+  test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Use a recording asking for the code in the attachment.");
+  test.setTimeout(90_000);
+  await openApp(page);
+  // Generated after the recording was made. Neither the utterance nor the filename reveals the answer.
+  const code = randomBytes(8).toString("hex").toUpperCase();
+  await page.locator("[data-attachment-input]").setInputFiles({
+    name: "note.txt", mimeType: "text/plain", buffer: Buffer.from(`Verification code / Mã kiểm tra = ${code}\n`),
+  });
+  await expect(page.locator('[data-attachment-state="ready"]')).toHaveCount(1);
+  let captured = false;
+  let questionAt = 0;
+  let receiptAt = 0;
+  let answeredAt = 0;
+  let error = false;
+  let replied = false;
+  page.on("websocket", (socket) => {
+    if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" || !captured) return;
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      if (frame.type === "error" || frame.type === "denied") error = true;
+      if (frame.type === "attachments-used" && questionAt && Array.isArray(frame.attachmentIds) && frame.attachmentIds.length === 1) {
+        receiptAt = performance.now();
+      }
+      if (frame.type !== "transcript" || frame.final !== true || typeof frame.text !== "string") return;
+      if (frame.role === "user" && !questionAt && /\b(tep|file|attachment)\b/.test(normaliseIntentText(frame.text))) {
+        questionAt = performance.now();
+      }
+      if (frame.role === "assistant" && receiptAt && !replied) {
+        replied = true;
+        if (frame.text.includes(code)) answeredAt = performance.now();
+      }
+    });
+  });
+  await page.locator("[data-voice-attachments-open]").click();
+  await expect.poll(() => ({ captured, heard: !!questionAt, stored: !!receiptAt, error, replied, exact: !!answeredAt }), { timeout: 65_000 })
+    .toEqual({ captured: true, heard: true, stored: true, error: false, replied: true, exact: true });
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator(".cc-voice")).toBeHidden();
+  await page.reload();
+  await expect(page.locator('[data-role="user"] [data-attachment-block]')).toHaveCount(1);
+  await expect.poll(async () => (await page.locator('[data-role="assistant"]').first().innerText()).includes(code)).toBe(true);
+  console.log(`Final transcript to file receipt: ${Math.round(receiptAt - questionAt)} ms, to exact answer: ${Math.round(answeredAt - questionAt)} ms`);
+});
 
 test("microphone audio reaches Gemini Live, control_app and the AI settings tab", async ({ page }) => {
   test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Opt in with CC_LIVE_PROVIDER=1 and an approved CC_LIVE_VOICE_WAV.");

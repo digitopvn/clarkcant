@@ -335,7 +335,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const outcome = await handleUserMessage(services.conductor, {
@@ -347,6 +347,11 @@ export async function answerSpokenSentence(
     },
     text,
     at: spokenAt as never,
+    ...(attachmentRefs === undefined ? {} : {
+      attachmentRefs,
+      onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>
+        block.type === "attachment" ? [block.attachment.attachmentId] : [])),
+    }),
     // Spoken turns are answered briefly: the session has to read the answer out loud.
     note: widgetContext === undefined ? VOICE_ANSWER_NOTE : `${VOICE_ANSWER_NOTE} ${FOCUSED_WIDGET_NOTE}`,
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read

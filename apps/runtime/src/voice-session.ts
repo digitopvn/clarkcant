@@ -1,8 +1,10 @@
 import type { IncomingMessage, Server } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   answerFromUtterance,
   type AppIntentDecision,
+  type AttachmentRef,
   type WidgetPerformRequest,
   WIDGET_PERFORM_VERSION,
   type AppIntentResolution,
@@ -15,6 +17,8 @@ import {
   type RecognizedUtterance,
   type SemanticView,
   type VoiceCapabilities,
+  VOICE_ATTACHMENT_SELECTION_VERSION,
+  voiceAttachmentSelectionSchema,
   nowInstant,
 } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
@@ -31,6 +35,7 @@ import {
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
+import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
 import { tokenMatches } from "./gateway.ts";
 import {
   describeVoiceWidgetAction,
@@ -57,14 +62,15 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
- *   `{ type: "auth", token, conversationId?, widgetPerform? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion? }`
+ *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
  *   `{ type: "playback-interrupted" }`         — silence queued output and keep listening
@@ -153,6 +159,8 @@ export interface VoiceGatewayOptions {
     conversationId: ConversationId;
     text: string;
     at: Instant;
+    attachmentRefs?: readonly AttachmentRef[];
+    onAttachmentsUsed?: (ids: string[]) => void;
     /**
      * The answer as it is being written, for a caller already showing it.
      *
@@ -570,6 +578,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     let authenticated = false;
     let conversationId: ConversationId | undefined;
+    // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
+    let selection: { refs: AttachmentRef[]; expiresAt: number } | undefined;
+    let selectionFailed = false;
+    const selectionLifetime = new AbortController();
+    const selectedRefs = (id: string, ids: string[]) => resolveAttachmentRefs({
+      db: options.services.runtime.db,
+      principalId: options.services.runtime.identity.ownerPrincipalId,
+      conversationId: id,
+      ids,
+    });
     /** Whether the page said it can hand a `widget-perform` to a mounted frame and report back (the auth frame). */
     let performsWidgets = false;
     /** The `onWidgetPerform` a turn, a decided approval or a spoken press carries: present only when `performsWidgets`. */
@@ -577,6 +595,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       performsWidgets ? { onWidgetPerform: (request) => send({ type: "widget-perform", request }) } : {};
     /** The person's language for what this session says itself about a decision or a failure. */
     const locale = (): SpeechLocale => options.speechLocale?.() ?? "vi";
+    const selectionError = (): string => locale() === "en"
+      ? "The files could not be attached. Your selection is still in the composer. Check the files and try again."
+      : "Không thể đính kèm tệp. Các tệp đã chọn vẫn ở ô soạn tin. Hãy kiểm tra tệp rồi thử lại.";
     /** The second ask when a sentence did not decide a yes-or-no question, naming the two words that would. */
     const askAgain = (): string =>
       locale() === "en" ? "I did not catch that. Say “yes” or “no”, please." : "Tui chưa rõ ý bạn. Bạn nói “đồng ý” hoặc “không” giúp tui nhé.";
@@ -1204,8 +1225,36 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The agent path needs an agent. This is the only branch that does, so the check lives here.
       if (answer === undefined) return;
 
+      // Reserve before queuing. Two closely spaced finals must never send the same selection twice.
+      const reserved = selection;
+      selection = undefined;
+      let accepted = false;
+      const rejectSelection = (): void => {
+        selectionFailed = true;
+        closing = true;
+        send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: selectionError() });
+        ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
+      };
       answerQueue = answerQueue
         .then(async () => {
+          if (selectionFailed) return;
+          if (reserved !== undefined) {
+            const ids = reserved.refs.map((ref) => ref.attachmentId);
+            const current = (): boolean => {
+              if (closing || ws.readyState !== ws.OPEN || Date.parse(now()) >= reserved.expiresAt) return false;
+              const resolved = selectedRefs(askIn, ids);
+              return resolved.ok && isDeepStrictEqual(resolved.refs, reserved.refs);
+            };
+            // Recheck both sides of asynchronous I/O. A revoked file must never fall through as a text-only turn.
+            if (!current() || !await attachmentBytesMatch(options.services.runtime.dataDir, reserved.refs, selectionLifetime.signal) || !current()) {
+              if (closing || ws.readyState !== ws.OPEN) {
+                selectionFailed = true;
+                return;
+              }
+              rejectSelection();
+              return;
+            }
+          }
           // The answer so far, accumulated here so the surface showing it never has to decide whether two
           // updates overlap.
           let draft = "";
@@ -1213,6 +1262,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             conversationId: askIn,
             text,
             at,
+            ...(reserved === undefined ? {} : {
+              attachmentRefs: reserved.refs,
+              onAttachmentsUsed: (attachmentIds: string[]) => {
+                if (accepted) return;
+                accepted = true;
+                send({ type: "attachments-used", attachmentIds });
+              },
+            }),
             onText: (textSoFar) => {
               draft = textSoFar;
               if (draft.trim() === "") return;
@@ -1226,6 +1283,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ...frameSink(),
             ...(widgetContext === undefined ? {} : { widgetContext }),
           });
+          if (reserved !== undefined && !accepted) {
+            rejectSelection();
+            return;
+          }
           if (result === undefined) return;
           answeredMessages += result.recordedMessages;
           const reply = result.reply.trim();
@@ -1252,6 +1313,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           }
         })
         .catch((cause: unknown) => {
+          if (reserved !== undefined && !accepted) {
+            rejectSelection();
+            return;
+          }
           // A failed answer must not end the session. The microphone still works and the next sentence
           // deserves its own attempt, so this is reported and the queue moves on.
           send({
@@ -1264,6 +1329,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const finish = async (): Promise<void> => {
       closing = true;
+      selectionLifetime.abort();
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
       await recognitionQueue;
@@ -1375,6 +1441,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const requested = message["conversationId"];
       conversationId = typeof requested === "string" && requested !== "" ? (requested as ConversationId) : undefined;
       performsWidgets = message["widgetPerform"] === WIDGET_PERFORM_VERSION;
+
+      if (message["attachmentSelection"] !== undefined) {
+        const parsed = voiceAttachmentSelectionSchema.safeParse(message["attachmentSelection"]);
+        const selected = parsed.success && conversationId !== undefined && options.answer !== undefined
+          ? selectedRefs(conversationId, parsed.data.attachmentIds) : undefined;
+        if (!selected?.ok) {
+          deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+          return;
+        }
+        selection = { refs: selected.refs, expiresAt: Date.parse(now()) + 120_000 };
+      }
 
       authenticated = true;
       active = { sessionId, holder };
@@ -1526,6 +1603,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       send({
         type: "ready",
         sessionId,
+        ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
         inputSampleRateHz: 16000,
         outputSampleRateHz: 24000,
         // Reported rather than assumed, so a client that opened voice without a conversation knows

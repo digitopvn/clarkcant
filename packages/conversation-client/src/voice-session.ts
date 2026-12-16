@@ -1,4 +1,13 @@
-import { type AppIntentDecision, type VoiceState, WIDGET_PERFORM_VERSION, appIntentDecisionSchema, readWidgetPerformRequest } from "@clarkcant/contracts";
+import {
+  type AppIntentDecision,
+  type VoiceAttachmentSelection,
+  type VoiceState,
+  VOICE_ATTACHMENT_SELECTION_VERSION,
+  WIDGET_PERFORM_VERSION,
+  appIntentDecisionSchema,
+  readWidgetPerformRequest,
+  voiceAttachmentSelectionSchema,
+} from "@clarkcant/contracts";
 
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
@@ -42,6 +51,8 @@ export interface VoiceTranscriptUpdate {
 export interface VoiceSessionEvents {
   onState(state: VoiceState): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
+  /** Only the matching receipt for the selection this session opened with, once. */
+  onAttachmentsUsed?(): void;
   /**
    * Called once per audio frame received and scheduled for playback.
    *
@@ -116,6 +127,10 @@ export interface StartVoiceSessionOptions {
   token: string;
   /** Omitted when the user has not started a conversation yet; the node then records nothing. */
   conversationId?: string;
+  /** Omitted for ordinary voice, even when there are files waiting in the composer. */
+  attachmentIds?: readonly string[];
+  /** Cancel while the connection or microphone permission is pending. */
+  signal?: AbortSignal;
   events: VoiceSessionEvents;
   /** Injection points, so this module is testable without a browser. */
   mediaDevices?: Pick<MediaDevices, "getUserMedia">;
@@ -149,6 +164,14 @@ export interface VoiceSession {
  * button that appears to work while nothing is captured is the failure mode this avoids.
  */
 export async function startVoiceSession(options: StartVoiceSessionOptions): Promise<VoiceSession> {
+  options.signal?.throwIfAborted();
+  const selection = options.attachmentIds === undefined
+    ? undefined
+    : voiceAttachmentSelectionSchema.safeParse({ version: VOICE_ATTACHMENT_SELECTION_VERSION, attachmentIds: options.attachmentIds });
+  if (selection !== undefined && (!selection.success || !options.conversationId)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
+  }
+  let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
   const createAudioContext =
@@ -184,6 +207,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let ended: (() => void) | undefined;
   /** Sending is gated on this, so nothing is transmitted before the node has accepted the session. */
   let capturing = false;
+  let captureStarted = false;
 
   /** Scheduled playback, kept so barge-in can silence the queue rather than talk over the user. */
   const playing = new Set<AudioBufferSourceNode>();
@@ -226,25 +250,43 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     events.onLevel?.({ source: "agent", level: rmsLevel(pcm) });
   };
 
-  const finish = async (recordedMessages: number): Promise<void> => {
+  const stopCapture = (): void => {
+    capturing = false;
+    capture?.disconnect();
+    capture = undefined;
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    stream = undefined;
+  };
+
+  const finish = async (recordedMessages?: number): Promise<void> => {
     if (closed) return;
     closed = true;
-    capturing = false;
+    stopCapture();
     stopPlayback();
-    capture?.disconnect();
-    for (const track of stream?.getTracks() ?? []) track.stop();
     await context.close().catch(() => undefined);
-    events.onEnded(recordedMessages);
+    if (recordedMessages !== undefined) events.onEnded(recordedMessages);
     ended?.();
   };
 
+  let cancelOpening: (() => void) | undefined;
+  let ready = false;
   const opened = new Promise<void>((resolve, reject) => {
     const fail = (message: string): void => {
+      if (closed) return;
+      void finish();
+      socket.close();
       events.onError(message);
       reject(new Error(message));
     };
+    cancelOpening = () => {
+      void finish();
+      socket.close();
+      reject(options.signal?.reason);
+    };
+    options.signal?.addEventListener("abort", cancelOpening, { once: true });
 
     socket.addEventListener("open", () => {
+      if (closed) return;
       // The first frame is the credential. It is not in the URL: URLs land in access logs, proxy
       // logs and browser history.
       socket.send(
@@ -252,6 +294,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           type: "auth",
           token: options.token,
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
+          ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
         }),
@@ -271,11 +314,27 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       const control = safeJson(event.data);
       switch (control?.["type"]) {
         case "ready": {
+          if (ready) return;
+          if (pendingFiles !== undefined && control["attachmentSelectionVersion"] !== VOICE_ATTACHMENT_SELECTION_VERSION) {
+            fail(CATALOGS[readStoredLocale()]["voice.filesUnsupported"]);
+            return;
+          }
+          ready = true;
           willRecord = control["willRecord"] === true;
-          setState("listening");
           void beginCapture().then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
+          return;
+        }
+        case "attachments-used": {
+          const ids = control["attachmentIds"];
+          // End stops input immediately. A stored turn can still be acknowledged before the socket ends.
+          if (pendingFiles !== undefined && captureStarted && Array.isArray(ids)
+            && ids.length === pendingFiles.attachmentIds.length
+            && pendingFiles.attachmentIds.every((id, index) => id === ids[index])) {
+            pendingFiles = undefined;
+            events.onAttachmentsUsed?.();
+          }
           return;
         }
         case "denied": {
@@ -292,12 +351,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             ...(typeof control["credentialName"] === "string" ? { credentialName: control["credentialName"] } : {}),
           });
           fail(typeof control["message"] === "string" ? control["message"] : "the node refused the voice session");
-          socket.close();
           return;
         }
         case "state": {
           const reported = control["state"];
-          if (typeof reported === "string") setState(reported as VoiceState);
+          // A provider may report listening before the node accepts files or the browser grants microphone access.
+          if (capturing && typeof reported === "string") setState(reported as VoiceState);
           return;
         }
         case "playback-interrupted": {
@@ -346,10 +405,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           return;
         }
         case "ended": {
+          if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
           void finish(typeof control["recordedMessages"] === "number" ? control["recordedMessages"] : 0);
           return;
         }
         case "error": {
+          if (pendingFiles !== undefined && control["code"] === "VOICE_ATTACHMENTS_UNAVAILABLE") {
+            fail(typeof control["message"] === "string" ? control["message"] : CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
+            return;
+          }
           events.onAnswerFailed?.({
             code: typeof control["code"] === "string" ? control["code"] : "VOICE_ERROR",
             message:
@@ -366,6 +430,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
     socket.addEventListener("close", () => {
       if (!closed) {
+        if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
         setState("failed");
         void finish(0);
       }
@@ -390,7 +455,13 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       },
     });
 
+    // Permission can arrive after cancellation. Release the newly granted tracks without connecting them.
+    if (closed) {
+      stopCapture();
+      return;
+    }
     await resumption;
+    if (closed) return;
     // Asked again, because the first request may have been made before the node answered and a
     // context that stayed suspended would capture nothing while reporting that it was listening.
     if (context.state !== "running") await context.resume().catch(() => undefined);
@@ -404,6 +475,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     }
 
     await context.audioWorklet.addModule(CAPTURE_WORKLET_URL);
+    if (closed) return;
     capture = new AudioWorkletNode(context, "cc-capture");
     let captureFrames = 0;
     capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array }>) => {
@@ -424,9 +496,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     silent.gain.value = 0;
     capture.connect(silent).connect(context.destination);
     capturing = true;
+    captureStarted = true;
+    setState("listening");
   }
 
-  await opened;
+  try {
+    await opened;
+  } finally {
+    if (cancelOpening !== undefined) options.signal?.removeEventListener("abort", cancelOpening);
+  }
 
   return {
     get state() {
@@ -450,7 +528,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       socket.send(JSON.stringify(instanceId === undefined ? { type: "focus" } : { type: "focus", instanceId }));
     },
     async end(): Promise<void> {
-      if (!closed && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));
+      if (closed) return;
+      // End stops the microphone immediately, even while the node is still acknowledging the request.
+      stopCapture();
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));
       // Resolved by the node's acknowledgement, or by the socket closing. A wait with no timeout
       // would hang the UI on a node that has gone away.
       await Promise.race([

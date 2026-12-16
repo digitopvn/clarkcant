@@ -6,7 +6,7 @@ import { ConversationComposerBar, type ConversationComposerBarProps } from "../s
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 
-function composer(locale: "en" | "vi"): string {
+function composer(locale: "en" | "vi", chips: ConversationComposerBarProps["chips"] = []): string {
   const props: ConversationComposerBarProps = {
     composerWrap: createRef(),
     composerInput: createRef(),
@@ -14,7 +14,7 @@ function composer(locale: "en" | "vi"): string {
     dragging: false,
     setDragging: () => undefined,
     addFiles: async () => undefined,
-    chips: [],
+    chips,
     onRemoveChip: () => undefined,
     draft: "",
     setDraft: () => undefined,
@@ -23,6 +23,7 @@ function composer(locale: "en" | "vi"): string {
     onSubmit: () => undefined,
     onStop: () => undefined,
     onOpenVoice: () => undefined,
+    onOpenVoiceWithFiles: () => undefined,
     modelAlias: undefined,
     modelNote: "",
     error: undefined,
@@ -46,6 +47,22 @@ function voiceButton(html: string): string {
  * and the inbox bell are, so it reads as "speak" rather than as a stray dot, and a screen reader still hears its name.
  */
 describe("the composer's voice button", () => {
+  const ready = { id: "chip_1", filename: "nháp.txt", mime: "text/plain", sizeBytes: 8, state: "ready", attachmentId: "att_z" } as const;
+
+  it.each(["en", "vi"] as const)("offers an explicit voice action beside ready files in %s", (locale) => {
+    expect(composer(locale)).not.toContain("data-voice-attachments-open");
+    const html = composer(locale, [ready, { ...ready, id: "chip_2", attachmentId: "att_a", filename: "b.txt" }]);
+    expect(html).toContain(CATALOGS[locale]["composer.attachments.voiceMany"].replace("{count}", "2"));
+    expect(html).toContain('aria-description="nháp.txt, b.txt"');
+    expect(html).toMatch(/data-voice-attachments-open="true"[^>]*aria-description=/u);
+    expect(voiceButton(html)).toBe(voiceButton(composer(locale)));
+  });
+
+  it.each(["failed", "checking"] as const)("requires every chip to be ready when another is %s", (state) => {
+    const html = composer("en", [ready, { ...ready, id: "chip_2", state }]);
+    expect(html).toMatch(/data-voice-attachments-open="true"[^>]*disabled/u);
+  });
+
   it.each(["en", "vi"] as const)("is a microphone icon named by its label in %s", (locale) => {
     const button = voiceButton(composer(locale));
     const label = CATALOGS[locale]["composer.voice"];

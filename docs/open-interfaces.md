@@ -179,6 +179,14 @@ The origin stays with the work it started:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. A client draws such a message as a quiet line from the
   host in its own language ("Approved — Clark carries on") rather than as the person's words, and treats any kind or
   version it does not know the same way; search and a new session's recap leave it out.
+- A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
+  with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
+  Before sending audio, require `attachmentSelectionVersion: 1` in `ready`. The ordinary microphone sends no selection.
+  Direct commands, widget actions, answers to pending questions or approvals and partial transcripts leave it pending.
+  The first agent request reserves the files. The node rechecks ownership, conversation, metadata and content digest
+  within two minutes of authentication. Invalid selections end the session without a text-only retry.
+  Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
+  The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
 - On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
   file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
   `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent
