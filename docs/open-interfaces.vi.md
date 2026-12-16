@@ -213,19 +213,29 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Bản nháp gõ bằng chữ luôn được giữ riêng.
 - Khi có ít nhất hai tệp sẵn sàng, bấm **Chọn tệp khi nói** rồi chọn từng tệp theo thứ tự mong muốn.
   Chọn lại để bỏ tệp. Di chuột hay chuyển tiêu điểm không thay đổi thứ tự. Các tệp còn lại vẫn ở ô soạn tin.
-  Clark gắn lựa chọn rõ ràng với câu đầu tiên và không suy đoán thời điểm từng từ.
+  Nếu hội thoại này có lệnh hay tác vụ đang chờ duyệt, bạn chưa thể dùng chế độ này. Node kiểm tra trước
+  khi bắt đầu và kiểm tra lại trước khi dùng tệp. Việc chọn tệp không thể thay cho quyết định duyệt.
   Gửi `attachmentPickVersion: 1` cùng danh sách tệp trong `auth` và kiểm tra cả hai phiên bản trong `ready`
   trước khi mở mic. Mỗi `attachment-pick` có `version: 1`, `sequence` liên tiếp từ 1 đến 64, `attachmentId`,
-  `selected` và `through` (số mẫu PCM 16 kHz đã gửi trên kết nối). Node đối chiếu số mẫu và giới hạn 15 giây
-  từ lần chọn đầu đến khi nhà cung cấp chốt câu, trong hai phút ban đầu. Khoảng lặng không tự chốt yêu cầu.
-  Khi nhận `freeze-attachment-picks`, ứng dụng tự gửi lại phiên bản, số thứ tự và danh sách mã theo đúng thứ tự
-  trong `attachment-picks-frozen` trong vòng bốn giây nếu khớp hoàn toàn. Chỉ `attachments-used` xác nhận đã lưu.
-  Kết thúc, tắt mic hoặc mất kết nối trước khi hai bên thống nhất, có tin nhắn khác hay tương tác đang chờ,
-  danh sách trống hoặc không khớp đều hủy yêu cầu. Hãy thử lại với các tệp còn ở ô soạn tin.
+  `selected` và `through` (số mẫu PCM 16 kHz đã gửi trên kết nối). Node đối chiếu số mẫu này. Mỗi lần bấm
+  có thể xảy ra ở bất cứ thời điểm nào từ `through` đến hết khối âm thanh kế tiếp. Với mỗi lần bấm, kể cả
+  khi bỏ chọn, toàn bộ khoảng đó phải nằm trong đoạn có tiếng nói đầu tiên do nhà cung cấp dịch vụ nhận dạng
+  xác định. Node đối chiếu vị trí mẫu âm thanh đầu vào nên bản chép lời đến muộn không thể kéo dài đoạn này.
+  Mốc bắt đầu và kết thúc đoạn nói không cho biết thời điểm của từng từ hay từng câu.
+  Trong thời hạn hai phút ban đầu, cả thời gian thực và lượng âm thanh tính từ lần bấm đầu đều không được
+  vượt quá 15 giây. Khoảng lặng không tự chốt yêu cầu. Nếu bản chép lời cuối cùng đến trước, node chờ tối đa
+  bốn giây để nhận đủ hai mốc. Khi có cả bản chép lời và hai mốc, node gửi `freeze-attachment-picks`.
+  Ứng dụng tự gửi lại phiên bản, số thứ tự và danh sách mã theo đúng thứ tự trong `attachment-picks-frozen`
+  trong vòng bốn giây nếu khớp hoàn toàn. Chỉ `attachments-used` xác nhận đã lưu.
+  Nếu thiếu mốc, mốc không rõ ràng, khoảng bấm vượt qua một mốc, có tin nhắn khác hay tương tác đang chờ,
+  hoặc danh sách trống hay không khớp, node hủy yêu cầu với mã `VOICE_ATTACHMENTS_UNAVAILABLE`.
+  Kết thúc, tắt mic hoặc mất kết nối trước khi hai bên thống nhất cũng hủy yêu cầu. Node không tự gửi lại
+  riêng phần lời. Hãy xử lý yêu cầu đang chờ duyệt nếu có, rồi thử lại với các tệp vẫn còn trong ô soạn tin.
 - Để sửa đích sau khi gửi ảnh PNG bằng giọng nói, hãy đợi Clark trả lời rồi nói, chẳng hạn “Thêm mấy ảnh vừa rồi
   vào README của Atlas.” Bạn có thể dùng lại ảnh một lần ở lượt nói kế tiếp trên cùng kết nối trong thời hạn hai
   phút ban đầu. Node kiểm tra lại tin nhắn gần nhất của người dùng, thứ tự tệp và nội dung từng ảnh. Không dùng lại
-  ảnh khi đang chờ tương tác, đã có tin nhắn khác của người dùng hoặc đã có tác vụ README cho yêu cầu đầu tiên.
+  ảnh khi có tương tác hoặc yêu cầu duyệt đang chờ, đã có tin nhắn khác của người dùng hoặc đã có tác vụ README
+  cho yêu cầu đầu tiên.
   Nếu chấp nhận câu sửa, node lưu lại các tham chiếu trên tin nhắn mới và không gửi thêm biên nhận
   `attachments-used`. Nếu không thể dùng lại ảnh, hãy kiểm tra yêu cầu trước rồi chọn lại ảnh.
 - Để tạo bản nháp README, hãy nêu tên một dự án Git cục bộ đã được lập chỉ mục, nhắc đến README và đính kèm

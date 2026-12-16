@@ -56,7 +56,15 @@ one sentence of at least four seconds, such as “Please list the exact filename
 selected in the order I picked them.” The test uploads four screenshots locally and selects only the fourth
 and first while audio is flowing. It hovers over a third file before the transcript arrives. It checks both
 sample positions, the ordered receipt, the answer, the two untouched files and the reloaded conversation.
-Clear both opt-ins after the run. This measures explicit button choices on the audio stream, without word timing.
+Clear both opt-ins after the run.
+
+Use a conversation with no pending command or task approval. The node checks again before using the files.
+Avoid pauses so both automated presses fall well inside one stretch of speech. The node converts
+the provider's start and end offsets to 16 kHz sample positions. Even a press made just before speech ends
+can fail if the next audio chunk extends past that boundary. Missing or ambiguous timing fails the test.
+Expect `VOICE_ATTACHMENTS_UNAVAILABLE`, no storage receipt and all four files still in the composer.
+The test covers explicit button presses only. It cannot establish word or sentence timing or show that
+Clark understands pointing at other objects.
 
 ## Run only the text tests
 

@@ -56,7 +56,16 @@ một câu dài ít nhất bốn giây, chẳng hạn “Bạn hãy liệt kê c
 thứ tự tôi đã chọn.” Bài kiểm thử tải bốn ảnh lên máy cục bộ, chọn ảnh thứ tư rồi ảnh đầu khi đang gửi
 âm thanh và đưa con trỏ sang ảnh khác trước khi có bản chép lời. Bài kiểm tra đối chiếu vị trí hai lần chọn
 trên luồng âm thanh, thứ tự trong biên nhận, câu trả lời, hai tệp còn lại và hội thoại khi tải lại trang.
-Bỏ cả hai cờ sau khi chạy. Phép đo này kiểm tra thao tác bấm chọn, chưa xác định thời điểm của từng từ.
+Bỏ cả hai cờ sau khi chạy.
+
+Dùng hội thoại không có lệnh hay tác vụ đang chờ duyệt. Node kiểm tra lại trước khi dùng tệp.
+Dùng bản ghi nói liền mạch để cả hai lần bấm tự động đều nằm cách xa đầu và cuối đoạn nói. Node chuyển
+mốc bắt đầu và kết thúc do nhà cung cấp báo thành vị trí mẫu âm thanh 16 kHz. Ngay cả khi bấm trước lúc
+ngừng nói, thao tác vẫn có thể bị từ chối nếu khối âm thanh kế tiếp kéo dài quá mốc kết thúc. Khi thiếu mốc
+hoặc mốc không rõ ràng, bài kiểm thử sẽ không đạt. Hãy kiểm tra xem ứng dụng có báo mã
+`VOICE_ATTACHMENTS_UNAVAILABLE`, không gửi biên nhận lưu và vẫn giữ cả bốn tệp trong ô soạn tin hay không.
+Bài này chỉ kiểm tra thao tác bấm nút, chưa xác định thời điểm của từng từ hay từng câu và chưa chứng minh
+Clark hiểu thao tác chỉ vào các đối tượng khác.
 
 ## Chỉ chạy hai bài kiểm thử bằng văn bản
 

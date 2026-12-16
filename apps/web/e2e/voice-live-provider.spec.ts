@@ -186,13 +186,17 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
   let heardAt = 0;
   let receiptAt = 0;
   let receipts = 0;
+  let voicedChunks = 0;
   const samplePositions: number[] = [];
   let answeredAt = 0;
   let failed = false;
   page.on("websocket", (socket) => {
     if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
     socket.on("framesent", ({ payload }) => {
-      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
+      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) {
+        captured = true;
+        voicedChunks++;
+      }
       if (typeof payload === "string") {
         const message = JSON.parse(payload) as Record<string, unknown>;
         if (message.type === "attachment-pick" && typeof message.through === "number") samplePositions.push(message.through);
@@ -219,7 +223,8 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
   if (picking) {
     await page.locator("[data-voice-picks-open]").click();
     const buttons = page.locator(".cc-voice-pick");
-    await expect.poll(() => captured).toBe(true);
+    // Point during the spoken request, away from the uncertain onset of the first syllable.
+    await expect.poll(() => voicedChunks).toBeGreaterThanOrEqual(4);
     for (const index of order) {
       const button = buttons.nth(index);
       await button.click();

@@ -10,7 +10,8 @@ import {
 } from "@clarkcant/contracts";
 
 import { type LiveSocket, type LiveSocketFactory, globalSocketFactory } from "./gemini-live.ts";
-import { GEMINI_LIVE_ENDPOINT, asRecord, asString, buildAudioMessage, parseFrame } from "./protocol.ts";
+import { GEMINI_LIVE_ENDPOINT, asRecord, asString, buildAudioMessage, parseFrame, parseVoiceActivity } from "./protocol.ts";
+import type { VoiceActivity } from "./provider.ts";
 import type { SpeechRecognitionAdapter } from "./recognition.ts";
 import { NEAR_MATCHABLE_KINDS } from "./transcript-normalizer.ts";
 
@@ -157,6 +158,7 @@ export function vocabularyBias(term: RecognitionTerm): string | undefined {
 
 export type TranscribeEvent =
   | { kind: "ready" }
+  | { kind: "voiceActivity"; activity: VoiceActivity }
   | { kind: "interim"; text: string }
   | { kind: "final"; text: string }
   | { kind: "providerError"; message: string }
@@ -174,6 +176,9 @@ export function parseTranscribeMessage(raw: string): TranscribeEvent[] {
 
   const events: TranscribeEvent[] = [];
   if (frame["setupComplete"] !== undefined) events.push({ kind: "ready" });
+  if (frame["voiceActivity"] !== undefined) {
+    events.push({ kind: "voiceActivity", activity: parseVoiceActivity(frame["voiceActivity"]) });
+  }
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
     const interim = asString(asRecord(server["interimInputTranscription"])?.["text"]);
@@ -253,6 +258,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   #framesDropped = 0;
 
   readonly #utteranceListeners = new Set<(utterance: RecognizedUtterance) => void>();
+  readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
 
   constructor(options: GeminiTranscribeOptions = {}) {
@@ -348,6 +354,11 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   onUtterance(listener: (utterance: RecognizedUtterance) => void): () => void {
     this.#utteranceListeners.add(listener);
     return () => this.#utteranceListeners.delete(listener);
+  }
+
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
   }
 
   onStateChange(listener: (state: VoiceState) => void): () => void {
@@ -514,6 +525,10 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
         const pending = this.#pendingReady;
         this.#pendingReady = undefined;
         pending?.resolve();
+        return;
+      }
+      case "voiceActivity": {
+        for (const listener of this.#activityListeners) listener(event.activity);
         return;
       }
       case "interim": {

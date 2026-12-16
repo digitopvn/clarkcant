@@ -48,6 +48,7 @@ import {
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
+import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
@@ -1347,6 +1348,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               if (checkPicks && !checkPicks()) return false;
               // Another client can reopen a question without sending a new user message during the file read.
               if (correction && (waiting || waitingWidget || waitingIntent || options.pendingFor?.(askIn) ||
+                hasPendingApproval(options.services, askIn, now()) ||
                 !mayRepeatImages(options.services, askIn, correction) ||
                 correctionTarget(options.services, text, correction) !== destination)) return false;
               const resolved = selectedRefs(askIn, ids);
@@ -1596,7 +1598,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const expiresAt = selection.expiresAt;
         picks = new VoiceAttachmentPicks(selection.refs);
         pickContextCurrent = () => !waiting && !waitingWidget && !waitingIntent && !options.pendingFor?.(id) &&
-          lastMessage() === original && Date.parse(now()) < expiresAt;
+          !hasPendingApproval(options.services, id, now()) && lastMessage() === original && Date.parse(now()) < expiresAt;
+        if (!pickContextCurrent()) {
+          deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+          return;
+        }
       }
 
       authenticated = true;
@@ -1756,6 +1762,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      if (picks) {
+        const input = recognizer ?? adapter;
+        if (!input.onVoiceActivity) return discardPicks();
+        input.onVoiceActivity((event) => {
+          if (picks && !closing && !picks.activity(event)) discardPicks();
+        });
+      }
       send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,

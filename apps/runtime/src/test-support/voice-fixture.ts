@@ -6,7 +6,7 @@ import {
   nowInstant,
   voiceTranscriptFragmentSchema,
 } from "@clarkcant/contracts";
-import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import type { VoiceActivity, VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 
 /**
  * A provider that answers on a script instead of over the network.
@@ -60,6 +60,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
   #state: VoiceState = "idle";
   #muted = false;
   #received = 0;
+  #turnStartBytes = 0;
   #turns = 0;
   #disconnected = false;
   #sequence = 0;
@@ -75,6 +76,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
   readonly #words: () => string | undefined;
 
   readonly #transcriptListeners = new Set<(fragment: VoiceTranscriptFragment) => void>();
+  readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
 
@@ -108,11 +110,18 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    * absence of a reply is a failing signal rather than a passing one.
    */
   sendAudio(frame: Uint8Array): void {
-    if (this.#muted || this.#disconnected) return;
+    if (this.#muted || this.#disconnected || frame.byteLength === 0) return;
+    if (this.#received === 0) {
+      for (const listener of this.#activityListeners) listener({ kind: "start", sample: this.#turnStartBytes / 2 });
+    }
     this.#received += frame.byteLength;
     if (this.#received < ANSWER_AFTER_BYTES) return;
 
+    // The one-second threshold may fall inside a frame. The next turn still starts on the next frame.
+    const endSample = (this.#turnStartBytes + ANSWER_AFTER_BYTES) / 2;
+    this.#turnStartBytes += this.#received;
     this.#received = 0;
+    for (const listener of this.#activityListeners) listener({ kind: "end", sample: endSample });
     this.#turns += 1;
     const words = (this.#words() ?? "").trim();
     this.#emit("user", words === "" ? DEFAULT_USER_WORDS : words);
@@ -149,6 +158,11 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
   onTranscript(listener: (fragment: VoiceTranscriptFragment) => void): () => void {
     this.#transcriptListeners.add(listener);
     return () => this.#transcriptListeners.delete(listener);
+  }
+
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
   }
 
   onAudio(listener: (pcm16: Uint8Array) => void): () => void {

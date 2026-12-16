@@ -5,6 +5,8 @@ import type {
   VoiceState,
 } from "@clarkcant/contracts";
 
+import type { VoiceActivity } from "./provider.ts";
+
 /**
  * The ears, as a seam of their own.
  *
@@ -45,6 +47,8 @@ export interface SpeechRecognitionAdapter {
   setMuted(muted: boolean): void;
   /** Replace the context. Applied as `capabilities.contextUpdate` says, never silently dropped while claiming otherwise. */
   updateContext(context: RecognitionContext): void;
+  /** A reopened provider stream has a new sample origin. */
+  onVoiceActivity?(listener: (event: VoiceActivity) => void): () => void;
   onUtterance(listener: (utterance: RecognizedUtterance) => void): () => void;
   onStateChange(listener: (state: VoiceState) => void): () => void;
 }

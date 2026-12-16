@@ -208,22 +208,31 @@ The origin stays with the work it started:
   The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
 - With two or more ready files, **Choose while speaking** lets you press each file in the desired order.
   Press a selected file again to remove it. Hovering or moving focus changes nothing. The remaining files
-  stay in the composer. This binds explicit choices to the first sentence. It does not infer word timestamps.
+  stay in the composer. A pending command or task approval in this conversation blocks this mode.
+  The node checks before starting and again before using the files. Choosing files never decides an approval.
   Set `attachmentPickVersion: 1` alongside the candidate selection in `auth` and require both versions in
   `ready` before starting the mic. Send each `attachment-pick` with `version: 1`, consecutive `sequence`
   from 1 through 64, `attachmentId`, `selected` and `through` (the number of 16 kHz PCM samples sent on this
-  socket). The node checks the sample count and allows at most 15 seconds from the first pick to the provider
-  boundary, within the original two minutes. A pause alone cannot close the request. On
-  `freeze-attachment-picks`, echo the version, sequence and ordered ids as `attachment-picks-frozen` within
-  four seconds only if they match exactly. This is automatic. Only `attachments-used` confirms storage.
-  Ending, muting or losing the connection before agreement, a competing message, a pending interaction or
-  an empty or inconsistent selection cancels the request. Start again with the files still in the composer.
+  socket). The node checks this count. A press can fall anywhere from `through` to the end of the next
+  audio chunk. For every press, including deselection, that whole range must fit inside the first speech
+  interval the active recognition provider reports. The node compares input sample positions, so a late
+  transcript cannot extend this interval. Speech boundaries provide no word or sentence timestamps.
+  Both elapsed time and audio since the first press are limited to 15 seconds within the original two minutes.
+  A pause alone cannot close the request. If the final transcript arrives first, the node waits up to four
+  seconds for the speech boundaries. Once it has the transcript and both boundaries, it sends
+  `freeze-attachment-picks`. Automatically echo the version, sequence and ordered ids as
+  `attachment-picks-frozen` within four seconds only if they match exactly. Only `attachments-used` confirms storage.
+  Missing or ambiguous timing, a press that crosses a boundary, a competing message, a pending interaction
+  or an empty or inconsistent selection cancels the request with `VOICE_ATTACHMENTS_UNAVAILABLE`.
+  Ending, muting or losing the connection before agreement also cancels it. The node never retries with
+  text alone. Resolve any pending approval, then try again with the files still in the composer.
 - To correct the destination after a spoken PNG selection, wait for the reply and say, for example, “Add those
   same images to the Atlas README.” This works once, on the next utterance of the same connection, within the
   original two minutes. The node checks the latest user message, ordered references and bytes again. It cannot
-  reuse the selection across a pending interaction, another user message or an existing README task for the
-  first request. An accepted correction stores the same references on the new message without a second
-  `attachments-used` receipt. If the selection is unavailable, check the earlier request before selecting again.
+  reuse the selection while an interaction or approval is pending, after another user message or if a README
+  task already exists for the first request. An accepted correction stores the same references on the new
+  message without a second `attachments-used` receipt. If the selection is unavailable, check the earlier
+  request before selecting again.
 - For a README draft, name one indexed local Git project and its README in the same typed or spoken request as the
   [selection](../apps/runtime/src/selected-images.ts). Attach one to eight distinct, nonblank static PNGs in the
   desired order, totaling at most 8 MiB. Only the host sets the optional

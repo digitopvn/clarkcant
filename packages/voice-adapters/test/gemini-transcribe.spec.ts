@@ -12,6 +12,7 @@ import {
   transcribeVocabulary,
   vocabularyBias,
 } from "../src/gemini-transcribe.ts";
+import type { VoiceActivity } from "../src/index.ts";
 import { containsCredential } from "../src/protocol.ts";
 
 /**
@@ -200,6 +201,26 @@ describe("reading the provider's messages", () => {
 });
 
 describe("a transcription session", () => {
+  it("keeps activity independent of hypotheses and finals, including when they share a frame", async () => {
+    const { socket, adapter, utterances } = await started();
+    const activity: VoiceActivity[] = [];
+    const unsubscribe = adapter.onVoiceActivity((event) => activity.push(event));
+    socket.deliver({
+      voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" },
+      serverContent: { interimInputTranscription: { text: "choose" } },
+    });
+    socket.deliver({ serverContent: { inputTranscription: { text: "choose these", audioOffset: "0.1s" } } });
+    expect(activity).toEqual([{ kind: "start", sample: 0 }]);
+    expect(utterances.map((utterance) => [utterance.text, utterance.isFinal])).toEqual([["choose", false], ["choose these", true]]);
+
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "1.125s" } });
+    socket.deliver({ voiceActivity: { type: "UNKNOWN", audioOffset: "2s" } });
+    unsubscribe();
+    socket.deliver({ voiceActivity: null });
+    expect(activity).toEqual([{ kind: "start", sample: 0 }, { kind: "end", sample: 18_000 }, { kind: "invalid" }]);
+    expect(utterances).toHaveLength(2);
+  });
+
   it("keeps the credential in the connection URL and out of every message body", async () => {
     const { socket, urls, adapter } = await started();
     adapter.sendAudio(new Uint8Array([1, 2, 3, 4]));

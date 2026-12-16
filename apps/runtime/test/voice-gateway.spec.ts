@@ -8,7 +8,7 @@ import {
   type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
   type VoiceState,
 } from "@clarkcant/contracts";
-import { applyTaskEvent, createTask } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, requestApproval } from "@clarkcant/core";
 import {
   createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
@@ -73,6 +73,11 @@ class FakeAdapter implements VoiceProviderAdapter {
   disconnected = 0;
   muted = false;
   readonly frames: Uint8Array[] = [];
+  activity: (event: { kind: "start" | "end"; sample: number }) => void = () => {};
+  onVoiceActivity(listener: (event: { kind: "start" | "end"; sample: number }) => void): () => void {
+    this.activity = listener;
+    return () => { this.activity = () => {}; };
+  }
   #onState: ((state: VoiceState) => void) | undefined;
   #onTranscript: Parameters<VoiceProviderAdapter["onTranscript"]>[0] | undefined;
   #onAudio: ((pcm16: Uint8Array) => void) | undefined;
@@ -323,12 +328,83 @@ describe("one spoken turn with selected files", () => {
     return { client, files, ids, pick, confirm, audio };
   }
 
+  function waitForApproval() {
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    const deps = { ...services.conductor, now: () => clock };
+    const task = createTask(deps, {
+      conversationId: CONVERSATION, goal: "Update the README",
+      principal: { kind: "user", nodeId: nodeIdSchema.parse(nodeId), principalId: principalIdSchema.parse(ownerPrincipalId) },
+    });
+    applyTaskEvent(deps, task.taskId, "resolve.start");
+    advanceResolving(deps, task.taskId, { kind: "ready", executionNodeId: nodeId });
+    applyTaskEvent(deps, task.taskId, "dispatch.acknowledged");
+    expect(applyTaskEvent(deps, task.taskId, "run.needs_approval").ok).toBe(true);
+    requestApproval(deps, {
+      taskId: task.taskId, operationDigest: `sha256:task-effect:${task.taskId}:readme.write@1`,
+      operationDescription: task.goal, effectCategory: "local-write", ttlMs: 900_000,
+    });
+  }
+
+  it("refuses to start picking while a task awaits approval in the conversation", async () => {
+    const files = await Promise.all(["a.png", "b.png"].map((name, i) => upload(name, png(10 + i))));
+    waitForApproval();
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, attachmentPickVersion: 1,
+      attachmentSelection: { version: 1, attachmentIds: files.map((file) => file.attachmentId) } });
+    const response = await client.waitFor((msg) => !msg.binary &&
+      ["denied", "ready"].includes(String(msg.control["type"])), "pick authentication");
+    expect(response).toMatchObject({ control: { type: "denied", code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    expect(adapter.connected).toBe(0);
+    expect(spokenTurns()).toEqual([]);
+  });
+
+  it("never binds the second sentence's pick to a delayed first final", async () => {
+    const { client, pick, audio } = await picking();
+    audio();
+    pick(1, 2048, 2);
+    audio();
+    audio();
+    pick(2, 6144, 1);
+    audio();
+    await expect.poll(() => adapter.frames.length).toBe(4);
+    // All the provider events arrive late. The two gesture positions straddle the real end of speech.
+    adapter.activity({ kind: "start", sample: 0 });
+    adapter.activity({ kind: "end", sample: 4096 });
+    sayFor(adapter, "Describe this image");
+    const first = await client.waitFor((msg) => !msg.binary &&
+      ["error", "freeze-attachment-picks"].includes(String(msg.control["type"])), "reject the ambiguous selection");
+    expect(first).toMatchObject({ control: { type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(spokenTurns()).toEqual([]);
+    expect(receipts(client)).toHaveLength(0);
+  });
+
+  it.each(["before onset", "straddling the end", "second onset", "no onset", "future offset", "late change"])(
+    "rejects gestures with ambiguous speech boundaries (%s)", async (reason) => {
+      const { client, pick, audio } = await picking();
+      audio();
+      pick(1, 2048, 1);
+      audio();
+      await expect.poll(() => adapter.frames.length).toBe(2);
+      if (reason !== "no onset") adapter.activity({ kind: "start", sample: reason === "before onset" ? 2304 : 0 });
+      if (reason === "second onset") adapter.activity({ kind: "start", sample: 3000 });
+      adapter.activity({ kind: "end", sample: reason === "straddling the end" ? 4095 : reason === "future offset" ? 4200 : 4096 });
+      if (reason === "late change") pick(2, 4096, 2);
+      await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+      await client.closed;
+      expect(spokenTurns()).toEqual([]);
+      expect(receipts(client)).toHaveLength(0);
+    },
+  );
+
   it("binds corrected picks in gesture order across a pause, then waits for agreement on the exact subset", async () => {
     const { client, files, ids, pick, confirm, audio } = await picking();
     audio();
     pick(1, 2048, 2);
     audio();
     await expect.poll(() => adapter.frames.length).toBe(2);
+    adapter.activity({ kind: "start", sample: 1024 });
     adapter.emitTranscript("So sánh ảnh này", "user");
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(spokenTurns()).toEqual([]);
@@ -343,6 +419,10 @@ describe("one spoken turn with selected files", () => {
     other.auth(token, CONVERSATION);
     expect(await other.control("denied")).toMatchObject({ control: { code: "VOICE_SESSION_BUSY" } });
     adapter.emitTranscript(" với ảnh này", "user", true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(spokenTurns()).toEqual([]);
+    expect(client.received.some((msg) => !msg.binary && msg.control["type"] === "freeze-attachment-picks")).toBe(false);
+    adapter.activity({ kind: "end", sample: 6144 });
     const expected = [ids[2]!, ids[1]!];
     expect(await client.control("freeze-attachment-picks")).toMatchObject({
       control: { version: 1, sequence: 4, attachmentIds: expected },
@@ -383,14 +463,17 @@ describe("one spoken turn with selected files", () => {
     },
   );
 
-  it.each(["late gesture", "different files", "stale sequence", "another client", "changed bytes", "expired", "provider loss", "end"])(
+  it.each(["late gesture", "different files", "stale sequence", "another client", "approval", "changed bytes", "expired", "provider loss", "end"])(
     "abandons a frozen request with no effect on %s", async (reason) => {
       const { client, files, ids, pick, confirm, audio } = await picking();
       pick(1, 0, 1);
       audio();
       await expect.poll(() => adapter.frames.length).toBe(1);
+      adapter.activity({ kind: "start", sample: 0 });
+      adapter.activity({ kind: "end", sample: 2048 });
       sayFor(adapter, "Show this picture");
       await client.control("freeze-attachment-picks");
+      if (reason === "approval") waitForApproval();
       if (reason === "another client") {
         const result = await handleRequest({ services }, {
           method: "POST", path: `/conversations/${CONVERSATION}/messages`, query: {},
