@@ -21,12 +21,19 @@ import { readRepoIdentity, type RepoIdentity, type RepoSafetyOptions } from "./w
 
 const run = promisify(execFile);
 
+/** Authorized creation uses normal Git checkout settings, including the user's smudge filters. */
+async function admissionGit(args: readonly string[], cwd: string): Promise<string> {
+  const { stdout } = await run("git", [...args], { cwd, encoding: "utf8", windowsHide: true });
+  return stdout.trim();
+}
+
 /** Start Git outside the checkout and give it neither host credentials nor inherited Git overrides. */
 export async function managedGitBytes(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
   signal?.throwIfAborted();
   const { stdout } = await run("git", [
     "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-    "-C", cwd, ...args,
+    // The status check inside worktree removal must also see a new file hidden by repository preferences.
+    "-c", "status.showUntrackedFiles=all", "-C", cwd, ...args,
   ], {
     cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "buffer", maxBuffer: 16 * 1024 * 1024,
     env: {
@@ -38,7 +45,7 @@ export async function managedGitBytes(cwd: string, args: readonly string[], sign
   return stdout;
 }
 
-async function git(args: readonly string[], cwd: string): Promise<string> {
+async function inspectionGit(args: readonly string[], cwd: string): Promise<string> {
   return (await managedGitBytes(cwd, args)).toString("utf8").trim();
 }
 
@@ -219,7 +226,7 @@ function canonical(path: string): string {
 export async function ensureManagedWorktree(
   input: { repoPath: string; worktreesDir: string; taskId: string } & RepoSafetyOptions,
 ): Promise<ManagedWorktreeOutcome> {
-  const gitRun = input.git ?? git;
+  const gitRun = input.git ?? admissionGit;
   let identity: RepoIdentity;
   try {
     identity = await readRepoIdentity(input.repoPath, { git: gitRun });
@@ -250,7 +257,6 @@ export async function ensureManagedWorktree(
       }
     }
     await mkdir(dirname(path), { recursive: true });
-    await checkConfig(repo);
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
     let baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
@@ -288,7 +294,7 @@ export type RemoveOutcome = { removed: true } | { removed: false; reason: string
 export async function removeManagedWorktree(
   input: { repoPath: string; path: string } & RepoSafetyOptions,
 ): Promise<RemoveOutcome> {
-  const gitRun = input.git ?? git;
+  const gitRun = input.git ?? inspectionGit;
   try {
     await checkConfig(input.repoPath);
     await checkManagedCheckout(input.repoPath, input.path);
@@ -317,7 +323,7 @@ export interface FoundWorktree {
  * or whose repository has moved or forgotten it, is not the node's to judge and is left out rather than guessed at.
  */
 export async function findManagedWorktrees(input: { worktreesDir: string } & RepoSafetyOptions): Promise<FoundWorktree[]> {
-  const gitRun = input.git ?? git;
+  const gitRun = input.git ?? inspectionGit;
   const root = resolve(input.worktreesDir);
   let names: string[];
   try {

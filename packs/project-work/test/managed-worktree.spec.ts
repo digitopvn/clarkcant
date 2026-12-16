@@ -67,6 +67,36 @@ afterEach(async () => {
 });
 
 describe("a task works in its own worktree, never in the person's tree", () => {
+  it("admits a repository with an unused local filter setting while inspection stays conservative", async () => {
+    const repoPath = makeRepo();
+    git(repoPath, ["config", "filter.lfs.required", "true"]);
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_unused" });
+    if (!made.ok) throw new Error(made.message);
+    expect(readFileSync(join(made.worktree.path, "readme.txt"), "utf8")).toBe("original\n");
+    expect((await captureManagedDiff(made.worktree, now)).verdict).toBe("not-verified");
+    expect((await removeManagedWorktree(made.worktree)).removed).toBe(false);
+  });
+
+  it("applies the user's checkout filter to the task's files at admission", async () => {
+    const repoPath = makeRepo();
+    writeFileSync(join(repoPath, ".gitattributes"), "readme.txt filter=expand\n");
+    git(repoPath, ["add", ".gitattributes"]);
+    git(repoPath, ["commit", "-m", "use the configured checkout filter"]);
+    const config = join(tempDir("managed-config"), "gitconfig");
+    git(repoPath, ["config", "--file", config, "filter.expand.smudge", "sed s/original/expanded/"]);
+    const previous = process.env.GIT_CONFIG_GLOBAL;
+    try {
+      process.env.GIT_CONFIG_GLOBAL = config;
+      const made = await ensureManagedWorktree({ repoPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_expand" });
+      if (!made.ok) throw new Error(made.message);
+      expect(readFileSync(join(made.worktree.path, "readme.txt"), "utf8")).toBe("expanded\n");
+      expect(readFileSync(join(repoPath, "readme.txt"), "utf8")).toBe("original\n");
+    } finally {
+      if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = previous;
+    }
+  });
+
   it("makes a worktree of HEAD under the node's directory, on a branch named for the task", async () => {
     const repo = makeRepo();
     const worktreesDir = tempDir("managed-worktrees");
@@ -269,6 +299,20 @@ describe("a task's Git diff", () => {
 });
 
 describe("taking a finished task's worktree away", () => {
+  it("keeps new files even when local status settings hide them from Git's removal check", async () => {
+    const repoPath = makeRepo();
+    git(repoPath, ["config", "status.showUntrackedFiles", "no"]);
+    const worktreesDir = tempDir("managed-worktrees");
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir, taskId: "task_draft" });
+    if (!made.ok) throw new Error(made.message);
+    const draft = join(made.worktree.path, "draft.txt");
+    writeFileSync(draft, "draft\n");
+    expect(git(made.worktree.path, ["status", "--porcelain"])).toBe("");
+    expect(await findManagedWorktrees({ worktreesDir })).toMatchObject([{ dirty: true }]);
+    expect((await removeManagedWorktree(made.worktree)).removed).toBe(false);
+    expect(readFileSync(draft, "utf8")).toBe("draft\n");
+  });
+
   it("removes a clean worktree and keeps the branch with what the task committed", async () => {
     const repo = makeRepo();
     const made = await ensureManagedWorktree({ repoPath: repo, worktreesDir: tempDir("managed-worktrees"), taskId: "task_5" });
