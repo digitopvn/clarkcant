@@ -90,12 +90,12 @@ function mayResolve(tasks: TaskServiceDeps, principalId: string, taskId: string)
 export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lookupPublicWebsite): ToolDefinition {
   return {
     name: "capture_project_homepage",
-    label: "Chụp trang chủ công khai để xem trước",
+    label: "Chụp trang chủ và hướng dẫn công khai khi phù hợp",
     description: "For a direct request to screenshot a named project's website, pass only the exact project name. " +
       "The host queues the public homepage and, only for multiple website shots, a verified guide for local review. No URL, login, dashboard, " +
       "saved image, model transfer or README edit. Acknowledge the queue without polling or claiming success. " +
       "If refused, ask for clarification. Never use a shell, search, or another browser tool as a fallback.",
-    promptSnippet: "capture_project_homepage — capture one named project's public homepage for local review",
+    promptSnippet: "capture_project_homepage — preview a named project's public homepage and, for multiple website shots, an eligible guide",
     parameters: {
       type: "object", additionalProperties: false, required: ["project"],
       properties: { project: { type: "string", minLength: 1, maxLength: 100 } },

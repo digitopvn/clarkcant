@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 
 import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver } from "@clarkcant/browser-playwright";
 import { digestSchema, observationIdSchema, type AutomationAction, type Digest } from "@clarkcant/contracts";
@@ -166,6 +166,14 @@ export async function resolveProjectHomepage(
   } catch {
     return;
   }
+}
+
+/** Revalidate a review after the optional document has settled, including a failed navigation. */
+export async function stillCurrentWebsite(
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, expected: Readonly<Website>,
+): Promise<boolean> {
+  const current = await resolveProjectHomepage(host, name, taskId, signal, expected.guidePath !== undefined);
+  return isDeepStrictEqual(current, expected);
 }
 
 /** Public overview only. Return bytes for local review, with no persistence or model transfer. */

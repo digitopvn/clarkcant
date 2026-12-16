@@ -9,7 +9,7 @@ import { getTask, recordRun, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
-import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
+import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteCaptureRequested } from "./website-capture-tool.ts";
 
@@ -145,6 +145,9 @@ export async function runWebsiteCapture(input: {
         if (first?.ok && next?.ok) shots.push({ ref: origin + guide.guidePath, frame: second.frame });
       }
     }
+    // Navigation can fail before the guide's own final check. Even a partial result must still
+    // describe the approved checkout and public origin after all browser and pixel work.
+    if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
   }
   const endedAt = deps.now();
   const expiresAt = instantSchema.parse(new Date(Date.parse(endedAt) + previewLifetime).toISOString());

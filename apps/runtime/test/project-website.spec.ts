@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import {
-  captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, publicHomepage, resolveProjectHomepage, type WebsiteCaptureHost,
+  captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, publicHomepage, resolveProjectHomepage, stillCurrentWebsite, type WebsiteCaptureHost,
 } from "../src/project-website.ts";
 
 const { it, settled } = trackedTests(45_000);
@@ -168,6 +168,21 @@ describe("project website capture", () => {
       expect(result).toEqual({ ok: false, reason: "permission" });
       expect(checks).toEqual(deny === "observe" ? [[guide, "observe"]] : [[guide, "observe"], [guide, "capture"]]);
     }
+  });
+
+  it("rechecks the approved checkout and public metadata even when only the homepage can be offered", async () => {
+    const { path } = repository(remote, "first", readme + "[Guide](https://atlas.invalid/guides/setup)");
+    const taskId = "task_public_site";
+    const signal = new AbortController().signal;
+    const host = { projects, lookupPublicWebsite: async () => homepage };
+    const site = await resolveProjectHomepage(host, "Atlas", taskId, signal, true);
+    if (!site?.guidePath) throw new Error("Missing guide");
+    const current = (origin = homepage) =>
+      stillCurrentWebsite({ projects, lookupPublicWebsite: async () => origin }, "Atlas", taskId, signal, site);
+    expect(await current()).toBe(true);
+    expect(await current("https://other.invalid")).toBe(false);
+    git(path, "commit", "--allow-empty", "-m", "advance while navigating");
+    expect(await current()).toBe(false);
   });
 
   it("does not offer hidden examples, alternate origins, normalized paths or private actions as guides", async () => {
