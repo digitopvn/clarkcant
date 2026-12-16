@@ -15,7 +15,7 @@ import {
   CORE_TOOLS,
   TOOL_FAMILIES,
   hintedFamilies,
-  planToolDisclosure,
+  imageToolScope, planToolDisclosure,
   toolDisclosureFromEnv,
 } from "../src/tool-disclosure.ts";
 import { png } from "./fixtures/selected-images.ts";
@@ -222,6 +222,69 @@ describe("the model turn applies the plan through the adapter", () => {
   const request = { ...message, userMessageId: "msg_images", attached: true as const, messageId: "m1" };
   const localTools = ["find_project", "search_files", "run_command", "terminal_open", "terminal_run", "terminal_read"];
   const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);
+  const alternatives = [
+    ...localTools, "search_history", "search_directory", "start_browser_task", "invoke_capability", "draft_readme_images",
+    "inspect_ui", "perform_widget_action", "request_secret", "another_capture_tool",
+  ];
+  it.each(["Take a screenshot of https://example.org", "Chụp trang web https://example.org",
+    "Explain how a website can detect screen capture", "Find the screenshot in my website project"])(
+    "keeps ordinary work and direct site URLs on the established tool path (%s)", async (text) => {
+      const adapter = new CountingAdapter({ script: ["OK"] });
+      const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, extraTools: websiteTools });
+      await turn!.answer({ ...message, channel: "chat", text, messageId: "m1" });
+      expect(adapter.activeToolNames("fake-session-1")).toContain("start_browser_task");
+    });
+
+  it("keeps mixed project and address captures out of other tools", () => {
+    expect(imageToolScope("Take screenshots of the Atlas website and dashboard for the README at https://other.example", "voice", [])).toBe("website");
+    expect(imageToolScope("Chụp ảnh trang chủ của Atlas tại https://other.example", "voice", [])).toBe("website");
+    expect(imageToolScope("Screenshot the website at example.org", "voice", [])).toBeUndefined();
+  });
+
+  const websiteTools = () => ["ask_user", "stop_work", "capture_project_homepage", ...alternatives].map(tool);
+
+  it.each(["all", "progressive"] as const)("reserves a website capture turn for public review with disclosure %s", async (mode) => {
+    const adapter = new CountingAdapter({ script: ["OK", "OK", "OK", "OK"] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: websiteTools,
+      ...(mode === "progressive" ? { toolDisclosure: async (input) => planToolDisclosure({ mode, ...input }) } : {}),
+    });
+    await turn!.answer({ ...message, text: "Run git status", messageId: "m1" });
+    expect(adapter.activeToolNames("fake-session-1")).toContain("run_command");
+    await turn!.answer({ ...message, text: "Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.", messageId: "m2" });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["stop_work", "capture_project_homepage"]);
+    expect(adapter.allPrompts()[1]).toContain("Mention other work only if requested");
+    await turn!.answer({ ...request, channel: "chat", text: "Take a screenshot of the Multix website.", messageId: "m3" });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["stop_work", "capture_project_homepage"]);
+    await turn!.answer({ ...request, channel: "chat", text: "Add these website screenshots to the Multix README.", messageId: "m4" });
+    expect(adapter.activeToolNames("fake-session-1")).toContain("draft_readme_images");
+    expect(adapter.activeToolNames("fake-session-1")).not.toContain("capture_project_homepage");
+  });
+
+  it("blocks alternate tools both before and after a refused capture when the adapter cannot narrow tools", async () => {
+    class FailingAdapter extends CountingAdapter {
+      override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
+    }
+    const calls = [...alternatives, "capture_project_homepage", ...alternatives].map((name) => ({ name, params: {} }));
+    const adapter = new FailingAdapter({ script: [
+      { callTools: calls, reply: "Which project?" },
+      { callTools: calls.slice(alternatives.length), reply: "Which website?" },
+      { callTool: { name: "run_command", params: {} }, reply: "Done." },
+    ] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: () => websiteTools().map((entry) => entry.name === "capture_project_homepage"
+        ? { ...entry, execute: async () => ({ text: "No capture started." }) } : entry),
+    });
+    const ran: string[] = [];
+    const onEvent = (event: ModelTurnEvent) => { if (event.type === "tool-start") ran.push(event.name); };
+    await turn!.answer({ ...message, channel: "chat", text: "Chụp ảnh trang chủ của Multix hay Atlas?", messageId: "m1", onEvent });
+    expect(ran).toEqual(["capture_project_homepage"]);
+    await turn!.answer({ ...message, text: "What is Multix?", messageId: "m2", onEvent });
+    expect(ran).toEqual(["capture_project_homepage", "capture_project_homepage"]);
+    await turn!.answer({ ...message, text: "Run git status", messageId: "m3", onEvent });
+    expect(ran.at(-1)).toBe("run_command");
+  });
 
   it.each(["Thêm mấy ảnh này vào. của", "Thêm mấy ảnh này vào dễ ở mở của",
     "Thêm mấy ảnh này vào dự án Atlas.", "Add these pictures to my project.",

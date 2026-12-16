@@ -1272,7 +1272,7 @@ export interface RunTaskResult {
 
 /** What a run reported about itself: the only evidence a dispatched task is settled on. */
 export interface ReportedEvidence {
-  kind: "exit-status" | "file-diff" | "api-receipt" | "read-after-write" | "test-output";
+  kind: "exit-status" | "file-diff" | "api-receipt" | "read-after-write" | "test-output" | "screenshot";
   summary: string;
   verified: boolean;
 }

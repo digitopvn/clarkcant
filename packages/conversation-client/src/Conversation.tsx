@@ -482,6 +482,8 @@ export function Conversation({
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
     ...(onOpenConversation === undefined ? {} : { openConversation: onOpenConversation }),
     newConversation: restartSession,
+    addFiles,
+    chips,
   });
 
   const renderSurface = useSurfaceRenderer({

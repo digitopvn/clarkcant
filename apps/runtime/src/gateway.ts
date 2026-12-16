@@ -9,7 +9,7 @@ import { receivePeerNotice } from "./peer-notices.ts";
 import { receivePeerSkip } from "./peer-skip.ts";
 import { type PairingDeps } from "./peers.ts";
 import { type NodeServices } from "./services.ts";
-import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail, tokenMatches } from "./routes/http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail, readJson, tokenMatches } from "./routes/http.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
@@ -17,6 +17,7 @@ import { handleVoiceRoutes } from "./routes/voice.ts";
 import { handleFrameGrantFixtureRoutes } from "./routes/frame-grant-fixture.ts";
 import { handleBrowserTokenFixtureRoutes, handleBrowserTokenRoutes } from "./routes/browser-tokens.ts";
 import { handleUpdateCheckFixtureRoutes } from "./routes/update-check-fixture.ts";
+import { websitePreviewBytes } from "./website-capture-task.ts";
 import { handleControlRoutes } from "./routes/control.ts";
 import { handleTerminalRoutes } from "./routes/terminals.ts";
 import { handleProviderRoutes } from "./routes/providers.ts";
@@ -269,6 +270,20 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   if (browserTokenFixtureResponse !== undefined) return browserTokenFixtureResponse;
   const updateCheckFixtureResponse = await handleUpdateCheckFixtureRoutes({ services, request, segments });
   if (updateCheckFixtureResponse !== undefined) return updateCheckFixtureResponse;
+
+  if (request.method === "POST" && segments.length === 3 && segments[0] === "tasks" && segments[2] === "website-preview") {
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
+    const body = readJson(request);
+    if (!body.ok) return body.response;
+    const bytes = websitePreviewBytes(services.conductor, services.projects, services.runtime.identity.ownerPrincipalId,
+      segments[1] ?? "", body.value);
+    if (!bytes) return fail(410, "PREVIEW_NOT_FOUND", "This preview is no longer available.");
+    return { status: 200, body: null, binary: { bytes, contentType: "image/png", cache: "no-store" } };
+  }
 
   const controlResponse = await handleControlRoutes({ services, request, segments, at });
   if (controlResponse !== undefined) return controlResponse;

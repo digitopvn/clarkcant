@@ -15,6 +15,7 @@ import { settleCommandAction } from "./command-card.tsx";
 import { canPickFolder, pickFolderOnDesktop } from "./desktop-compact.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import { nodeDecidedRefusal, nodeViewRefusalText, refusalReason, refusalSentence, retryNext, retryableFailure } from "./node-view-refusal.ts";
 import type { TerminalFirstState } from "./terminal-card.tsx";
 import { signInStartRefused, signOutRefused, signOutSettled, useProviderSignIns } from "./use-provider-sign-ins.ts";
@@ -52,6 +53,9 @@ export interface BlockActionsDeps {
   openConversation?: (conversationId: string) => void;
   /** Starts a new conversation and keeps this one, as `/new` does. */
   newConversation?: () => void;
+  /** The same upload path used by the file picker. Reviews never send a message. */
+  addFiles?: AttachmentComposerState["addFiles"];
+  chips?: AttachmentComposerState["chips"];
 }
 
 /**
@@ -571,6 +575,8 @@ function sessionOutcome(view: WidgetDevSessionView, t: (key: MessageKey) => stri
  */
 export function useBlockActions({
   client,
+  addFiles,
+  chips,
   conversationId,
   timeline,
   applyTimeline,
@@ -1005,6 +1011,15 @@ export function useBlockActions({
 
   return useMemo<BlockActions>(
     () => ({
+      ...(addFiles && chips && conversationId && timeline?.conversationId === conversationId ? {
+        websitePreview: {
+          conversationId, addFiles, chips,
+          async read(taskId, binding, signal) {
+            if (binding.conversationId !== conversationId) throw new GatewayError(403, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
+            return client.websitePreview(taskId, binding, signal);
+          },
+        },
+      } : {}),
       onApprovalDecide: decideApproval,
       decidedApprovals,
       deniedApprovals,
@@ -1074,6 +1089,10 @@ export function useBlockActions({
       ...modelPicker,
     }),
     [
+      addFiles,
+      chips,
+      client,
+      timeline?.conversationId,
       modelPicker,
       answeredFeedbackCards,
       client,

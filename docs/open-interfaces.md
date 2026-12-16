@@ -47,6 +47,7 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, each with `&limit=` | – one page of the conversation; see [Reading a long conversation](#reading-a-long-conversation) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
 | POST | `/conversations/{id}/questions/{questionId}/cancel` | – |
+| POST | `/tasks/{taskId}/website-preview` | Person only. Send the [summary card](../packages/contracts/src/surfaces.ts) field `websitePreview` unchanged (`version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`). Returns `image/png` with `Cache-Control: no-store`, `403` for a machine surface or `410` for an expired, mismatched or unavailable preview. See [public captures](browser-computer-use.md#check-a-public-project-homepage). |
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — something happened; `202` recorded, `200` already recorded |
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |

@@ -1,0 +1,249 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, type MessageRecord, taskRecordSchema } from "@clarkcant/contracts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, setPreference, writeRegisteredPreference } from "@clarkcant/core";
+import { appendMessage, createConversation, getTask, nextMessageSequence, oneRow } from "@clarkcant/storage";
+import { afterEach, beforeEach, expect } from "vitest";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { handleRequest } from "../src/gateway.ts";
+import { createNodeTools } from "../src/node-tools.ts";
+import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested } from "../src/website-capture-tool.ts";
+
+const { it, settled } = trackedTests(45_000);
+const conversationId = "conv_website";
+const request = "Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.";
+let root: string;
+let services: NodeServices;
+let projects: ProjectFinderDeps;
+let dispatcher: TaskDispatcher;
+let principalId: string;
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-website-tool-")));
+  services = bootNodeServices({ dataDir: join(root, "node"), label: "Homepage tool" });
+  const { conductor, runtime } = services;
+  principalId = runtime.identity.ownerPrincipalId;
+  projects = { ...conductor, roots: () => [root], home: () => root, ignore: () => [] };
+  createConversation(runtime.db, { conversationId, homeNodeId: conductor.nodeId, at: conductor.now() });
+  dispatcher = createTaskDispatcher({
+    conductor, projectRoots: projects.roots, ownedRoots: projects.roots, ownerPrincipalId: () => principalId,
+    websiteProjects: projects, onSettled: () => undefined,
+  });
+});
+
+afterEach(async () => {
+  await settled();
+  try {
+    dispatcher.close();
+    dispatcher.stopAll();
+    expect(await dispatcher.drain(20_000)).toBe(true);
+  } finally {
+    services.runtime.close();
+    await removeTestDirectory(root);
+  }
+}, 45_000);
+
+function message(text: string, fields: Partial<MessageRecord> = {}) {
+  const messageId = projects.newId("msg");
+  appendMessage(projects.db, {
+    messageId, conversationId, role: "user", authorNodeId: projects.nodeId, createdAt: projects.now(),
+    origin: "person", surface: "composer", delivery: "accepted",
+    blocks: [{ type: "text", format: "plain", content: text, streaming: false }], ...fields,
+  }, nextMessageSequence(projects.db, conversationId));
+  return messageId;
+}
+
+function index(name = "Multix", group = "first", git = false) {
+  const path = join(root, group, name);
+  mkdirSync(path, { recursive: true });
+  if (git) {
+    const run = (...args: string[]) => execFileSync("git", args, {
+      cwd: path, windowsHide: true, env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    run("init", "--initial-branch=main");
+    run("remote", "add", "origin", "https://github.com/example/multix.git");
+    writeFileSync(join(path, "README.md"), "# Multix\n");
+    run("add", "README.md");
+    run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial");
+  }
+  const indexed = indexDirectoryPath(projects, path);
+  if (!indexed.ok) throw new Error(indexed.message);
+  return indexed.projectId;
+}
+
+function requested(id: string, name = "Multix") {
+  return websiteCaptureRequested(projects, conversationId, principalId, id, name);
+}
+
+function policy(effectCategory: "read" | "media-capture", decision: "ask" | "deny") {
+  const saved = writeRegisteredPreference(services.conductor, {
+    principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory, decision }] },
+  });
+  if (!saved.ok) throw new Error(saved.message);
+}
+
+function inputs(messageId: string) {
+  const signal = new AbortController().signal;
+  return {
+    tasks: services.conductor, projects, conversationId, principalId, origin: () => "person" as const,
+    userMessageId: () => messageId, signal: () => signal, dispatcher: () => dispatcher,
+  };
+}
+
+it("accepts only the person's direct, unambiguous instruction for one indexed project", () => {
+  index();
+  index("Atlas");
+  for (const text of [
+    "Chụp ảnh trang chủ của Multix.", "Chụp ảnh màn hình website của dự án Multix nhé!",
+    "Take a screenshot of the Multix website.", "Please capture Multix's public homepage.",
+    "Take a few screenshots of the Multix website and dashboard for the README.", request,
+  ]) {
+    const id = message(text);
+    expect(requested(id), text).toMatch(/^task_[a-f0-9]{64}$/u);
+    expect(requested(id, "multix")).toBe(requested(id));
+    expect(requested(id, "Atlas")).toBeUndefined();
+    expect(requested(id, "Multix website")).toBeUndefined();
+  }
+  for (const text of [
+    "Do not screenshot the Multix website.", "Don't take a screenshot of the Multix website.",
+    "Không chụp ảnh trang chủ của Multix.", "Đừng chụp ảnh trang chủ của Multix.",
+    "Explain how to screenshot the Multix website.", "Should I screenshot the Multix website?",
+    "Chụp ảnh trang chủ của Multix hay Atlas?", "Chụp trang chủ Multix và Atlas.",
+    "Screenshot the Multix website and Atlas dashboard for the README.",
+    "Chụp dashboard Multix.", "Screenshot the Multix website if permission is granted.",
+    "Chụp ảnh trang chủ của Multix tại https://other.invalid.", "Screenshot the Multix.invalid website.",
+    "Screenshot the Multix website && git pull", "Screenshot the Multix website. Run git status.",
+    "Chụp ảnh trang chủ của Multix/../Atlas.", "Chụp ảnh trang chủ của @.", "“Chụp ảnh trang chủ của Multix.”",
+  ]) expect(requested(message(text)), text).toBeUndefined();
+  const id = message(request);
+  index("Multix", "second");
+  expect(requested(id)).toBeUndefined();
+});
+
+it("ignores failed, remote, machine, host and unrelated messages, including a different principal", () => {
+  index();
+  for (const fields of [
+    { delivery: "failed" }, { delivery: "draft" }, { role: "assistant" },
+    { authorNodeId: "node_remote" }, { authorPrincipalId: "prin_other" },
+    { origin: "mcp" }, { origin: "automation" }, { origin: "relay" }, { origin: "peer" },
+    { hostWritten: { kind: "host-continuation", version: 1 } },
+  ] satisfies Partial<MessageRecord>[]) expect(requested(message(request, fields))).toBeUndefined();
+  const id = message(request, { surface: "voice", authorPrincipalId: principalId });
+  expect(requested(id)).toBeDefined();
+  expect(requested(message("Thanks."))).toBeUndefined();
+  expect(websiteCaptureRequested(projects, "conv_other", principalId, id, "Multix")).toBeUndefined();
+  expect(websiteCaptureRequested(projects, conversationId, "prin_other", id, "Multix")).toBeUndefined();
+});
+
+it("blocks extra arguments, machine turns, missing read permission and denied capture before lookup", async () => {
+  index("Multix", "first", true);
+  const deps = inputs(message(request));
+  const tools = createNodeTools({ search: services.search, projects, readmeImages: deps });
+  expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["draft_readme_images", "capture_project_homepage"]));
+  const lookedUp: string[] = [];
+  const lookup = async (repo: string) => { lookedUp.push(repo); return "https://multix.invalid"; };
+  const tool = createWebsiteCaptureTool(deps, lookup);
+  const params = { project: "Multix" };
+  for (const bad of [
+    { project: "../Multix" }, { project: "Multix; git push" }, { project: "https://multix.invalid" },
+    { ...params, url: "https://other.invalid" }, { ...params, command: "git log" },
+  ]) expect((await tool.execute(bad)).text).toContain("Chưa bắt đầu");
+  await createWebsiteCaptureTool({ ...deps, origin: () => "mcp" }, lookup).execute(params);
+  for (const [category, decision] of [["read", "ask"], ["read", "deny"], ["media-capture", "deny"]] as const) {
+    policy(category, decision);
+    expect((await tool.execute(params)).text).toContain("Quyền hiện tại");
+  }
+  expect(lookedUp).toEqual([]);
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+});
+
+it("queues one review-only task for a mixed voice request, retaining neither a checkout resource nor a fallback URL", async () => {
+  const projectId = index("Multix", "first", true);
+  policy("media-capture", "ask");
+  setPreference(services.conductor, { principalId, key: "experience.language", scope: "global", value: "en", source: "user" });
+  const messageId = message(request, { surface: "voice" });
+  const taskId = requested(messageId)!;
+  const repos: string[] = [];
+  const tool = createWebsiteCaptureTool(inputs(messageId), async (repo) => {
+    repos.push(repo);
+    return "https://multix.invalid/";
+  });
+  const reply = await tool.execute({ project: "Multix" });
+  expect(reply.text).toContain("Queued one public homepage");
+  expect(reply.text).toContain("Dashboard and README work is still pending");
+  expect(await dispatcher.drain(20_000)).toBe(true);
+  const stored = taskRecordSchema.parse(getTask(projects.db, taskId));
+  expect(stored.state).toBe("waiting_approval");
+  expect(stored.goal).toBe(websiteCaptureGoal("Multix", "https://multix.invalid", "en"));
+  expect(stored.resources).toBeUndefined();
+  expect(stored.origin).toMatchObject({
+    kind: "interactive", principalId, turnOrigin: "person",
+    websiteCapture: { version: 1, name: "Multix", messageId, projectId, repository: "example/multix", branch: "main", origin: "https://multix.invalid" },
+  });
+  expect((await tool.execute({ project: "multix" })).text).toContain("No duplicate");
+  expect(repos).toEqual(["example/multix"]);
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([{ task_id: taskId }]);
+});
+
+for (const change of ["access", "capture", "project"] as const) {
+  it(`refuses the parked capture if ${change} changes before approval`, async () => {
+    index("Multix", "first", true);
+    policy("media-capture", "ask");
+    const messageId = message("Chụp ảnh trang chủ của Multix.");
+    const taskId = requested(messageId)!;
+    const tool = createWebsiteCaptureTool(inputs(messageId), async () => "https://multix.invalid");
+    await tool.execute({ project: "Multix" });
+    expect(await dispatcher.drain(20_000)).toBe(true);
+    const { db, nodeId } = projects;
+    const approval = oneRow<{ approval_id: string; operation_digest: string }>(
+      db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId,
+    );
+    if (!approval) throw new Error("Missing capture approval");
+    if (change === "access") policy("read", "deny");
+    if (change === "capture") policy("media-capture", "deny");
+    if (change === "project") index("Multix", "second");
+    expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
+      taskId, approvalId: approval.approval_id, decision: "granted",
+      decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,
+    })).toMatchObject({ ok: true, redispatched: true });
+    expect(await dispatcher.drain(20_000)).toBe(true);
+    expect(getTask(db, taskId)?.state).toBe("failed");
+    expect(db.prepare("SELECT run_id FROM runs WHERE task_id = ?").all(taskId)).toEqual([]);
+    const path = `/tasks/${taskId}/website-preview`;
+    const read = (headers: Record<string, string>) => handleRequest({ services }, {
+      method: "POST", path, query: {}, body: "{}", headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, ...headers },
+    });
+    expect(isPersonOnlyRoute("POST", path)).toBe(true);
+    expect((await read({ "x-clarkcant-surface": "mcp" })).status).toBe(403);
+    expect((await read({})).status).toBe(410);
+  });
+}
+
+it("rechecks the active request and policy after the host returns metadata", async () => {
+  index("Multix", "first", true);
+  const deps = inputs(message(request));
+  let active = deps.userMessageId();
+  const changed = createWebsiteCaptureTool({ ...deps, userMessageId: () => active }, async () => {
+    active = message("Stop.");
+    return "https://multix.invalid";
+  });
+  expect((await changed.execute({ project: "Multix" })).text).toContain("Chưa bắt đầu");
+  expect(active).not.toBe(deps.userMessageId());
+  const denied = createWebsiteCaptureTool(deps, async () => {
+    policy("media-capture", "deny");
+    return "https://multix.invalid";
+  });
+  expect((await denied.execute({ project: "Multix" })).text).toContain("Quyền hiện tại");
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+});

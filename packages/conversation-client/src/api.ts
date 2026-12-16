@@ -98,12 +98,14 @@ import {
   readmeReviewResponseSchema,
   semverSchema,
   suggestionSchema,
+  taskIdSchema,
   unreadFieldsAcross,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
+import { verifiedWebsitePng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -2516,6 +2518,29 @@ export class GatewayClient {
       throw new GatewayError(response.status, "ATTACHMENT_UNAVAILABLE", "that attachment could not be read");
     }
     return response.blob();
+  }
+
+  /** A fresh, authenticated read for each preview or attachment. The response stays out of the HTTP cache. */
+  async websitePreview(taskId: string, binding: WebsitePreviewBinding, signal: AbortSignal): Promise<Blob> {
+    const recorded = websitePreviewSchema.parse(binding);
+    if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]);
+    const response = await this.#fetch(`${this.#baseUrl}/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/website-preview`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
+      body: JSON.stringify(recorded),
+      cache: "no-store",
+      redirect: "error",
+      signal: deadline,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GatewayError(response.status, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
+    }
+    const png = await verifiedWebsitePng(response, recorded);
+    deadline.throwIfAborted();
+    if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
+    return png;
   }
 
   /*

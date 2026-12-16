@@ -156,13 +156,20 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen }:
 
 /**
  * Inspect private frames in memory, in order. Only the trusted host supplies masks. This cannot find
- * sensitive content or authorize retention, publication or model transfer.
+ * sensitive content or authorize retention, publication or model transfer. A stopped batch returns
+ * no pixels, including frames that finished decoding before Stop.
  */
-export async function inspectCaptures(artifacts: readonly InspectionInput[]): Promise<BrowserCaptureInspection[]> {
+export async function inspectCaptures(
+  artifacts: readonly InspectionInput[], signal?: AbortSignal,
+): Promise<BrowserCaptureInspection[]> {
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
   let decoder: Awaited<ReturnType<typeof offlineDecoder>> | undefined;
+  let closing: Promise<void> | undefined;
+  const close = () => { closing ??= browser?.close().catch(() => undefined); };
+  signal?.addEventListener("abort", close, { once: true });
   try {
+    signal?.throwIfAborted();
     // A later frame's mask must not disappear while an earlier frame is still being decoded.
     const inputs = artifacts.map((artifact) => {
       const { bytes, width, height, digest: sourceDigest, contentType } = artifact;
@@ -178,11 +185,16 @@ export async function inspectCaptures(artifacts: readonly InspectionInput[]): Pr
         results.push({ ok: false, sourceDigest, reason: "invalid" });
         continue;
       }
-      browser ??= await chromium.launch({ chromiumSandbox: true });
+      // Playwright does not accept a launch signal. Wait for this bounded start so finally owns any
+      // browser that arrives after Stop, before a page can be opened in it.
+      browser ??= await chromium.launch({ chromiumSandbox: true, timeout: 10_000 });
+      signal?.throwIfAborted();
       decoder ??= await offlineDecoder(browser);
+      signal?.throwIfAborted();
       const result = await decoder.page.evaluate(inspectPixels, {
         png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
       });
+      signal?.throwIfAborted();
       if ("reason" in result) {
         results.push({ ok: false, sourceDigest, reason: result.reason });
       } else if (rectangles.length && !result.encoded) {
@@ -202,7 +214,12 @@ export async function inspectCaptures(artifacts: readonly InspectionInput[]): Pr
       results.push({ ok: false, sourceDigest, reason: "unavailable" });
     }
   } finally {
-    await browser?.close();
+    signal?.removeEventListener("abort", close);
+    close();
+    await closing;
+  }
+  if (signal?.aborted || browser?.isConnected()) {
+    return artifacts.map(({ digest: sourceDigest }) => ({ ok: false, sourceDigest, reason: "unavailable" }));
   }
   return results;
 }

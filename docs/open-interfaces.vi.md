@@ -48,6 +48,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, mỗi kiểu kèm `&limit=` | – một trang của hội thoại; xem [Đọc một hội thoại dài](#đọc-một-hội-thoại-dài) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
 | POST | `/conversations/{id}/questions/{questionId}/cancel` | – |
+| POST | `/tasks/{taskId}/website-preview` | Chỉ dành cho người dùng. Gửi nguyên trường `websitePreview` trong [thẻ kết quả](../packages/contracts/src/surfaces.ts) gồm `version: 1`, `conversationId`, `digest`, `width`, `height`, `expiresAt`. Trả về `image/png` với `Cache-Control: no-store`, mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng. Xem [cách chụp trang công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án). |
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — báo một việc vừa xảy ra; `202` đã ghi, `200` đã ghi từ trước |
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |

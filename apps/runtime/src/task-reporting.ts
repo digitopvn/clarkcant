@@ -8,6 +8,7 @@ import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 import type { TaskDispatcherDeps } from "./task-dispatch.ts";
+import { websiteTaskCard } from "./website-capture-task.ts";
 import { taskSettledText } from "./task-settled-text.ts";
 
 /**
@@ -39,7 +40,9 @@ export function taskDispatchReports(
       // host's own words are worded from their reason, never passed through under a title in another language.
       const language = ownerLocale(services.runtime);
       const text = hostText(language).tasks.settled(outcome, taskId, taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
-      const review = outcome === "succeeded" ? readmeTaskCard(services, taskId, conversationId) : undefined;
+      const review = outcome === "succeeded"
+        ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
+        : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: text, streaming: false };
       appendHostReply(services, { conversationId, blocks: [report, ...(blocks ?? [])], at });
       // The pointer for a person who is not looking at that conversation. A task with an effect whose outcome is unknown

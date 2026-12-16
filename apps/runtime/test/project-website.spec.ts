@@ -1,20 +1,26 @@
 import { createHook } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { nowInstant } from "@clarkcant/contracts";
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { migrate, openDatabase } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
-import { captureProjectHomepage, publicHomepage, type WebsiteCaptureHost } from "../src/project-website.ts";
+import {
+  captureProjectHomepage, lookupPublicWebsite, publicHomepage, resolveProjectHomepage, type WebsiteCaptureHost,
+} from "../src/project-website.ts";
 
 const { it, settled } = trackedTests(45_000);
 const homepage = "https://Atlas.invalid/";
 const remote = "git@github.com:maps/atlas.git";
+const readme = "# Atlas\n\n[Website](https://other.invalid/)\n";
+const readmeDigest = "sha256:" + createHash("sha256").update(readme).digest("hex");
 
 it("accepts only an HTTPS homepage without a route, credentials, port or local address", () => {
   expect(publicHomepage(homepage)).toBe("https://atlas.invalid");
@@ -25,6 +31,23 @@ it("accepts only an HTTPS homepage without a route, credentials, port or local a
     "https://intranet", "https://bad..invalid", "https://atlas.invalid\\dashboard",
   ]) {
     expect(publicHomepage(value), value).toBeUndefined();
+  }
+});
+
+it("refuses invalid GitHub identifiers and cancelled lookups without starting a process", async () => {
+  const started: string[] = [];
+  const hook = createHook({ init(_id, type) { if (type === "PROCESSWRAP") started.push(type); } }).enable();
+  try {
+    for (const name of [
+      "github.com/maps/atlas", "evil.invalid/maps/atlas", "maps/atlas?next=other", "--help",
+      "maps/atlas\n", "user@maps/atlas", "maps/..", "maps/atlas && echo", "maps/atlas\\other",
+    ]) {
+      expect(await lookupPublicWebsite(name, new AbortController().signal)).toBeUndefined();
+    }
+    expect(await lookupPublicWebsite("maps/atlas", AbortSignal.abort())).toBeUndefined();
+    expect(started).toEqual([]);
+  } finally {
+    hook.disable();
   }
 });
 
@@ -64,7 +87,7 @@ describe("project website capture", () => {
     mkdirSync(path, { recursive: true });
     git(path, "init", "--initial-branch=main");
     git(path, "remote", "add", "origin", origin);
-    writeFileSync(join(path, "README.md"), "# Atlas\n\n[Website](https://other.invalid/)\n");
+    writeFileSync(join(path, "README.md"), readme);
     git(path, "add", "README.md");
     git(path, "commit", "-m", "initial");
     const indexed = indexDirectoryPath(projects, path);
@@ -76,6 +99,7 @@ describe("project website capture", () => {
     lookup: WebsiteCaptureHost["lookupPublicWebsite"] = async () => homepage,
     deny: "observe" | "capture" = "observe",
     signal = new AbortController().signal,
+    taskId?: string,
   ) {
     const lookups: string[] = [];
     const checks: Parameters<WebsiteCaptureHost["allowed"]>[] = [];
@@ -98,7 +122,7 @@ describe("project website capture", () => {
       },
     }).enable();
     try {
-      const result = await captureProjectHomepage(host, " atlas ", signal);
+      const result = await captureProjectHomepage(host, " atlas ", signal, taskId);
       expect(network).toEqual([]);
       return { result, lookups, checks };
     } finally {
@@ -106,11 +130,45 @@ describe("project website capture", () => {
     }
   }
 
+  it("preflights the exact task checkout and README without exposing a path, then rechecks them at capture", async () => {
+    const { projectId, head, path } = repository();
+    const taskId = "task_public_site";
+    const signal = new AbortController().signal;
+    const site = await resolveProjectHomepage({ projects, lookupPublicWebsite: async () => homepage }, "Atlas", taskId, signal);
+    expect(site).toEqual({
+      projectId, repository: "maps/atlas", repositoryId: managedRepositoryId(taskId, path),
+      head, branch: "main", origin: "https://atlas.invalid", readmeDigest,
+    });
+    expect(Object.isFrozen(site)).toBe(true);
+    const same = await attempt(undefined, "capture", signal, taskId);
+    expect(same.checks).toEqual([[site, "observe"], [site, "capture"]]);
+    const changed = await attempt(async () => "https://other.invalid", "observe", signal, taskId);
+    expect(changed.checks).toEqual([[{ ...site, origin: "https://other.invalid" }, "observe"]]);
+  });
+
+  it("returns no approval subject if the checkout changes during discovery or Stop wins", async () => {
+    const { path } = repository();
+    const controller = new AbortController();
+    const resolve = (lookupPublicWebsite: WebsiteCaptureHost["lookupPublicWebsite"]) =>
+      resolveProjectHomepage({ projects, lookupPublicWebsite }, "Atlas", "task_public_site", controller.signal);
+    expect(await resolve(async () => {
+      git(path, "switch", "-c", "other");
+      return homepage;
+    })).toBeUndefined();
+    expect(await resolve(async () => {
+      controller.abort();
+      return homepage;
+    })).toBeUndefined();
+  });
+
   for (const deny of ["observe", "capture"] as const) {
     it(`binds the ${deny} grant to the verified checkout and origin before resolving the site`, async () => {
       const { projectId, head, path } = repository(deny === "observe" ? remote : "https://github.com/maps/atlas.git");
       const { result, lookups, checks } = await attempt(undefined, deny);
-      const site = { projectId, repository: "maps/atlas", head, branch: "main", origin: "https://atlas.invalid" };
+      const site = {
+        projectId, repository: "maps/atlas", head, branch: "main", origin: "https://atlas.invalid",
+        repositoryId: expect.stringMatching(/^[a-f0-9]{64}$/), readmeDigest,
+      };
       expect(lookups).toEqual(["maps/atlas"]);
       expect(checks).toEqual(deny === "observe" ? [[site, "observe"]] : [[site, "observe"], [site, "capture"]]);
       expect(result).toEqual({ ok: false, reason: "permission" });

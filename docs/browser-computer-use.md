@@ -108,6 +108,14 @@ The browser preview does not reuse the main conversation WebContents. Links/redi
 
 ### Check a public project homepage
 
+Say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs a clean tracked README.md, a matching GitHub remote, a public repository with an HTTPS homepage, a stored GitHub CLI login and sandboxed Chromium. It looks up the public address only when reads are allowed and capture is not denied. The task follows the capture policy for that origin and checks access again as it runs. A direct request with a URL uses the existing named-site browser.
+
+A successful task returns one overview. Choose **Preview screenshot** to inspect it. The node keeps up to four previews in memory, each for at most ten minutes. Restarting clears them. The conversation retains the origin, dimensions, digest and expiry. The image stays out of the attachment store until you choose **Attach to next message**. Clark checks the bytes again before uploading them. Sending the message makes the attachment available to the model. Review the image for private information first.
+
+For a README draft, attach the reviewed image and ask “Add this image to the Atlas README.” This is a separate request. A homepage capture never signs in, captures a protected dashboard or edits the repository. If the name was misheard, repeat the whole request or type it. Stop cancels the task and discards unverified pixels. Closing the speech output alone leaves the task running.
+
+#### Check the same capture from the command line
+
 From a source checkout with dependencies, Git, an authenticated GitHub CLI and sandboxed Playwright Chromium, run the [operator probe](../tools/probe-project-website.mjs) against a public project you trust. Replace both arguments with the local repository root and its exact GitHub owner and name.
 
 ```sh

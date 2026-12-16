@@ -75,6 +75,7 @@ import { createSearchHistoryTool } from "./session-search.ts";
 import { type AutomationToolDeps, createAutomationTools } from "./automation-tools.ts";
 import { type BrowserTaskToolDeps, createBrowserTaskTool } from "./browser-task-tool.ts";
 import { createReadmeImagesTool, type ReadmeImagesToolDeps } from "./readme-images-tool.ts";
+import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
@@ -352,7 +353,9 @@ export function createNodeTools(input: {
     ...(input.ui === undefined ? [] : [createInspectUiTool(input.ui)]),
     ...(input.automations === undefined ? [] : createAutomationTools(input.automations)),
     ...(input.browserTasks === undefined ? [] : [createBrowserTaskTool(input.browserTasks)]),
-    ...(input.readmeImages === undefined ? [] : [createReadmeImagesTool(input.readmeImages)]),
+    ...(input.readmeImages === undefined ? [] : [
+      createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
+    ]),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
