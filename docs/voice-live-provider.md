@@ -49,6 +49,15 @@ Use the same microphone settings and a WAV with one sentence such as “Please l
 
 The test gives the images random names, moves the second ahead of the first, then speaks. It checks the four upload IDs against one storage receipt, the exact answer in the corrected order, and the separate typed draft. After reload it requires a single user turn, each filename and decoded image size in order, and the same answer. A second sentence may become a separate turn. This checks names and selection order, not image understanding or access to a desktop file manager.
 
+## Choose two files while speaking
+
+Keep the screenshot opt-in, set `CC_LIVE_PICKS=1` and run with `--grep "two picks"`. Use a recording with
+one sentence of at least four seconds, such as “Please list the exact filenames of the two images I just
+selected in the order I picked them.” The test uploads four screenshots locally and selects only the fourth
+and first while audio is flowing. It hovers over a third file before the transcript arrives. It checks both
+sample positions, the ordered receipt, the answer, the two untouched files and the reloaded conversation.
+Clear both opt-ins after the run. This measures explicit button choices on the audio stream, without word timing.
+
 ## Run only the text tests
 
 Leave `CC_LIVE_PROVIDER_TEST=1` set, unset `CC_LIVE_VOICE_WAV`, then run `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. In PowerShell, clear the path with `Remove-Item Env:CC_LIVE_VOICE_WAV`. These tests submit completed sentences to `POST /voice-live/utterance` and check Settings and Home against the click path. They bypass speech recognition. Clear the opt-in variables before running other suites.

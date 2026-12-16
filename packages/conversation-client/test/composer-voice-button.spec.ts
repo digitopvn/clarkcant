@@ -54,6 +54,7 @@ describe("the composer's voice button", () => {
     expect(composer(locale)).not.toContain("data-voice-attachments-open");
     const html = composer(locale, [ready, { ...ready, id: "chip_2", attachmentId: "att_a", filename: "b.txt" }]);
     expect(html).toContain(CATALOGS[locale]["composer.attachments.voiceMany"].replace("{count}", "2"));
+    expect(html).toContain(CATALOGS[locale]["composer.attachments.pickWhileSpeaking"]);
     expect(html).toContain('aria-description="nháp.txt, b.txt"');
     expect(html).toMatch(/data-voice-attachments-open="true"[^>]*aria-description=/u);
     expect(voiceButton(html)).toBe(voiceButton(composer(locale)));
@@ -61,6 +62,8 @@ describe("the composer's voice button", () => {
 
   it.each(["en", "vi"] as const)("names the order controls and leaves a single file uncluttered in %s", (locale) => {
     expect(composer(locale, [ready])).not.toContain("cc-chip-move");
+    expect(composer(locale, [ready])).not.toContain("data-voice-picks-open");
+    expect(composer(locale, [ready, { ...ready, id: "chip_2" }])).not.toContain("data-voice-picks-open");
     const html = composer(locale, [ready, { ...ready, id: "chip_2", filename: "b.png", attachmentId: "att_b" }]);
     expect(html).toContain(CATALOGS[locale]["composer.attachments.order"]);
     expect(html).toContain(CATALOGS[locale]["composer.attachments.earlier"].replace("{name}", "b.png"));
@@ -70,6 +73,7 @@ describe("the composer's voice button", () => {
   it.each(["failed", "checking"] as const)("requires every chip to be ready when another is %s", (state) => {
     const html = composer("en", [ready, { ...ready, id: "chip_2", state }]);
     expect(html).toMatch(/data-voice-attachments-open="true"[^>]*disabled/u);
+    expect(html).not.toContain("data-voice-picks-open");
   });
 
   it.each(["en", "vi"] as const)("is a microphone icon named by its label in %s", (locale) => {

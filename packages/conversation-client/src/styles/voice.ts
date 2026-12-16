@@ -113,6 +113,27 @@ export const VOICE_CSS = `
 .cc-voice-headline { margin: 0; font-size: var(--cc-text-heading-md); font-weight: 600; }
 .cc-voice-sub { margin: 0; color: var(--cc-text-muted); }
 .cc-voice-sub[data-voice-attachments] { max-width: min(52ch, 100%); overflow-wrap: anywhere; font-size: var(--cc-text-body-sm); }
+/* Keep the first row reachable when the picker and transcript outgrow a small screen. */
+.cc-voice-body:has([data-voice-attachments]) { justify-content: safe center; }
+.cc-voice-picks {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--cc-space-sm);
+  width: min(100%, 32rem); flex: none;
+}
+.cc-action.cc-voice-pick {
+  display: flex; align-items: center; gap: var(--cc-space-sm); min-height: 44px; min-width: 0;
+  text-align: start; overflow-wrap: anywhere; padding-inline: var(--cc-space-sm);
+}
+.cc-voice-pick > bdi { min-width: 0; }
+.cc-voice-pick > span {
+  flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; font-variant-numeric: tabular-nums;
+  border-radius: var(--cc-radius-pill); border: 1px solid var(--cc-border);
+}
+.cc-action.cc-voice-pick[aria-pressed="true"] {
+  border-color: var(--cc-accent); background: color-mix(in oklab, var(--cc-accent) 10%, var(--cc-elevated));
+}
+.cc-voice-pick[aria-pressed="true"] > span {
+  color: var(--cc-on-accent); background: var(--cc-accent); border-color: var(--cc-accent);
+}
 .cc-voice-wave {
   display: flex; align-items: center; justify-content: center; gap: 4px;
   height: 64px; width: min(420px, 100%);
@@ -140,6 +161,11 @@ export const VOICE_CSS = `
 .cc-voice-controls {
   display: flex; align-items: flex-start; justify-content: center; gap: var(--cc-space-xl);
   padding: var(--cc-space-lg) var(--cc-space-lg) var(--cc-space-xxl);
+}
+@media (max-width: 480px) {
+  .cc-voice:has([data-voice-attachments]) .cc-voice-controls {
+    gap: var(--cc-space-sm); padding-inline: var(--cc-space-sm);
+  }
 }
 .cc-voice-action {
   display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-xs);

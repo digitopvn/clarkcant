@@ -126,6 +126,21 @@ describe("the chip list", () => {
     expect(attachmentReducer([...chips, later], { type: "sent", chipIds: selection.chipIds })).toEqual([later]);
   });
 
+  it("clears only original copies of the files on a spoken receipt", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const other = { ...first, id: "chip_2", attachmentId: "att_a" };
+    const duplicate = { ...first, id: "chip_3" };
+    const untouched = { ...other, id: "chip_4" };
+    const picked = { ...first, id: "chip_5", attachmentId: "att_b" };
+    const original = [first, other, duplicate, untouched, picked];
+    const { chipIds } = voiceAttachments(original)!;
+    const later = { ...first, id: "chip_6" };
+    const current = [...original, later];
+    expect(attachmentReducer(current, { type: "sent", chipIds, attachmentIds: [] })).toEqual(current);
+    expect(attachmentReducer(current, { type: "sent", chipIds, attachmentIds: ["att_b", "att_z"] }))
+      .toEqual([other, untouched, later]);
+  });
+
   it("a chip can be removed before the message is sent", () => {
     const added = attachmentReducer([], { type: "add", chips: [chip(), chip({ id: "chip_2", filename: "b.txt" })] });
     expect(added).toHaveLength(2);

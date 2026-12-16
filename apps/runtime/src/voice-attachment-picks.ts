@@ -1,0 +1,82 @@
+import {
+  VOICE_ATTACHMENT_PICK_VERSION,
+  type AttachmentRef,
+  voiceAttachmentPickSchema,
+  voiceAttachmentPicksFrozenSchema,
+} from "@clarkcant/contracts";
+
+// A provider final may arrive late. Bound explicit picks by elapsed time and audio, independently.
+const WINDOW_MS = 15_000;
+
+/** Single socket, single utterance. Keep the selected revisions, never a pointer or audio history. */
+export class VoiceAttachmentPicks {
+  readonly #available: Map<string, AttachmentRef>;
+  readonly #chosen = new Map<string, AttachmentRef>();
+  #through = 0;
+  #sequence = 0;
+  #first: { sample: number; at: number } | undefined;
+  #frozen = false;
+  #respond: ((matched: boolean) => void) | undefined;
+
+  constructor(refs: ReadonlyArray<AttachmentRef>) {
+    this.#available = new Map(refs.map((ref) => [ref.attachmentId, ref]));
+  }
+
+  audio(bytes: number): boolean {
+    if (bytes % 2 !== 0) return false;
+    this.#through += bytes / 2;
+    return this.#frozen || this.#fresh();
+  }
+
+  #fresh(): boolean {
+    return !this.#first || (performance.now() - this.#first.at <= WINDOW_MS &&
+      this.#through - this.#first.sample <= WINDOW_MS * 16);
+  }
+
+  pick(input: unknown): boolean {
+    const parsed = voiceAttachmentPickSchema.safeParse(input);
+    if (!parsed.success || this.#frozen || !this.#fresh()) return false;
+    const { attachmentId, through, sequence, selected } = parsed.data;
+    const ref = this.#available.get(attachmentId);
+    if (!ref || through !== this.#through || sequence !== this.#sequence + 1 ||
+      selected === this.#chosen.has(attachmentId)) return false;
+    this.#first ??= { sample: through, at: performance.now() };
+    this.#sequence = sequence;
+    if (selected) this.#chosen.set(attachmentId, ref);
+    else this.#chosen.delete(attachmentId);
+    return true;
+  }
+
+  /** Freeze synchronously, before language normalization or any earlier queued work. A gesture
+   * still crossing the wire must invalidate the proposal instead of silently dropping the last file. */
+  freeze(send: (frame: unknown) => boolean): Promise<AttachmentRef[] | undefined> | undefined {
+    if (this.#frozen || !this.#through || !this.#chosen.size || !this.#fresh()) return;
+    this.#frozen = true;
+    const refs = [...this.#chosen.values()];
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => this.cancel(), 4000);
+      this.#respond = (matched) => {
+        clearTimeout(timeout);
+        this.#respond = undefined;
+        resolve(matched ? refs : undefined);
+      };
+      if (!send({
+        type: "freeze-attachment-picks", version: VOICE_ATTACHMENT_PICK_VERSION,
+        sequence: this.#sequence, attachmentIds: [...this.#chosen.keys()],
+      })) this.cancel();
+    });
+  }
+
+  confirm(input: unknown): boolean {
+    const parsed = voiceAttachmentPicksFrozenSchema.safeParse(input);
+    if (!this.#respond || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
+    const ids = parsed.data.attachmentIds;
+    if (ids.length !== this.#chosen.size || ![...this.#chosen.keys()].every((id, i) => id === ids[i])) return false;
+    this.#respond(true);
+    return true;
+  }
+
+  cancel(): void {
+    this.#respond?.(false);
+  }
+}

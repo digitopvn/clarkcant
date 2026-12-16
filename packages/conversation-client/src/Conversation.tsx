@@ -819,7 +819,8 @@ export function Conversation({
           onProgress={scheduleVoiceRefresh}
           {...(selectedFiles === undefined ? {} : {
             selectedFiles,
-            onAttachmentsUsed: () => dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds }),
+            onAttachmentsUsed: (attachmentIds: readonly string[]) =>
+              dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds, attachmentIds }),
           })}
           onAppIntent={appIntents.runIntent}
           onWidgetActionResult={appIntents.bumpLiveRefresh}

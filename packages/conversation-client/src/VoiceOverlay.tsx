@@ -1,10 +1,11 @@
 import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
 
-import type { AppIntentDecision, VoiceState } from "@clarkcant/contracts";
+import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { Orb } from "./Orb.tsx";
@@ -97,14 +98,71 @@ export function foldTranscriptUpdate(
   return [...current, update];
 }
 
+type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
+
+function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
+  files: VoiceFiles;
+  noteId: string;
+  listening: boolean;
+  frozen: boolean;
+  onPick: (id: string) => boolean;
+}): ReactElement {
+  const t = useT();
+  const [picks, setPicks] = useState<string[]>([]);
+  const [changes, setChanges] = useState(0);
+  const limit = changes >= VOICE_ATTACHMENT_PICK_LIMIT;
+  const disabled = !listening || frozen || limit;
+  return (
+    <>
+      <p className="cc-voice-sub" role="status" id={noteId} data-voice-attachments="pending">
+        {t(frozen ? "voice.picksFrozen" : limit ? "voice.picksLimit" : "voice.pickFiles")}
+      </p>
+      <div className="cc-voice-picks" role="group" aria-labelledby={noteId}>
+        {files.attachmentIds.map((id, index) => {
+          const position = picks.indexOf(id);
+          const url = files.previews?.get(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              className="cc-action cc-voice-pick"
+              autoFocus={index === 0}
+              aria-pressed={position >= 0}
+              aria-disabled={disabled}
+              aria-description={fillMessage(t("composer.attachments.position"), {
+                index: position >= 0 ? position + 1 : index + 1,
+                count: position >= 0 ? picks.length : files.attachmentIds.length,
+              })}
+              onClick={() => {
+                if (disabled || !onPick(id)) return;
+                setChanges((n) => n + 1);
+                setPicks((current) => current.includes(id) ? current.filter((pick) => pick !== id) : [...current, id]);
+              }}
+            >
+              <span aria-hidden="true">{position >= 0 ? position + 1 : "+"}</span>
+              {url !== undefined && <img className="cc-chip-preview" src={url} alt="" draggable={false} />}
+              <bdi>{files.filenames[index]}</bdi>
+            </button>
+          );
+        })}
+        <span className="cc-sr-only" role="status">
+          {picks.length > 0 && (
+            <>{t("composer.attachments.order")} · <bdi>{picks.map((id) => files.filenames[files.attachmentIds.indexOf(id)]).join(", ")}</bdi></>
+          )}
+        </span>
+      </div>
+    </>
+  );
+}
+
 export interface VoiceOverlayProps {
   /** Absent when this surface has no node to talk to; it can then only describe the gap. */
   client?: GatewayClient;
   /** Omitted before the first message of a conversation; the node then records nothing. */
   conversationId?: string;
   /** The files chosen at open, independent of later changes in the composer. */
-  selectedFiles?: Pick<VoiceAttachments, "attachmentIds" | "filenames">;
-  onAttachmentsUsed?: () => void;
+  selectedFiles?: VoiceFiles;
+  onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -183,8 +241,10 @@ export function VoiceOverlay({
   const effectiveUnblockedBy = unblockedBy ?? t("voice.defaultUnblockedBy");
   const [state, setState] = useState<VoiceState>("connecting");
   const [muted, setMuted] = useState(false);
-  const [filesUsed, setFilesUsed] = useState(false);
+  const [filesUsed, setFilesUsed] = useState<readonly string[]>();
+  const [picksFrozen, setPicksFrozen] = useState(false);
   const fileNoteId = useId();
+  const endButton = useRef<HTMLButtonElement>(null);
   /**
    * Whether the session is out of the way.
    *
@@ -275,13 +335,15 @@ export function VoiceOverlay({
         conversationId,
         signal,
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
+        ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
         events: {
           onState: setState,
-          onAttachmentsUsed: () => {
+          onPicksFrozen: () => setPicksFrozen(true),
+          onAttachmentsUsed: (attachmentIds) => {
             // The receipt only clears the original chip ids, even when the overlay has just closed.
-            onAttachmentsUsed?.();
+            onAttachmentsUsed?.(attachmentIds);
             if (signal.aborted) return;
-            setFilesUsed(true);
+            setFilesUsed(attachmentIds);
             onAnswered?.();
           },
           onTranscript: (update) => {
@@ -382,6 +444,15 @@ export function VoiceOverlay({
 
   const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
   const fileState = filesUsed ? "used" : live ? "pending" : "kept";
+  const picking = selectedFiles?.pickWhileSpeaking && fileState === "pending";
+  useEffect(() => {
+    // The focused choice disappears on a receipt or a failed selection. Keep Escape and Tab in the voice surface.
+    if (selectedFiles?.pickWhileSpeaking && !picking && document.activeElement === document.body) {
+      endButton.current?.focus();
+    }
+  }, [picking, selectedFiles]);
+  const filenames = selectedFiles === undefined ? [] : filesUsed === undefined ? selectedFiles.filenames
+    : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
 
@@ -455,12 +526,20 @@ export function VoiceOverlay({
                   ? t("voice.micOff")
                   : t("voice.headline.listening")}
           </h1>
-          {live && state !== "connecting" && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
-          {selectedFiles !== undefined && (
+          {live && state !== "connecting" && (!picking || muted) && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
+          {picking ? (
+            <VoiceFilePicker
+              files={selectedFiles}
+              noteId={fileNoteId}
+              listening={state === "listening" && !muted && frames.captured > 0}
+              frozen={picksFrozen}
+              onPick={(id) => sessionRef.current?.pickAttachment?.(id) === true}
+            />
+          ) : selectedFiles !== undefined && (
             <p className="cc-voice-sub" role="status" id={fileNoteId} data-voice-attachments={fileState}>
-              {t(selectedFiles.filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
-                .replace("{count}", String(selectedFiles.filenames.length))}
-              {" · "}<bdi>{selectedFiles.filenames.join(", ")}</bdi>{" · "}
+              {t(filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
+                .replace("{count}", String(filenames.length))}
+              {" · "}<bdi>{filenames.join(", ")}</bdi>{" · "}
               {t(fileState === "used" ? "voice.filesUsed" : fileState === "pending" ? "voice.filesPending" : "voice.filesKept")}
             </p>
           )}
@@ -594,7 +673,8 @@ export function VoiceOverlay({
             type="button"
             className="cc-voice-action cc-voice-action-end"
             data-voice-end="true"
-            autoFocus={selectedFiles !== undefined}
+            ref={endButton}
+            autoFocus={selectedFiles !== undefined && !picking}
             aria-label={t("voice.end")}
             onClick={() => {
               endSession();

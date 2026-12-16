@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { GatewayClient } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
-import { startVoiceSession, type StartVoiceSessionOptions, type VoiceSessionEvents } from "../src/voice-session.ts";
+import type { StartVoiceSessionOptions, VoiceSession, VoiceSessionEvents } from "../src/voice-session.ts";
 
 /**
  * T68: mute and end stop capture on the real transport.
@@ -39,7 +40,9 @@ interface Frame {
  * node does - and it means `end` does not sit through its two-second fallback waiting for an acknowledgement that
  * a stub never sends.
  */
-function harness(attachmentSelectionVersion?: number, autoEnd = true, playbackVersion?: number): {
+function harness(attachmentSelectionVersion?: number, {
+  autoEnd = true, playbackVersion, attachmentPickVersion, sampleRate = 16000,
+}: { autoEnd?: boolean; playbackVersion?: number; attachmentPickVersion?: number | undefined; sampleRate?: number } = {}): {
   sent: Frame[];
   tracks: { enabled: boolean; stopped: number; stop(): void }[];
   deliver: (data: string | ArrayBuffer | Blob) => void;
@@ -100,7 +103,9 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true, playbackVe
         // frame sent during registration would arrive before anybody was listening for it - which is exactly what
         // made the first version of this harness hang.
         queueMicrotask(() => {
-          emit("message", { data: JSON.stringify({ type: "ready", willRecord: false, attachmentSelectionVersion, playbackVersion }) });
+          emit("message", { data: JSON.stringify({
+            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
+          }) });
         });
       }
     },
@@ -108,7 +113,7 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true, playbackVe
 
   const context = {
     state: "running",
-    sampleRate: 16000,
+    sampleRate,
     currentTime: 0,
     destination: {},
     resume: () => Promise.resolve(),
@@ -159,12 +164,11 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true, playbackVe
 
 async function open(
   h: ReturnType<typeof harness>,
-  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "signal" | "mediaDevices"> = {},
+  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "signal" | "mediaDevices"> = {},
   events: Partial<VoiceSessionEvents> = {},
-): Promise<Awaited<ReturnType<typeof startVoiceSession>>> {
-  return startVoiceSession({
-    nodeBaseUrl: "http://127.0.0.1:9",
-    token: "a-token",
+): Promise<VoiceSession> {
+  const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
+  return client.openVoiceSession({
     // The four the session calls unconditionally. The optional ones are left out on purpose: a session must not
     // depend on a surface that wants to hear about every frame.
     events: {
@@ -217,7 +221,7 @@ describe("files for one spoken request", () => {
   });
 
   it("honours a stored-message receipt in flight while End stops capture", async () => {
-    const h = harness(1, false);
+    const h = harness(1, { autoEnd: false });
     let used = 0;
     const session = await open(h, files, { onAttachmentsUsed: () => used++ });
     const ending = session.end();
@@ -292,12 +296,155 @@ describe("files for one spoken request", () => {
   });
 });
 
+describe("choosing files while speaking", () => {
+  const files = { conversationId: "conv_files", attachmentIds: ["att_a", "att_b", "att_c"], pickWhileSpeaking: true };
+  const freeze = (sequence: number, attachmentIds: string[]) =>
+    JSON.stringify({ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds });
+  const receipt = (attachmentIds: string[]) => JSON.stringify({ type: "attachments-used", attachmentIds });
+
+  it("requires at least two distinct eligible files before opening a socket", async () => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    await expect(open(h, { pickWhileSpeaking: true })).rejects.toThrow(CATALOGS.vi["voice.filesInvalid"]);
+    for (const attachmentIds of [[], ["att_a"], ["att_a", "att_a"]]) {
+      await expect(open(h, { ...files, attachmentIds })).rejects.toThrow(CATALOGS.vi["voice.filesInvalid"]);
+    }
+    expect(h.sent).toEqual([]);
+  });
+
+  it.each([undefined, 2])("requires pick version 1 before microphone permission, got %s", async (attachmentPickVersion) => {
+    const h = harness(1, { attachmentPickVersion });
+    let requested = false;
+    await expect(open(h, {
+      ...files,
+      mediaDevices: { getUserMedia: async () => {
+        requested = true;
+        return { getTracks: () => h.tracks } as unknown as MediaStream;
+      } },
+    })).rejects.toThrow(CATALOGS.vi["voice.picksUnsupported"]);
+    expect(requested).toBe(false);
+    expect(h.contextClosed()).toBe(true);
+    expect(h.socket).toMatchObject({ readyState: 3 });
+  });
+
+  it("binds corrections to sent PCM samples and accepts only the frozen order once, even during End", async () => {
+    const h = harness(1, { attachmentPickVersion: 1, autoEnd: false, sampleRate: 48000 });
+    const used: (readonly string[])[] = [];
+    let frozen = 0;
+    const session = await open(h, files, {
+      onPicksFrozen: () => frozen++,
+      onAttachmentsUsed: (ids) => used.push(ids),
+    });
+    expect(h.sent).toEqual([{
+      type: "auth", token: "a-token", playbackVersion: 1, conversationId: files.conversationId,
+      attachmentSelection: { version: 1, attachmentIds: files.attachmentIds }, attachmentPickVersion: 1,
+    }]);
+    expect(session.pickAttachment?.("att_other")).toBe(false);
+    expect(session.pickAttachment?.("att_a")).toBe(true);
+    h.capture(new Float32Array(2048));
+    expect(session.pickAttachment?.("att_b")).toBe(true);
+    expect(session.pickAttachment?.("att_a")).toBe(true);
+    h.capture(new Float32Array(2048));
+    expect(session.pickAttachment?.("att_a")).toBe(true);
+    expect(h.sent.filter((frame) => frame.type === "attachment-pick")).toEqual([
+      { type: "attachment-pick", version: 1, sequence: 1, through: 0, attachmentId: "att_a", selected: true },
+      { type: "attachment-pick", version: 1, sequence: 2, through: 682, attachmentId: "att_b", selected: true },
+      { type: "attachment-pick", version: 1, sequence: 3, through: 682, attachmentId: "att_a", selected: false },
+      { type: "attachment-pick", version: 1, sequence: 4, through: 1364, attachmentId: "att_a", selected: true },
+    ]);
+
+    const order = ["att_b", "att_a"];
+    h.deliver(receipt(files.attachmentIds));
+    h.deliver(receipt(order));
+    expect(used).toEqual([]);
+    h.deliver(freeze(4, order));
+    h.deliver(freeze(4, order));
+    expect(frozen).toBe(1);
+    expect(session.pickAttachment?.("att_c")).toBe(false);
+    expect(h.sent.filter((frame) => frame.type === "attachment-picks-frozen")).toEqual([
+      { type: "attachment-picks-frozen", version: 1, sequence: 4, attachmentIds: order },
+    ]);
+    const ending = session.end();
+    h.deliver(receipt(files.attachmentIds));
+    h.deliver(receipt(["att_a", "att_b"]));
+    expect(used).toEqual([]);
+    h.deliver(receipt(order));
+    h.deliver(receipt(order));
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 1 }));
+    await ending;
+    expect(used).toEqual([order]);
+  });
+
+  it.each([
+    { sequence: 1, ids: ["att_a"] },
+    { sequence: 2, ids: ["att_b", "att_a"] },
+    { sequence: 2, ids: ["att_a", "att_c"] },
+    { sequence: 2, ids: [] },
+  ])("stops without acknowledging a stale or mismatched freeze $sequence $ids", async ({ sequence, ids }) => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    const errors: string[] = [];
+    const used: (readonly string[])[] = [];
+    const session = await open(h, files, { onError: (message) => errors.push(message), onAttachmentsUsed: (ids) => used.push(ids) });
+    h.capture(new Float32Array(2048));
+    session.pickAttachment?.("att_a");
+    session.pickAttachment?.("att_b");
+    h.deliver(freeze(sequence, ids));
+    h.deliver(freeze(2, ["att_a", "att_b"]));
+    h.deliver(receipt(ids));
+    expect(h.sent.some((frame) => frame.type === "attachment-picks-frozen")).toBe(false);
+    expect(errors).toEqual([CATALOGS.vi["voice.picksChanged"]]);
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(used).toEqual([]);
+    await session.end();
+  });
+
+  it.each(["Mute", "End"])("discards an unresolved selection on %s, even with a freeze in flight", async (action) => {
+    const h = harness(1, { attachmentPickVersion: 1, autoEnd: false });
+    const used: (readonly string[])[] = [];
+    const session = await open(h, files, { onAttachmentsUsed: (ids) => used.push(ids) });
+    h.capture(new Float32Array(2048));
+    expect(session.pickAttachment?.("att_a")).toBe(true);
+    const ending = action === "End" ? session.end() : session.setMuted(true);
+    h.capture(new Float32Array(2048));
+    expect(h.audioSent).toHaveLength(1);
+    expect(session.pickAttachment?.("att_b")).toBe(false);
+    h.deliver(freeze(1, ["att_a"]));
+    h.deliver(receipt(["att_a"]));
+    h.deliver(receipt(files.attachmentIds));
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 0 }));
+    await ending;
+    expect(h.sent.map((frame) => frame.type)).toEqual(["auth", "attachment-pick", action.toLowerCase()]);
+    expect(used).toEqual([]);
+  });
+
+  it("bounds the number of edits on the socket", async () => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    const session = await open(h, files);
+    for (let i = 0; i < 64; i++) expect(session.pickAttachment?.("att_a")).toBe(true);
+    expect(session.pickAttachment?.("att_a")).toBe(false);
+    expect(h.sent).toHaveLength(65);
+    await session.end();
+  });
+
+  it("ignores an unsolicited freeze for a regular selection", async () => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    const used: (readonly string[])[] = [];
+    const session = await open(h, { ...files, pickWhileSpeaking: false }, { onAttachmentsUsed: (ids) => used.push(ids) });
+    expect(session.pickAttachment?.("att_a")).toBeFalsy();
+    h.deliver(freeze(1, ["att_a"]));
+    h.deliver(receipt(["att_a"]));
+    h.deliver(receipt(files.attachmentIds));
+    expect(h.sent).toHaveLength(1);
+    expect(used).toEqual([files.attachmentIds]);
+    await session.end();
+  });
+});
+
 describe("voice playback", () => {
   const frame = new Int16Array(2400).buffer;
   const decoded = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   it("reports actual drain through the last received frame, including pending decodes", async () => {
-    const h = harness(undefined, true, 1);
+    const h = harness(undefined, { playbackVersion: 1 });
     const session = await open(h);
     h.deliver(frame);
     await decoded();

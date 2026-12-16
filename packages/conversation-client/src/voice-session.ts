@@ -2,11 +2,14 @@ import {
   type AppIntentDecision,
   type VoiceAttachmentSelection,
   type VoiceState,
+  VOICE_ATTACHMENT_PICK_LIMIT,
+  VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   readWidgetPerformRequest,
+  voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
 } from "@clarkcant/contracts";
 
@@ -30,13 +33,8 @@ import { CATALOGS } from "./i18n/messages.ts";
  * because an engine is allowed to ignore the request; when that happens a linear resampler runs
  * as a fallback and the caller is told, so a quality problem is visible instead of mysterious.
  *
- * ## Why the worklet is built from a string
- *
- * An `AudioWorklet` needs a module URL. A separate file would have to be emitted by whatever
- * bundles this package, and `?url` imports are bundler-specific; a blob URL is not, works
- * unchanged under `vite preview` and under test, and keeps the processor beside the code that
- * loads it. The cost is that this one string is not type-checked, which is why it is kept as small
- * as it is: it accumulates frames and posts them.
+ * File gestures use the PCM sample count after resampling. The worklet can still be accumulating
+ * the next chunk, so this identifies a sent audio boundary, not the exact instant of speech.
  */
 
 /** Provider-facing formats, mirrored from the adapter. The node re-checks them. */
@@ -52,8 +50,10 @@ export interface VoiceTranscriptUpdate {
 export interface VoiceSessionEvents {
   onState(state: VoiceState): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
-  /** Only the matching receipt for the selection this session opened with, once. */
-  onAttachmentsUsed?(): void;
+  /** The first request's file order is fixed. Storage still needs a separate receipt. */
+  onPicksFrozen?(): void;
+  /** Only the matching receipt for this request, once, in the order the person chose. */
+  onAttachmentsUsed?(attachmentIds: readonly string[]): void;
   /**
    * Called once per audio frame received and scheduled for playback.
    *
@@ -130,6 +130,8 @@ export interface StartVoiceSessionOptions {
   conversationId?: string;
   /** Omitted for ordinary voice, even when there are files waiting in the composer. */
   attachmentIds?: readonly string[];
+  /** The initial files are candidates. Only explicitly picked ones may be used. */
+  pickWhileSpeaking?: boolean;
   /** Cancel while the connection or microphone permission is pending. */
   signal?: AbortSignal;
   events: VoiceSessionEvents;
@@ -146,6 +148,8 @@ export interface VoiceSession {
   /** Whether the transcript of this session will be stored by the node. */
   readonly willRecord: boolean;
   setMuted(muted: boolean): void;
+  /** Toggle one candidate in selection order. A false result leaves the selection unchanged. */
+  pickAttachment?(attachmentId: string): boolean;
   /**
    * Say which widget the person is looking at, or that none is.
    *
@@ -155,6 +159,11 @@ export interface VoiceSession {
    */
   focus(instanceId: string | undefined): void;
   end(): Promise<void>;
+}
+
+function sameAttachmentIds(expected: readonly string[], received: unknown): boolean {
+  return Array.isArray(received) && received.length === expected.length
+    && expected.every((id, index) => id === received[index]);
 }
 
 /**
@@ -169,10 +178,14 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   const selection = options.attachmentIds === undefined
     ? undefined
     : voiceAttachmentSelectionSchema.safeParse({ version: VOICE_ATTACHMENT_SELECTION_VERSION, attachmentIds: options.attachmentIds });
-  if (selection !== undefined && (!selection.success || !options.conversationId)) {
+  if ((selection !== undefined && (!selection.success || !options.conversationId))
+    || (options.pickWhileSpeaking && (selection?.data?.attachmentIds.length ?? 0) < 2)) {
     throw new Error(CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
   }
   let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
+  let picks = options.pickWhileSpeaking ? { ids: new Set<string>(), sequence: 0, through: 0 } : undefined;
+  // In pick mode even an exact echo of all candidates is meaningless until the freeze is acknowledged.
+  let expectedReceipt = picks === undefined ? pendingFiles?.attachmentIds : undefined;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
   const createAudioContext =
@@ -263,6 +276,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
   const stopCapture = (): void => {
     capturing = false;
+    picks = undefined;
     capture?.disconnect();
     capture = undefined;
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -307,6 +321,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           playbackVersion: VOICE_PLAYBACK_VERSION,
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
+          ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
         }),
@@ -335,6 +350,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             fail(CATALOGS[readStoredLocale()]["voice.filesUnsupported"]);
             return;
           }
+          if (picks && control["attachmentPickVersion"] !== VOICE_ATTACHMENT_PICK_VERSION) {
+            fail(CATALOGS[readStoredLocale()]["voice.picksUnsupported"]);
+            return;
+          }
           ready = true;
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
           willRecord = control["willRecord"] === true;
@@ -343,14 +362,27 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           });
           return;
         }
+        case "freeze-attachment-picks": {
+          if (!picks || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const request = voiceAttachmentFreezeSchema.safeParse(control);
+          const attachmentIds = [...picks.ids];
+          // A correction may already be crossing the wire. Never confirm an earlier or reordered selection.
+          if (!request.success || request.data.sequence !== picks.sequence
+            || !sameAttachmentIds(attachmentIds, request.data.attachmentIds)) {
+            fail(CATALOGS[readStoredLocale()]["voice.picksChanged"]);
+            return;
+          }
+          socket.send(JSON.stringify({ ...request.data, type: "attachment-picks-frozen" }));
+          expectedReceipt = request.data.attachmentIds;
+          picks = undefined;
+          events.onPicksFrozen?.();
+          return;
+        }
         case "attachments-used": {
-          const ids = control["attachmentIds"];
           // End stops input immediately. A stored turn can still be acknowledged before the socket ends.
-          if (pendingFiles !== undefined && captureStarted && Array.isArray(ids)
-            && ids.length === pendingFiles.attachmentIds.length
-            && pendingFiles.attachmentIds.every((id, index) => id === ids[index])) {
+          if (pendingFiles && captureStarted && expectedReceipt && sameAttachmentIds(expectedReceipt, control["attachmentIds"])) {
             pendingFiles = undefined;
-            events.onAttachmentsUsed?.();
+            events.onAttachmentsUsed?.(expectedReceipt);
           }
           return;
         }
@@ -500,6 +532,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       const pcm = toPcm16(event.data.frame, context.sampleRate);
       if (pcm.length === 0) return;
       socket.send(pcm);
+      if (picks) picks.through += pcm.length;
       captureFrames += 1;
       events.onCaptureFrame?.(captureFrames);
       events.onLevel?.({ source: "microphone", level: rmsLevel(event.data.frame) });
@@ -530,8 +563,23 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     get willRecord() {
       return willRecord;
     },
+    pickAttachment(attachmentId: string): boolean {
+      if (!picks || !capturing || muted || socket.readyState !== WebSocket.OPEN
+        || picks.sequence >= VOICE_ATTACHMENT_PICK_LIMIT || !pendingFiles?.attachmentIds.some((id) => id === attachmentId)) return false;
+      const selected = !picks.ids.has(attachmentId);
+      socket.send(JSON.stringify({
+        type: "attachment-pick", version: VOICE_ATTACHMENT_PICK_VERSION,
+        sequence: picks.sequence + 1, through: picks.through, attachmentId, selected,
+      }));
+      picks.sequence += 1;
+      if (selected) picks.ids.add(attachmentId);
+      else picks.ids.delete(attachmentId);
+      return true;
+    },
     setMuted(next: boolean): void {
       muted = next;
+      // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
+      if (muted) picks = undefined;
       // Both layers: the track stops producing and the sender stops sending. A mute that depends
       // on one of them is a mute that fails when that one is the broken one.
       for (const track of stream?.getTracks() ?? []) track.enabled = !next;

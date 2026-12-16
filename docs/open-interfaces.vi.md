@@ -211,6 +211,17 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
   lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
   Bản nháp gõ bằng chữ luôn được giữ riêng.
+- Khi có ít nhất hai tệp sẵn sàng, bấm **Chọn tệp khi nói** rồi chọn từng tệp theo thứ tự mong muốn.
+  Chọn lại để bỏ tệp. Di chuột hay chuyển tiêu điểm không thay đổi thứ tự. Các tệp còn lại vẫn ở ô soạn tin.
+  Clark gắn lựa chọn rõ ràng với câu đầu tiên và không suy đoán thời điểm từng từ.
+  Gửi `attachmentPickVersion: 1` cùng danh sách tệp trong `auth` và kiểm tra cả hai phiên bản trong `ready`
+  trước khi mở mic. Mỗi `attachment-pick` có `version: 1`, `sequence` liên tiếp từ 1 đến 64, `attachmentId`,
+  `selected` và `through` (số mẫu PCM 16 kHz đã gửi trên kết nối). Node đối chiếu số mẫu và giới hạn 15 giây
+  từ lần chọn đầu đến khi nhà cung cấp chốt câu, trong hai phút ban đầu. Khoảng lặng không tự chốt yêu cầu.
+  Khi nhận `freeze-attachment-picks`, ứng dụng tự gửi lại phiên bản, số thứ tự và danh sách mã theo đúng thứ tự
+  trong `attachment-picks-frozen` trong vòng bốn giây nếu khớp hoàn toàn. Chỉ `attachments-used` xác nhận đã lưu.
+  Kết thúc, tắt mic hoặc mất kết nối trước khi hai bên thống nhất, có tin nhắn khác hay tương tác đang chờ,
+  danh sách trống hoặc không khớp đều hủy yêu cầu. Hãy thử lại với các tệp còn ở ô soạn tin.
 - Để sửa đích sau khi gửi ảnh PNG bằng giọng nói, hãy đợi Clark trả lời rồi nói, chẳng hạn “Thêm mấy ảnh vừa rồi
   vào README của Atlas.” Bạn có thể dùng lại ảnh một lần ở lượt nói kế tiếp trên cùng kết nối trong thời hạn hai
   phút ban đầu. Node kiểm tra lại tin nhắn gần nhất của người dùng, thứ tự tệp và nội dung từng ảnh. Không dùng lại

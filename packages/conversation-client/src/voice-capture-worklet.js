@@ -12,7 +12,7 @@
  * them in chunks of a known size — so the main thread is not woken for every 128-sample quantum.
  */
 
-/** Frames per posted chunk. 2048 at 16 kHz is about 43 ms: fine for streaming, coarse for overhead. */
+/** Input samples per posted chunk. At 16 kHz this covers 128 ms, or about 43 ms at 48 kHz. */
 const CHUNK_SAMPLES = 2048;
 
 class CaptureProcessor extends AudioWorkletProcessor {

@@ -79,13 +79,11 @@ async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
 }
 
 function AttachmentList({
-  chips, onMoveChip, onRemoveChip, composerInput,
-}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput">): ReactElement {
+  chips, onMoveChip, onRemoveChip, composerInput, preview,
+}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
+  preview: (id: string) => string | undefined;
+}): ReactElement {
   const t = useT();
-  // Keep the same local URL across upload completion and moves. A stored widget file has no local bytes to preview.
-  const images = new Map<string, Blob>();
-  for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
-  const preview = useObjectUrls((id, signal) => thumbnailUrl(images.get(id)!, signal), [...images.keys()]);
   const [movedId, setMovedId] = useState<string>();
   const restoreFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -208,6 +206,10 @@ export function ConversationComposerBar({
   const t = useT();
   const files = voiceAttachments(chips);
   const fileCount = files?.attachmentIds.length ?? chips.length;
+  // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
+  const images = new Map<string, Blob>();
+  for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
+  const preview = useObjectUrls((id, signal) => thumbnailUrl(images.get(id)!, signal), [...images.keys()]);
   const mirror = useRef<HTMLDivElement>(null);
   useComposerMirror(composerInput, mirror, draft);
   return (
@@ -270,7 +272,7 @@ export function ConversationComposerBar({
       )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
-          <AttachmentList chips={chips} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} />
+          <AttachmentList chips={chips} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview} />
           {onOpenVoiceWithFiles !== undefined && (
             <button
               type="button"
@@ -284,6 +286,25 @@ export function ConversationComposerBar({
             >
               {t(fileCount === 1 ? "composer.attachments.voiceOne" : "composer.attachments.voiceMany")
                 .replace("{count}", String(fileCount))}
+            </button>
+          )}
+          {onOpenVoiceWithFiles !== undefined && files !== undefined && fileCount > 1 && (
+            <button
+              type="button"
+              className="cc-action"
+              data-voice-picks-open="true"
+              disabled={busy}
+              aria-description={files.filenames.join(", ")}
+              onClick={() => {
+                const previews = new Map<string, string>();
+                for (const chip of chips) {
+                  const url = preview(chip.id);
+                  if (url !== undefined && chip.attachmentId !== undefined) previews.set(chip.attachmentId, url);
+                }
+                onOpenVoiceWithFiles({ ...files, pickWhileSpeaking: true, previews });
+              }}
+            >
+              {t("composer.attachments.pickWhileSpeaking")}
             </button>
           )}
         </div>

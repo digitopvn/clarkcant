@@ -206,6 +206,18 @@ The origin stays with the work it started:
   within two minutes of authentication. Invalid selections end the session without a text-only retry.
   Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
   The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
+- With two or more ready files, **Choose while speaking** lets you press each file in the desired order.
+  Press a selected file again to remove it. Hovering or moving focus changes nothing. The remaining files
+  stay in the composer. This binds explicit choices to the first sentence. It does not infer word timestamps.
+  Set `attachmentPickVersion: 1` alongside the candidate selection in `auth` and require both versions in
+  `ready` before starting the mic. Send each `attachment-pick` with `version: 1`, consecutive `sequence`
+  from 1 through 64, `attachmentId`, `selected` and `through` (the number of 16 kHz PCM samples sent on this
+  socket). The node checks the sample count and allows at most 15 seconds from the first pick to the provider
+  boundary, within the original two minutes. A pause alone cannot close the request. On
+  `freeze-attachment-picks`, echo the version, sequence and ordered ids as `attachment-picks-frozen` within
+  four seconds only if they match exactly. This is automatic. Only `attachments-used` confirms storage.
+  Ending, muting or losing the connection before agreement, a competing message, a pending interaction or
+  an empty or inconsistent selection cancels the request. Start again with the files still in the composer.
 - To correct the destination after a spoken PNG selection, wait for the reply and say, for example, “Add those
   same images to the Atlas README.” This works once, on the next utterance of the same connection, within the
   original two minutes. The node checks the latest user message, ordered references and bytes again. It cannot
