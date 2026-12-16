@@ -240,29 +240,8 @@ export function normalizeTranscript(input: string, context: RecognitionContext):
 
 /** Every match over tokens `from..end`, left to right, each with its spellings told apart only by case. */
 function hitsBetween(tokens: readonly Token[], text: string, from: number, end: number, lexicon: Lexicon): Hit[] {
-  const hits: Hit[] = [];
-  let cursor = from;
-  const matchWordsUntil = (limit: number, spellingStart = limit): void => {
-    while (cursor < limit) {
-      // An established alias may span either edge of an unclaimed run ("node J S A P I E S lint").
-      // An inferred join such as FileB must stop at the edge. Never consume the next reserved spelling.
-      const edge = cursor < spellingStart ? spellingStart : limit;
-      let match = matchAt(tokens, text, cursor, spellingStart < limit ? end : limit, lexicon);
-      if (match && match.to > edge && !match.candidates.every(({ rule }) => rule === "alias")) {
-        match = matchAt(tokens, text, cursor, edge, lexicon);
-      }
-      const hit = match === undefined ? undefined : withCaseVariantsOf(match, lexicon);
-      // A known acronym may still follow an article ("a J S O N file"), but a project must own the whole spelling.
-      if (hit === undefined || (hit.to > spellingStart && hit.candidates.some(({ term }) => term.kind === "repository"))) {
-        cursor += 1;
-        continue;
-      }
-      hits.push(hit);
-      cursor = hit.to;
-    }
-  };
-  // Locate complete spellings before matching ordinary words. Otherwise a match like FileB can take the first
-  // letter of "file B M U L T I X" and make the remaining letters look like a different project.
+  // Reserve whole letter runs before ordinary matching can consume their first letter ("file B M U L T I X").
+  const runs: { start: number; to: number }[] = [];
   for (let index = from; index < end; ) {
     let to = index + 1;
     if (SINGLE_ASCII_LETTER.test(tokens[index]!.lower)) {
@@ -272,19 +251,46 @@ function hitsBetween(tokens: readonly Token[], text: string, from: number, end: 
         SPELLING_SEPARATOR.test(text.slice(tokens[to - 1]!.end, tokens[to]!.start))
       ) to += 1;
     }
-    if (to - index > MAX_JOINED_WORDS) {
-      const candidates = spelledForms(tokens, text, index, to, lexicon);
-      if (candidates.length > 0) {
-        matchWordsUntil(index);
-        hits.push(withCaseVariantsOf({ from: index, to, candidates, near: false }, lexicon));
-        cursor = to;
-      } else {
-        matchWordsUntil(to, index);
-      }
-    }
+    if (to - index > MAX_JOINED_WORDS) runs.push({ start: index, to });
     index = to;
   }
-  matchWordsUntil(end);
+
+  const hits: Hit[] = [];
+  let cursor = from;
+  for (let i = 0; i <= runs.length; i++) {
+    const { start, to } = runs[i] ?? { start: end, to: end };
+    // A glossary alias may straddle one edge ("node J S A P I E S lint"), never two separate runs.
+    const limit = runs[i + 1]?.start ?? end;
+    let firstInside = hits.length;
+    let crossesEdge = false;
+    while (cursor < to) {
+      const edge = cursor < start ? start : to;
+      let match = matchAt(tokens, text, cursor, limit, lexicon);
+      if (match && match.to > edge && !match.candidates.every(({ rule }) => rule === "alias")) {
+        match = matchAt(tokens, text, cursor, edge, lexicon);
+      }
+      const hit = match && withCaseVariantsOf(match, lexicon);
+      if (!hit || (hit.to > start && hit.candidates.some(({ term }) => term.kind === "repository"))) {
+        cursor += 1;
+        continue;
+      }
+      hits.push(hit);
+      if (hit.to <= start) firstInside = hits.length;
+      if (hit.to > edge) crossesEdge = true;
+      cursor = hit.to;
+    }
+    if (start === end || crossesEdge) continue;
+    // Prefer one complete spelling to guesses inside it. Keep established acronyms when no name qualifies.
+    const candidates = spelledForms(tokens, text, start, to, lexicon);
+    if (!candidates.length) continue;
+    const inside = hits.slice(firstInside);
+    // Do not turn a complete series of established acronyms into a project with the same letters.
+    if (inside.length > 1 && inside.at(-1)?.to === to && inside.every((hit, j) =>
+      hit.from === (inside[j - 1]?.to ?? start) && !hit.near && hit.candidates.every(({ term }) => term.kind === "glossary"),
+    )) continue;
+    hits.length = firstInside;
+    hits.push(withCaseVariantsOf({ from: start, to, candidates, near: false }, lexicon));
+  }
   return hits;
 }
 
@@ -336,6 +342,11 @@ function matchAt(tokens: readonly Token[], text: string, index: number, end: num
     // longer than the form found at this position ("clark cant" for ClarkCant) they are the longer term.
     const joined = length > 1 ? lexicon.compacts.filter((entry) => entry.compact === compact && entry.term.kind !== "command") : [];
     if (joined.length > 0) {
+      // A second normalization pass must not turn already-canonical acronyms into a single project.
+      if (joined.some(({ term }) => term.kind === "repository") && tokens.slice(index, index + length).every(
+        ({ lower, start, end }) => lexicon.forms.get(lower)?.some(({ term }) =>
+          term.kind === "glossary" && /^[A-Z]{2,}$/.test(term.text) && term.text === text.slice(start, end)),
+      )) continue;
       const candidates = joined.map((entry): Form => ({ term: entry.term, rule: "spacing" }));
       return { from: index, to: index + length, candidates, near: false, passedOver: form };
     }

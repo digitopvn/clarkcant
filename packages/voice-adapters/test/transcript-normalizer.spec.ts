@@ -176,6 +176,27 @@ describe("spelling a project one letter at a time", () => {
       .toBe("check the Node.js API ESLint config in repo Multix");
   });
 
+  it("does not turn adjoining technical terms into a longer repository", () => {
+    const session = buildRecognitionContext({ repositories: ["Jsones", "Jsapi", "Jsonjson"] });
+    const repeated = normalizeTranscript("read J S O N J S O N in the file", session);
+    expect(repeated.text).toBe("read JSON JSON in the file");
+    expect(normalizeTranscript(repeated.text, session).changes).toEqual([]);
+    expect(normalizeTranscript("read the J S O N E S lint config", session).text)
+      .toBe("read the JSON ESLint config");
+    expect(normalizeTranscript("check the node J S A P I in this file", session).text)
+      .toBe("check the Node.js API in this file");
+  });
+
+  it("never lets an alias bridge two spellings and consume a later project", () => {
+    const base = buildRecognitionContext({ repositories: ["Bcde"] });
+    const session = recognitionContextSchema.parse({
+      ...base, terms: [...base.terms, { text: "Other", kind: "glossary", weight: 1, aliases: ["l repo b c d e"] }],
+    });
+    const result = normalizeTranscript("file X Y Z L repo B C D E", session);
+    expect(result.text).toBe("file X Y Z L repo Bcde");
+    expect(result.changes).toEqual([{ from: "B C D E", to: "Bcde", kind: "repository", rule: "spacing" }]);
+  });
+
   it("does not start a project inside a spelling after another match took its first letter", () => {
     const session = buildRecognitionContext({ repositories: ["Multix", "Mul"], symbols: ["FileB"] });
     for (const text of ["open file B M U L T I X", "open file B M U L", "open file B-M-U-L-T-I-X", "open repo file B M U L T I X"]) {
