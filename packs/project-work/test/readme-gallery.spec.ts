@@ -110,9 +110,18 @@ describe("the host's local README gallery", () => {
     }
     expect(await draft.change("apply", async () => true)).toBe("unknown");
     expect(draft.cleanupPending).toBe(false);
+    const other = join(tree.path, "docs/images/keep.txt");
+    writeFileSync(other, "another edit");
+    git(tree.path, "add", "--", "docs/images/keep.txt");
+    writeFileSync(other, "my later edit");
     expect(await draft.reconcile()).toBe("applied");
     expect(await draft.change("undo", async () => true)).toBe("undone");
-    expect(git(tree.path, "status", "--porcelain")).toBe("");
+    expect(await draft.reconcile()).toBe("original");
+    expect(readFileSync(join(tree.path, "README.md"), "utf8")).toBe(original);
+    expect(existsSync(target)).toBe(false);
+    expect(git(tree.path, "status", "--porcelain")).toBe("MM docs/images/keep.txt");
+    expect(git(tree.path, "show", ":docs/images/keep.txt")).toBe("another edit");
+    expect(readFileSync(other, "utf8")).toBe("my later edit");
   });
 
   it("rechecks README contents, cancellation and HEAD after policy resolves", async () => {

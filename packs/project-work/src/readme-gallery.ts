@@ -154,8 +154,11 @@ export async function prepareReadmeGallery(
   const after = composeGalleryMarkdown(before, heading, images);
   if (before === after) throw new Error("These image references are already present. Review the existing gallery.");
   const paths = ["README.md", ...images.map((image) => image.path)];
+  const indexEntry = (stop: AbortSignal) => managedGitBytes(tree.path, ["ls-files", "--stage", "-z", "--", "README.md"], stop);
+  const originalIndex = await indexEntry(signal);
   const checkFiles = async (applied: boolean, stop: AbortSignal) => {
     if (await readmeAt(tree.path) !== (applied ? after : before)) throw new Error("The README has changed.");
+    if (!(await indexEntry(stop)).equals(originalIndex)) throw new Error("The staged README has changed.");
     await checkAssetPaths(tree.path, paths.slice(1), applied, stop);
     for (const image of images) {
       const actual = await imageAt(tree.path, image.path, image.bytes.byteLength);
@@ -177,9 +180,11 @@ export async function prepareReadmeGallery(
     try {
       const live = await revision(tree, stop);
       if (live.ref !== base.ref) return "stale" as const;
-      const changed = live.key !== current.key;
-      if (changed && (!uncertain || (applied && live.key !== base.key))) return "stale" as const;
-      const present = changed ? !applied : applied;
+      if (!uncertain && live.key !== current.key) return "stale" as const;
+      // Other files may have changed while the result was unknown. Identify our effect from the exact
+      // owned bytes and index entries, then bind the next authorization to the entire observed revision.
+      const present = (await readmeAt(tree.path)) === after;
+      if (!uncertain && present !== applied) return "stale" as const;
       await checkFiles(present, stop);
       current = live;
       applied = present;
@@ -241,7 +246,7 @@ export async function prepareReadmeGallery(
       await managedGitBytes(tree.path, [...args, "--", patch], stop);
       await checkFiles(!applied, stop);
       const next = await revision(tree, stop);
-      if (next.ref !== base.ref || (applied ? next.key !== base.key : next.key === base.key)) return "unknown";
+      if (next.ref !== base.ref || next.key === current.key) return "unknown";
       current = next;
       applied = !applied;
       uncertain = false;
@@ -254,5 +259,5 @@ export async function prepareReadmeGallery(
       busy = false;
     }
   }
-  return { before, after, paths, change, reconcile, get cleanupPending() { return cleanup !== undefined; } };
+  return { before, after, paths: [...paths], change, reconcile, get cleanupPending() { return cleanup !== undefined; } };
 }
