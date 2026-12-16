@@ -42,7 +42,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references? }` — chờ câu trả lời |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — chờ câu trả lời |
 | POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — dừng câu trả lời đang viết; giữ phần đã viết, gắn nhãn đã dừng; trả về `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, mỗi kiểu kèm `&limit=` | – một trang của hội thoại; xem [Đọc một hội thoại dài](#đọc-một-hội-thoại-dài) |
@@ -249,13 +249,29 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
 - Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
   [thẻ kết quả](../packages/contracts/src/surfaces.ts) của host có trường `websitePreview` nếu có một ảnh hoặc
-  `websiteShots` nếu có hai ảnh đã xác minh. Cặp ảnh gồm hai phần tử `{ slot, preview }` theo thứ tự
-  `overview` (trang chủ) rồi đến `section` (trang hướng dẫn). Hai ảnh có mã băm khác nhau và hết hạn cùng lúc.
+  `websiteShots` nếu có hai ảnh đã xác minh. Đọc hai phần tử `{ slot, preview }` theo thứ tự trong mảng.
+  Ban đầu, `overview` (trang chủ) đứng trước `section` (trang hướng dẫn). Sau khi chụp lại, thứ tự có thể
+  đảo ngược. Hai ảnh có mã băm khác nhau và hết hạn cùng lúc.
   Ứng dụng của người dùng gọi `POST /tasks/{taskId}/website-preview` riêng cho từng ảnh. Gửi nguyên đối tượng
   `websitePreview` hoặc từng `websiteShots[i].preview` trong phần thân yêu cầu (`version: 1`, `conversationId`,
   `digest`, `width`, `height`, `expiresAt`). Mỗi lần gọi trả về `image/png` với `Cache-Control: no-store`,
   mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng.
   Trước khi tải tệp đính kèm lên, hãy đọc và kiểm tra lại từng ảnh PNG theo thứ tự người dùng đã chọn.
+- Khi người dùng yêu cầu chụp lại ảnh theo số thứ tự, gửi yêu cầu kèm
+  [`websiteReview`](../packages/contracts/src/website-review.ts) qua `/messages` hoặc `/messages/stream`.
+  Không gửi kèm tệp hay tham chiếu. Chỉ được có một bản xem trước trên màn hình và cả hai ảnh phải sẵn sàng.
+  Gửi `version: 1`, `taskId`, `cardId`, `conversationId` và mã `revision` mới cho lần xem này. Liệt kê hai
+  phần tử `{ slot, digest }` trong `shots` theo thứ tự hiển thị. Số thứ tự tính theo vị trí hiện tại, kể cả
+  khi người dùng đã đổi chỗ hai ảnh. Nếu thiếu cặp ảnh hoặc cặp ảnh không còn hợp lệ, host sẽ hỏi lại.
+- Với [giọng nói](../apps/runtime/src/voice-session.ts), gửi cùng đối tượng `websiteReview` khi xác thực
+  qua `/voice`, không kèm `attachmentSelection`. Chỉ gửi âm thanh khi `ready` có `websiteReviewVersion: 1`.
+  Chỉ lượt nói đầu tiên được dùng cặp ảnh này. Khi nhận `freeze-website-review`, hãy trả lời trong hai giây
+  bằng `{ type: "website-review-current", requestId, current }`. Gửi lại đúng mã yêu cầu và chỉ đặt `current`
+  thành `true` nếu cặp ảnh vẫn hiển thị liên tục và không thay đổi. Phản hồi này không thể chọn cặp ảnh khác.
+- [Host](../apps/runtime/src/website-capture-task.ts) kiểm tra cả hai mã băm và kiểm tra lại quyền đọc,
+  quyền chụp cho cả tác vụ gốc lẫn tác vụ chụp lại. `websiteReview` không cấp quyền truy cập. Mỗi thẻ nguồn
+  chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
+  để xem cả hai ảnh. Ảnh PNG còn lại, thứ tự hiển thị và hạn xem ban đầu đều được giữ nguyên.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [hai API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
