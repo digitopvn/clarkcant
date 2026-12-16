@@ -52,8 +52,6 @@ The stable surface is the one `/openapi.json` describes:
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
-| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
-| POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 | POST | `/stop` | – emergency stop |
 
 ```bash
@@ -111,6 +109,15 @@ stores that as the message's `surface`; a spoken message is stored with `surface
 message posted without the header (MCP, the WebSocket relay, `clarkcant api`, a script) is stored without a surface.
 Only a message with a surface counts as the person's own words where that matters, such as which sites a browser task
 may act on; any other value of the header is ignored.
+
+### Internal work controls on the node
+
+The app uses these two internal routes to inspect and stop work. Both are outside the stable API published in `/openapi.json`.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
+| POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
 ### Reading a long conversation
 

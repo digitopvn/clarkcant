@@ -53,8 +53,6 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
-| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
-| POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 | POST | `/stop` | – dừng khẩn cấp |
 
 ```bash
@@ -113,6 +111,15 @@ này thành `surface` của tin nhắn; một tin nhắn nói bằng giọng đ�
 gửi không kèm header (MCP, relay WebSocket, `clarkcant api`, một script) được lưu mà không có surface. Chỉ tin nhắn có
 surface mới được tính là lời của chính người dùng ở những chỗ điều đó quan trọng, chẳng hạn các trang mà một việc trên
 trình duyệt được phép thao tác; mọi giá trị khác của header đều bị bỏ qua.
+
+### Điều khiển công việc nội bộ trên máy
+
+Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
+
+| Phương thức | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
+| POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 
 ### Đọc một hội thoại dài
 
