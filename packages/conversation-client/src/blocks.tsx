@@ -1695,7 +1695,7 @@ export function TaskSummaryCardBlock({
               locale={locale}
             />
           )}
-        {block.websitePreview !== undefined && actions?.websitePreview && (
+        {(block.websitePreview !== undefined || block.websiteShots !== undefined) && actions?.websitePreview && (
           <WebsitePreview block={block} actions={actions.websitePreview} t={t} locale={locale} />
         )}
       </div>

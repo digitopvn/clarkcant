@@ -12,6 +12,7 @@ import { useAttachmentComposer } from "../src/use-attachment-composer.ts";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { attachWebsitePreview, websiteAttachmentState, type WebsitePreviewActions } from "../src/website-preview.tsx";
 import { websitePreviewSchema } from "../src/website-preview-bytes.ts";
+import { attachWebsiteShots, editWebsiteShots, websiteShotReceipt, type WebsiteShot } from "../src/website-preview-shots.ts";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const image = () => new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
@@ -24,6 +25,13 @@ const summary = {
   goal: "Homepage", summary: "Captured the public homepage.", changes: [], outcome: "succeeded", evidence: "verified",
   durationMs: 1000, updatedAt: new Date().toISOString(), websitePreview: binding,
 };
+
+const guidePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const guide = websitePreviewSchema.parse({ ...binding, digest: `sha256:${createHash("sha256").update(guidePng).digest("hex")}` });
+const overviewShot: WebsiteShot = { slot: "overview", preview: binding };
+const guideShot: WebsiteShot = { slot: "section", preview: guide };
+const pair = { ...summary, websitePreview: undefined, websiteShots: [overviewShot, guideShot] };
+const guideImage = () => new Response(guidePng, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
 
 function page(reply: () => Response | Promise<Response> = image, refuseUpload = false) {
   const requests: Request[] = [];
@@ -63,6 +71,120 @@ function page(reply: () => Response | Promise<Response> = image, refuseUpload = 
   }
   return { draw, requests, client };
 }
+
+describe("reviewing a homepage and guide", () => {
+  it("offers a single local review in either language only for an intact, verified, matching pair", () => {
+    const { draw, requests } = page();
+    const { html } = draw(pair);
+    expect(html.match(/data-website-preview=/gu)).toHaveLength(1);
+    expect(html).toContain("Preview 2 screenshots");
+    expect(html).not.toMatch(/<img|data-website-attach|sha256:|blob:|\/tasks\//u);
+    expect(draw(pair, "conv_one", "conv_one", "vi").html).toContain("Xem trước 2 ảnh chụp");
+    for (const card of [
+      { ...pair, owner: "widget" }, { ...pair, taskId: "../other" }, { ...pair, outcome: "failed" },
+      { ...pair, evidence: "not-verified" }, { ...pair, websitePreview: binding },
+      { ...pair, websiteShots: [guideShot, overviewShot] }, { ...pair, websiteShots: [overviewShot] },
+      { ...pair, websiteShots: [overviewShot, overviewShot] }, { ...pair, websiteShots: [...pair.websiteShots, guideShot] },
+      ...[binding, { ...guide, conversationId: "conv_two" }, { ...guide, expiresAt: new Date(0).toISOString() },
+        { ...guide, url: "https://example.org/" }].map((preview) => ({ ...pair, websiteShots: [overviewShot, { ...guideShot, preview }] })),
+    ]) expect(draw(card).html).not.toContain("data-website-preview");
+    expect(draw(pair, "conv_two").html).not.toContain("data-website-preview");
+    const expired = pair.websiteShots.map(({ slot, preview }) => ({ slot, preview: { ...preview, expiresAt: new Date(0).toISOString() } }));
+    expect(draw({ ...pair, websiteShots: expired }).html).toContain("This preview expired.");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("keeps slot identities through edits and checks both files before uploading in the reviewed order", async () => {
+    let reads = 0;
+    const { requests, draw } = page(() => ++reads === 1 ? guideImage() : image());
+    const actions = draw(pair).actions!;
+    const initial = [pair.websiteShots];
+    const swapped = editWebsiteShots(initial, "swap");
+    const omitted = editWebsiteShots(swapped, "section");
+    expect(omitted.at(-1)).toEqual([overviewShot]);
+    expect(editWebsiteShots(omitted, "overview")).toBe(omitted);
+    const restored = editWebsiteShots(omitted, "undo");
+    expect(restored.at(-1)).toEqual([guideShot, overviewShot]);
+    expect(editWebsiteShots(restored, "undo")).toEqual(initial);
+    expect(requests).toHaveLength(0);
+    const files = await attachWebsiteShots(pair.taskId, restored.at(-1)!, () => actions, new AbortController().signal);
+    expect(files?.map((file) => file.name)).toEqual(["website-guide.png", "website-homepage.png"]);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      "/tasks/task_home/website-preview", "/tasks/task_home/website-preview", "/attachments", "/attachments",
+    ]);
+    expect(await requests[0]!.json()).toEqual(guide);
+    expect(await requests[1]!.json()).toEqual(binding);
+    expect(await requests[2]!.json()).toMatchObject({ filename: "website-guide.png", contentBase64: guidePng.toString("base64") });
+    expect(await requests[3]!.json()).toMatchObject({ filename: "website-homepage.png", contentBase64: png.toString("base64") });
+  });
+
+  it("keeps both out of the draft if the guide returns the homepage and can then attach only the homepage", async () => {
+    const { requests, draw } = page();
+    const actions = draw(pair).actions!;
+    const signal = new AbortController().signal;
+    const rejected: WebsiteShot[] = [];
+    await expect(attachWebsiteShots(pair.taskId, [overviewShot, { ...guideShot, preview: binding }], () => actions, signal))
+      .rejects.toMatchObject({ status: 410 });
+    expect(requests).toHaveLength(0);
+    await expect(attachWebsiteShots(pair.taskId, pair.websiteShots, () => actions, signal, (shot) => rejected.push(shot)))
+      .rejects.toThrow("digest changed");
+    expect(rejected).toEqual([guideShot]);
+    expect(requests).toHaveLength(2);
+    const selected = editWebsiteShots([pair.websiteShots], "section").at(-1)!;
+    const files = await attachWebsiteShots(pair.taskId, selected, () => actions, signal);
+    expect(files?.map((file) => file.name)).toEqual(["website-homepage.png"]);
+    expect(requests).toHaveLength(4);
+    expect(await requests[2]!.json()).toEqual(binding);
+    expect(await requests[3]!.json()).toMatchObject({ filename: "website-homepage.png" });
+  });
+
+  it("never begins a partial batch when room or ownership changes between checks", async () => {
+    const { requests, draw } = page();
+    const actions = draw(pair).actions!;
+    const chips = Array.from({ length: ATTACHMENT_LIMITS.maxPerMessage - 1 }, (_, index): AttachmentChip => ({
+      id: `chip_${index}`, filename: "other.png", mime: "image/png", sizeBytes: 70, state: "ready", attachmentId: `att_${index}`,
+    }));
+    let active: WebsitePreviewActions = { ...actions, chips };
+    const attach = () => attachWebsiteShots(pair.taskId, pair.websiteShots, () => active, new AbortController().signal);
+    expect(await attach()).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    active = actions;
+    const pending = attach();
+    active = { ...actions, chips };
+    expect(await pending).toBeUndefined();
+    expect(requests).toHaveLength(1);
+    active = actions;
+    const switched = attach();
+    active = draw(pair, "conv_two").actions!;
+    await expect(switched).rejects.toMatchObject({ status: 410 });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("distinguishes a partial composer refusal from a confirmed pair by file identity", () => {
+    const files = [new File([png], "website-homepage.png"), new File([guidePng], "website-guide.png")];
+    const pending: AttachmentChip[] = files.map((file, index) => ({
+      id: `chip_${index}`, filename: file.name, mime: "image/png", sizeBytes: file.size, localImage: file, state: "checking",
+    }));
+    const first = attachmentReducer(pending, { type: "stored", id: "chip_0", attachmentId: "att_0" });
+    expect(websiteShotReceipt(first, files)).toBe("attaching");
+    expect(websiteShotReceipt(attachmentReducer(first, { type: "failed", id: "chip_1", reason: "quota" }), files)).toBe("partial");
+    const both = attachmentReducer(first, { type: "stored", id: "chip_1", attachmentId: "att_1" });
+    expect(websiteShotReceipt(both, files)).toBe("draft");
+    expect(websiteShotReceipt(attachmentReducer(both, { type: "remove", id: "chip_0" }), files)).toBe("partial");
+    expect(websiteShotReceipt([], files)).toBe("declined");
+  });
+
+  it("ignores bytes arriving after a review was closed during a recheck", async () => {
+    const { requests, draw } = page();
+    const actions = draw(pair).actions!;
+    const controller = new AbortController();
+    const pending = attachWebsiteShots(pair.taskId, pair.websiteShots, () => actions, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toHaveLength(1);
+    expect(new URL(requests[0]!.url).pathname).toBe("/tasks/task_home/website-preview");
+  });
+});
 
 describe("a temporary website screenshot", () => {
   it("only offers a preview button on a matching host card, without reading or uploading pixels", async () => {

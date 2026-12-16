@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import {
-  captureProjectHomepage, lookupPublicWebsite, publicHomepage, resolveProjectHomepage, type WebsiteCaptureHost,
+  captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, publicHomepage, resolveProjectHomepage, type WebsiteCaptureHost,
 } from "../src/project-website.ts";
 
 const { it, settled } = trackedTests(45_000);
@@ -82,12 +82,12 @@ describe("project website capture", () => {
     await removeTestDirectory(root);
   }, 45_000);
 
-  function repository(origin = remote, folder = "first") {
+  function repository(origin = remote, folder = "first", markdown = readme) {
     const path = join(root, folder, "Atlas");
     mkdirSync(path, { recursive: true });
     git(path, "init", "--initial-branch=main");
     git(path, "remote", "add", "origin", origin);
-    writeFileSync(join(path, "README.md"), readme);
+    writeFileSync(join(path, "README.md"), markdown);
     git(path, "add", "README.md");
     git(path, "commit", "-m", "initial");
     const indexed = indexDirectoryPath(projects, path);
@@ -100,6 +100,7 @@ describe("project website capture", () => {
     deny: "observe" | "capture" = "observe",
     signal = new AbortController().signal,
     taskId?: string,
+    guidePath?: string,
   ) {
     const lookups: string[] = [];
     const checks: Parameters<WebsiteCaptureHost["allowed"]>[] = [];
@@ -122,7 +123,9 @@ describe("project website capture", () => {
       },
     }).enable();
     try {
-      const result = await captureProjectHomepage(host, " atlas ", signal, taskId);
+      const result = guidePath === undefined
+        ? await captureProjectHomepage(host, " atlas ", signal, taskId)
+        : await captureProjectGuide(host, " atlas ", signal, taskId ?? "task_public_site", guidePath);
       expect(network).toEqual([]);
       return { result, lookups, checks };
     } finally {
@@ -144,6 +147,71 @@ describe("project website capture", () => {
     expect(same.checks).toEqual([[site, "observe"], [site, "capture"]]);
     const changed = await attempt(async () => "https://other.invalid", "observe", signal, taskId);
     expect(changed.checks).toEqual([[{ ...site, origin: "https://other.invalid" }, "observe"]]);
+  });
+
+  it("offers the first documented public guide only when requested and scopes each permission to that document", async () => {
+    const guidePath = "/guides/mcp-server/";
+    const markdown = readme + "**[Guide](https://Atlas.invalid" + guidePath + ")**\n\n[Next](https://atlas.invalid/guides/setup)";
+    repository(remote, "first", markdown);
+    const host = { projects, lookupPublicWebsite: async () => homepage };
+    const taskId = "task_public_site";
+    const signal = new AbortController().signal;
+    const home = await resolveProjectHomepage(host, "Atlas", taskId, signal);
+    expect(home).toBeDefined();
+    expect(home).not.toHaveProperty("guidePath");
+    const guide = await resolveProjectHomepage(host, "Atlas", taskId, signal, true);
+    expect(guide).toEqual({ ...home, guidePath });
+    expect(Object.isFrozen(guide)).toBe(true);
+    expect((await attempt(undefined, "observe", signal, taskId)).checks).toEqual([[home, "observe"]]);
+    for (const deny of ["observe", "capture"] as const) {
+      const { result, checks } = await attempt(undefined, deny, signal, taskId, guidePath);
+      expect(result).toEqual({ ok: false, reason: "permission" });
+      expect(checks).toEqual(deny === "observe" ? [[guide, "observe"]] : [[guide, "observe"], [guide, "capture"]]);
+    }
+  });
+
+  it("does not offer hidden examples, alternate origins, normalized paths or private actions as guides", async () => {
+    const links = [
+      "/guides/setup", "http://atlas.invalid/guides/setup", "https://other.invalid/guides/setup",
+      "https://atlas.invalid.example/guides/setup", "https://reader@atlas.invalid/guides/setup",
+      "https://atlas.invalid:443/guides/setup", "https://atlas.invalid/guides/setup?key=example",
+      "https://atlas.invalid/guides/setup#top", "https://atlas.invalid/private/../guides/setup",
+      "https://atlas.invalid/%2E%2E/guides/setup", "https://atlas.invalid/guides/setup%2Fprivate",
+      "https://atlas.invalid/guides/../../dashboard", "https://atlas.invalid/dashboard",
+      "https://atlas.invalid/guides/private", "https://atlas.invalid/guides/dashboard", "https://atlas.invalid/guides/ops",
+      "https://atlas.invalid/guides/delete-account", "https://atlas.invalid/guides/reset-password",
+      "https://atlas.invalid/guides/sk_live_example", "https://atlas.invalid/guides/abcdef1234567890abcdef",
+    ];
+    const hidden = "[Guide](https://atlas.invalid/guides/setup)";
+    repository(remote, "first", [
+      readme, "<!-- " + hidden + " -->", "`" + hidden + "`", "~~~md\n" + hidden + "\n~~~", "!" + hidden,
+      "Visit https://atlas.invalid/guides/setup", "<a href='https://atlas.invalid/guides/setup'>Guide</a>",
+      "[Guide][ref]\n\n[ref]: https://atlas.invalid/guides/setup", "[Guide](https://atlas.invalid/guides\\/setup)",
+      ...links.map((url) => "[Guide](" + url + ")"),
+    ].join("\n\n"));
+    const site = await resolveProjectHomepage({ projects, lookupPublicWebsite: async () => homepage },
+      "Atlas", "task_public_site", new AbortController().signal, true);
+    expect(site?.origin).toBe("https://atlas.invalid");
+    expect(site).not.toHaveProperty("guidePath");
+  });
+
+  it("never substitutes a caller's path, the homepage or a changed README for the approved guide", async () => {
+    const { path } = repository(remote, "first", "[Guide](https://atlas.invalid/guides/setup)");
+    const guide = (guidePath: string) => attempt(undefined, "observe", undefined, "task_public_site", guidePath);
+    for (const proposed of ["/guides/other", "/guides/setup/", "", "/"]) {
+      const { result, checks } = await guide(proposed);
+      expect(result).toEqual({ ok: false, reason: "metadata" });
+      expect(checks).toEqual([]);
+    }
+    const dirty = await attempt(async () => {
+      writeFileSync(join(path, "README.md"), "[Guide](https://atlas.invalid/guides/changed)");
+      return homepage;
+    }, "observe", undefined, "task_public_site", "/guides/setup");
+    expect(dirty).toEqual({ result: { ok: false, reason: "project" }, checks: [], lookups: ["maps/atlas"] });
+    git(path, "commit", "-am", "replace guide");
+    const { result, checks } = await guide("/guides/setup");
+    expect(result).toEqual({ ok: false, reason: "metadata" });
+    expect(checks).toEqual([]);
   });
 
   it("returns no approval subject if the checkout changes during discovery or Stop wins", async () => {

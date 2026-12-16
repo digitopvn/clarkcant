@@ -67,9 +67,27 @@ Trên nhánh `codex/800-website-review` của [#800](https://github.com/digitopv
 
 Âm thanh tổng hợp dùng cách phát âm tên bằng tiếng Anh. Hai lượt đầu mất tên trong câu tiếng Việt nên không chạy tác vụ. Các lượt nhận đúng đích mất 15,307–29,975 giây từ bản chép lời cuối đến kết quả chụp. Trang ClarkCant chứa canvas cần JavaScript nên cả ba lần quan sát đều dừng trước khi chụp. Chưa hỗ trợ lấy dashboard đăng nhập, chụp nhiều vùng hay chỉnh một ảnh trong danh sách qua hội thoại. UX-20 còn mở.
 
+## Kiểm tra sau khi tích hợp ngày 17 tháng 12
+
+- [#825](https://github.com/digitopvn/clarkcant/pull/825) vào main tại `5538266c`, giải quyết [#824](https://github.com/digitopvn/clarkcant/issues/824). Các lần dựng Docker và Podman đã qua. Lỗi giới hạn tải của kho ảnh cần được tách khỏi lỗi mã nguồn.
+- [#822](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7786198028) tại `b695e750` có 183 kiểm tra sau tích hợp. [#823](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7786497567) tại `e63fd2c1` có 207 kiểm tra. Chạy phép thử giọng nói riêng ở cổng 36781 và 34781 để tránh cổng 8881 của bộ kiểm tra hình ảnh.
+- [#826](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7787221275) tại `c4929541` có 409 kiểm tra. Lần `site-spoken-6` nhận đúng tên và chụp sau 19,650 giây. Lệnh gõ tiếp theo tạo bản nháp sau 17,402 giây.
+- [#827](https://github.com/digitopvn/clarkcant/issues/796#issuecomment-7787378588) tại `b213bc97` có 183 kiểm tra và 15 quy tắc đạt. [Bảy lần đo](voice-timing.md) vẫn cho thấy độ trễ lớn. Với tệp chứa mã ngẫu nhiên tạo sau khi ghi âm, lần `latency-vi-file-1` trả đúng mã sau 9,178 giây, có âm thanh sau 10,735 giây, dùng 23.885 token Pi. Đây là giọng tổng hợp.
+- [#828](https://github.com/digitopvn/clarkcant/pull/828) trên `codex/795-undo-readme` đã qua thử nghiệm mất phản hồi HTTP. Sau khi khởi động lại, bản sửa mới hơn được bảo vệ, chỉ có một yêu cầu ghi, khôi phục đúng từng byte sau 9,348 giây. Xem `undo-restart-3.log`. Rà soát còn phát hiện cửa sổ lỗi riêng khi tiến trình ngừng giữa lúc ghi hiệu ứng và kết thúc tác vụ. Kiểm tra bằng cách ngắt giao dịch ở từng trạng thái. [Hướng dẫn](https://github.com/digitopvn/clarkcant-web/pull/174) đã lên staging.
+
+## Hai ảnh công khai trên nhánh codex/800-shot-list
+
+Gõ “Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.” với bản sao kho công khai đã được phép. Sau 22,965 giây, thẻ hiện trang chủ 1280 × 694 và phần hướng dẫn 680 × 456. Clark báo rõ chưa chụp dashboard và chưa sửa README. Tại 390 px, bỏ ảnh đầu, hoàn tác, đổi thứ tự rồi đính kèm. Gõ “Thêm mấy ảnh này vào README của Multix.” Sau 16,126 giây, bản sửa riêng có hai đường dẫn tương đối theo thứ tự hướng dẫn rồi trang chủ. Cả hai mã SHA-256 trên đĩa khớp dữ liệu xem trước. Kho nguồn sạch.
+
+Pi báo 62.169 token, khoảng 0,00872 USD cho hai lượt thành công. Xem `site-spoken-11.log` và `web-capture-11/{website,attached,website-drafted}.png`. Hai lần trước, công cụ thử mất dữ liệu phản hồi khi đọc từ Chromium. Lần này tải độc lập từng ảnh thật để kiểm tra mã băm rồi đối chiếu các lượt đọc của giao diện và tệp Git. Ba lần thử bằng giọng tổng hợp [nghe sai tên](https://github.com/digitopvn/clarkcant/issues/788#issuecomment-7787293873), không lần nào bắt đầu tác vụ. Chưa tính đây là hành trình thoại hoàn chỉnh.
+
+Lần `site-spoken-13` dùng giọng tổng hợp “Take several screenshots of the Multix website.” qua Chromium và Gemini 3.5 Transcribe Live. Tên dự án đúng, ảnh có sau 25,803 giây tính từ bản chép cuối. Sau khi đổi thứ tự, đính kèm và gõ yêu cầu bằng tiếng Việt, bản nháp có đúng hai ảnh sau 15,033 giây. Cả hai tác vụ đều thành công. Pi ghi 62.101 token, khoảng 0,00735 USD, chưa gồm Gemini. [Hướng dẫn Anh và Việt](https://github.com/digitopvn/clarkcant-web/pull/175).
+
+Lần chạy đầy đủ trên nhánh #826 trước thay đổi cuối về URL có 8.957 kiểm thử đạt, 39 bỏ qua và 1 chưa thực hiện. Chromium có 574 ca đạt, 7 bỏ qua và 1 hết thời gian tại bộ chọn sơ đồ trong thư viện. Khi chạy riêng tệp này ở `cd82e0c1`, cả 5 ca đều đạt trong 13,7 giây. Lần chạy riêng không thay thế kết quả của bộ đầy đủ.
+
 ## Thứ tự tiếp theo
 
 1. Kiểm tra CI, rà soát độc lập và chạy lại trên mã gộp của từng PR. Dùng `corepack pnpm exec vitest run packs/project-work/test packs/browser-playwright/test --maxWorkers=1` và [phép thử bằng giọng nói](../../../docs/voice-live-provider.vi.md). Dùng `ak host gate --` cho lệnh nặng. Kiểm tra hồi quy bằng `corepack pnpm verify:full`.
-2. Với #795, kiểm tra lại giọng nói ở cả hai ngôn ngữ và bảo đảm bản chép thiếu đích không dẫn tới tìm kho khác. Sau bước xem lại, nối thao tác hoàn tác bản nháp sau khởi động lại với giao diện tác vụ. Đảm bảo hủy đúng việc, không lặp thao tác đã ghi.
-3. Với #800, nối danh sách ảnh có thể sửa, kiểm duyệt nội dung, quyền lưu riêng và khôi phục vào tác vụ thật. Dashboard cần đăng nhập trong phiên được phép. Không dùng ảnh đăng nhập thay dashboard. Thử lệnh nói, chụp lại đúng một ảnh, xem README và hoàn tác theo [kế hoạch alpha](../phase-02-alpha.md).
+2. Với #795, kiểm tra lại giọng nói ở cả hai ngôn ngữ và bảo đảm bản chép thiếu đích không dẫn tới tìm kho khác. Kiểm tra bản tích hợp của thao tác hoàn tác sau khi khởi động lại. Đảm bảo hủy đúng việc, không lặp thao tác đã ghi.
+3. Với #800, kiểm tra danh sách ảnh trên mã gộp, nối thao tác chụp lại, kiểm duyệt nội dung và khôi phục vào tác vụ thật. Dashboard cần đăng nhập trong phiên được phép. Không dùng ảnh đăng nhập thay dashboard. Thử lệnh nói, chụp lại đúng một ảnh, xem README và hoàn tác theo [kế hoạch alpha](../phase-02-alpha.md).
 4. Với #788 và #795, tiếp tục kiểm tra đích theo thời điểm nói, sửa lệnh giữa chừng và hủy đúng một trong hai tác vụ. #402 đi trước #520, #495 và #780. Giữ các phép thử với người thật và máy thứ hai ở trạng thái mở khi chuyển sang [các mốc nền tảng](../phase-03-platform.md).

@@ -66,6 +66,13 @@ export const CARDS_CSS = `
   margin: 0; padding: var(--cc-space-xs) var(--cc-space-md);
   color: var(--cc-text-muted); font-size: var(--cc-text-label);
 }
+.cc-website-shots {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--cc-space-md); padding: 0; margin: 0; list-style: none;
+}
+.cc-website-shots li { display: flex; flex-direction: column; gap: var(--cc-space-xs); min-width: 0; }
+.cc-website-shots .cc-card-actions { justify-content: space-between; }
+.cc-website-shots .cc-card-preview img { max-height: 240px; }
 .cc-fields { display: grid; grid-template-columns: max-content 1fr; gap: var(--cc-space-xs) var(--cc-space-md); margin: 0; }
 .cc-fields dt { color: var(--cc-text-muted); }
 .cc-fields dd { margin: 0; }

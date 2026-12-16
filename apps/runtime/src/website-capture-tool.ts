@@ -31,7 +31,9 @@ function directCapture(text: string, name: string) {
     .replace(/ (?:(?:for|to (?:add|put)(?: them| it)? (?:in|into|to)|and add (?:them|it) to) (?:the )?|(?:để )?(?:(?:đưa|thêm|chèn) )?vào )read ?me(?:\.md)?$/u, "")
     .replace(/ (?:and|và) (?:the )?(?:@(?:['’]s)? )?dashboard$/u, "");
   const valid = /^(?:the )?(?:@(?:['’]s)? (?:public )?(?:website|site|home ?page)|(?:public )?(?:website|site|home ?page|trang chủ|trang web)(?: công khai)? (?:(?:of|for|của) )?(?:(?:project|dự án) )?@)$/u.test(subject);
-  return valid && { dashboard: /\bdashboard\b/u.test(requested), readme: /\bread ?me\b/u.test(requested) };
+  const multiple = /(?:screen ?shots|a few|some|several|một vài|một số|mấy|vài) /u.test(action[0]) &&
+    !/(?:home ?page|trang chủ)/u.test(subject);
+  return valid && { multiple, dashboard: /\bdashboard\b/u.test(requested), readme: /\bread ?me\b/u.test(requested) };
 }
 
 /** Re-read this exact accepted message, including on replay after an approval. Neither the model
@@ -57,11 +59,18 @@ function captureRequest(
 
 export function websiteCaptureRequested(
   deps: Pick<TaskServiceDeps, "db" | "nodeId">, conversationId: string, principalId: string, messageId: string, name: string,
+  requireMultiple = false,
 ): string | undefined {
-  return captureRequest(deps, conversationId, principalId, messageId, name)?.taskId;
+  const request = captureRequest(deps, conversationId, principalId, messageId, name);
+  return requireMultiple && !request?.multiple ? undefined : request?.taskId;
 }
 
-export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en"): string {
+export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string): string {
+  if (guidePath) return locale === "en"
+    ? "Capture the public homepage of " + name + " at " + origin + " and the guide at " + origin + guidePath +
+      " for local review. Do not open the dashboard, save or send images, or edit the README."
+    : "Chụp trang chủ công khai của " + name + " tại " + origin + " và hướng dẫn tại " + origin + guidePath +
+      " để xem trước trên máy này. Không mở dashboard, lưu hay gửi ảnh hoặc sửa README.";
   return locale === "en"
     ? "Capture only the public homepage of " + name + " at " + origin + " for local review. Do not open the dashboard, save or send the image, or edit the README."
     : "Chỉ chụp trang chủ công khai của " + name + " tại " + origin + " để xem trước trên máy này. Không mở dashboard, lưu hay gửi ảnh hoặc sửa README.";
@@ -83,7 +92,7 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
     name: "capture_project_homepage",
     label: "Chụp trang chủ công khai để xem trước",
     description: "For a direct request to screenshot a named project's website, pass only the exact project name. " +
-      "The host verifies the public homepage and queues one capture for local review. No URL, login, dashboard, " +
+      "The host queues the public homepage and, only for multiple website shots, a verified guide for local review. No URL, login, dashboard, " +
       "saved image, model transfer or README edit. Acknowledge the queue without polling or claiming success. " +
       "If refused, ask for clarification. Never use a shell, search, or another browser tool as a fallback.",
     promptSnippet: "capture_project_homepage — capture one named project's public homepage for local review",
@@ -129,7 +138,7 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
           projects: deps.projects,
           lookupPublicWebsite: (repository, stop) => current() && mayResolve(tasks, principalId, taskId)
             ? lookup(repository, stop) : Promise.resolve(undefined),
-        }, name, taskId, signal);
+        }, name, taskId, signal, selected.multiple);
         if (getTask(tasks.db, taskId)) return prior;
         if (!current()) return missing;
         if (!mayResolve(tasks, principalId, taskId)) return blocked;
@@ -139,7 +148,7 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
         );
         createTask(tasks, {
           taskId, conversationId: conversationIdSchema.parse(conversationId),
-          goal: websiteCaptureGoal(name, site.origin, locale),
+          goal: websiteCaptureGoal(name, site.origin, locale, site.guidePath),
           principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
           origin: {
             kind: "interactive", principalId, turnOrigin: "person",
@@ -150,12 +159,17 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
           !advanceResolving(tasks, taskId, { kind: "ready", executionNodeId: tasks.nodeId }).ok ||
           !applyTaskEvent(tasks, taskId, "dispatch.acknowledged").ok) throw new Error("Task refused");
         const queued = dispatcher.dispatch({ taskId, capabilityRef: WEBSITE_CAPTURE_CAPABILITY, executionNodeId: tasks.nodeId });
-        return queued ? reply(
-          "Đã xếp hàng chụp trang chủ công khai của " + name + " để xem trước tại đây." + pending,
-          "Queued one public homepage capture for " + name + " for review here." + pending,
-        ) : reply(
+        if (!queued) return reply(
           "Không thể chạy tác vụ chụp trang chủ. Hãy xem báo cáo trong cuộc trò chuyện.",
           "The homepage capture could not run. Check the report in this conversation.",
+        );
+        if (site.guidePath) return reply(
+          "Đã xếp hàng chụp trang chủ và trang hướng dẫn công khai của " + name + " để xem trước tại đây." + pending,
+          "Queued the public homepage and guide of " + name + " for review here." + pending,
+        );
+        return reply(
+          "Đã xếp hàng chụp trang chủ công khai của " + name + " để xem trước tại đây." + pending,
+          "Queued one public homepage capture for " + name + " for review here." + pending,
         );
       } catch {
         return reply("Chưa xác nhận được tác vụ chụp trang chủ. Hãy kiểm tra lại dự án.", "No homepage capture confirmed. Check the project.");

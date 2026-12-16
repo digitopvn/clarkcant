@@ -321,7 +321,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
      * the dispatcher uses this list and never reads sites back out of the goal's text.
      */
     sites: z.array(z.string().min(1).max(300)).min(1).max(8).optional(),
-    /** A single public website observation and capture. No storage or model transfer is implied. */
+    /** Public homepage and an optional guide on the same origin. No storage or model transfer is implied. */
     websiteCapture: z.strictObject({
       version: z.literal(1),
       messageId: z.string().min(1).max(128),
@@ -330,6 +330,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       repository: z.string().min(1).max(141),
       repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
       readmeDigest: digestSchema,
+      guidePath: z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional(),
       branch: z.string().min(1).max(255),
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/).max(300),

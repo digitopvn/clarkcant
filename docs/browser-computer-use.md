@@ -108,13 +108,17 @@ The browser preview does not reuse the main conversation WebContents. Links/redi
 
 ### Check a public project homepage
 
-Say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs a clean tracked README.md, a matching GitHub remote, a public repository with an HTTPS homepage, a stored GitHub CLI login and sandboxed Chromium. It looks up the public address only when reads are allowed and capture is not denied. The task follows the capture policy for that origin and checks access again as it runs. A direct request with a URL uses the existing named-site browser.
+In source builds with this preview, say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. If Clark mishears the name, repeat the whole request or type it. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs an unchanged, tracked root `README.md`, a matching GitHub remote, a public repository with an HTTPS homepage at the site root, a stored GitHub CLI login and sandboxed Chromium. A direct request with a URL uses the existing named-site browser.
 
-A successful task returns one overview. Choose **Preview screenshot** to inspect it. The node keeps up to four previews in memory, each for at most ten minutes. Restarting clears them. The conversation retains the origin, dimensions, digest and expiry. The image stays out of the attachment store until you choose **Attach to next message**. Clark checks the bytes again before uploading them. Sending the message makes the attachment available to the model. Review the image for private information first.
+For up to two images, ask “Take some screenshots of the Atlas website.” Only a request for multiple website screenshots triggers a [guide lookup](../apps/runtime/src/project-website.ts). Clark uses the first eligible inline Markdown link in the README to a public guide on the same HTTPS origin, such as `https://atlas.example/guides/setup`. If the guide is missing or fails to produce a distinct image, you may get just the homepage. Asking specifically for the homepage always limits capture to that page.
 
-For a README draft, attach the reviewed image and ask “Add this image to the Atlas README.” This is a separate request. A homepage capture never signs in, captures a protected dashboard or edits the repository. If the name was misheard, repeat the whole request or type it. Stop cancels the task and discards unverified pixels. Closing the speech output alone leaves the task running.
+Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
 
-#### Check the same capture from the command line
+Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. Check each image for private information. The homepage comes first, followed by the guide. Use **Swap order**, **Omit** or **Undo** before attaching. The node keeps up to four preview images in memory for at most ten minutes. A pair expires together and counts as two images. Restarting clears previews. The conversation retains the addresses, dimensions, digests and expiry.
+
+Choose **Attach both screenshots** or **Attach to next message**. Clark reads and verifies each selected PNG again before saving the files to the node’s attachment store in the order shown. The model can see the images only when you send a message with them. For a README draft, send a separate request with the reviewed images attached, such as “Add these screenshots to the Atlas README.”
+
+#### Check the homepage alone from the command line
 
 From a source checkout with dependencies, Git, an authenticated GitHub CLI and sandboxed Playwright Chromium, run the [operator probe](../tools/probe-project-website.mjs) against a public project you trust. Replace both arguments with the local repository root and its exact GitHub owner and name.
 

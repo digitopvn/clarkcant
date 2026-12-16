@@ -60,7 +60,7 @@ function message(text: string, fields: Partial<MessageRecord> = {}) {
   return messageId;
 }
 
-function index(name = "Multix", group = "first", git = false) {
+function index(name = "Multix", group = "first", git = false, readme = "# Multix\n") {
   const path = join(root, group, name);
   mkdirSync(path, { recursive: true });
   if (git) {
@@ -72,7 +72,7 @@ function index(name = "Multix", group = "first", git = false) {
     });
     run("init", "--initial-branch=main");
     run("remote", "add", "origin", "https://github.com/example/multix.git");
-    writeFileSync(join(path, "README.md"), "# Multix\n");
+    writeFileSync(join(path, "README.md"), readme);
     run("add", "README.md");
     run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial");
   }
@@ -210,6 +210,35 @@ it("queues one review-only task for a mixed voice request, retaining neither a c
   expect(repos).toEqual(["example/multix"]);
   expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([{ task_id: taskId }]);
 });
+
+for (const [text, pair] of [
+  [request, true], ["Chụp vài ảnh trang web của Multix.", true],
+  ["Take some screenshots of the Multix website.", true],
+  ["Take a screenshot of the Multix website.", false], ["Chụp vài ảnh trang chủ của Multix.", false],
+  ["Take several screenshots of the Multix homepage.", false],
+] as const) {
+  it("restricts the second view to requests for multiple website images — " + text, async () => {
+    const guide = "/guides/getting-started/";
+    const origin = "https://multix.invalid";
+    index("Multix", "first", true, "# Multix\n\n[Guide](" + origin + guide + ")\n");
+    policy("media-capture", "ask");
+    const id = message(text, { surface: "voice" });
+    const taskId = requested(id)!;
+    expect(websiteCaptureRequested(projects, conversationId, principalId, id, "Multix", true)).toBe(pair ? taskId : undefined);
+    const tool = createWebsiteCaptureTool(inputs(id), async () => origin);
+    expect((await tool.execute({ project: "Multix", guidePath: guide })).text).toContain("Chưa bắt đầu");
+    const reply = await tool.execute({ project: "Multix" });
+    expect(reply.text.includes("hướng dẫn")).toBe(pair);
+    expect(await dispatcher.drain(20_000)).toBe(true);
+    const task = taskRecordSchema.parse(getTask(projects.db, taskId));
+    expect(task.state).toBe("waiting_approval");
+    expect(task.goal).toBe(websiteCaptureGoal("Multix", origin, "vi", pair ? guide : undefined));
+    expect(task.goal.includes(origin + guide)).toBe(pair);
+    expect(task.origin?.kind === "interactive" && task.origin.websiteCapture?.guidePath).toBe(pair ? guide : undefined);
+    expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([{ task_id: taskId }]);
+    expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+  });
+}
 
 for (const change of ["access", "capture", "project"] as const) {
   it(`refuses the parked capture if ${change} changes before approval`, async () => {
