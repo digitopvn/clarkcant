@@ -98,14 +98,21 @@ export function characterErrorRate(reference: string, hypothesis: string): numbe
   return editDistance(expected, characters(hypothesis)) / expected.length;
 }
 
-/** Whether `term` appears in `text` exactly, case included, not as part of a longer word. */
-export function termPreserved(term: string, text: string): boolean {
+// Code separators can join two words into one target. A sentence-ending period still delimits the target.
+const LEFT_CONTINUATION = /(?:[\p{L}\p{M}\p{N}_$/@#\\+-]|[\p{L}\p{M}\p{N}][.:]|\?\.|::)$/u;
+const RIGHT_CONTINUATION = /^(?:[\p{L}\p{M}\p{N}_$/@#\\+-]|[.:][\p{L}\p{M}\p{N}]|\?\.|::)/u;
+
+/** A vocabulary component can be spoken within a longer name, but is not an exact target on its own. */
+export function termPreserved(term: string, text: string, boundary: "identifier" | "word" = "identifier"): boolean {
+  if (term === "") return false;
   const haystack = text.normalize("NFC");
   const needle = term.normalize("NFC");
   for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-    const before = haystack[at - 1];
-    const after = haystack[at + needle.length];
-    if ((before === undefined || !/[\p{L}\p{N}_]/u.test(before)) && (after === undefined || !/[\p{L}\p{N}_]/u.test(after))) return true;
+    const left = haystack.slice(0, at);
+    const right = haystack.slice(at + needle.length);
+    if (boundary === "word") {
+      if (!/[\p{L}\p{M}\p{N}_]$/u.test(left) && !/^[\p{L}\p{M}\p{N}_]/u.test(right)) return true;
+    } else if (!LEFT_CONTINUATION.test(left) && !RIGHT_CONTINUATION.test(right)) return true;
   }
   return false;
 }

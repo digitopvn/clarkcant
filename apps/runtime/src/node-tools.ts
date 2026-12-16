@@ -5,6 +5,8 @@ import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
   ORB_PROFILE_NAMES,
+  SETTINGS_TABS,
+  SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
   colorSchemeSchema,
@@ -503,7 +505,13 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
         },
         tab: {
           type: "string",
-          description: "Required only for kind \"settings.tab\": which Settings tab to open.",
+          enum: [...SETTINGS_TABS],
+          description:
+            "For settings.tab, open Settings directly at the requested tab. Use one of these ids. " +
+            SETTINGS_TABS.map((id) => {
+              const label = SETTINGS_TAB_LABELS[id];
+              return `${id} (${label.en} / ${label.vi})`;
+            }).join(", "),
         },
         modelAlias: {
           type: "string",

@@ -187,10 +187,13 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
   /** Scheduled playback, kept so barge-in can silence the queue rather than talk over the user. */
   const playing = new Set<AudioBufferSourceNode>();
+  let playbackGeneration = 0;
   let nextPlaybackAt = 0;
   let framesReceived = 0;
 
   const stopPlayback = (): void => {
+    // A Blob received before the interruption can finish decoding during the next reply.
+    playbackGeneration += 1;
     for (const source of playing) {
       try {
         source.stop();
@@ -256,8 +259,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     });
 
     socket.addEventListener("message", (event) => {
+      if (closed) return;
       if (typeof event.data !== "string") {
-        void audioFrom(event.data).then((pcm) => play(pcm));
+        const generation = playbackGeneration;
+        void audioFrom(event.data).then((pcm) => {
+          if (generation === playbackGeneration) play(pcm);
+        });
         return;
       }
 
@@ -291,6 +298,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         case "state": {
           const reported = control["state"];
           if (typeof reported === "string") setState(reported as VoiceState);
+          return;
+        }
+        case "playback-interrupted": {
+          stopPlayback();
           return;
         }
         case "transcript": {

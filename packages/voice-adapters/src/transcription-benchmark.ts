@@ -113,7 +113,11 @@ export function benchmarkRecognizer(corpus: BenchmarkCorpus, recognizer: string,
     // in another casing (`jev` for `Jev`) was still heard.
     const said = utterance.reference.toLowerCase();
     const heardLower = heard.toLowerCase();
-    if (context.terms.some((term) => termPreserved(term.text.toLowerCase(), heardLower) && !termPreserved(term.text.toLowerCase(), said))) substitutions.push(utterance.id);
+    // "pnpm lock dot yaml" contains a word the person actually said in pnpm-lock.yaml.
+    // Detect added words independently of the stricter whole-identifier preservation score.
+    if (context.terms.some(({ text }) => termPreserved(text.toLowerCase(), heardLower, "word") && !termPreserved(text.toLowerCase(), said, "word"))) {
+      substitutions.push(utterance.id);
+    }
     const result = normalizeTranscript(heard, context);
     changes += result.changes.length;
     abstained += result.abstained.length;

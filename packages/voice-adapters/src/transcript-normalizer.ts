@@ -47,7 +47,7 @@ export interface NormalizationResult {
   text: string;
   changes: TranscriptNormalizationChange[];
   /** Spans with more than one known reading, left as heard. Offsets into the input. */
-  abstained: Array<{ start: number; end: number; text: string; candidates: string[] }>;
+  abstained: Array<{ start: number; end: number; text: string; candidates: string[]; near?: true }>;
   /** Spans of the input that are known technical terms, corrected or already right. */
   technical: Array<{ start: number; end: number }>;
 }
@@ -190,7 +190,10 @@ export function normalizeTranscript(input: string, context: RecognitionContext):
         result.technical.push({ start, end });
         continue;
       }
-      result.abstained.push({ start, end, text: source, candidates: terms.map((term) => term.text).slice(0, 8) });
+      result.abstained.push({
+        start, end, text: source, candidates: terms.map((term) => term.text).slice(0, 8),
+        ...(hit.near ? { near: true } : {}),
+      });
       continue;
     }
     const term = terms[0]!;

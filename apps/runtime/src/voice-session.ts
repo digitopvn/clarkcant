@@ -67,6 +67,7 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord }`
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
+ *   `{ type: "playback-interrupted" }`         — silence queued output and keep listening
  *   `{ type: "transcript", role, text, final }`
  *   `{ type: "app-intent", decision }`          — the application's answer to a command it was given
  *   `{ type: "widget-action-result", instanceId, revision, ok, say }` — what came of a spoken widget action
@@ -615,7 +616,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       awaitingSpeech = true;
       adapter?.speak(text);
     };
+    let liveText = "";
     let userText = "";
+    const keepUnanswered = (text: string): void => {
+      userText = userText === "" ? text : `${userText} ${text}`;
+    };
     /**
      * Closes the sentence when the transcription stops growing.
      *
@@ -725,6 +730,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }, options.utteranceSettleMs ?? 400);
     };
 
+    // Live can take over while an earlier final is still being retried. Both sources must
+    // enter the same queue with an immutable sentence, separate from the next live fragments.
+    const dispatchSentence = (text: string, at: Instant): void => {
+      if (closing) {
+        keepUnanswered(text);
+        return;
+      }
+      send({ type: "transcript", role: "user", text, final: true });
+      ask(text, at);
+    };
+    const dispatchFailed = (): void => {
+      // The action might already have started. Never re-dispatch on a routing error.
+      send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice request could not be completed." });
+    };
+
     /**
      * Dispatch what the live transcription heard, in its canonical spelling.
      *
@@ -733,17 +753,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * second, corrected copy of it.
      */
     const askLive = (at: Instant): void => {
-      const heard = userText.trim();
-      if (heard !== "") {
-        let canonical = heard;
-        if (recognitionContext !== undefined) {
-          liveUtterances += 1;
-          canonical = canonicalWithoutRetry(heard, `${sessionId}:l${liveUtterances}`, at, liveSource());
-          userText = canonical;
-        }
-        send({ type: "transcript", role: "user", text: canonical, final: true });
-      }
-      ask(at);
+      const heard = liveText.trim();
+      if (!heard || closing) return;
+      liveText = "";
+      liveUtterances += 1;
+      const id = `${sessionId}:l${liveUtterances}`;
+      recognitionQueue = recognitionQueue.then(() => {
+        dispatchSentence(canonicalWithoutRetry(heard, id, at, liveSource()), at);
+      }).catch(dispatchFailed);
     };
 
     /** Remember an utterance as dispatched, bounded so a long session does not grow this without end. */
@@ -777,33 +794,22 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.text.trim() === "") return;
       recognitionQueue = recognitionQueue
         .then(async () => {
-          const settled =
-            context === undefined
-              ? { text: utterance.text.trim(), provenance: undefined }
-              : await settleUtterance({
-                  utterance,
-                  context,
-                  ...(audio === undefined ? {} : { audio }),
-                  ...(options.utteranceRetry === undefined ? {} : { retry: options.utteranceRetry }),
-                });
-          if (settled.provenance !== undefined) options.onRecognition?.(settled.provenance);
-          // A session that closed while this was settling keeps the sentence as a leftover rather than answering it.
-          if (closing) {
-            userText = userText.trim() === "" ? settled.text : `${userText.trim()} ${settled.text}`;
-            return;
+          let text = utterance.text.trim();
+          if (context !== undefined) {
+            const settled = await settleUtterance({
+              utterance,
+              context,
+              ...(audio === undefined ? {} : { audio }),
+              ...(options.utteranceRetry === undefined ? {} : { retry: options.utteranceRetry }),
+            }).catch(() => undefined);
+            if (settled !== undefined) {
+              text = settled.text;
+              options.onRecognition?.(settled.provenance);
+            }
           }
-          send({ type: "transcript", role: "user", text: settled.text, final: true });
-          userText = settled.text;
-          ask(utterance.at);
+          dispatchSentence(text, utterance.at);
         })
-        .catch(() => {
-          // Settling is deterministic and its retry is bounded and caught, so this is a defect rather than a provider
-          // failure. The sentence is not lost: it goes as heard.
-          if (closing) return;
-          send({ type: "transcript", role: "user", text: utterance.text.trim(), final: true });
-          userText = utterance.text.trim();
-          ask(utterance.at);
-        });
+        .catch(dispatchFailed);
     };
 
     /**
@@ -815,11 +821,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (lost === undefined) return;
       recognizer = undefined;
       utteranceAudio?.clear();
-      const undelivered = liveShadow.take();
-      const inProgress = undelivered !== "" ? undelivered : pendingInterim.trim();
+      // Losing the recognizer is not a finalization event. Its provisional words (even a bare
+      // "yes") must never enter ask(). Only the independent Live reading can take over.
+      const inProgress = liveShadow.take();
       pendingInterim = "";
       if (inProgress !== "") {
-        userText = userText.trim() === "" ? inProgress : `${userText.trim()} ${inProgress}`;
+        liveText = inProgress;
         armSettle();
       }
       void lost.stop().catch(() => undefined);
@@ -842,11 +849,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         settle = undefined;
       }
       if (conversationId === undefined) return 0;
+      if (liveText.trim() !== "") keepUnanswered(liveText.trim());
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
       // spelling like every other utterance.
       if (pendingInterim.trim() !== "") {
         const leftover = canonicalWithoutRetry(pendingInterim, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
-        userText = userText.trim() === "" ? leftover : `${userText.trim()} ${leftover}`;
+        keepUnanswered(leftover);
         pendingInterim = "";
       }
       // With an agent in the path every answered utterance is already a message in the conversation,
@@ -944,10 +952,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (at: Instant): void => {
+    const ask = (text: string, at: Instant): void => {
       const askIn = conversationId;
       const answer = options.answer;
-      const text = userText.trim();
       // Only a sentence and a conversation are required to get this far. Whether an agent is wired is checked
       // further down, at the point that needs one: the command channel has nothing to do with the model, and a
       // node with no agent can still open Settings or resize its own window when asked out loud.
@@ -962,16 +969,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
          * Measured on this path: the same audio with a conversation bound produced the agent's answer and 468 KB of
          * speech back; without one it produced neither.
          */
-        userText = "";
         const unbound =
           "Phiên thoại này chưa gắn với hội thoại nào, nên tui không có chỗ để trả lời. Bạn mở lại voice khi đang ở trong hội thoại giúp tui nhé.";
         send({ type: "transcript", role: "assistant", text: unbound, final: true });
         say(unbound);
         return;
       }
-      // Cleared only when this sentence really is being answered. Clearing it earlier would throw away
-      // the only copy of something that was said, and the closing report would then have nothing to keep.
-      userText = "";
 
       // A sentence said while something is pending is an answer, not a new request for the agent. The question need
       // not have been asked here: what is pending belongs to the conversation, so a card a click asked is answerable
@@ -1389,7 +1392,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // takes once transcription is done, and puts the real agent model in charge of the decision.
       if (options.voiceLiveUtterance !== undefined) {
         options.voiceLiveUtterance.sendUserText = (text: string) => {
-          userText += text;
+          liveText += text;
           askLive(now());
         };
       }
@@ -1399,14 +1402,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (state !== "speaking") awaitingSpeech = false;
         send({ type: "state", state });
       });
+      adapter.onPlaybackInterrupted?.(() => {
+        // Refuse trailing chunks until the next say(), even if the provider's state did not change.
+        awaitingSpeech = false;
+        if (!closing) send({ type: "playback-interrupted" });
+      });
       adapter.onAudio((pcm16) => {
         // Not ours to play: the agent did not ask for this to be said, so it is not said.
-        if (!awaitingSpeech) return;
+        if (closing || !awaitingSpeech) return;
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
         if (ws.readyState === ws.OPEN) ws.send(pcm16, { binary: true });
       });
       adapter.onTranscript((fragment) => {
+        if (closing) return;
         if (fragment.role === "user" && recognizer !== undefined) {
           // The dedicated recognizer is the source of the person's words. The live reading of the same audio is
           // kept only as the fallback for the utterance in progress, should the recognizer fail in the middle of it.
@@ -1414,7 +1423,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         if (fragment.role === "user") {
-          userText += fragment.text;
+          liveText += fragment.text;
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });

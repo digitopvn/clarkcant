@@ -11,6 +11,7 @@ Mốc đối chiếu là `ae71a759`. Chưa có kịch bản nào được xác n
 
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
 [Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
+[Bàn giao](reports/continuity.md) ghi bản đã gộp, các nhánh đang làm và bước kiểm tra tiếp theo.
 [Quyết định sản phẩm](../../docs/research/adr-005-voice-first-workspace.vi.md) giữ nguyên quyền của máy thực thi và khả năng quay lại chat.
 
 Chỉ đánh dấu đạt khi có bằng chứng trên bản đã tích hợp. Mỗi PR cần người kiểm tra độc lập, kết quả trên đúng commit và kiểm tra hồi quy. Không tự phát hành.

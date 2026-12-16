@@ -167,6 +167,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   readonly #transcriptListeners = new Set<(fragment: VoiceTranscriptFragment) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
+  readonly #interruptionListeners = new Set<() => void>();
 
   /**
    * Settled by the first `ready` event, so `connect` completes when the session is usable.
@@ -323,6 +324,11 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     return () => this.#audioListeners.delete(listener);
   }
 
+  onPlaybackInterrupted(listener: () => void): () => void {
+    this.#interruptionListeners.add(listener);
+    return () => this.#interruptionListeners.delete(listener);
+  }
+
   onStateChange(listener: (state: VoiceState) => void): () => void {
     this.#stateListeners.add(listener);
     // Reported immediately, so a listener that subscribes after connect is not left guessing the
@@ -406,8 +412,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "interrupted": {
-        // Barge-in yields audio only. It is not a cancellation, and this adapter has no way to
-        // cancel anything, which is the point: the running job is somebody else's concern.
+        // Playback can still be draining even if the provider is already listening.
+        for (const listener of this.#interruptionListeners) listener();
         this.#closeUtterances();
         this.#setState("listening");
         return;

@@ -4,11 +4,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BUILTIN_CLARK_THEME_REF, describeAppIntent } from "@clarkcant/contracts";
+import { BUILTIN_CLARK_THEME_REF, SETTINGS_TABS, SETTINGS_TAB_LABELS, describeAppIntent } from "@clarkcant/contracts";
 import { setPreference, type ModelTurnEvent } from "@clarkcant/core";
 
 import type { ThemeRegistry } from "../src/application/themes.ts";
-import { controlApp, controlAppRefusalSay, decideControlApp, type ControlAppDeps } from "../src/node-tools.ts";
+import { controlApp, controlAppRefusalSay, createControlAppTool, decideControlApp, type ControlAppDeps } from "../src/node-tools.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /**
@@ -51,6 +51,15 @@ function deps(
 }
 
 describe("control_app", () => {
+  it("offers the actual Settings tab ids and both labels without requiring a filesystem lookup", () => {
+    const tool = createControlAppTool(deps(() => undefined, "voice"));
+    expect(tool.parameters).toMatchObject({ properties: { tab: { enum: SETTINGS_TABS } } });
+    for (const tab of SETTINGS_TABS) {
+      const labels = SETTINGS_TAB_LABELS[tab];
+      expect(JSON.stringify(tool.parameters)).toContain(`${tab} (${labels.en} / ${labels.vi})`);
+    }
+  });
+
   it("refuses honestly when no foreground surface is watching this turn", () => {
     const result = decideControlApp(deps(() => undefined), { kind: "settings.open" });
     expect(result).toEqual({

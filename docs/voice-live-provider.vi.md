@@ -1,0 +1,46 @@
+# Kiểm thử giọng nói với nhà cung cấp thật
+
+> [English](voice-live-provider.md) · Tiếng Việt
+
+[Bộ kiểm thử Playwright](../apps/web/e2e/voice-live-provider.spec.ts) có hai chế độ. Bài kiểm thử qua mic kiểm tra yêu cầu của [#218](https://github.com/digitopvn/clarkcant/issues/218). Hai bài kiểm thử bằng văn bản kiểm tra cách tác nhân xử lý câu nói sau khi nhận dạng. Cả hai chế độ đều gọi dịch vụ thật và có thể phát sinh phí.
+
+## Trước khi chạy
+
+Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng phiên bản đã ghim và Chromium của Playwright. Đặt các biến môi trường sau trong tiến trình chạy Playwright.
+
+- `GEMINI_API_KEY` phải có quyền truy cập Gemini Live. Bộ kiểm thử sẽ bỏ qua các bài này nếu biến bị trống hoặc `CC_LIVE_PROVIDER_TEST` khác `1`.
+- Đặt `CC_MODEL_PROVIDER` và `CC_MODEL_ID` để chọn mô hình hội thoại có thể gọi công cụ. Cung cấp cả thông tin xác thực cho mô hình này. Nhà cung cấp `google` có thể dùng chung khóa Gemini. Gemini Live xử lý lời nói và mô hình hội thoại quyết định có gọi `control_app` hay không.
+
+[Cấu hình](../playwright.config.ts) tạo lại thư mục `.data/e2e` mỗi khi khởi động. Khi kiểm thử qua mic, nút chạy bỏ qua `.env`, tắt bộ nhận dạng riêng, tắt chế độ giả lập giọng nói và mô hình, đồng thời tắt đường dẫn chèn văn bản. Tránh để lộ khóa trong lịch sử dòng lệnh.
+
+## Chạy bài kiểm thử qua mic
+
+Dùng một tệp WAV PCM ngắn nằm ngoài kho mã mà bạn được phép gửi cho nhà cung cấp. Chừa một khoảng lặng ngắn trước và sau một yêu cầu duy nhất. Dùng câu đầy đủ có nhắc đến **Cài đặt** và thẻ **AI** để [bộ đối chiếu lệnh](../packages/core/src/app-intents.ts) chuyển yêu cầu cho tác nhân. Ví dụ, “Bạn giúp tôi mở ngay phần cài đặt ở thẻ AI và định tuyến nhé.” Câu tương đương bằng tiếng Anh là “Could you please open Settings on the AI tab for me?”
+
+Trong PowerShell, chạy các lệnh sau với đường dẫn tuyệt đối đến tệp WAV.
+
+```powershell
+$env:CC_LIVE_PROVIDER_TEST = "1"
+$env:CC_LIVE_PROVIDER = "1"
+$env:CC_LIVE_VOICE_WAV = (Resolve-Path "D:\audio\settings-ai.wav").Path
+ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "microphone audio"
+```
+
+Trong trình dòng lệnh POSIX, dùng lệnh tương đương sau.
+
+```sh
+CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-ai.wav \
+  ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "microphone audio"
+```
+
+Chromium phát tệp một lần qua bộ thu âm của trình duyệt. Bài kiểm thử theo dõi tín hiệu âm thanh khác không trên `/voice`, một đoạn lời nói đang được nhận dạng và câu yêu cầu mở Cài đặt mà bộ đối chiếu lệnh không tự xử lý. Bài kiểm thử chỉ đạt khi tác nhân phát quyết định `settings.tab` cho thẻ `ai` kèm `controlId`, giao diện hiển thị thẻ AI đang được chọn và nút chạy chấp nhận báo cáo `ran: true` từ trang với đúng mã đó. [Công cụ](../apps/runtime/src/node-tools.ts) dùng báo cáo này để trả kết quả `done`.
+
+## Chỉ chạy hai bài kiểm thử bằng văn bản
+
+Giữ `CC_LIVE_PROVIDER_TEST=1`, bỏ biến `CC_LIVE_VOICE_WAV`, rồi chạy `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. Trong PowerShell, dùng `Remove-Item Env:CC_LIVE_VOICE_WAV` để bỏ đường dẫn. Hai bài này gửi câu hoàn chỉnh đến `POST /voice-live/utterance` rồi so sánh kết quả mở Cài đặt và về màn hình chính với kết quả khi bấm nút. Cách này bỏ qua bước nhận dạng giọng nói. Hãy bỏ các biến kích hoạt kiểm thử trực tiếp trước khi chạy bộ kiểm thử khác.
+
+## Ghi nhận kết quả
+
+Kiểm tra số bài đã đạt. Bài bị bỏ qua không cung cấp bằng chứng. Ghi ngày chạy, kết quả và nguồn âm thanh (giọng người hoặc giọng tổng hợp) vào [V17](conformance-traceability.md), tách riêng với kết quả giả lập. Mic phát từ tệp không kiểm tra được chất lượng mic vật lý. Giọng tổng hợp chỉ giúp kiểm tra nhanh luồng xử lý và không thể chứng minh độ chính xác trên nhiều người nói.
+
+Bộ kiểm thử trực tiếp tắt tính năng chụp màn hình, ghi vết và quay video. Dữ liệu hội thoại trên nút kiểm thử là dữ liệu riêng tư. Không đưa khóa, URL chứa mã xác thực, bản ghi âm, bản chép lời hay ảnh chụp trang vào báo cáo hoặc commit.
