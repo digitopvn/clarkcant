@@ -134,6 +134,14 @@ The probe indexes the selected directory in memory and reads the public reposito
 
 Only a public HTTPS root with a pinned address is eligible. A fresh managed profile loads one HTML document with page scripts off. It uses a direct connection because [an HTTP proxy would resolve the hostname itself](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md). A network that requires a proxy may prevent this check. It blocks redirects, input and foreign assets. Clark tries up to three fresh observations to frame the headline. It rejects unsupported layouts, including an unrendered canvas in the crop. The report includes dimensions, digests, sizes and elapsed time. Images stay in memory for local inspection. The probe cannot check the fidelity of dynamic content, open a dashboard, save assets or edit a README. It does not grant these capabilities to a worker or a voice session.
 
+#### Verify a numbered retake
+
+For an approved checkout with a public guide and a homepage that supports a sidebar-free crop, run the [retake probe](../tools/probe-website-retake.mjs). The flag authorizes the public lookups and captures for this test. The probe uses an isolated temporary node and the typed composer route. It checks the exchanged order, the one fresh observation, the other image's bytes and the original expiration time. It also replays the request and advances the temporary node clock to the expiration boundary. It does not use a model, sign in to the website, or edit the checkout.
+
+```sh
+node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
+```
+
 ## 6. Computer Use on macOS
 
 The app must guide the user to grant Accessibility and capture-related permissions through the OS-supported flow. Never use the computer tool to click through permission grants itself. Signing/updates can affect TCC; test the binary from the actual distribution, not only the CLI in a dev terminal [R15–R16].

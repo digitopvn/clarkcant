@@ -134,6 +134,14 @@ Lệnh lập chỉ mục thư mục đã chọn trong bộ nhớ và dùng `gh` 
 
 Clark chỉ mở trang gốc HTTPS công khai sau khi kiểm tra và cố định địa chỉ IP. Clark kết nối trực tiếp vì [proxy HTTP tự phân giải tên miền](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md). Nếu mạng bắt buộc dùng proxy, bước kiểm tra có thể không thực hiện được. Trình duyệt dùng hồ sơ mới, tải một trang HTML, tắt JavaScript của trang, chặn chuyển hướng, nhập liệu và tài nguyên từ nguồn khác. Clark quan sát lại tối đa ba lần để chọn vùng có tiêu đề chính và từ chối bố cục không hỗ trợ, kể cả vùng chứa canvas chưa được vẽ. Báo cáo có kích thước, mã băm, dung lượng và thời gian. Ảnh chỉ nằm trong bộ nhớ để kiểm tra tại chỗ. Lệnh này không đánh giá được độ chính xác của nội dung động, không mở dashboard, lưu ảnh, sửa README hay cấp thêm quyền cho tiến trình nền hoặc phiên thoại.
 
+#### Kiểm tra chụp lại theo số thứ tự
+
+Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với một kho đã cấp quyền có trang hướng dẫn công khai và trang chủ cho phép cắt ảnh bỏ thanh bên. Cờ trong lệnh cho phép tra cứu và chụp trang công khai trong lần thử này. Lệnh dùng một nút tạm riêng và gửi yêu cầu bằng chữ qua giao diện soạn tin. Lệnh kiểm tra thứ tự sau khi đổi chỗ, đúng một lần chụp mới, từng byte của ảnh còn lại và hạn xem ban đầu. Sau đó lệnh gửi lại yêu cầu và đưa đồng hồ của nút tạm đến thời điểm hết hạn. Lệnh không dùng mô hình, đăng nhập trang web hay sửa kho.
+
+```sh
+node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
+```
+
 ## 6. Computer Use trên macOS
 
 App phải dẫn user cấp Accessibility và capture-related permissions qua OS-supported flow. Không dùng computer tool tự bấm cấp quyền. Signing/update có thể ảnh hưởng TCC, phải test binary đúng distribution, không chỉ CLI trong terminal dev [R15–R16].
