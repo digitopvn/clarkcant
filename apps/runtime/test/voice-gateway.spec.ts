@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, type VoiceState,
+  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
+  type VoiceState,
 } from "@clarkcant/contracts";
 import { applyTaskEvent, createTask } from "@clarkcant/core";
 import {
@@ -17,7 +18,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
-import { handleRequest } from "../src/gateway.ts";
+import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
+import { answerQuestion, createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import {
@@ -249,6 +251,14 @@ describe("one spoken turn with selected files", () => {
     gateway = attachVoiceGateway({
       server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
       answer: (input) => answerSpokenSentence(services, input),
+      pendingFor: (id) => {
+        const question = pendingForConversation(interactionDepsFor(services, id)).at(-1);
+        return question && { ...question, voicePrompt: voicePromptFor(question) };
+      },
+      answerQuestion: async ({ conversationId, questionId, ...answer }) => {
+        const result = answerQuestion(interactionDepsFor(services, conversationId), questionId, { ...answer, viaVoice: true });
+        return result.ok ? { ok: true, message: result.note } : result;
+      },
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
@@ -360,6 +370,17 @@ describe("one spoken turn with selected files", () => {
     },
   );
 
+  it.each([
+    "Add those same images to the canvas, not the README.",
+    "Add those same images to the README of Atlas only if I agree.",
+    "Thêm mấy ảnh vừa rồi vào README của Atlas nếu mình đồng ý.",
+  ])("does not reattach images when the destination is conditional or negated: %s", async (text) => {
+    const { client, refs } = await askWithImages();
+    await sayAndWait(client, text);
+    expect(spokenTurns()).toEqual([{ text: incomplete, refs }, { text, refs: [] }]);
+    expect(receipts(client)).toHaveLength(1);
+  });
+
   it("forgets the selection after an unrelated sentence", async () => {
     const { client, refs } = await askWithImages();
     await sayAndWait(client, "thanks");
@@ -416,6 +437,22 @@ describe("one spoken turn with selected files", () => {
     const users = messagesSince(services.runtime.db, CONVERSATION, 0).filter((message) => message.role === "user");
     expect(users.map((message) => message.surface)).toEqual(["voice", "composer"]);
     await expectRejectedCorrection(request);
+  });
+
+  it("leaves a question raised during image verification unanswered and rejects the correction", async () => {
+    const { client, refs, taskId } = await askWithImages();
+    const questions = interactionDepsFor(services, CONVERSATION);
+    sayFor(adapter, correction);
+    // Let the recognition and answer queues start the file read, before any filesystem callback can run.
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    const asked = createQuestion(questions, { kind: "text", question: "Which branch should I use?" });
+    if (!asked.ok) throw new Error(asked.message);
+    await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(pendingForConversation(questions)).toMatchObject([{ questionId: asked.interaction.questionId, status: "waiting" }]);
+    expect(spokenTurns()).toEqual([{ text: incomplete, refs }]);
+    expect(receipts(client)).toHaveLength(1);
+    expect(effectsForTask(services.runtime.db, taskId)).toEqual([]);
   });
 
   it("does not reuse images from a request whose README task failed", async () => {

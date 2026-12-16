@@ -1300,7 +1300,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             const ids = reserved.refs.map((ref) => ref.attachmentId);
             const current = (): boolean => {
               if (closing || ws.readyState !== ws.OPEN || Date.parse(now()) >= reserved.expiresAt) return false;
-              if (correction && !mayRepeatImages(options.services, askIn, correction)) return false;
+              // Another client can reopen a question without sending a new user message during the file read.
+              if (correction && (waiting || waitingWidget || waitingIntent || options.pendingFor?.(askIn) ||
+                !mayRepeatImages(options.services, askIn, correction))) return false;
               const resolved = selectedRefs(askIn, ids);
               return resolved.ok && isDeepStrictEqual(resolved.refs, reserved.refs);
             };
