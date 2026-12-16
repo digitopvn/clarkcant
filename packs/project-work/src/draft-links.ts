@@ -65,6 +65,18 @@ export async function draftLinks(head: string, git: (args: string[]) => Promise<
     }
     checked.push({ name, target, path, directory });
   }
+  if (process.platform === "win32") {
+    // Git for Windows can create a broken link of the wrong kind with a clean status and correct target text.
+    const attributes = decoder.decode(await git([
+      "check-attr", "--source=" + head, "-z", "symlink", "--", ...checked.map(({ name }) => name),
+    ])).split("\0");
+    for (const [index, { name, directory }] of checked.entries()) {
+      const [path, key, kind] = attributes.slice(index * 3, index * 3 + 3);
+      if (path !== name || key !== "symlink" || (kind !== "unspecified" && kind !== (directory ? "dir" : "file"))) {
+        throw new Error("The tracked link attribute does not match its target.");
+      }
+    }
+  }
   return (root: string, enabled: boolean) => {
     for (const { name, target, path, directory } of checked) {
       const link = entryAt(root, name);

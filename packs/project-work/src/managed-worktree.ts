@@ -76,9 +76,11 @@ export async function inspectionGit(args: readonly string[], cwd: string, signal
 }
 
 /** Git's external-diff switch does not disable attribute filters. Never run those in a host inspection. */
-async function checkConfig(path: string, signal?: AbortSignal): Promise<void> {
+async function checkConfig(path: string, signal?: AbortSignal, mode: "inspect" | "checkout" = "inspect"): Promise<void> {
   const names = await managedGitBytes(path, ["config", "--includes", "--list", "--name-only", "-z"], signal);
-  if (names.toString().split("\0").some((key) => /^(?:filter\.|core\.worktree$)/i.test(key))) {
+  // A repository include inactive here can enable a filter or redirect the worktree on the new branch.
+  if (names.toString().split("\0").some((key) => /^(?:filter\.|core\.worktree$)/i.test(key) ||
+    (mode === "checkout" && /^includeif\./i.test(key)))) {
     throw new Error("Repository content requires unsupported Git configuration");
   }
 }
@@ -315,6 +317,7 @@ export async function ensureManagedWorktree(
         };
       }
     }
+    if (input.freshAt) await checkConfig(repo, input.signal, "checkout");
     await mkdir(dirname(path), { recursive: true });
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
@@ -329,8 +332,12 @@ export async function ensureManagedWorktree(
         ? await draftLinks(input.freshAt, (args) => managedGitBytes(repo, args, input.signal))
         : undefined;
       const enabled = verifyLinks ? await effectiveSymlinks(repo, input.signal) : undefined;
+      // On POSIX a host-only false setting would leave a type change in every isolated diff and review.
+      if (enabled === false && process.platform !== "win32" &&
+        await inspectionGit(["config", "--type=bool", "--default=true", "--get", "core.symlinks"], repo, input.signal) !== "false") {
+        throw new Error("Isolated Git cannot verify this checkout's placeholder setting.");
+      }
       const settings = enabled === undefined ? [] : ["-c", "core.symlinks=" + enabled];
-      if (input.freshAt) await checkConfig(repo, input.signal);
       if (baseSha === undefined) {
         baseSha = identity.headSha;
         await writeFile(baseFile(input.worktreesDir, input.taskId, repo), baseSha, { mode: 0o600, flag: "wx" });
