@@ -134,6 +134,19 @@ export const MESSAGES_TIMELINE_VI = {
   "blocks.task.stopRequested":
     "Đã yêu cầu dừng. Nơi đang chạy việc này sẽ xác nhận khi nó thật sự dừng — trong lúc đó task đang dừng dở, chưa phải đã dừng.",
 
+  // blocks.tsx — a README draft attached to a finished task
+  "blocks.changes.modified": "Đã sửa",
+  "blocks.changes.created": "Đã tạo",
+  "blocks.changes.deleted": "Đã xóa",
+  "blocks.changes.read": "Đã đọc",
+  "blocks.readmeReview.open": "Xem thay đổi trong README",
+  "blocks.readmeReview.check": "Kiểm tra lại README",
+  "blocks.readmeReview.pending": "Đang kiểm tra bản nháp README…",
+  "blocks.readmeReview.snapshot": "Bản chụp lúc {at} · Mã thay đổi {digest} · Commit gốc {base}",
+  "blocks.readmeReview.stale": "Bản nháp không còn khớp với bản đã ghi nhận ({digest}). Hãy kiểm tra lại trước khi dùng.",
+  "blocks.readmeReview.unavailable": "Chưa thể xác minh bản nháp README. Bạn có thể kiểm tra lại sau.",
+  "blocks.readmeReview.failed": "Không kiểm tra được README. Không có tệp nào bị thay đổi. Hãy thử lại.",
+
   // blocks.tsx — task overview card
   "blocks.taskOverview.title": "Các việc trong hội thoại",
   "blocks.taskOverview.noneRunning": "Không còn việc nào đang chạy.",
@@ -141,6 +154,8 @@ export const MESSAGES_TIMELINE_VI = {
 
   // blocks.tsx — code diff card
   "blocks.diff.ariaLabel": "Diff: {summary}",
+  "blocks.diff.lineAdded": "Dòng đã thêm.",
+  "blocks.diff.lineRemoved": "Dòng đã xóa.",
   "blocks.diff.truncatedNotice": "Diff đã được rút gọn để vừa khung. Phần còn lại không hiển thị ở đây.",
   "blocks.diff.openInEditor": "Mở trong editor",
   "blocks.diff.noEditorCapability": "Node chưa có capability mở editor, nên nút này chưa nối được.",
@@ -1154,11 +1169,25 @@ export const MESSAGES_TIMELINE_EN = {
   "blocks.task.stopRequested":
     "Stop requested. Wherever this task is running will confirm once it actually stops — until then the task is stopping, not yet stopped.",
 
+  "blocks.changes.modified": "Modified",
+  "blocks.changes.created": "Created",
+  "blocks.changes.deleted": "Deleted",
+  "blocks.changes.read": "Read",
+  "blocks.readmeReview.open": "Review README changes",
+  "blocks.readmeReview.check": "Check README again",
+  "blocks.readmeReview.pending": "Checking the README draft…",
+  "blocks.readmeReview.snapshot": "Snapshot taken {at} · Diff digest {digest} · Base commit {base}",
+  "blocks.readmeReview.stale": "The draft no longer matches the recorded changes ({digest}). Check again before using it.",
+  "blocks.readmeReview.unavailable": "The README draft could not be verified. You can check again later.",
+  "blocks.readmeReview.failed": "Couldn’t check the README. No files were changed. Try again.",
+
   "blocks.taskOverview.title": "Tasks in this conversation",
   "blocks.taskOverview.noneRunning": "Nothing is running anymore.",
   "blocks.taskOverview.unfinishedCount": "{count} tasks still unfinished.",
 
   "blocks.diff.ariaLabel": "Diff: {summary}",
+  "blocks.diff.lineAdded": "Added line.",
+  "blocks.diff.lineRemoved": "Removed line.",
   "blocks.diff.truncatedNotice": "The diff was shortened to fit. The rest is not shown here.",
   "blocks.diff.openInEditor": "Open in editor",
   "blocks.diff.noEditorCapability": "The node has no capability to open an editor yet, so this button isn't wired up.",

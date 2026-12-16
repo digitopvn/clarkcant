@@ -9,7 +9,7 @@ import {
 import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { attachmentBytesMatch } from "./attachments.ts";
-import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
+import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import { ownsReadmeProject, readmeRequest, type ImageRequest } from "./readme-images-tool.ts";
 import { readSelectedImages } from "./selected-images.ts";
 
@@ -18,14 +18,20 @@ export interface ImageDraftHost {
   dataDir: string;
 }
 
-export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, signal: AbortSignal) {
+export function ownedReadmeSourcePath(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, access: "review" | "write") {
   const resource = task.resources?.[0];
-  const checked = verifyProject(host.projects, request.projectId);
+  const verify = access === "review" ? verifyProjectLocation : verifyProject;
+  const checked = verify(host.projects, request.projectId);
   if (task.resources?.length !== 1 || resource?.kind !== "repository" || !checked.ok ||
     checked.project.path !== resource.path || !ownsReadmeProject(host.projects, resource.path)) {
     throw new Error("The repository is unavailable.");
   }
-  const source = await inspectReadmeSource(resource.path, task.taskId, signal);
+  return resource.path;
+}
+
+export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, signal: AbortSignal) {
+  const path = ownedReadmeSourcePath(host, task, request, "write");
+  const source = await inspectReadmeSource(path, task.taskId, signal);
   if (source.repositoryId !== request.repositoryId || source.head !== request.head || source.branch !== request.branch) {
     throw new Error("The selected checkout changed.");
   }

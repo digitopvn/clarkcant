@@ -222,8 +222,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đến tám ảnh PNG tĩnh theo thứ tự mong muốn, không trùng, không trống, tổng dung lượng tối đa 8 MiB. Chỉ host mới đặt
   trường tùy chọn [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) trên tác vụ `interactive`.
   Phiên bản 1 gắn tin nhắn và dự án với kho mã, nhánh, HEAD, mã băm của lựa chọn và số ảnh. Các tham chiếu đến
-  tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi. API công khai không
-  có thêm thao tác hay trường dữ liệu đầu vào nào.
+  tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
+- Bản nháp cục bộ đã tạo thành công có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
+  trong `task-summary-card.readmeReview`. Khi người dùng yêu cầu kiểm tra, ứng dụng gửi nguyên đối tượng này
+  (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`) đến `POST /tasks/{taskId}/readme-review`.
+  Host kiểm tra yêu cầu ban đầu, chủ sở hữu, chính sách đọc và dự án rồi so sánh bản sửa Git đã ghi với thư mục
+  làm việc riêng. Chỉ trạng thái `current` trả về commit gốc cùng `code-diff-card` có thời điểm kiểm tra, các dòng
+  README đã đổi và đường dẫn ảnh PNG theo thứ tự. Nếu phiên bản đã đổi, `stale` trả về mã băm đã ghi. Nếu thiếu
+  quyền hoặc cấu trúc không được hỗ trợ, kết quả là `unavailable`. Cả hai đều không trả nội dung bản sửa.
+  Hãy kiểm tra lại sau khi sửa. Mở bản xem trước không cấp quyền phê duyệt, tạo commit hay gộp mã.
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.

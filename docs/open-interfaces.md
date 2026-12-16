@@ -217,7 +217,15 @@ The origin stays with the work it started:
   desired order, totaling at most 8 MiB. Only the host sets the optional
   [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) on an `interactive` task. Version 1 binds
   the message and project to the repository, branch, HEAD, selection digest and count. The ordered attachment
-  references stay on the message. This metadata grants no write permission and adds no public action or request field.
+  references stay on the message. This metadata grants no write permission.
+- A successful local draft can include a [review reference](../packages/contracts/src/surfaces.ts) in
+  `task-summary-card.readmeReview`. To check the changes, the person's client sends that object unchanged
+  (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`) to `POST /tasks/{taskId}/readme-review`.
+  The host checks the original request, owner, read policy and project, then compares the recorded Git diff with
+  the isolated checkout. Only `current` returns the base commit and a dated `code-diff-card` with changed README
+  lines and ordered PNG paths. A different revision returns `stale` with the recorded digest. Missing access or
+  an unsupported layout returns `unavailable`. Neither returns patch contents. The preview is a snapshot.
+  Recheck it after editing. Opening it grants no approval, commit or merge authority.
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.

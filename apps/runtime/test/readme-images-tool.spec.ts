@@ -3,16 +3,17 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, taskRecordSchema } from "@clarkcant/contracts";
-import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, writeRegisteredPreference } from "@clarkcant/core";
+import { DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeReviewResponseSchema, taskRecordSchema } from "@clarkcant/contracts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
 import {
-  allRows, appendMessage, createConversation, effectsForTask, getTask, listAuditEvents, nextMessageSequence, oneRow,
+  allRows, appendMessage, createConversation, effectsForTask, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
+import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
@@ -117,6 +118,68 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
   };
   return { atlas, files, tool, run, tasks, deps, db, principalId, nodeId, dataDir, projects, worktreesDir };
 }
+
+it("reviews the recorded draft after restart and never discloses a replacement edit", async () => {
+  const { run, dataDir, atlas, worktreesDir, principalId } = setup();
+  const roots = (paths: string[]) => setPreference(services.conductor, {
+    principalId, key: "workspace.roots", scope: "global", value: paths, source: "user",
+  });
+  roots([join(dir, "projects")]);
+  const task = await run();
+  expect(task.state).toBe("succeeded");
+  dispatcher.close();
+  services.runtime.close();
+  services = bootNodeServices({ dataDir, label: "README test" });
+  const { db, identity } = services.runtime;
+  expect(services.projects.roots()).toEqual([join(dir, "projects")]);
+  const blocks = messagesSince(db, conversationId, 0).flatMap((message) => message.blocks);
+  const summary = blocks.find((block) => block.type === "task-summary-card");
+  if (!summary?.readmeReview) throw new Error("The task did not issue a review reference");
+  const binding = summary.readmeReview;
+  expect(blocks.some((block) => block.type === "code-diff-card")).toBe(false);
+  const path = `/tasks/${task.taskId}/readme-review`;
+  const check = (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
+    method: "POST", path, query: {}, body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${identity.localToken}`, ...headers },
+  });
+  expect(isPersonOnlyRoute("POST", path)).toBe(true);
+  expect((await check(binding, { "x-clarkcant-surface": "relay" })).status).toBe(403);
+  expect((await check({ ...binding, repoPath: atlas.path })).status).toBe(400);
+  for (const altered of [
+    { conversationId: "conv_other" }, { runId: "run_other" }, { taskRevision: binding.taskRevision + 1 },
+    { digest: "sha256:" + "0".repeat(64) },
+  ]) expect((await check({ ...binding, ...altered })).body).toEqual({ status: "unavailable" });
+  const result = readmeReviewResponseSchema.parse((await check()).body);
+  expect(result).toMatchObject({ status: "current", baseSha: atlas.head, digest: binding.digest });
+  if (result.status !== "current") throw new Error("The current draft was unavailable");
+  expect(result.card.files).toHaveLength(5);
+  const tree = managedWorktreePath(worktreesDir, task.taskId, atlas.path);
+  const readme = readFileSync(join(tree, "README.md"), "utf8");
+  const links = [...readme.matchAll(/!\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]);
+  expect(result.card.files.map((file) => file.path)).toEqual(["README.md", ...links]);
+  expect(result.card.files[0]!.hunks.flatMap((hunk) => hunk.lines).filter((line) =>
+    line.kind === "add" && line.text.includes("!["))).toHaveLength(4);
+  expect(JSON.stringify(result)).not.toContain("A project guide.");
+  expect(JSON.stringify(result)).not.toContain("worktrees");
+  roots([dataDir]);
+  expect((await check()).body).toEqual({ status: "unavailable" });
+  roots([join(dir, "projects")]);
+  for (const decision of ["deny", "execute"] as const) {
+    expect(writeRegisteredPreference(services.conductor, {
+      principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "read", decision }] },
+    }).ok).toBe(true);
+    if (decision === "deny") expect((await check()).body).toEqual({ status: "unavailable" });
+  }
+  git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "next");
+  writeFileSync(join(atlas.path, "README.md"), original + "\nWork in progress.\n");
+  expect((await check()).body).toMatchObject({ status: "current", baseSha: atlas.head, digest: binding.digest });
+  writeFileSync(join(atlas.path, "README.md"), original);
+  writeFileSync(join(tree, "README.md"), readme + "\nThis edit was never reviewed.\n");
+  expect((await check()).body).toEqual({ status: "stale", digest: binding.digest });
+  expect(effectsForTask(db, task.taskId)).toHaveLength(1);
+  expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
+});
 
 it("drafts the four voice selections once in a separate checkout and records a verifiable diff", async () => {
   const { atlas, files, run, deps, db, principalId, nodeId, worktreesDir } = setup();
