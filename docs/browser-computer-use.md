@@ -78,6 +78,12 @@ Target/observation/lease are issued by the host; coordinates sent by the model w
 
 Browser: prefer a stable locator/element reference from a recent observation; if the locator is not found, observe again, no random click fallback. Native: validate window/display/scale before input; if the target changed/observation expired, refresh. Where the OS cannot enforce app-only containment, state clearly that the actual capture/input grant is wider than the app selection.
 
+### Capturing a browser image
+
+The trusted host can use [`BrowserDriver.captureArtifact`](../packs/browser-playwright/src/driver.ts) with a current screenshot action and a separate capture grant. The [capture module](../packs/browser-playwright/src/capture.ts) accepts the viewport, the full document, an observed element or an integer rectangle in viewport CSS pixels. It checks the lease, target, layout and bounds. Observe again after scrolling, a page change or takeover. Credential prompts, nested frames and unsupported geometry can block capture.
+
+Success returns an in-memory PNG, dimensions, SHA-256 digest and source information including the origin, viewport, scroll position, zoom and layout revision. The ordinary `act` path discards the image and returns a receipt. The takeover preview stays separate. Treat every raw frame as private. This call does not redact arbitrary page content or grant permission to store, share or send pixels to a model.
+
 ## 5. Managed browser profiles
 
 Each profile is bound to a node, purpose, and account/trust scope. Never attach to the user's Chrome or read the system's personal cookies on its own. Native profile import is a future explicit workflow if it is done at all, not a default.

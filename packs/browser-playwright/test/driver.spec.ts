@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
 import { observationIdSchema, type AutomationAction, type Observation } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { createDriver } from "../src/driver.ts";
-import type { BrowserDriver } from "../src/driver.ts";
+import type { BrowserCaptureArtifact, BrowserDriver } from "../src/driver.ts";
 
 /**
  * Browser driver integration tests.
@@ -28,6 +30,23 @@ const PAGE = `<!doctype html>
   <input id="pw" name="password" type="password" aria-label="Password" />
 </body></html>`;
 
+const CAPTURE_PAGE = `<!doctype html>
+<html><head><title>Private page title</title><style>
+  body { margin: 0; height: 1400px; background: #123456 }
+  #chart { position: absolute; left: 24px; top: 512px; width: 100px; height: 60px; background: #fb6816 }
+  nav { position: fixed; bottom: 0 }
+</style></head><body>
+  <div data-testid="chart" id="chart" aria-label="Private chart name"></div>
+  <nav>
+    <button onclick="document.getElementById('chart').style.left='124px'">Move</button>
+    <button onclick="window.scrollTo(0, 0)">Scroll</button>
+    <button onclick="document.body.style.height='100000px'">Grow</button>
+    <button onclick="document.body.appendChild(document.createElement('input')).type='password'">Login</button>
+    <button onclick="location.hash='elsewhere'">Route</button>
+  </nav>
+  <script>window.scrollTo(0, 400)</script>
+</body></html>`;
+
 /**
  * Every test starts and stops a Chromium. Closing one takes under 200 ms alone, but up to 12 s while the full suite runs
  * on a loaded Windows machine, and tests that take under 1 s alone took up to 10 s there. The budget covers that with
@@ -40,9 +59,9 @@ let origin: string;
 let dir: string;
 
 beforeAll(async () => {
-  server = createServer((_request, response) => {
+  server = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
-    response.end(PAGE);
+    response.end(request.url?.startsWith("/capture") ? CAPTURE_PAGE : PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -91,6 +110,7 @@ function action(driver: BrowserDriver, overrides: ActionOverrides): AutomationAc
  */
 async function withFixture<T>(
   fn: (context: { driver: BrowserDriver; observation: Observation }) => Promise<T>,
+  path = "",
 ): Promise<T> {
   const created = createDriver({
     profileName: `p-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -104,7 +124,7 @@ async function withFixture<T>(
   try {
     driver.startLease();
     const navigated = await driver.act(
-      action(driver, { observationId: "obs_none", operation: "navigate", arguments: { url: origin } }),
+      action(driver, { observationId: "obs_none", operation: "navigate", arguments: { url: origin + path } }),
       { approvalGranted: false },
     );
     if (navigated.status !== "applied") {
@@ -116,6 +136,160 @@ async function withFixture<T>(
     await driver.close();
   }
 }
+
+describe("in-memory browser capture", () => {
+  const allowed = { approvalGranted: false, captureAllowed: true };
+  const path = "/capture/private-path?token=secret#fragment";
+  const screenshot = (driver: BrowserDriver, observation: Observation, args: Record<string, unknown> = {}) =>
+    action(driver, { observationId: observation.observationId, operation: "screenshot", arguments: args });
+
+  it("decodes the requested pixels, including viewport-relative crops on a scrolled page", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const elementRef = await driver.findRefByName(observation, "Private chart name");
+      const capture = async (args: Record<string, unknown>): Promise<BrowserCaptureArtifact> => {
+        const result = await driver.captureArtifact(screenshot(driver, observation, args), allowed);
+        if (!result.ok) throw new Error(result.message);
+        const { bytes, digest, provenance } = result.artifact;
+        expect(digest).toBe(`sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+        expect(provenance).toMatchObject({
+          origin,
+          targetId: driver.target.targetId,
+          observationId: observation.observationId,
+          leaseEpoch: driver.leaseEpoch,
+          targetVersion: driver.targetVersion,
+          scroll: { x: 0, y: 400 },
+          viewport: observation.viewport,
+          source: args.kind,
+        });
+        expect(JSON.stringify(provenance)).not.toMatch(/private|token|secret|fragment/i);
+        return result.artifact;
+      };
+      // Decode on an independent blank page, never in the site that was captured.
+      const browser = await chromium.launch();
+      try {
+        const decoder = await browser.newPage();
+        const verify = async (artifact: BrowserCaptureArtifact, width: number, height: number, x: number, y: number) => {
+          const decoded = await decoder.evaluate(async ({ base64, x, y }) => {
+            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+            const canvas = new OffscreenCanvas(1, 1);
+            const context = canvas.getContext("2d");
+            if (!context) throw new Error("image decoder could not read the pixel");
+            context.drawImage(bitmap, -x, -y);
+            return { width: bitmap.width, height: bitmap.height, pixel: [...context.getImageData(0, 0, 1, 1).data] };
+          }, { base64: Buffer.from(artifact.bytes).toString("base64"), x, y });
+          expect(decoded).toEqual({ width, height, pixel: [251, 104, 22, 255] });
+          expect([artifact.width, artifact.height]).toEqual([width, height]);
+        };
+        const viewport = observation.viewport;
+        if (!viewport) throw new Error("no browser viewport");
+        await verify(await capture({ kind: "viewport" }), viewport.width, viewport.height, 25, 113);
+        const element = await capture({ kind: "element", elementRef });
+        await verify(element, 100, 60, 0, 0);
+        const crop = await capture({ kind: "rectangle", space: "viewport-css", x: 24, y: 112, width: 100, height: 60 });
+        await verify(crop, 100, 60, 99, 59);
+        expect(crop.digest).toBe(element.digest);
+        expect(crop.provenance.space).toBe("viewport-css");
+        const fullPage = await capture({ kind: "full-page" });
+        await verify(fullPage, viewport.width, 1400, 25, 513);
+        expect(fullPage.provenance.space).toBe("document-css");
+      } finally {
+        await browser.close();
+      }
+    }, path);
+  });
+
+  it("requires a separate grant and keeps the action receipt and preview separate from the artifact", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const request = screenshot(driver, observation);
+      expect((await driver.act(request, { approvalGranted: true })).status).toBe("refused");
+      const denied = await driver.captureArtifact(request, { approvalGranted: true, captureAllowed: false });
+      expect(denied).toMatchObject({ ok: false, status: "refused" });
+      expect(denied).not.toHaveProperty("artifact");
+      const receipt = await driver.act(request, allowed);
+      expect(receipt).toMatchObject({ status: "applied", verification: "observed-applied" });
+      expect(receipt).not.toHaveProperty("artifact");
+      expect(receipt).not.toHaveProperty("bytes");
+      expect(JSON.stringify(receipt)).not.toMatch(/private|token|secret|fragment/i);
+      const preview = await driver.capturePreview();
+      expect(preview.bytes.byteLength).toBeGreaterThan(0);
+      expect(preview).not.toHaveProperty("digest");
+    }, path);
+  });
+
+  it("rejects unobserved elements, malformed or clipped rectangles, and arbitrary Playwright options", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const rectangle = { kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: 10, height: 10 };
+      for (const args of [
+        { kind: "element", elementRef: "el_unknown_1" },
+        { kind: "viewport", path: "outside.png" },
+        { ...rectangle, x: -1 },
+        { ...rectangle, y: 0.5 },
+        { ...rectangle, height: Number.NaN },
+        { ...rectangle, width: 0 },
+        { ...rectangle, width: 5000 },
+        { ...rectangle, space: "screen" },
+      ]) {
+        const result = await driver.captureArtifact(screenshot(driver, observation, args), allowed);
+        expect(result).toMatchObject({ ok: false, status: "refused" });
+        expect(result).not.toHaveProperty("artifact");
+      }
+    }, path);
+  });
+
+  it("rejects changed geometry, page routes, oversized documents and credential prompts", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      for (const name of ["Move", "Scroll", "Route", "Grow", "Login"]) {
+        const elementRef = await driver.findRefByName(observation, name);
+        const before = screenshot(driver, observation);
+        const clicked = await driver.act(action(driver, {
+          observationId: observation.observationId,
+          arguments: { elementRef },
+        }), { approvalGranted: false });
+        expect(clicked.status).toBe("applied");
+        expect(await driver.captureArtifact(before, allowed)).toMatchObject({ ok: false, status: "refused" });
+        observation = (await driver.observe()).observation;
+        const next = screenshot(driver, observation, { kind: name === "Grow" ? "full-page" : "viewport" });
+        expect((await driver.captureArtifact(next, allowed)).ok).toBe(name !== "Grow" && name !== "Login");
+      }
+    }, path);
+  });
+
+  it("refuses stale observations, takeover, renewed leases and a stop while capture is pending", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const request = screenshot(driver, observation);
+      const stale = await driver.act({ ...request, expectedTargetVersion: "private-token" }, allowed);
+      expect(stale.status).toBe("refused");
+      expect(stale.message).not.toContain("private-token");
+      expect((await driver.captureArtifact({ ...request, consequential: true }, allowed)).ok).toBe(false);
+      const current = screenshot(driver, (await driver.observe()).observation);
+      expect((await driver.captureArtifact(request, allowed)).ok).toBe(false);
+      driver.setHumanTakeover(true);
+      expect((await driver.captureArtifact(current, allowed)).ok).toBe(false);
+      driver.setHumanTakeover(false);
+      expect((await driver.captureArtifact(current, allowed)).ok).toBe(false);
+      const old = screenshot(driver, (await driver.observe()).observation);
+      driver.startLease();
+      expect((await driver.captureArtifact(old, allowed)).ok).toBe(false);
+      const pending = driver.captureArtifact(screenshot(driver, (await driver.observe()).observation), allowed);
+      driver.stop("user pressed stop");
+      expect(await pending).toMatchObject({ ok: false, status: "refused" });
+    }, path);
+  });
+
+  it("keeps the driver's own observation when a caller edits its copy", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const request = screenshot(driver, observation);
+      observation.elementRefs.push("el_unseen_1");
+      observation.viewport = { width: 5000, height: 5000, scale: 1 };
+      const crop = { kind: "rectangle", space: "viewport-css", x: 4000, y: 2000, width: 10, height: 10 };
+      expect((await driver.captureArtifact({ ...request, arguments: crop }, allowed)).ok).toBe(false);
+      const result = await driver.captureArtifact(request, allowed);
+      if (!result.ok) throw new Error(result.message);
+      expect(result.artifact.width).toBeLessThan(5000);
+    }, path);
+  });
+});
 
 describe("a managed profile is a separate identity", () => {
   it("refuses to build a profile with no declared origins", () => {
