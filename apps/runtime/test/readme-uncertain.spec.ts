@@ -33,9 +33,8 @@ it("marks a submitted README write uncertain without Stop and settles the person
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
-  const before = "# Local draft\n";
   git("init", "--quiet", "--initial-branch=main");
-  writeFileSync(join(repoPath, "README.md"), before);
+  writeFileSync(join(repoPath, "README.md"), "# Local draft\n");
   git("add", "README.md");
   git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial");
   const services = bootNodeServices({ dataDir: join(root, "node"), label: "Uncertain README" });
@@ -61,6 +60,9 @@ it("marks a submitted README write uncertain without Stop and settles the person
     const tree = await ensureManagedWorktree({ repoPath, taskId, worktreesDir: join(root, "worktrees") });
     if (!tree.ok) throw new Error(tree.message);
     const readme = join(tree.worktree.path, "README.md");
+    // Git can check out CRLF on Windows. The recovery record must preserve the checkout's exact bytes.
+    const before = readFileSync(readme, "utf8");
+    expect(before).toMatch(/^# Local draft\r?\n$/);
     const bytes = png(80);
     const draft = await prepareReadmeGallery(tree.worktree, "Preview", [{
       path: "preview.png", alt: "Preview", bytes, digest: digestSchema.parse("sha256:" + createHash("sha256").update(bytes).digest("hex")),
