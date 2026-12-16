@@ -17,6 +17,7 @@ import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { draftLinks } from "./draft-links.ts";
 import { readRepoIdentity, type RepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
 
 const run = promisify(execFile);
@@ -27,21 +28,45 @@ async function admissionGit(args: readonly string[], cwd: string): Promise<strin
   return stdout.trim();
 }
 
+const isolatedOptions = [
+  "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+  ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
+];
+
+function gitEnvironment() {
+  return {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+    GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "",
+  };
+}
+
+// Git for Windows can enable real links in system config. Only this fixed, read-only query may
+// see host settings. The checkout itself receives a boolean and never inherits hooks or filters.
+async function effectiveSymlinks(cwd: string, signal?: AbortSignal) {
+  const { stdout } = await run("git", [
+    ...isolatedOptions, "-C", cwd, "config", "--type=bool", "--default=" + (process.platform !== "win32"), "--get", "core.symlinks",
+  ], {
+    cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "utf8",
+    env: {
+      ...gitEnvironment(), HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+      HOMEDRIVE: process.env.HOMEDRIVE, HOMEPATH: process.env.HOMEPATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+    },
+  });
+  const value = stdout.trim();
+  if (value !== "true" && value !== "false") throw new Error("Unknown Git link setting.");
+  return value === "true";
+}
+
 /** Start Git outside the checkout and give it neither host credentials nor inherited Git overrides. */
 export async function managedGitBytes(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
   signal?.throwIfAborted();
   const { stdout } = await run("git", [
-    "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-    ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
+    ...isolatedOptions,
     // The status check inside worktree removal must also see a new file hidden by repository preferences.
     "-c", "status.showUntrackedFiles=all", "-C", cwd, ...args,
   ], {
     cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "buffer", maxBuffer: 16 * 1024 * 1024,
-    env: {
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
-      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1",
-      GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "",
-    },
+    env: { ...gitEnvironment(), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
   return stdout;
 }
@@ -251,9 +276,11 @@ function canonical(path: string): string {
  * after a restart, continues from what it already did instead of losing it.
  */
 export async function ensureManagedWorktree(
-  input: { repoPath: string; worktreesDir: string; taskId: string; freshAt?: string } & RepoSafetyOptions,
+  input: { repoPath: string; worktreesDir: string; taskId: string; freshAt?: string; signal?: AbortSignal } & RepoSafetyOptions,
 ): Promise<ManagedWorktreeOutcome> {
-  const gitRun = input.git ?? admissionGit;
+  const gitRun: NonNullable<RepoSafetyOptions["git"]> = input.git ?? (input.freshAt !== undefined
+    ? (args, cwd) => inspectionGit(args, cwd, input.signal)
+    : admissionGit);
   let identity: RepoIdentity;
   try {
     identity = await readRepoIdentity(input.repoPath, { git: gitRun });
@@ -274,7 +301,10 @@ export async function ensureManagedWorktree(
 
   try {
     const repositoryId = managedRepositoryId(input.taskId, repo);
-    if (input.freshAt && (identity.headSha !== input.freshAt || existsSync(path))) throw new Error("A fresh checkout is required.");
+    if (input.freshAt !== undefined && (identity.headSha !== input.freshAt ||
+      lstatSync(earlier, { throwIfNoEntry: false })?.isSymbolicLink() || lstatSync(path, { throwIfNoEntry: false }))) {
+      throw new Error("A fresh checkout is required.");
+    }
     for (const candidate of [path, earlier]) {
       if (existsSync(candidate) && (await isRegisteredWorktree(gitRun, repo, candidate))) {
         if (input.freshAt) throw new Error("This task already has a checkout.");
@@ -295,11 +325,29 @@ export async function ensureManagedWorktree(
       await gitRun(["worktree", "prune"], repo);
       await gitRun(["worktree", "add", path, branch], repo);
     } else {
+      const verifyLinks = input.freshAt
+        ? await draftLinks(input.freshAt, (args) => managedGitBytes(repo, args, input.signal))
+        : undefined;
+      const enabled = verifyLinks ? await effectiveSymlinks(repo, input.signal) : undefined;
+      const settings = enabled === undefined ? [] : ["-c", "core.symlinks=" + enabled];
+      if (input.freshAt) await checkConfig(repo, input.signal);
       if (baseSha === undefined) {
         baseSha = identity.headSha;
         await writeFile(baseFile(input.worktreesDir, input.taskId, repo), baseSha, { mode: 0o600, flag: "wx" });
       }
-      await gitRun(["worktree", "add", "-b", branch, path, baseSha], repo);
+      await gitRun([...settings, "worktree", "add", "-b", branch, path, baseSha], repo);
+      if (verifyLinks && enabled !== undefined) {
+        try {
+          verifyLinks(path, enabled);
+          // Conditional includes can select another setting on the new branch.
+          if (await effectiveSymlinks(path, input.signal) !== enabled) throw new Error("Git link settings changed.");
+        } catch {
+          return {
+            ok: false, code: "WORKTREE_FAILED",
+            message: "Git links could not be verified. The new task checkout was kept. No README edit was made.",
+          };
+        }
+      }
     }
     return {
       ok: true,
