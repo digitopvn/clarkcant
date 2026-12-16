@@ -6,9 +6,9 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
-  type VoiceState,
+  type VoiceState, type WebsiteReview,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, requestApproval } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
 import {
   createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
@@ -45,6 +45,13 @@ const AT = instantSchema.parse("2026-09-17T03:00:00.000Z") as Instant;
 const NODE = nodeIdSchema.parse("node_voice_test");
 const CONVERSATION = "conv_voice" as never;
 const TOKEN = "test_local_token_value";
+const REVIEW = {
+  version: 1, conversationId: CONVERSATION, taskId: "task_shots", cardId: "review", revision: "reordered",
+  shots: [
+    { slot: "section", digest: `sha256:${"a".repeat(64)}` },
+    { slot: "overview", digest: `sha256:${"b".repeat(64)}` },
+  ],
+};
 
 let counter = 0;
 function buildDeps() {
@@ -54,6 +61,7 @@ function buildDeps() {
   return {
     db,
     nodeId: NODE,
+    sampleRecipes: [],
     now: () => AT,
     newId: (prefix: string) => `${prefix}_${String(++counter).padStart(6, "0")}`,
   };
@@ -180,8 +188,8 @@ function sayFor(adapter: FakeAdapter, text: string): void {
   adapter.emitTranscript("", "user", true);
 }
 
-function connect(url: string) {
-  const ws = new WebSocket(url);
+function connect(url: string, headers?: Record<string, string>) {
+  const ws = new WebSocket(url, headers ? { headers } : {});
   const received: Received[] = [];
   const waiters: Array<{ match: (message: Received) => boolean; resolve: (message: Received) => void }> = [];
 
@@ -244,6 +252,7 @@ describe("one spoken turn with selected files", () => {
   let clock: Instant;
   let url: string;
   let gateway: VoiceGateway;
+  let boundReviews: WebsiteReview[];
   let server: Server;
   let token: string;
 
@@ -255,11 +264,15 @@ describe("one spoken turn with selected files", () => {
       conversationId: CONVERSATION, homeNodeId: services.conductor.nodeId, title: "voice", at: AT,
     });
     clock = AT;
+    boundReviews = [];
     adapter = new FakeAdapter();
     server = createServer();
     gateway = attachVoiceGateway({
       server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
-      answer: (input) => answerSpokenSentence(services, input),
+      answer: (input) => {
+        if (input.websiteReview) boundReviews.push(input.websiteReview);
+        return answerSpokenSentence(services, input);
+      },
       pendingFor: (id) => {
         const question = pendingForConversation(interactionDepsFor(services, id)).at(-1);
         return question && { ...question, voicePrompt: voicePromptFor(question) };
@@ -544,6 +557,36 @@ describe("one spoken turn with selected files", () => {
     adapter.finishSpeaking();
   }
 
+  it("keeps an explicit file selection out of a screenshot retake and available for the next request", async () => {
+    const ref = await upload("notes.txt");
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW,
+      attachmentSelection: { version: 1, attachmentIds: [ref.attachmentId] } });
+    await client.control("ready");
+    await sayAndWait(client, "Retake screenshot 1.");
+    expect(receipts(client)).toHaveLength(0);
+    expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-review")).toBe(false);
+    await sayAndWait(client, "Read my file");
+    expect(spokenTurns()).toEqual([{ text: "Retake screenshot 1.", refs: [] }, { text: "Read my file", refs: [ref] }]);
+    expect(receipts(client)).toHaveLength(1);
+  });
+
+  it("does not use a review if an approval opens while the page is checking it", async () => {
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW });
+    await client.control("ready");
+    sayFor(adapter, "Retake screenshot 1.");
+    const freeze = await client.control("freeze-website-review");
+    if (freeze.binary) throw new Error("Expected a review request");
+    waitForApproval();
+    client.send({ type: "website-review-current", requestId: freeze.control["requestId"], current: true });
+    await client.waitFor((msg) => !msg.binary && msg.control["role"] === "assistant" && msg.control["final"] === true, "clarification");
+    expect(boundReviews).toEqual([]);
+    expect(spokenTurns()).toEqual([{ text: "Retake screenshot 1.", refs: [] }]);
+  });
+
   async function askWithImages(text = incomplete) {
     for (const name of ["Atlas", "Research and Development"]) {
       const path = join(dir, name);
@@ -727,6 +770,102 @@ afterEach(async () => {
   await context.gateway.close();
   await new Promise<void>((resolve) => context?.server.close(() => resolve()));
   context = undefined;
+});
+
+describe("a spoken website screenshot retake", () => {
+  const command = "Retake screenshot 1.";
+  async function openReview(websiteReview: unknown = REVIEW, machine = false) {
+    const adapter = new FakeAdapter();
+    const requests: { text: string; websiteReview: WebsiteReview | undefined }[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      utteranceSettleMs: 10,
+      answer: async ({ text, websiteReview }) => {
+        requests.push({ text, websiteReview });
+        return { reply: `reply ${requests.length}`, recordedMessages: 0 };
+      },
+    });
+    const client = connect(context.url, machine ? { "x-clarkcant-surface": "relay" } : undefined);
+    await client.opened;
+    client.send({ type: "auth", token: TOKEN, conversationId: CONVERSATION, websiteReview });
+    const ready = await client.control("ready");
+    const freezes = () => client.received.filter((x) => !x.binary && x.control["type"] === "freeze-website-review");
+    const freeze = async () => {
+      const frame = await client.control("freeze-website-review");
+      if (frame.binary) throw new Error("Expected a review request");
+      expect(frame.control).toEqual({ type: "freeze-website-review", requestId: expect.any(String) });
+      return { type: "website-review-current", requestId: frame.control["requestId"], current: true };
+    };
+    const answered = (n: number) => client.waitFor((x) => !x.binary && x.control["text"] === `reply ${n}`, "reply");
+    return { adapter, client, requests, ready, freezes, freeze, answered, deps: context.deps };
+  }
+
+  it("waits through a pause, confirms the displayed order once and ignores a replay", async () => {
+    const { adapter, client, ready, requests, freezes, freeze, answered } = await openReview();
+    expect(ready).toMatchObject({ control: { websiteReviewVersion: 1 } });
+    adapter.emitTranscript("Chụp lại hình thứ hai", "user");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(freezes()).toHaveLength(0);
+    expect(requests).toEqual([]);
+    adapter.emitTranscript(", bỏ sidebar.", "user", true);
+    const ack = await freeze();
+    expect(requests).toEqual([]);
+    client.send(ack);
+    client.send(ack);
+    await answered(1);
+    sayFor(adapter, command);
+    await answered(2);
+    expect(freezes()).toHaveLength(1);
+    expect(requests).toEqual([
+      { text: "Chụp lại hình thứ hai, bỏ sidebar.", websiteReview: REVIEW },
+      { text: command, websiteReview: undefined },
+    ]);
+  });
+
+  it.each(["unrelated", "ambiguous", "malformed", "other conversation", "machine"])(
+    "never offers a target for an ineligible opening (%s)", async (reason) => {
+      const review = reason === "other conversation" ? { ...REVIEW, conversationId: "conv_elsewhere" }
+        : reason === "malformed" ? { ...REVIEW, shots: [REVIEW.shots[0], REVIEW.shots[0]] } : REVIEW;
+      const { adapter, requests, freezes, answered } = await openReview(review, reason === "machine");
+      sayFor(adapter, reason === "unrelated" ? "Hello" : reason === "ambiguous" ? "Retake screenshot 3." : command);
+      await answered(1);
+      sayFor(adapter, command);
+      await answered(2);
+      expect(freezes()).toHaveLength(0);
+      expect(requests.map((request) => request.websiteReview)).toEqual([undefined, undefined]);
+    },
+  );
+
+  it.each(["wrong id", "changed", "extra fields", "timeout", "changed focus", "mute", "provider loss", "another message", "later speech"])(
+    "does not bind a stale confirmation after %s", async (reason) => {
+      const { adapter, client, requests, freeze, answered, deps } = await openReview();
+      sayFor(adapter, command);
+      const ack = await freeze();
+      if (reason === "wrong id") client.send({ ...ack, requestId: "earlier-request" });
+      if (reason === "changed") client.send({ ...ack, current: false });
+      if (reason === "extra fields") client.send({ ...ack, websiteReview: REVIEW });
+      if (reason === "changed focus") client.send({ type: "focus", instanceId: "widget_elsewhere" });
+      if (reason === "mute") client.send({ type: "mute", muted: true });
+      if (reason === "provider loss") adapter.loseConnection();
+      if (reason === "another message") recordVoiceTranscript(deps, {
+        conversationId: CONVERSATION, userText: "Changed my mind", assistantText: "", at: AT,
+      });
+      if (reason === "later speech") adapter.emitTranscript("stop", "user");
+      if (reason !== "timeout") client.send(ack);
+      await answered(1);
+      client.send(ack);
+      expect(requests).toEqual([{ text: command, websiteReview: undefined }]);
+    },
+  );
+
+  it("does not start a turn after ending with a review check in flight", async () => {
+    const { adapter, client, requests, freeze } = await openReview();
+    sayFor(adapter, command);
+    const ack = await freeze();
+    client.send({ type: "end" });
+    client.send(ack);
+    await client.closed;
+    expect(requests).toEqual([]);
+  });
 });
 
 describe("opening a voice session", () => {
