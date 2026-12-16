@@ -42,8 +42,11 @@ it("fits each new image at both README widths without contacting existing links 
   if (!address || typeof address === "string") throw new Error("No loopback port assigned");
   const origin = `http://127.0.0.1:${address.port}`;
   const markdown = [
+    `<p align="center">\n<a href="${origin}"><picture><source srcset="${origin}/logo.svg"><img src="${origin}/logo.png"></picture></a>\n</p>`,
+    '<h4 align="center">\n\n</h4>\n<br>',
     "# Project", `[![Build](${origin}/badge.png)](${origin})`, "![Logo](assets/logo.png)",
     "## Demo", gallery, "## Guide", "[Instructions](docs/guide.md)",
+    `<p align='center'>\n<img src='${origin}/sponsors.svg' alt="Sponsors"/>\n</p>`,
   ].join("\n\n");
   const { signal } = new AbortController();
   expect(await verifyReadmeImages(markdown, [wide, square], signal)).toEqual({ ok: true, widths: [390, 1280], count: 2 });
@@ -52,6 +55,20 @@ it("fits each new image at both README widths without contacting existing links 
     expect(await verifyReadmeImages(`![App icon](${src})`, [square], signal)).toMatchObject(refused);
   }
   expect(requests).toEqual([]);
+});
+
+it("never counts decorative images and rejects raw HTML that could hide the selected images", async () => {
+  const { signal } = new AbortController();
+  for (const markdown of [
+    `<p align="center"><img src="${square.path}"></p>`,
+    `<p align="center">\n\n${icon}\n\n</p>`,
+    `<p align="center"><img src="logo.png" onload="alert(1)"></p>\n\n${icon}`,
+    `<style>img{display:none}</style>\n\n${icon}`,
+    `<!--\n<p align="center">Logo</p>\n-->\n\n${icon}`,
+    `Inline <span>HTML</span>\n\n${icon}`,
+  ]) {
+    expect(await verifyReadmeImages(markdown, [square], signal), markdown).toEqual({ ok: false, reason: "placement" });
+  }
 });
 
 it("requires each exact relative path once in the rendered Markdown and in the selected order", async () => {
