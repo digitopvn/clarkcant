@@ -26,7 +26,7 @@ import {
  *   that depends on a remote node acknowledging it is not a mute button.
  */
 
-export type { VoiceProviderAdapter } from "./provider.ts";
+export type { VoiceActivity, VoiceProviderAdapter } from "./provider.ts";
 export { DEFAULT_LIVE_MODEL } from "./protocol.ts";
 export {
   GeminiLiveAdapter,

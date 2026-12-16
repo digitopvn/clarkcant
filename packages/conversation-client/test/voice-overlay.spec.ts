@@ -9,6 +9,24 @@ import { VoiceOverlay, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from 
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
 
 describe("the selected file announcement", () => {
+  it.each(["en", "vi"] as const)("offers unselected files while connecting and describes how to correct a pick in %s", (locale) => {
+    const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+      value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+      children: createElement(VoiceOverlay, {
+        client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+        conversationId: "conv_files",
+        selectedFiles: { attachmentIds: ["att_z", "att_a"], filenames: ["nháp.txt", "b.txt"], pickWhileSpeaking: true },
+        onClose: () => undefined,
+      }),
+    }));
+    expect(markup).toContain(CATALOGS[locale]["voice.pickFiles"]);
+    expect(markup).not.toContain(CATALOGS[locale]["voice.filesPending"]);
+    expect(markup.match(/aria-pressed="false" aria-disabled="true"/gu)).toHaveLength(2);
+    expect(markup).toContain("<bdi>nháp.txt</bdi>");
+    expect(markup).toContain("<bdi>b.txt</bdi>");
+    expect(markup).not.toContain("att_z");
+  });
+
   it.each(["en", "vi"] as const)("names the files, their count, and the single use in %s", (locale) => {
     const markup = renderToStaticMarkup(createElement(LocaleProvider, {
       value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },

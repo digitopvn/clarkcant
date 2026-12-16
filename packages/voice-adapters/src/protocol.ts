@@ -1,3 +1,5 @@
+import type { VoiceActivity } from "./provider.ts";
+
 /**
  * The Gemini Live wire, in one file.
  *
@@ -54,6 +56,7 @@ export type VoiceRole = "user" | "assistant" | "system";
  */
 export type LiveEvent =
   | { kind: "ready" }
+  | { kind: "voiceActivity"; activity: VoiceActivity }
   | { kind: "audio"; pcm16: Uint8Array; sampleRateHz: number }
   | { kind: "transcript"; role: VoiceRole; text: string; final: boolean }
   | { kind: "turnComplete" }
@@ -164,6 +167,21 @@ export function sampleRateFromMime(mimeType: string | undefined): number {
   return rate === undefined ? LIVE_OUTPUT_SAMPLE_RATE_HZ : Number.parseInt(rate, 10);
 }
 
+/** Gemini reports activity as a duration from the start of the input audio stream. */
+export function parseVoiceActivity(value: unknown): VoiceActivity {
+  const activity = asRecord(value);
+  const type = activity?.["type"];
+  if (type !== "ACTIVITY_START" && type !== "ACTIVITY_END") return { kind: "invalid" };
+
+  const duration = /^(\d+)(?:\.(\d{1,9}))?s$/u.exec(asString(activity?.["audioOffset"]) ?? "");
+  if (duration === null) return { kind: "invalid" };
+  // Round just the fractional second to avoid losing precision at a half-sample boundary.
+  const nanos = Number((duration[2] ?? "").padEnd(9, "0"));
+  const sample = Number(duration[1]) * LIVE_INPUT_SAMPLE_RATE_HZ + Math.round((nanos * LIVE_INPUT_SAMPLE_RATE_HZ) / 1e9);
+  if (!Number.isSafeInteger(sample)) return { kind: "invalid" };
+  return { kind: type === "ACTIVITY_START" ? "start" : "end", sample };
+}
+
 /**
  * Turn one raw provider frame into zero or more normalised events.
  *
@@ -182,6 +200,9 @@ export function parseServerMessage(raw: string): LiveEvent[] {
 
   const events: LiveEvent[] = [];
   if (frame["setupComplete"] !== undefined) events.push({ kind: "ready" });
+  if (frame["voiceActivity"] !== undefined) {
+    events.push({ kind: "voiceActivity", activity: parseVoiceActivity(frame["voiceActivity"]) });
+  }
 
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {

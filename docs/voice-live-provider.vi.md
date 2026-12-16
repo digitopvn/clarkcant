@@ -49,6 +49,24 @@ Giữ cấu hình mic và dùng một tệp WAV có đúng một câu như “B�
 
 Bài kiểm thử đặt tên ngẫu nhiên, đưa ảnh thứ hai lên đầu rồi phát câu nói. Bài kiểm thử đối chiếu bốn mã tệp với một biên nhận lưu, kiểm tra chính xác tên theo thứ tự đã sửa trong câu trả lời và kiểm tra bản nháp gõ riêng. Sau khi tải lại, kết quả phải có đúng một lượt người dùng, đủ tên và kích thước ảnh đã giải mã theo thứ tự đã chọn, cùng câu trả lời như trước. Câu thứ hai có thể tạo lượt mới. Bài này kiểm tra tên và thứ tự, chưa đánh giá khả năng hiểu nội dung ảnh hay truy cập trình quản lý tệp của hệ điều hành.
 
+## Chọn hai tệp trong khi nói
+
+Giữ cờ cho phép gửi ảnh chụp, đặt `CC_LIVE_PICKS=1` rồi chạy với `--grep "two picks"`. Dùng bản ghi có
+một câu dài ít nhất bốn giây, chẳng hạn “Bạn hãy liệt kê chính xác tên của hai ảnh tôi vừa chọn theo đúng
+thứ tự tôi đã chọn.” Bài kiểm thử tải bốn ảnh lên máy cục bộ, chọn ảnh thứ tư rồi ảnh đầu khi đang gửi
+âm thanh và đưa con trỏ sang ảnh khác trước khi có bản chép lời. Bài kiểm tra đối chiếu vị trí hai lần chọn
+trên luồng âm thanh, thứ tự trong biên nhận, câu trả lời, hai tệp còn lại và hội thoại khi tải lại trang.
+Bỏ cả hai cờ sau khi chạy.
+
+Dùng hội thoại không có lệnh hay tác vụ đang chờ duyệt. Node kiểm tra lại trước khi dùng tệp.
+Dùng bản ghi nói liền mạch để cả hai lần bấm tự động đều nằm cách xa đầu và cuối đoạn nói. Node chuyển
+mốc bắt đầu và kết thúc do nhà cung cấp báo thành vị trí mẫu âm thanh 16 kHz. Ngay cả khi bấm trước lúc
+ngừng nói, thao tác vẫn có thể bị từ chối nếu khối âm thanh kế tiếp kéo dài quá mốc kết thúc. Khi thiếu mốc
+hoặc mốc không rõ ràng, bài kiểm thử sẽ không đạt. Hãy kiểm tra xem ứng dụng có báo mã
+`VOICE_ATTACHMENTS_UNAVAILABLE`, không gửi biên nhận lưu và vẫn giữ cả bốn tệp trong ô soạn tin hay không.
+Bài này chỉ kiểm tra thao tác bấm nút, chưa xác định thời điểm của từng từ hay từng câu và chưa chứng minh
+Clark hiểu thao tác chỉ vào các đối tượng khác.
+
 ## Chỉ chạy hai bài kiểm thử bằng văn bản
 
 Giữ `CC_LIVE_PROVIDER_TEST=1`, bỏ biến `CC_LIVE_VOICE_WAV`, rồi chạy `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. Trong PowerShell, dùng `Remove-Item Env:CC_LIVE_VOICE_WAV` để bỏ đường dẫn. Hai bài này gửi câu hoàn chỉnh đến `POST /voice-live/utterance` rồi so sánh kết quả mở Cài đặt và về màn hình chính với kết quả khi bấm nút. Cách này bỏ qua bước nhận dạng giọng nói. Hãy bỏ các biến kích hoạt kiểm thử trực tiếp trước khi chạy bộ kiểm thử khác.

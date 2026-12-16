@@ -8,7 +8,7 @@ import {
   voiceTranscriptFragmentSchema,
 } from "@clarkcant/contracts";
 
-import type { VoiceProviderAdapter } from "./provider.ts";
+import type { VoiceActivity, VoiceProviderAdapter } from "./provider.ts";
 import {
   DEFAULT_LIVE_MODEL,
   GEMINI_LIVE_ENDPOINT,
@@ -23,8 +23,8 @@ import {
 /**
  * A live voice session against Gemini Live.
  *
- * The provider's events are translated here into the two things the rest of the system knows
- * about: a `VoiceState`, and transcript fragments. Nothing above this file needs to know that
+ * The provider's events are translated here into state, speech boundaries, audio and
+ * transcript fragments. Nothing above this file needs to know that
  * audio arrives as base64 inside a JSON model turn, or that a turn ends with its own message.
  *
  * ## Where the credential lives
@@ -165,6 +165,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #audioFramesDropped = 0;
 
   readonly #transcriptListeners = new Set<(fragment: VoiceTranscriptFragment) => void>();
+  readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
   readonly #interruptionListeners = new Set<() => void>();
@@ -319,6 +320,11 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     return () => this.#transcriptListeners.delete(listener);
   }
 
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
+  }
+
   onAudio(listener: (pcm16: Uint8Array) => void): () => void {
     this.#audioListeners.add(listener);
     return () => this.#audioListeners.delete(listener);
@@ -389,6 +395,10 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         const pending = this.#pendingReady;
         this.#pendingReady = undefined;
         pending?.resolve();
+        return;
+      }
+      case "voiceActivity": {
+        for (const listener of this.#activityListeners) listener(event.activity);
         return;
       }
       case "audio": {

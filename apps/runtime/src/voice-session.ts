@@ -17,12 +17,14 @@ import {
   type RecognizedUtterance,
   type SemanticView,
   type VoiceCapabilities,
+  VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
   nowInstant,
 } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
+import { latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
@@ -46,6 +48,8 @@ import {
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
+import { hasPendingApproval } from "./inbox.ts";
+import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
@@ -64,15 +68,18 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
- *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
+ *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
+ *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
  *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, playbackVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, playbackVersion? }`
+ *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
@@ -583,6 +590,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let conversationId: ConversationId | undefined;
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
+    let picks: VoiceAttachmentPicks | undefined;
+    let pickContextCurrent: (() => boolean) | undefined;
     let previousImages: PreviousImages | undefined;
     let sentence = 0;
     let selectionFailed = false;
@@ -730,6 +739,31 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       ws.close(closeCode, code);
     };
 
+    const discardPicks = (): void => {
+      if (closing) return;
+      closing = true;
+      selectionFailed = true;
+      picks?.cancel();
+      selectionLifetime.abort();
+      const message = locale() === "en"
+        ? "I couldn’t match the files to this sentence. Your files are still in the composer. Choose them again as you speak."
+        : "Mình chưa xác định được tệp cho câu này. Các tệp vẫn ở ô soạn tin. Bạn hãy chọn lại khi nói.";
+      send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message });
+      ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
+    };
+
+    const freezePicks = (): void => {
+      if (!picks) return;
+      const agreed = picks.freeze(send);
+      if (!agreed) return discardPicks();
+      recognitionQueue = recognitionQueue.then(async () => {
+        const refs = await agreed;
+        if (closing) return;
+        if (!refs || !selection || !pickContextCurrent?.()) return discardPicks();
+        selection = { ...selection, refs };
+      }).catch(discardPicks);
+    };
+
     /** Who heard a transcript that came from the live session itself. */
     const liveSource = (): { provider: string; model: string } => ({
       provider: adapter?.provider ?? "gemini-live",
@@ -783,17 +817,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       settle = setTimeout(() => {
         settle = undefined;
         // A pause after “stop” may still be followed by a task name. Wait for the provider boundary.
-        if (!bareStop(liveText)) askLive(now());
+        if (!picks && !bareStop(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
     const dispatchSentence = (text: string, at: Instant, playbackOnly = false): void => {
+      if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
         if (!playbackOnly) keepUnanswered(text);
         return;
       }
+      if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
       if (playbackOnly) previousImages = undefined;
@@ -819,6 +855,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const id = `${sessionId}:l${liveUtterances}`;
       const playbackOnly = silencePlayback(heard, livePlayback);
       livePlayback = undefined;
+      freezePicks();
       recognitionQueue = recognitionQueue.then(() => {
         dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly);
       }).catch(dispatchFailed);
@@ -858,6 +895,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
+      if (picks && utterance.settledBy === "session-end") return discardPicks();
+      freezePicks();
       const playbackOnly = silencePlayback(utterance.text, onset);
       recognitionQueue = recognitionQueue
         .then(async () => {
@@ -886,6 +925,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const recognizerLost = (): void => {
       const lost = recognizer;
       if (lost === undefined) return;
+      if (picks) return discardPicks();
       recognizer = undefined;
       utteranceAudio?.clear();
       // Losing the recognizer is not a finalization event. Its provisional words (even a bare
@@ -917,7 +957,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         clearTimeout(settle);
         settle = undefined;
       }
-      if (conversationId === undefined) return 0;
+      // Ending before an agreed subset cancels the whole request, including unbound transcript fragments.
+      if (conversationId === undefined || pickContextCurrent) return 0;
       if (liveText.trim() !== "") keepUnanswered(liveText.trim());
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
       // spelling like every other utterance.
@@ -1212,7 +1253,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * is spoken and nothing happens, which is the issue's rule about not guessing at a command; `none` leaves the
        * sentence to the agent exactly as before.
        */
-      const resolveIntent = options.resolveAppIntent;
+      // The selected files are the target. Only a turn that revalidates them can use this sentence.
+      const resolveIntent = pickContextCurrent ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1241,7 +1283,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (options.widgetAction !== undefined) {
+      if (!pickContextCurrent && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1282,6 +1324,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const destination = !selection && previous ? correctionTarget(options.services, text, previous) : undefined;
       const correction = destination ? previous : undefined;
       const reserved = selection ?? correction;
+      const checkPicks = pickContextCurrent;
+      pickContextCurrent = undefined;
       selection = undefined;
       let accepted = false;
       let originalId: string | undefined;
@@ -1301,8 +1345,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             const ids = reserved.refs.map((ref) => ref.attachmentId);
             const current = (): boolean => {
               if (closing || ws.readyState !== ws.OPEN || Date.parse(now()) >= reserved.expiresAt) return false;
+              if (checkPicks && !checkPicks()) return false;
               // Another client can reopen a question without sending a new user message during the file read.
               if (correction && (waiting || waitingWidget || waitingIntent || options.pendingFor?.(askIn) ||
+                hasPendingApproval(options.services, askIn, now()) ||
                 !mayRepeatImages(options.services, askIn, correction) ||
                 correctionTarget(options.services, text, correction) !== destination)) return false;
               const resolved = selectedRefs(askIn, ids);
@@ -1399,6 +1445,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const finish = async (): Promise<void> => {
       closing = true;
+      picks?.cancel();
       selectionLifetime.abort();
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
@@ -1429,8 +1476,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      if (closing) return;
       if (isBinary) {
         const frame = new Uint8Array(data as Buffer);
+        if (picks && (muted || !picks.audio(frame.byteLength))) return discardPicks();
         // The live session always hears the audio: it is the voice, and hearing the person is what lets it stop
         // talking when they talk over it.
         adapter?.sendAudio(frame);
@@ -1442,6 +1491,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       const control = safeJson(data.toString());
+      if (control?.["type"] === "attachment-pick") {
+        if (muted || !picks?.pick(control)) discardPicks();
+        return;
+      }
+      if (control?.["type"] === "attachment-picks-frozen") {
+        if (!picks?.confirm(control)) return discardPicks();
+        picks = undefined;
+        return;
+      }
       if (control?.["type"] === "playback-drained") {
         if (reportsPlayback && control["version"] === VOICE_PLAYBACK_VERSION && control["through"] === outputFrames) queuedUntil = 0;
         return;
@@ -1451,6 +1509,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       if (control?.["type"] === "mute") {
+        if (picks && control["muted"] === true) return discardPicks();
         // Mute is applied at the adapter as well as at the client's track. Two layers on purpose:
         // a mute that depends on one is a mute that fails silently when that one is broken.
         muted = control["muted"] === true;
@@ -1528,6 +1587,24 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         selection = { refs: selected.refs, expiresAt: Date.parse(now()) + 120_000 };
       }
 
+      if (message["attachmentPickVersion"] !== undefined) {
+        const id = conversationId;
+        if (!id || !selection || selection.refs.length < 2 || message["attachmentPickVersion"] !== VOICE_ATTACHMENT_PICK_VERSION) {
+          deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+          return;
+        }
+        const lastMessage = () => latestMessages(options.services.runtime.db, id, 1)[0]?.messageId;
+        const original = lastMessage();
+        const expiresAt = selection.expiresAt;
+        picks = new VoiceAttachmentPicks(selection.refs);
+        pickContextCurrent = () => !waiting && !waitingWidget && !waitingIntent && !options.pendingFor?.(id) &&
+          !hasPendingApproval(options.services, id, now()) && lastMessage() === original && Date.parse(now()) < expiresAt;
+        if (!pickContextCurrent()) {
+          deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+          return;
+        }
+      }
+
       authenticated = true;
       active = { sessionId, holder };
       adapter = createAdapter();
@@ -1550,6 +1627,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       adapter.onStateChange((state) => {
+        if (picks && (state === "failed" || state === "reconnecting" || state === "ended")) return discardPicks();
         // The provider says when it stops speaking; until it does, the audio it sends belongs to the reply we asked for.
         if (state !== "speaking") awaitingSpeech = false;
         send({ type: "state", state });
@@ -1631,6 +1709,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const candidate = create();
         candidate.onUtterance(onRecognized);
         candidate.onStateChange((state) => {
+          if (picks && recognizer === candidate && state === "reconnecting") return discardPicks();
           if (state === "failed" && recognizer === candidate) recognizerLost();
         });
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1683,11 +1762,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      if (picks) {
+        const input = recognizer ?? adapter;
+        if (!input.onVoiceActivity) return discardPicks();
+        input.onVoiceActivity((event) => {
+          if (picks && !closing && !picks.activity(event)) discardPicks();
+        });
+      }
       send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
+        ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
         inputSampleRateHz: 16000,
         outputSampleRateHz: 24000,
         // Reported rather than assumed, so a client that opened voice without a conversation knows

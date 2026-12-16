@@ -320,8 +320,131 @@ test("speaking about four screenshots stores the corrected order once and preser
   }
 });
 
+type CaptureWindow = Window & { heldVoiceCapture?: Promise<AudioContext> };
+
+async function holdVoiceAudio(page: Page): Promise<(choose: () => Promise<void>) => Promise<void>> {
+  // The provider answers after one second of audio. Pause the real capture clock after the first PCM chunk
+  // so a slow test runner cannot finish the utterance before the last gesture. Leave the socket untouched.
+  await page.addInitScript(() => {
+    const createSource = AudioContext.prototype.createMediaStreamSource;
+    AudioContext.prototype.createMediaStreamSource = function (stream) {
+      const source = createSource.call(this, stream);
+      const overlay = document.querySelector("[data-voice-capture-frames]");
+      if (!overlay) return source;
+      const observer = new MutationObserver(() => {
+        if (Number(overlay.getAttribute("data-voice-capture-frames")) < 1) return;
+        observer.disconnect();
+        (window as CaptureWindow).heldVoiceCapture = this.suspend().then(() => this);
+      });
+      observer.observe(overlay, { attributes: true, attributeFilter: ["data-voice-capture-frames"] });
+      return source;
+    };
+  });
+  return async (choose) => {
+    await expect.poll(() => page.evaluate(async () => (await (window as CaptureWindow).heldVoiceCapture)?.state))
+      .toBe("suspended");
+    try {
+      await choose();
+    } finally {
+      const resumed = await page.evaluate(async () => {
+        const context = await (window as CaptureWindow).heldVoiceCapture;
+        delete (window as CaptureWindow).heldVoiceCapture;
+        if (!context) throw new Error("Voice capture was not suspended");
+        await context.resume();
+        return context.state;
+      });
+      expect(resumed).toBe("running");
+    }
+  };
+}
+
+test("choosing files while speaking keeps only the corrected picks when the pointer finishes elsewhere", async ({ page }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  await openApp(page);
+  const draft = "Keep my typed question";
+  await page.locator("[data-composer]").fill(draft);
+  const files = [];
+  for (const [index, name] of ["C.png", "B.png", "D.png", "A.png"].entries()) {
+    const buffer = await page.screenshot({ clip: { x: 30, y: 50, width: 280, height: 100 + index * 10 } });
+    files.push({ name, mimeType: "image/png", buffer });
+  }
+  await attach(page, files);
+  const previews = chips(page).locator("img");
+  await expect(previews).toHaveCount(4);
+  const original = await previews.evaluateAll((images) => images.map((img) => (img as HTMLImageElement).src));
+  await page.getByRole("button", { name: "Chọn tệp khi nói" }).click();
+  const picker = page.getByRole("group", { name: /Trong khi nói/u });
+  const file = (name: string) => picker.getByRole("button", { name, exact: true });
+  await whilePaused(async () => {
+    await expect(file("A.png")).toBeEnabled();
+    await file("A.png").click();
+    await file("D.png").press("Enter");
+    await expect(file("D.png")).toHaveAttribute("aria-pressed", "true");
+    await file("D.png").press("Space");
+    await file("B.png").click();
+    await file("C.png").hover();
+    await expect(file("C.png")).toHaveAttribute("aria-pressed", "false");
+    await expect(file("D.png")).toHaveAttribute("aria-pressed", "false");
+    await expect(file("A.png")).toHaveAccessibleDescription("Vị trí 1 trong 2 tệp");
+    await expect(file("B.png")).toHaveAccessibleDescription("Vị trí 2 trong 2 tệp");
+    expect(await picker.locator("img").evaluateAll((images) => images.map((img) => (img as HTMLImageElement).src)))
+      .toEqual(original);
+    await expect(page.locator("[data-voice-transcript]")).toHaveCount(0);
+    mkdirSync(EVIDENCE, { recursive: true });
+    await page.screenshot({ path: join(EVIDENCE, "voice-picks.png"), animations: "disabled" });
+  });
+  const receipt = page.locator('[data-voice-attachments="used"]');
+  await expect(receipt.locator("bdi")).toHaveText("A.png, B.png", { timeout: 20_000 });
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator("[data-voice-end]")).toBeFocused();
+  await page.locator("[data-voice-end]").click();
+  await expect(chips(page).locator(".cc-chip-name")).toHaveText(["C.png", "D.png"]);
+  await expect(page.locator("[data-composer]")).toHaveValue(draft);
+  await page.reload();
+  const turns = page.locator('[data-role="user"]').filter({ has: page.locator("[data-attachment-block]") });
+  await expect(turns).toHaveCount(1, { timeout: 15_000 });
+  const blocks = turns.locator("[data-attachment-block]");
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(0)).toContainText("A.png");
+  await expect(blocks.nth(1)).toContainText("B.png");
+});
+
 test.describe("touch with reduced motion", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+
+  test("eight voice choices stay reachable by keyboard and touch with a long filename", async ({ page }) => {
+    const whilePaused = await holdVoiceAudio(page);
+    await openApp(page);
+    const longName = `screen-${"abcdefg".repeat(24)}.png`;
+    const files = Array.from({ length: 7 }, (_, index) => ({
+      ...TEXT, name: `note-${index}.md`, buffer: Buffer.from(`# Note ${index}`),
+    }));
+    await attach(page, [...files, { ...IMAGE, name: longName }]);
+    await page.getByRole("button", { name: "Chọn tệp khi nói" }).tap();
+    const picker = page.getByRole("group", { name: /Trong khi nói/u });
+    const buttons = picker.getByRole("button");
+    const last = buttons.last();
+    await whilePaused(async () => {
+      await expect(buttons).toHaveCount(8);
+      await expect(buttons.first()).toBeEnabled();
+      await expect(buttons.first()).toBeFocused();
+      await buttons.first().press("Space");
+      await last.tap();
+      await expect(last).toHaveAccessibleName(longName);
+      await expect(last).toHaveAccessibleDescription("Vị trí 2 trong 2 tệp");
+      await expect(last).toBeInViewport({ ratio: 1 });
+      expect(await buttons.evaluateAll((nodes) => nodes.every((node) =>
+        node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height >= 44))).toBe(true);
+      for (const control of ["mute", "minimize", "end", "type-instead"]) {
+        await expect(page.locator(`[data-voice-${control}]`)).toBeInViewport({ ratio: 1 });
+      }
+      mkdirSync(EVIDENCE, { recursive: true });
+      await page.screenshot({ path: join(EVIDENCE, "voice-picks-touch.png") });
+    });
+    await expect(page.locator('[data-voice-attachments="used"] bdi')).toHaveText(`note-0.md, ${longName}`, { timeout: 20_000 });
+    await page.locator("[data-voice-end]").tap();
+    await expect(chips(page)).toHaveCount(6);
+  });
 
   test("an animated file has a still preview and keeps every original frame when sent", async ({ page }) => {
     // Keep the actual bytes handed to the browser. The app's policy allows blob images but forbids fetching their URLs.

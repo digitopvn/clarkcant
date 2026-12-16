@@ -1,5 +1,8 @@
 import type { VoiceCapabilities, VoiceState, VoiceTranscriptFragment } from "@clarkcant/contracts";
 
+/** Speech boundaries in 16 kHz input samples from the start of the current provider stream. */
+export type VoiceActivity = { kind: "start" | "end"; sample: number } | { kind: "invalid" };
+
 /**
  * The seam every voice provider sits behind.
  *
@@ -51,6 +54,8 @@ export interface VoiceProviderAdapter {
   onAudio(listener: (pcm16: Uint8Array) => void): () => void;
   /** Discard queued output on barge-in. A normal turn ending leaves its audio to play out. */
   onPlaybackInterrupted?(listener: () => void): () => void;
+  /** Activity arrives independently of transcripts, sometimes after a final fragment. */
+  onVoiceActivity?(listener: (event: VoiceActivity) => void): () => void;
   /** Provider events, already normalised to app shapes by this adapter. */
   onTranscript(listener: (fragment: VoiceTranscriptFragment) => void): () => void;
   onStateChange(listener: (state: VoiceState) => void): () => void;

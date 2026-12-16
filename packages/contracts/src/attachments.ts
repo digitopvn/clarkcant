@@ -62,6 +62,28 @@ export const voiceAttachmentSelectionSchema = z.strictObject({
 });
 export type VoiceAttachmentSelection = z.infer<typeof voiceAttachmentSelectionSchema>;
 
+/** Opt-in subset selection on the same authenticated voice socket, before its first final. */
+export const VOICE_ATTACHMENT_PICK_VERSION = 1;
+export const VOICE_ATTACHMENT_PICK_LIMIT = 64;
+export const voiceAttachmentPickSchema = z.strictObject({
+  type: z.literal("attachment-pick"),
+  version: z.literal(VOICE_ATTACHMENT_PICK_VERSION),
+  sequence: z.int().min(1).max(VOICE_ATTACHMENT_PICK_LIMIT),
+  /** PCM samples delivered before the activation and at the later audio-thread marker, respectively. */
+  since: z.int().nonnegative(),
+  through: z.int().nonnegative(),
+  attachmentId: attachmentIdSchema,
+  selected: z.boolean(),
+});
+export const voiceAttachmentPicksFrozenSchema = voiceAttachmentSelectionSchema.extend({
+  type: z.literal("attachment-picks-frozen"),
+  version: z.literal(VOICE_ATTACHMENT_PICK_VERSION),
+  sequence: z.int().min(1).max(VOICE_ATTACHMENT_PICK_LIMIT),
+});
+export const voiceAttachmentFreezeSchema = voiceAttachmentPicksFrozenSchema.extend({
+  type: z.literal("freeze-attachment-picks"),
+});
+
 /** The only content types a node accepts, and what each one becomes. */
 const MIME_KINDS: readonly { mime: string; kind: AttachmentKind }[] = [
   { mime: "image/png", kind: "image" },

@@ -139,8 +139,17 @@ test("a spoken file question reaches the model with the selected file contents",
 });
 
 test("four spoken image references keep the selected order through storage and reload", async ({ page }) => {
-  test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1" || process.env.CC_LIVE_SCREENSHOTS !== "1",
-    "Opt in to sending screenshots of the empty test app and a recording asking for the filenames.");
+  await checkImageOrder(page, false);
+});
+
+test("two picks while speaking keep gesture order after the pointer moves away", async ({ page }) => {
+  await checkImageOrder(page, true);
+});
+
+async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
+  test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1" || process.env.CC_LIVE_SCREENSHOTS !== "1" ||
+    picking !== (process.env.CC_LIVE_PICKS === "1"),
+  "Opt in to sending screenshots of the empty test app and a recording asking for the filenames.");
   test.setTimeout(120_000);
   await openApp(page);
   await expect(page.locator('[data-role="user"]')).toHaveCount(0);
@@ -162,27 +171,36 @@ test("four spoken image references keep the selected order through storage and r
   const chips = page.locator('[data-attachment-chip][data-attachment-state="ready"]');
   await expect(chips).toHaveCount(4);
   await expect.poll(() => ids.size).toBe(4);
-  await chips.nth(1).locator(".cc-chip-move").first().press("Enter");
-  const order = [1, 0, 2, 3];
+  if (!picking) await chips.nth(1).locator(".cc-chip-move").first().press("Enter");
+  const order = picking ? [3, 0] : [1, 0, 2, 3];
   const names = order.map((i) => files[i]!.name);
-  await expect(chips.locator(".cc-chip-name")).toHaveText(names);
+  await expect(chips.locator(".cc-chip-name")).toHaveText(picking ? files.map((file) => file.name) : names);
   const expectedIds = names.map((name) => ids.get(name));
-  expect(expectedIds.every(Boolean) && new Set(expectedIds).size === 4).toBe(true);
+  expect(expectedIds.every(Boolean) && new Set(expectedIds).size === order.length).toBe(true);
   const exactOrder = (answer: string) => {
     const matches = answer.match(/[\w-]+\.png/gi) ?? [];
-    return matches.length === 4 && names.every((name, i) => name === matches[i]);
+    return matches.length === order.length && names.every((name, i) => name === matches[i]);
   };
 
   let captured = false;
   let heardAt = 0;
   let receiptAt = 0;
   let receipts = 0;
+  let voicedChunks = 0;
+  const samplePositions: number[] = [];
   let answeredAt = 0;
   let failed = false;
   page.on("websocket", (socket) => {
     if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
     socket.on("framesent", ({ payload }) => {
-      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
+      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) {
+        captured = true;
+        voicedChunks++;
+      }
+      if (typeof payload === "string") {
+        const message = JSON.parse(payload) as Record<string, unknown>;
+        if (message.type === "attachment-pick" && typeof message.through === "number") samplePositions.push(message.through);
+      }
     });
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
@@ -191,7 +209,7 @@ test("four spoken image references keep the selected order through storage and r
       if (frame.type === "attachments-used") {
         receipts++;
         const used = frame.attachmentIds;
-        if (heardAt && Array.isArray(used) && used.length === 4 && expectedIds.every((id, i) => id === used[i])) {
+        if (heardAt && Array.isArray(used) && used.length === order.length && expectedIds.every((id, i) => id === used[i])) {
           receiptAt = performance.now();
         } else failed = true;
       }
@@ -202,18 +220,40 @@ test("four spoken image references keep the selected order through storage and r
       if (frame.role === "assistant" && receiptAt && !answeredAt && exactOrder(frame.text)) answeredAt = performance.now();
     });
   });
-  await page.locator("[data-voice-attachments-open]").click();
+  if (picking) {
+    await page.locator("[data-voice-picks-open]").click();
+    const buttons = page.locator(".cc-voice-pick");
+    // Point during the spoken request, away from the uncertain onset of the first syllable.
+    await expect.poll(() => voicedChunks).toBeGreaterThanOrEqual(4);
+    for (const index of order) {
+      const button = buttons.nth(index);
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      if (index === order[0]) {
+        const frames = () => page.locator(".cc-voice").getAttribute("data-voice-capture-frames").then(Number);
+        const previous = await frames();
+        await expect.poll(frames).toBeGreaterThan(previous + 3);
+      }
+    }
+    await buttons.nth(1).hover();
+    expect(heardAt).toBe(0);
+    expect(samplePositions).toHaveLength(2);
+    expect(samplePositions[0]).toBeGreaterThan(0);
+    expect(samplePositions[1]).toBeGreaterThan(samplePositions[0]!);
+    console.log("Pick positions in 16 kHz microphone samples", samplePositions);
+  } else await page.locator("[data-voice-attachments-open]").click();
   await expect.poll(() => ({ captured, heard: !!heardAt, stored: !!receiptAt, exact: !!answeredAt, failed }),
     { timeout: 90_000 }).toEqual({ captured: true, heard: true, stored: true, exact: true, failed: false });
   await page.locator("[data-voice-end]").click();
   await expect(page.locator(".cc-voice")).toBeHidden();
   await expect(page.locator("[data-composer]")).toHaveValue(draft);
+  if (picking) await expect(chips.locator(".cc-chip-name")).toHaveText([files[1]!.name, files[2]!.name]);
   expect(receipts).toBe(1);
   await page.reload();
   const turns = page.locator('[data-role="user"]');
   await expect(turns).toHaveCount(1);
   const blocks = turns.locator("[data-attachment-block]");
-  await expect(blocks).toHaveCount(4);
+  await expect(blocks).toHaveCount(order.length);
   for (const [i, name] of names.entries()) {
     await expect.poll(async () => (await blocks.nth(i).innerText()).includes(name)).toBe(true);
     await expect.poll(() => blocks.nth(i).locator("img").evaluate((image) =>
@@ -221,8 +261,8 @@ test("four spoken image references keep the selected order through storage and r
       .toEqual([560, 200 + 8 * order[i]!]);
   }
   await expect.poll(async () => exactOrder(await page.locator('[data-role="assistant"]').first().innerText())).toBe(true);
-  console.log(`Final transcript to four-image receipt: ${Math.round(receiptAt - heardAt)} ms, to exact order: ${Math.round(answeredAt - heardAt)} ms`);
-});
+  console.log(`Final transcript to ${order.length}-image receipt: ${Math.round(receiptAt - heardAt)} ms, to exact order: ${Math.round(answeredAt - heardAt)} ms`);
+}
 
 test("microphone audio reaches Gemini Live, control_app and the AI settings tab", async ({ page }) => {
   test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Opt in with CC_LIVE_PROVIDER=1 and an approved CC_LIVE_VOICE_WAV.");

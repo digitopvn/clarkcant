@@ -11,11 +11,12 @@ import { readDirectory, type DirectoryIndexState } from "@clarkcant/core";
 import {
   allRows,
   countUnreadNotifications,
-  getTask,
+  latestMessagesContaining,
   listNoticeSuppressions,
   listNotifications,
   listSkippedVersions,
   listSnoozedNotifications,
+  oneRow,
   parseJson,
 } from "@clarkcant/storage";
 
@@ -63,6 +64,29 @@ export type InboxServices = Pick<NodeServices, "runtime" | "conductor" | "search
  */
 const RECENT_MESSAGES = 2000;
 
+const PENDING_CARD_ROWS = `FROM approvals WHERE task_id IS NULL AND decision = 'pending' AND expires_at > ?`;
+const PENDING_TASK_ROWS = `FROM approvals JOIN tasks USING (task_id)
+  WHERE decision = 'pending' AND expires_at > ? AND state = 'waiting_approval'`;
+
+/**
+ * Does this conversation still have an approval the person can decide? Use the decision route's
+ * per-conversation window so traffic elsewhere cannot push a live card out of view.
+ */
+export function hasPendingApproval(services: NodeServices, conversationId: string, now: Instant): boolean {
+  const { db } = services.runtime;
+  if (oneRow(db, `SELECT 1 ${PENDING_TASK_ROWS} AND conversation_id = ? LIMIT 1`, now, conversationId)) return true;
+  // Skip the transcript entirely when there are no pending card approvals.
+  if (!oneRow(db, `SELECT 1 ${PENDING_CARD_ROWS} LIMIT 1`, now)) return false;
+
+  const pending = db.prepare(`SELECT 1 ${PENDING_CARD_ROWS} AND approval_id = ?`);
+  return latestMessagesContaining(db, conversationId, '"approval-card"', RECENT_MESSAGES).some(({ blocks }) =>
+    blocks.some((block) =>
+      block.type === "approval-card" && typeof block.payload === "string" && typeof block.approvalId === "string" &&
+      pending.get(now, block.approvalId) !== undefined,
+    ),
+  );
+}
+
 interface ApprovalRow {
   approval_id: string;
   operation_digest: string;
@@ -83,8 +107,8 @@ interface ApprovalRow {
 function pendingCommandApprovals(services: InboxServices, now: Instant): WaitingItem[] {
   const rows = allRows<ApprovalRow>(
     services.runtime.db,
-    `SELECT approval_id, operation_digest, operation_description, requested_at, expires_at FROM approvals
-      WHERE task_id IS NULL AND decision = 'pending' AND expires_at > ?
+    `SELECT approval_id, operation_digest, operation_description, requested_at, expires_at
+      ${PENDING_CARD_ROWS}
       ORDER BY requested_at`,
     now,
   );
@@ -141,6 +165,7 @@ function commandOf(payload: unknown): string | undefined {
 interface TaskApprovalRow {
   approval_id: string;
   task_id: string;
+  conversation_id: string;
   operation_digest: string;
   operation_description: string;
   effect_category: string;
@@ -165,20 +190,18 @@ interface TaskApprovalRow {
 function pendingTaskApprovals(services: InboxServices, now: Instant): WaitingItem[] {
   const rows = allRows<TaskApprovalRow>(
     services.runtime.db,
-    `SELECT approval_id, task_id, operation_digest, operation_description, effect_category, requested_at, expires_at
-       FROM approvals WHERE task_id IS NOT NULL AND decision = 'pending' AND expires_at > ?
+    `SELECT approval_id, task_id, conversation_id, operation_digest, operation_description, effect_category, requested_at, expires_at
+       ${PENDING_TASK_ROWS}
        ORDER BY requested_at`,
     now,
   );
   const items: WaitingItem[] = [];
   for (const row of rows) {
-    const task = getTask(services.runtime.db, row.task_id);
-    if (task === undefined || task.state !== "waiting_approval") continue;
     items.push({
       kind: "task-approval",
       approvalId: row.approval_id,
       taskId: row.task_id,
-      conversationId: task.conversationId,
+      conversationId: row.conversation_id,
       description: row.operation_description,
       operationDigest: row.operation_digest,
       effectCategory: row.effect_category as EffectCategory,

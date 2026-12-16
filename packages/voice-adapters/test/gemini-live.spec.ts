@@ -2,6 +2,7 @@ import { assembleUtterance, type VoiceState, type VoiceTranscriptFragment } from
 import { describe, expect, it } from "vitest";
 
 import { GeminiLiveAdapter, type LiveSocket } from "../src/gemini-live.ts";
+import type { VoiceActivity } from "../src/index.ts";
 import {
   DEFAULT_LIVE_MODEL,
   buildAudioMessage,
@@ -296,6 +297,45 @@ describe("state", () => {
     await adapter.disconnect();
     expect(adapter.state).toBe("ended");
     expect(socket.closed).toBe(true);
+  });
+});
+
+describe("input voice activity", () => {
+  it("delivers stream positions independently of a final transcript that precedes the end", async () => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    const events: Array<VoiceActivity | string> = [];
+    const unsubscribe = adapter.onVoiceActivity((activity) => events.push(activity));
+    adapter.onTranscript((fragment) => events.push(fragment.text));
+
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "1s" } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "choose these", finished: true } } });
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "5.600s" } });
+    socket.deliver({ voiceActivity: null });
+    unsubscribe();
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "6s" } });
+    expect(events).toEqual([{ kind: "start", sample: 16_000 }, "choose these", { kind: "end", sample: 89_600 }, { kind: "invalid" }]);
+  });
+
+  it.each([
+    ["0s", 0],
+    ["0.000031249s", 0],
+    ["1.000031250s", 16_001],
+    ["0.999999999s", 16_000],
+    ["562949953421.311968749s", Number.MAX_SAFE_INTEGER],
+  ])("rounds %s to the nearest input sample", (audioOffset, sample) => {
+    const events = parseServerMessage(JSON.stringify({ voiceActivity: { type: "ACTIVITY_END", audioOffset } }));
+    expect(events).toEqual([{ kind: "voiceActivity", activity: { kind: "end", sample } }]);
+  });
+
+  it("rejects missing, malformed and unsafe offsets without inventing a boundary", () => {
+    const offsets = [undefined, 1, "", " 1s", "1s ", "-1s", "+1s", ".1s", "1.s", "1", "1ms", "1e2s", "1.0000000000s", "562949953421.311968750s"];
+    for (const audioOffset of offsets) {
+      const events = parseServerMessage(JSON.stringify({ voiceActivity: { type: "ACTIVITY_START", audioOffset } }));
+      expect(events, String(audioOffset)).toEqual([{ kind: "voiceActivity", activity: { kind: "invalid" } }]);
+    }
   });
 });
 

@@ -43,7 +43,7 @@ export type AttachmentAction =
   | { type: "remove"; id: string }
   | { type: "stored"; id: string; attachmentId: string }
   | { type: "failed"; id: string; reason: string }
-  | { type: "sent"; chipIds: readonly string[] }
+  | { type: "sent"; chipIds: readonly string[]; attachmentIds?: readonly string[] }
   | { type: "cleared" };
 
 /**
@@ -86,7 +86,11 @@ export function attachmentReducer(
       // separate chip, and it belongs to the next message. Everything else stays too, and a failed chip was never sent,
       // so its explanation is the only place the person can read what went wrong.
       const carried = new Set(action.chipIds);
-      return state.filter((chip) => !carried.has(chip.id));
+      // A spoken turn can carry a subset of the original tray. Intersect the receipt with those original chips,
+      // including all copies of a picked file, never another copy added after the microphone opened.
+      const used = action.attachmentIds;
+      return state.filter((chip) => !carried.has(chip.id) ||
+        (used !== undefined && (chip.attachmentId === undefined || !used.includes(chip.attachmentId))));
     }
     case "cleared":
       // The conversation they were attached for is gone from the screen, so none of them belongs to the next one.
@@ -114,9 +118,12 @@ export interface VoiceAttachments {
   attachmentIds: string[];
   filenames: string[];
   chipIds: string[];
+  pickWhileSpeaking?: boolean;
+  /** Local still previews owned by the mounted composer. Never forwarded to the voice session. */
+  previews?: ReadonlyMap<string, string>;
 }
 
-/** A single spoken request carries every displayed file or none. Reattaching a stored artifact can add two chips for it. */
+/** Snapshot all candidates before opening voice. Reattaching a stored artifact can add two chips for it. */
 export function voiceAttachments(chips: readonly AttachmentChip[]): VoiceAttachments | undefined {
   const ready = readyChips(chips);
   if (ready.length === 0 || ready.length !== chips.length) return undefined;
