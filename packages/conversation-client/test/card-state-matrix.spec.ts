@@ -78,7 +78,7 @@ const MATRIX: Record<(typeof HOST_OWNED_BLOCK_TYPES)[number], { applicable: read
   "question-card": { applicable: ["read-only", "empty"], reason: "loading/cached/offline: a question is a record of what was asked and is never refetched" },
   "form-card": { applicable: ["read-only", "error", "empty"], reason: "loading/cached/offline: a form is a record of what was asked; its draft is local and never loaded" },
   "task-progress-card": { applicable: ["empty", "live", "error"], reason: "cached/offline: a task card is a snapshot of a state the node reports, not a cached view of one" },
-  "task-summary-card": { applicable: ["empty", "read-only"], reason: "loading/cached/offline: a finished task is history" },
+  "task-summary-card": { applicable: ["empty", "read-only", "pending", "partial", "unavailable", "error"], reason: "cached/offline: README review reads a fresh snapshot on request and clears it on recheck" },
   "task-overview-card": { applicable: ["empty", "read-only"], reason: "loading/cached/offline: an overview is written when it is written" },
   "code-diff-card": { applicable: ["empty", "partial", "read-only"], reason: "loading/cached/offline: a diff is a record of a change that was taken" },
   "project-picker-card": { applicable: ["empty", "read-only"], reason: "loading/cached/offline: the roots are the node's own, resolved when the card was written" },

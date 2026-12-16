@@ -549,7 +549,7 @@ export type ProjectVerification =
  * the approved list since the scan. Starting a session in a path outside the approved roots is the
  * failure this refuses.
  */
-export function verifyProject(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
+export function verifyProjectLocation(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
   const project = getProject(deps.db, projectId);
   if (project === undefined || project.nodeId !== deps.nodeId) {
     return { ok: false, code: "PROJECT_UNKNOWN", message: "that project is not indexed on this node" };
@@ -572,6 +572,14 @@ export function verifyProject(deps: ProjectFinderDeps, projectId: string): Proje
     return { ok: false, code: "PATH_MISSING", message: "that directory is no longer on disk" };
   }
 
+  return { ok: true, project };
+}
+
+/** Starting a session also requires the source checkout to be free of other writers. */
+export function verifyProject(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
+  const checked = verifyProjectLocation(deps, projectId);
+  if (!checked.ok) return checked;
+  const { project } = checked;
   const live = deps.db
     .prepare(
       "SELECT lease_id FROM leases WHERE released_at IS NULL AND expires_at > ? AND resource_id = ? LIMIT 1",

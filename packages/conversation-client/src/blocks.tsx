@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import {
   attachmentRefSchema,
@@ -16,6 +16,9 @@ import {
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
   type ProviderSignInView,
+  type ReadmeReviewBinding,
+  type ReadmeReviewResponse,
+  type SurfacePhase,
   APPROVAL_PHASE,
   CONNECTION_NEXT_ACTION,
   CONNECTION_PHASE,
@@ -23,6 +26,7 @@ import {
   SYSTEM_CARD_PHASE,
   TASK_OVERVIEW_PHASE,
   TASK_PROGRESS_PHASE,
+  taskIdSchema,
   taskSummaryCardSchema,
   taskSummaryPhase,
 } from "@clarkcant/contracts";
@@ -34,6 +38,7 @@ import { downloadObjectUrl } from "./download.ts";
 import { useAttachmentUrls } from "./use-attachment-urls.ts";
 import { type ObjectUrls, useObjectUrls } from "./use-object-urls.ts";
 import type { GatewayClient } from "./api.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useSurfaceViewState } from "./surface-view-state.tsx";
 import { TerminalCardBlock, type TerminalFirstState } from "./terminal-card.tsx";
@@ -670,6 +675,8 @@ export interface BlockActions extends ModelPickerPort {
   onTaskStop?: (input: { taskId: string }) => void;
   /** What the node said about each stop request, keyed by task id. */
   taskStop?: Readonly<Record<string, TaskStopState>>;
+  /** Only available while the displayed timeline belongs to the active conversation. */
+  readmeReview?: { conversationId: string; read: GatewayClient["reviewReadme"] };
   /**
    * Open an artifact from the snapshot of it in the transcript.
    *
@@ -1434,6 +1441,11 @@ function taskStatusLabel(status: string, t: (key: MessageKey) => string): string
   return key in MESSAGES_VI ? t(key as MessageKey) : status;
 }
 
+function changeKindLabel(kind: string, t: (key: MessageKey) => string): string {
+  const key = `blocks.changes.${kind}`;
+  return key in MESSAGES_VI ? t(key as MessageKey) : kind;
+}
+
 /** A runtime identifier such as "task_muuej1j4c11811c" or "node_343a…": a lowercase prefix, then an opaque id. */
 function isInternalId(value: unknown): boolean {
   return typeof value === "string" && /^[a-z]+_[0-9a-z]{8,}$/u.test(value);
@@ -1606,10 +1618,12 @@ export function TaskProgressCardBlock({
  */
 export function TaskSummaryCardBlock({
   block,
+  actions,
   t = defaultT,
   locale = "vi",
 }: {
   block: Record<string, unknown>;
+  actions?: BlockActions;
   t?: (key: MessageKey) => string;
   locale?: string;
 }): ReactElement | null {
@@ -1624,6 +1638,8 @@ export function TaskSummaryCardBlock({
   // The badge reads outcome and evidence together, so a run that says it succeeded against contradicting evidence is
   // never drawn as a success. An outcome or verdict this build does not know is drawn plain.
   const phase = isTaskOutcome(outcome) && isTaskEvidence(evidence) ? taskSummaryPhase(outcome, evidence) : undefined;
+  const recorded = block.readmeReview === undefined ? undefined : taskSummaryCardSchema.safeParse(block).data;
+  const review = actions?.readmeReview;
 
   return (
     <section
@@ -1660,14 +1676,95 @@ export function TaskSummaryCardBlock({
           <ul className="cc-changes">
             {changes.map((change, index) => (
               <li key={index} data-change-kind={fieldText(change.kind)}>
-                <span className="cc-change-kind">{fieldText(change.kind)}</span>
+                <span className="cc-change-kind">{changeKindLabel(fieldText(change.kind), t)}</span>
                 <code>{fieldText(change.target)}</code>
               </li>
             ))}
           </ul>
         )}
+        {recorded?.readmeReview !== undefined && review?.conversationId === recorded.readmeReview.conversationId &&
+          taskIdSchema.safeParse(recorded.taskId).success && (
+            <ReadmeReview
+              key={JSON.stringify([recorded.cardId, recorded.taskId, recorded.readmeReview])}
+              taskId={recorded.taskId}
+              binding={recorded.readmeReview}
+              read={review.read}
+              t={t}
+              locale={locale}
+            />
+          )}
       </div>
     </section>
+  );
+}
+
+type ReviewState = ReadmeReviewResponse | { status: "idle" | "pending" | "failed" };
+
+const REVIEW_PHASE: Record<ReviewState["status"], SurfacePhase | undefined> = {
+  idle: undefined,
+  pending: "pending",
+  current: "success",
+  stale: "partial",
+  unavailable: "unavailable",
+  failed: "error",
+};
+
+/** The snapshot lives only in this mounted card. A new binding gets a fresh component, even in the same row. */
+function ReadmeReview({
+  taskId, binding, read, t, locale,
+}: {
+  taskId: string;
+  binding: ReadmeReviewBinding;
+  read: GatewayClient["reviewReadme"];
+  t: (key: MessageKey) => string;
+  locale: string;
+}): ReactElement {
+  const [review, setReview] = useState<ReviewState>({ status: "idle" });
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function check(): Promise<void> {
+    if (request.current !== undefined) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setReview({ status: "pending" });
+    try {
+      const result = await read(taskId, binding, controller.signal);
+      if (!controller.signal.aborted) setReview(result);
+    } catch {
+      // A transport or schema error can include paths or patch text. Keep it out of the transcript.
+      if (!controller.signal.aborted) setReview({ status: "failed" });
+    } finally {
+      request.current = undefined;
+    }
+  }
+
+  const digest = binding.digest.replace("sha256:", "").slice(0, 12);
+  const phase = review.status === "current" && review.card.truncated ? "partial" : REVIEW_PHASE[review.status];
+  return (
+    <>
+      <div className="cc-card-actions">
+        <button
+          type="button"
+          className="cc-action"
+          data-readme-review={review.status}
+          aria-disabled={review.status === "pending"}
+          onClick={() => void check()}
+        >
+          {review.status === "idle" ? t("blocks.readmeReview.open") : t("blocks.readmeReview.check")}
+        </button>
+        <LiveNote phase={phase}>
+          {review.status === "current"
+            ? fillMessage(t("blocks.readmeReview.snapshot"), {
+                at: readableInstant(review.card.updatedAt, locale),
+                digest,
+                base: review.baseSha.slice(0, 12),
+              })
+            : review.status === "idle" ? null : fillMessage(t(`blocks.readmeReview.${review.status}`), { digest })}
+        </LiveNote>
+      </div>
+      {review.status === "current" && <CodeDiffCardBlock block={review.card} t={t} snapshotOnly />}
+    </>
   );
 }
 
@@ -1738,9 +1835,11 @@ export function TaskOverviewCardBlock({
 export function CodeDiffCardBlock({
   block,
   t = defaultT,
+  snapshotOnly = false,
 }: {
   block: Record<string, unknown>;
   t?: (key: MessageKey) => string;
+  snapshotOnly?: boolean;
 }): ReactElement | null {
   if (block.owner !== "host") return null;
   const summary = fieldText(block.summary);
@@ -1781,8 +1880,10 @@ export function CodeDiffCardBlock({
               <div className="cc-diff-file-head">
                 <code>{fieldText(file.path)}</code>
                 <span className="cc-freshness">
-                  <span data-diff-additions={additions}>+{additions}</span>{" "}
-                  <span data-diff-deletions={deletions}>−{deletions}</span>
+                  {snapshotOnly && hunks.length === 0 && fieldText(file.path).endsWith(".png")
+                    ? t("blocks.changes.created")
+                    : <><span data-diff-additions={additions}>+{additions}</span>{" "}
+                      <span data-diff-deletions={deletions}>−{deletions}</span></>}
                 </span>
               </div>
               {hunks.map((hunk, hunkIndex) => (
@@ -1795,6 +1896,11 @@ export function CodeDiffCardBlock({
                         <span className="cc-diff-gutter" aria-hidden="true">
                           {kind === "add" ? "+" : kind === "remove" ? "−" : " "}
                         </span>
+                        {(kind === "add" || kind === "remove") && (
+                          <span className="cc-sr-only" style={{ userSelect: "none" }}>
+                            {kind === "add" ? t("blocks.diff.lineAdded") : t("blocks.diff.lineRemoved")}{" "}
+                          </span>
+                        )}
                         <code>{fieldText(line.text)}</code>
                       </div>
                     );
@@ -1823,14 +1929,16 @@ export function CodeDiffCardBlock({
           put it beyond the plain-function tests the other renderers rely on. Saying that is better
           than shipping a button whose only effect is on a number.
         */}
-        <div className="cc-card-actions" data-card-actions="code-diff">
-          <button type="button" className="cc-action" disabled data-action="open-in-editor">
-            {t("blocks.diff.openInEditor")}
-          </button>
-          <span className="cc-freshness" data-action-blocked-reason="true">
-            {t("blocks.diff.noEditorCapability")}
-          </span>
-        </div>
+        {!snapshotOnly && (
+          <div className="cc-card-actions" data-card-actions="code-diff">
+            <button type="button" className="cc-action" disabled data-action="open-in-editor">
+              {t("blocks.diff.openInEditor")}
+            </button>
+            <span className="cc-freshness" data-action-blocked-reason="true">
+              {t("blocks.diff.noEditorCapability")}
+            </span>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -2181,7 +2289,7 @@ export function renderBlock(
         <TaskProgressCardBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />
       );
     case "task-summary-card":
-      return <TaskSummaryCardBlock key={index} block={block} t={t} locale={locale} />;
+      return <TaskSummaryCardBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />;
     case "task-overview-card":
       return <TaskOverviewCardBlock key={index} block={block} t={t} locale={locale} />;
     case "code-diff-card":

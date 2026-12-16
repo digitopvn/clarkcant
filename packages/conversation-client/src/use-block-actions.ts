@@ -1034,6 +1034,14 @@ export function useBlockActions({
       openFormIds: openCardIds.forms,
       onTaskStop: ({ taskId }) => stopTask(taskId),
       taskStop,
+      ...(conversationId === undefined || timeline?.conversationId !== conversationId ? {} : {
+        readmeReview: {
+          conversationId,
+          read: (taskId, binding, signal) => binding.conversationId === conversationId
+            ? client.reviewReadme(taskId, binding, signal)
+            : Promise.resolve({ status: "unavailable" }),
+        },
+      }),
       onArtifactOpen: ({ artifactId }) => openArtifact(artifactId),
       artifactOpen,
       onInstallPackage: installPackage,
@@ -1068,7 +1076,9 @@ export function useBlockActions({
     [
       modelPicker,
       answeredFeedbackCards,
+      client,
       conversationId,
+      timeline?.conversationId,
       createFeedback,
       feedback,
       previewFeedback,

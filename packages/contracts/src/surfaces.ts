@@ -15,7 +15,7 @@ import {
   widgetAppearanceClaimsSchema,
 } from "./directory.ts";
 import { directorySourceKindSchema, facetKindSchema } from "./install.ts";
-import { instantSchema, platformSchema } from "./primitives.ts";
+import { conversationIdSchema, digestSchema, instantSchema, platformSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { widgetSnapshotSchema } from "./widgets.ts";
 
@@ -615,6 +615,16 @@ export const taskProgressCardSchema = z.strictObject({
   cancellable: z.boolean(),
 });
 
+/** A pointer to one observed draft. It carries neither a checkout path nor any right to write. */
+export const readmeReviewBindingSchema = z.strictObject({
+  version: z.literal(1),
+  conversationId: conversationIdSchema,
+  runId: z.string().min(1).max(128),
+  taskRevision: z.int().nonnegative(),
+  digest: digestSchema,
+});
+export type ReadmeReviewBinding = z.infer<typeof readmeReviewBindingSchema>;
+
 /**
  * A task that has finished.
  *
@@ -624,6 +634,7 @@ export const taskProgressCardSchema = z.strictObject({
  */
 export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
+  readmeReview: readmeReviewBindingSchema.optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),
@@ -716,6 +727,16 @@ export const codeDiffCardSchema = z.strictObject({
   truncated: z.boolean(),
   updatedAt: instantSchema,
 });
+
+export const readmeReviewResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("current"), digest: digestSchema, baseSha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    card: codeDiffCardSchema,
+  }),
+  z.strictObject({ status: z.literal("stale"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
+export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
 
 /**
  * Choosing which project a task may touch.

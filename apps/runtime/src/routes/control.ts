@@ -1,13 +1,14 @@
-import { type Principal, nowInstant } from "@clarkcant/contracts";
+import { type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal, readmeReviewBindingSchema } from "@clarkcant/contracts";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
+import { reviewReadmeDraft } from "../readme-review.ts";
 import { ownerHostText } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
 import { decideTaskApprovalForNode, stopTask } from "../task-dispatch.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The routes that start, stop and answer for work that is running.
@@ -28,7 +29,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "peerDelivery"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -164,6 +165,19 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       state: retried.state,
       ...(retried.position === undefined ? {} : { position: retried.position }),
     });
+  }
+
+  if (segments.length === 3 && segments[0] === "tasks" && segments[2] === "readme-review" && request.method === "POST") {
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
+    const body = readJson(request);
+    if (!body.ok) return body.response;
+    const binding = readmeReviewBindingSchema.safeParse(body.value);
+    if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
+    return json(200, await reviewReadmeDraft(services, segments[1] ?? "", binding.data));
   }
 
   /*

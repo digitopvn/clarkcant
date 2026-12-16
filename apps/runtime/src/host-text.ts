@@ -68,6 +68,9 @@ export interface HostText {
   duration: (ms: number) => string;
   /** Receipts for decisions and for tasks. */
   tasks: {
+    draftTitle: string;
+    draftFiles: string;
+    draftSummary: (count: number) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
     refusedCapability: string;
@@ -460,6 +463,9 @@ const VI: HostText = {
   },
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
+    draftTitle: "Bản nháp README.md",
+    draftFiles: "Các tệp đã thay đổi",
+    draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
@@ -784,6 +790,9 @@ const EN: HostText = {
     return `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}`;
   },
   tasks: {
+    draftTitle: "README.md draft",
+    draftFiles: "Changed files",
+    draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",

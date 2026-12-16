@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect } from "vitest";
 
-import type { Digest } from "@clarkcant/contracts";
+import { nowInstant, type Digest, type Evidence } from "@clarkcant/contracts";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { composeGalleryMarkdown } from "../src/gallery-markdown.ts";
+import { captureManagedDiff, checkManagedDiff, checkReadmeDiff, type ManagedWorktree } from "../src/index.ts";
 import { ensureManagedWorktree } from "../src/managed-worktree.ts";
 import { prepareReadmeGallery, resumeReadmeGallery, type GalleryImage } from "../src/readme-gallery.ts";
 
@@ -27,7 +28,7 @@ function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).trim();
 }
 
-async function checkout() {
+async function checkout(readme = original) {
   const root = mkdtempSync(join(tmpdir(), "gallery-work-"));
   roots.push(root);
   const repoPath = join(root, "project");
@@ -36,7 +37,7 @@ async function checkout() {
   git(repoPath, "config", "core.autocrlf", "false");
   git(repoPath, "config", "user.email", "test@example.invalid");
   git(repoPath, "config", "user.name", "Test");
-  writeFileSync(join(repoPath, "README.md"), original);
+  writeFileSync(join(repoPath, "README.md"), readme);
   writeFileSync(join(repoPath, "docs/images/keep.txt"), "keep");
   writeFileSync(join(repoPath, ".gitignore"), "private.png\n");
   git(repoPath, "add", ".");
@@ -50,6 +51,141 @@ async function checkout() {
 afterEach(async () => {
   await settled();
   for (const root of roots.splice(0)) await removeTestDirectory(root);
+});
+
+function revision(tree: ManagedWorktree, observed: Evidence) {
+  const id = { taskId: tree.taskId, runId: "run_gallery", taskRevision: 2 };
+  const input = { ...id, repoPath: tree.repoPath, worktreesDir: join(dirname(tree.repoPath), "work") };
+  const run = { ...id, executionNodeId: "local", leaseEpoch: 1, startedAt: observed.observedAt, evidence: [observed] };
+  return { input, run };
+}
+
+describe("reviewing a recorded README draft", () => {
+  it("shows only changed Markdown lines and relative binary names in selection order", async () => {
+    const tree = await checkout();
+    const first = image();
+    const next = image(readFileSync(new URL("../../../docs/system-architecture.png", import.meta.url)));
+    next.path = "another.png";
+    next.alt = "Kiến trúc";
+    const draft = await prepareReadmeGallery(tree, "Screenshots", [first, next]);
+    expect(await draft.change("apply", async () => true)).toBe("applied");
+    const { input, run } = revision(tree, draft.observation);
+    const before = git(tree.path, "status", "--porcelain");
+    const result = await checkReadmeDiff(run, input, nowInstant);
+    if (result.status !== "current") throw new Error(result.status);
+    expect(result.recorded).toEqual(draft.observation);
+    expect(result.live.digest).toBe(result.recorded.digest);
+    expect(result.files).toEqual([
+      {
+        path: "README.md", additions: 6, deletions: 0,
+        hunks: [{
+          header: "@@ -2,0 +3,6 @@",
+          lines: ["## Screenshots", "", "![Màn hình ứng dụng](docs/images/preview.png)", "", "![Kiến trúc](another.png)", ""]
+            .map((text) => ({ kind: "add", text })),
+        }],
+      },
+      { path: first.path, additions: 0, deletions: 0, hunks: [] },
+      { path: next.path, additions: 0, deletions: 0, hunks: [] },
+    ]);
+    expect(git(tree.path, "status", "--porcelain")).toBe(before);
+    expect(git(tree.path, "diff", "--cached", "--name-only")).toBe("");
+    expect(readFileSync(join(tree.repoPath, "README.md"), "utf8")).toBe("my unsaved draft");
+  });
+
+  it("keeps Git's deletion and newline markers when the previous last line gains a line ending", async () => {
+    const prior = "![Available](old.png)";
+    const before = `# Existing README\r\n${prior}`;
+    const tree = await checkout(before);
+    const asset = image();
+    writeFileSync(join(tree.path, "README.md"), composeGalleryMarkdown(before, "Demo", [asset]));
+    writeFileSync(join(tree.path, asset.path), icon);
+    const { run, input } = revision(tree, await captureManagedDiff(tree, nowInstant));
+    const result = await checkReadmeDiff(run, input, nowInstant);
+    if (result.status !== "current") throw new Error(result.status);
+    expect(result.files[0]).toEqual({
+      path: "README.md", additions: 5, deletions: 1,
+      hunks: [{
+        header: "@@ -2 +2,5 @@",
+        lines: [
+          { kind: "remove", text: prior },
+          { kind: "context", text: "\\ No newline at end of file" },
+          ...[prior, "", "## Demo", "", "![Màn hình ứng dụng](docs/images/preview.png)"]
+            .map((text) => ({ kind: "add", text })),
+          { kind: "context", text: "\\ No newline at end of file" },
+        ],
+      }],
+    });
+  });
+
+  it("does not treat a redirected image directory as part of the draft", async () => {
+    const tree = await checkout();
+    const asset = { ...image(), path: "redirect/preview.png" };
+    writeFileSync(join(tree.path, "README.md"), composeGalleryMarkdown(original, "Demo", [asset]));
+    const outside = join(dirname(tree.repoPath), "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "preview.png"), icon);
+    symlinkSync(outside, join(tree.path, "redirect"), process.platform === "win32" ? "junction" : "dir");
+    const { run, input } = revision(tree, await captureManagedDiff(tree, nowInstant));
+    expect(await checkReadmeDiff(run, input, nowInstant)).toEqual({ status: "unavailable" });
+  });
+
+  it("withholds the patch when the task, revision, bytes or HEAD change", async () => {
+    const tree = await checkout();
+    const asset = image();
+    const path = join(tree.path, asset.path);
+    const readme = join(tree.path, "README.md");
+    const after = composeGalleryMarkdown(original, "Demo", [asset]);
+    writeFileSync(readme, after);
+    writeFileSync(path, icon);
+    const { input, run } = revision(tree, await captureManagedDiff(tree, nowInstant));
+    for (const change of [{ runId: "another" }, { taskId: "another" }, { taskRevision: 3 }]) {
+      expect(await checkReadmeDiff(run, { ...input, ...change }, nowInstant)).toEqual({ status: "unavailable" });
+    }
+    const stale = async () => {
+      const result = await checkReadmeDiff(run, input, nowInstant);
+      expect(result.status).toBe("stale");
+      expect(result).not.toHaveProperty("files");
+      expect(JSON.stringify(result)).not.toContain("private edit");
+    };
+    writeFileSync(path, "private edit");
+    await stale();
+    writeFileSync(path, icon);
+    writeFileSync(readme, after + "private edit");
+    await stale();
+    writeFileSync(readme, after);
+    git(tree.path, "commit", "--allow-empty", "-m", "new commit");
+    await stale();
+  });
+
+  it("refuses partial views of a matching but unsupported diff", async () => {
+    const tree = await checkout();
+    const asset = image();
+    const readme = join(tree.path, "README.md");
+    const after = composeGalleryMarkdown(original, "Screenshots", [asset]);
+    const unavailable = async () => {
+      const evidence = await captureManagedDiff(tree, nowInstant);
+      expect(evidence.verdict).toBe("verified");
+      const { input, run } = revision(tree, evidence);
+      expect(await checkReadmeDiff(run, input, nowInstant)).toEqual({ status: "unavailable" });
+      return { input, run };
+    };
+    writeFileSync(readme, after);
+    await unavailable();
+    writeFileSync(join(tree.path, asset.path), icon);
+    writeFileSync(readme, after + "x".repeat(4001));
+    await unavailable();
+    writeFileSync(readme, after);
+    const other = join(tree.path, "docs/images/keep.txt");
+    writeFileSync(other, "unrelated");
+    await unavailable();
+    writeFileSync(other, "keep");
+    git(tree.path, "add", "README.md");
+    const { input, run } = await unavailable();
+    const generic = await checkManagedDiff(run, input, nowInstant);
+    expect(generic.status).toBe("current");
+    expect(generic).not.toHaveProperty("files");
+    expect(git(tree.path, "diff", "--cached", "--name-only")).toBe("README.md");
+  });
 });
 
 describe("the host's local README gallery", () => {

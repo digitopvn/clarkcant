@@ -21,6 +21,8 @@ import type {
   ModelPool,
   ProviderAuthEntryView,
   ProviderSignInView,
+  ReadmeReviewBinding,
+  ReadmeReviewResponse,
   SseEvent,
   TableFilterValue,
   TableSort,
@@ -92,6 +94,8 @@ import {
   memoryRecordSchema,
   readNodeView,
   readNodeViewList,
+  readmeReviewBindingSchema,
+  readmeReviewResponseSchema,
   semverSchema,
   suggestionSchema,
   unreadFieldsAcross,
@@ -2132,6 +2136,16 @@ export class GatewayClient {
    */
   cancelTask(taskId: string): Promise<{ taskId: string; state: string; confirmed: boolean }> {
     return this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
+  }
+
+  /** Read only the draft the host recorded on this task. A different digest cannot stand in for it. */
+  async reviewReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeReviewResponse> {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const answer = readmeReviewResponseSchema.parse(
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review`, recorded, signal === undefined ? {} : { signal }),
+    );
+    if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    return answer;
   }
 
   /**

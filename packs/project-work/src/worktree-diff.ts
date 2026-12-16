@@ -13,6 +13,7 @@ import {
   managedWorktreePath,
   type ManagedWorktree,
 } from "./managed-worktree.ts";
+import { checkReadmeFile, readmeFiles, type ReadmePatch } from "./readme-patch.ts";
 
 const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"];
 type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha">;
@@ -33,9 +34,12 @@ const sha256 = (bytes: Buffer): Buffer => createHash("sha256").update(bytes).dig
 const decode = (bytes: Buffer): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** In a kept checkout include what is staged separately, even when an unstaged edit undoes it. */
-async function diffDigest(tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal): Promise<string> {
+async function diffDigest(
+  tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal, review?: ReadmePatch,
+): Promise<string> {
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
+  if (review && present) await checkReadmeFile(cwd, "README.md");
   const tracked = await git(cwd, ["diff", ...diff, "--ignore-submodules=none", base, ...(present ? [] : [head]), "--"], signal);
   const staged = present
     ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
@@ -43,14 +47,25 @@ async function diffDigest(tree: DiffTree, base: string, head: string, present: b
   // Each part is a fixed-width digest. A clean tree and the corresponding preserved branch agree.
   const hash = createHash("sha256").update(sha256(tracked)).update(sha256(staged));
   if (present) {
+    // The review can describe only an unstaged draft against the admitted commit. Keep the very
+    // bytes being hashed, never another diff read after deciding that the evidence is current.
+    if (review) {
+      review.assets = [];
+      if (head === base && !staged.length) review.tracked = tracked;
+    }
     const status = await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"], signal);
     for (const entry of decode(status).split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
       if (!entry.startsWith("? ")) continue;
       if (entry.endsWith("/")) throw new Error("Nested repository");
+      const path = entry.slice(2);
+      if (review) await checkReadmeFile(cwd, path);
       // The Git patch records the name, mode and bytes (the target text for a symlink), without staging the file.
-      const patch = await git(cwd, ["diff", "--no-index", ...diff, "--", "/dev/null", entry.slice(2)], signal);
+      const patch = await git(cwd, ["diff", "--no-index", ...diff, "--", "/dev/null", path], signal);
       hash.update(sha256(patch));
+      if (review && review.assets.length <= 8) {
+        review.assets.push({ path, header: patch.subarray(0, 1024).toString("utf8") });
+      }
     }
   }
   return `sha256:${hash.digest("hex")}`;
@@ -77,13 +92,17 @@ function referencePrefix(repositoryId: string): string {
 
 /** A verified observation of repository state only. This says nothing about review, approval, or task success. */
 export async function captureManagedDiff(tree: DiffTree, now: () => Instant, signal = AbortSignal.timeout(15_000)): Promise<Evidence> {
+  return observeDiff(tree, now, signal);
+}
+
+async function observeDiff(tree: DiffTree, now: () => Instant, signal: AbortSignal, review?: ReadmePatch): Promise<Evidence> {
   try {
     if (!tree.baseSha || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) throw new Error("Unknown repository");
     const present = existsSync(tree.path);
     const head = await taskHead(tree, present, signal);
-    const digest = await diffDigest(tree, tree.baseSha, head, present, signal);
+    const digest = await diffDigest(tree, tree.baseSha, head, present, signal, review);
     // HEAD alone does not detect an index or file edit between two reads. Refuse a mixed observation.
-    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal)) throw new Error("Task edits changed");
+    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal, review)) throw new Error("Task edits changed");
     if (head !== await taskHead(tree, present, signal) || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) {
       throw new Error("Task checkout changed");
     }
@@ -103,11 +122,26 @@ export type ManagedDiffStatus =
   | { status: "unavailable" }
   | { status: "current" | "stale"; recorded: Evidence; live: Evidence };
 
+type DiffInput = { taskId: string; runId: string; taskRevision: number; repoPath: string; worktreesDir: string };
+
 /** Check an existing run without checking out a branch, starting a worker or recording a new review. */
-export async function checkManagedDiff(
-  runRecord: RunRecord,
-  input: { taskId: string; runId: string; taskRevision: number; repoPath: string; worktreesDir: string },
-  now: () => Instant,
+export async function checkManagedDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant): Promise<ManagedDiffStatus> {
+  return checkRun(runRecord, input, now);
+}
+
+/** A stale or incomplete observation must never disclose lines from a different revision. */
+export async function checkReadmeDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant) {
+  const review: ReadmePatch = { assets: [] };
+  const checked = await checkRun(runRecord, input, now, review);
+  if (checked.status === "unavailable") return checked;
+  const { recorded, live } = checked;
+  if (checked.status === "stale") return { status: "stale" as const, recorded, live };
+  const files = readmeFiles(review);
+  return files ? { status: "current" as const, recorded, live, files } : { status: "unavailable" as const };
+}
+
+async function checkRun(
+  runRecord: RunRecord, input: DiffInput, now: () => Instant, review?: ReadmePatch,
 ): Promise<ManagedDiffStatus> {
   const { taskId, runId, taskRevision, repoPath, worktreesDir } = input;
   if (runRecord.taskId !== taskId || runRecord.runId !== runId || runRecord.taskRevision !== taskRevision) {
@@ -123,10 +157,10 @@ export async function checkManagedDiff(
   const recorded = runRecord.evidence.find((entry) =>
     entry.kind === "file-diff" && entry.verdict === "verified" && entry.ref?.startsWith(prefix) && entry.digest);
   if (!recorded) return { status: "unavailable" };
-  const live = await captureManagedDiff({
+  const live = await observeDiff({
     taskId, repositoryId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, taskId, repoPath),
     baseSha: await managedBaseSha(worktreesDir, taskId, repoPath),
-  }, now);
+  }, now, AbortSignal.timeout(15_000), review);
   if (live.verdict !== "verified") return { status: "unavailable" };
   const current = recorded.ref === live.ref && recorded.digest === live.digest;
   return { status: current ? "current" : "stale", recorded, live };
