@@ -6,6 +6,13 @@ import type { CDPSession, Page } from "playwright";
 
 type Rect = { x: number; y: number; width: number; height: number };
 
+/** Untrusted layout hints for the current viewport. These are never input targets. */
+export type BrowserCaptureRegion = {
+  role: "main" | "article" | "complementary" | "navigation" | "figure" | "heading" | "paragraph" | "table" | "img";
+  bounds: Rect;
+  clipped: boolean;
+};
+
 export const REF_ATTRIBUTE = "data-cc-ref";
 
 /** Only these fields are accepted in a screenshot action. Playwright options never come from the page or planner. */
@@ -68,6 +75,13 @@ const DOCUMENT_REVISION = `(() => {
   const geometry = [];
   const textGeometry = [];
   const references = [];
+  const regions = [];
+  const roles = new Map([
+    ["main", "main"], ["article", "article"], ["aside", "complementary"], ["nav", "navigation"],
+    ["figure", "figure"], ["p", "paragraph"], ["table", "table"], ["img", "img"], ["h1", "heading"],
+    ["h2", "heading"], ["h3", "heading"], ["h4", "heading"], ["h5", "heading"], ["h6", "heading"]
+  ]);
+  const supported = new Set(roles.values());
   // Generated boxes have no DOM client rects. Include their owning node and resolved layout properties,
   // even when the host has no box of its own (display: contents).
   const generated = [];
@@ -95,6 +109,18 @@ const DOCUMENT_REVISION = `(() => {
       } else {
         if (node.shadowRoot) roots.push(node.shadowRoot);
         fragments = node.getClientRects();
+        // No text, selectors, URLs or page-defined role strings leave the isolated world here.
+        if (regions.length < 128 && fragments.length === 1) {
+          const role = node.getAttribute("role") || roles.get(node.localName);
+          if (supported.has(role) && node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+            const box = fragments[0];
+            const x = Math.max(0, Math.ceil(box.left)), y = Math.max(0, Math.ceil(box.top));
+            const width = Math.min(innerWidth, Math.floor(box.right)) - x;
+            const height = Math.min(innerHeight, Math.floor(box.bottom)) - y;
+            const clipped = box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight;
+            if (width > 0 && height > 0) regions.push({ role, bounds: { x, y, width, height }, clipped });
+          }
+        }
         for (const pseudo of ["::before", "::after"]) {
           const style = getComputedStyle(node, pseudo);
           if (style.content === "none" || style.content === "normal" || style.display === "none") continue;
@@ -128,7 +154,7 @@ const DOCUMENT_REVISION = `(() => {
     globalThis.captureChanges.generated++;
   }
   return {
-    changes: globalThis.captureChanges, scale: window.devicePixelRatio, geometry, textGeometry, references,
+    changes: globalThis.captureChanges, scale: window.devicePixelRatio, geometry, textGeometry, references, regions,
     stable: document.fonts.status === "loaded" && !document.getAnimations().some(animation => animation.playState === "running")
   };
 })()`;
@@ -152,6 +178,7 @@ export async function readLayout(session: CDPSession) {
     geometry: number[];
     textGeometry: number[];
     references: [string, Rect][];
+    regions: BrowserCaptureRegion[];
   } | null | undefined;
   if (!sample || !Array.isArray(sample.geometry)) throw new Error("browser layout revision unavailable");
   const fingerprint = createHash("sha256").update(JSON.stringify(sample.geometry)).digest("hex");
@@ -164,6 +191,7 @@ export async function readLayout(session: CDPSession) {
       changes: sample.changes,
       fingerprint,
       textFingerprint,
+      regions: sample.regions,
       viewport: { width: view.clientWidth, height: view.clientHeight, scale: sample.scale },
       stable: sample.stable,
       scroll: { x: view.pageX, y: view.pageY },
@@ -199,11 +227,16 @@ function sourceFor(args: Record<string, unknown>): BrowserCaptureSource | undefi
 }
 
 /** Bound both allocation and encoded output. In particular, a document may grow while Playwright waits for fonts. */
+export const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+
+export function fitsCaptureSize(width: number, height: number): boolean {
+  return Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 &&
+    width <= 8192 && height <= 8192 && width * height <= 16 * 1024 * 1024;
+}
+
 function fits(rect: Rect, area: { width: number; height: number }): boolean {
   const { x, y, width, height } = rect;
-  return [x, y, width, height].every(Number.isSafeInteger) &&
-    x >= 0 && y >= 0 && width > 0 && height > 0 &&
-    width <= 8192 && height <= 8192 && width * height <= 16 * 1024 * 1024 &&
+  return Number.isSafeInteger(x) && Number.isSafeInteger(y) && x >= 0 && y >= 0 && fitsCaptureSize(width, height) &&
     x + width <= area.width && y + height <= area.height;
 }
 
@@ -285,7 +318,7 @@ export async function capturePng(input: {
 
   // Check the browser's actual PNG header. Playwright can silently trim a clip to the available area.
   if (
-    bytes.length > 8 * 1024 * 1024 || bytes.length < 45 ||
+    bytes.length > MAX_CAPTURE_BYTES || bytes.length < 45 ||
     bytes.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" ||
     bytes.readUInt32BE(16) !== bounds.width || bytes.readUInt32BE(20) !== bounds.height
   ) {

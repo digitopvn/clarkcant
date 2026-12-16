@@ -49,6 +49,11 @@ const CAPTURE_PAGE = `<!doctype html>
   body { margin: 0; height: 1400px; background: #123456 }
   #chart, #end { position: absolute; left: 24px; width: 100px; background: #fb6816 }
   #chart { top: 512px; height: 60px }
+  @keyframes shift { to { transform: translateX(100px) } }
+  @media (prefers-reduced-motion: no-preference) {
+    body.motion #chart { animation: shift 2s infinite alternate }
+  }
+  body.always-moving #chart { animation: shift 2s infinite alternate }
   #end { top: 1392px; height: 8px }
   #plain { position: absolute; left: 10px; top: 632px; width: 60px; height: 40px; background: #1ec790 }
   #label { position: absolute; left: 80px; top: 800px; width: 135px; height: 20px; color: white }
@@ -93,6 +98,16 @@ const CAPTURE_PAGE = `<!doctype html>
     }
     if (location.search === '?too-many-nodes') {
       document.body.insertAdjacentHTML('beforeend', '<div hidden></div>'.repeat(17000));
+    }
+    if (location.search === '?motion' || location.search === '?always-moving') {
+      document.body.className = location.search.slice(1);
+    }
+    if (location.search === '?landmarks') {
+      document.getElementById('chart').setAttribute('role', 'figure');
+      document.querySelector('main').style.cssText = 'height: 1200px; width: 300px';
+      document.body.insertAdjacentHTML('beforeend',
+        '<aside style="position:absolute;top:490px;left:301px;width:80px;height:60px">Private note</aside>' +
+        '<h1 style="position:fixed;top:0;opacity:0">Hidden</h1><p role="private-label">Private caption</p>');
     }
     if (location.search === '?too-much-generated-content') {
       document.styleSheets[0].insertRule('main::before { content: "' + 'x'.repeat(70000) + '" !important }');
@@ -165,8 +180,10 @@ function action(driver: BrowserDriver, overrides: ActionOverrides): AutomationAc
 async function withFixture<T>(
   fn: (context: { driver: BrowserDriver; observation: Observation }) => Promise<T>,
   path = "",
+  display: { reducedMotion?: boolean; deviceScaleFactor?: number } = {},
 ): Promise<T> {
   const created = createDriver({
+    ...display,
     profileName: `p-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     nodeId: "node_test",
     allowedOrigins: [origin],
@@ -218,6 +235,62 @@ describe("in-memory browser capture", () => {
   const path = "/capture/private-path?token=secret#fragment";
   const screenshot = (driver: BrowserDriver, observation: Observation, args: Record<string, unknown> = {}) =>
     action(driver, { observationId: observation.observationId, operation: "screenshot", arguments: args });
+
+  it("offers bounded CSS regions without selectors or page text, then rejects a moved crop", async () => {
+    await withFixture(async ({ driver }) => {
+      const { observation, captureRegions } = await driver.observe();
+      const figure = captureRegions?.find((region) => region.role === "figure");
+      if (!figure) throw new Error("expected a visible chart");
+      expect(figure).toEqual({ role: "figure", bounds: { x: 24, y: 112, width: 100, height: 60 }, clipped: false });
+      expect(captureRegions).toContainEqual({ role: "complementary", bounds: { x: 301, y: 90, width: 80, height: 60 }, clipped: false });
+      expect(captureRegions?.find((region) => region.role === "main")?.clipped).toBe(true);
+      expect(JSON.stringify(captureRegions)).not.toMatch(/private|hidden|heading|chart|selector/i);
+      const crop = screenshot(driver, observation, { kind: "rectangle", space: "viewport-css", ...figure.bounds });
+      figure.bounds.x = 301;
+      expect((await driver.captureArtifact(crop, allowed)).ok).toBe(true);
+      const elementRef = await driver.findRefByName(observation, "Move");
+      const moved = await driver.act(action(driver, {
+        observationId: observation.observationId, operation: "click", arguments: { elementRef },
+      }), { approvalGranted: false });
+      expect(moved.status).toBe("applied");
+      expect(await driver.captureArtifact(crop, allowed)).toMatchObject({ ok: false, requiresReobservation: true });
+    }, "/capture?landmarks");
+  });
+
+  it("respects site motion preferences and keeps scrolled CSS crops aligned at fractional and double density", async () => {
+    const crop = { kind: "rectangle", space: "viewport-css", x: 24, y: 112, width: 100, height: 60 };
+    for (const reducedMotion of [false, true]) {
+      const route = reducedMotion ? "/capture?always-moving" : "/capture?motion";
+      await withFixture(async ({ driver, observation }) => {
+        const result = await driver.captureArtifact(screenshot(driver, observation, crop), allowed);
+        expect(result).toMatchObject({ ok: false, requiresReobservation: true });
+      }, route, { reducedMotion });
+    }
+    const browser = await chromium.launch();
+    try {
+      const decoder = await browser.newPage();
+      for (const deviceScaleFactor of [1.25, 2]) {
+        await withFixture(async ({ driver, observation }) => {
+          const result = await driver.captureArtifact(screenshot(driver, observation, crop), allowed);
+          if (!result.ok) throw new Error(result.message);
+          expect(result.artifact.provenance.viewport.scale).toBe(deviceScaleFactor);
+          expect(result.artifact.provenance.scroll.y).toBe(400);
+          await verifyPixels(decoder, result.artifact, 100, 60, 0, 0);
+          await verifyPixels(decoder, result.artifact, 100, 60, 99, 59);
+        }, "/capture?motion", { reducedMotion: true, deviceScaleFactor });
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("refuses invalid device scales before opening a profile", () => {
+    for (const deviceScaleFactor of [0, -1, 4, NaN, Infinity]) {
+      expect(createDriver({
+        profileName: "bad-density", profileDir: dir, allowedOrigins: [origin], nodeId: "node_test", deviceScaleFactor,
+      }).ok).toBe(false);
+    }
+  });
 
   it("decodes the requested pixels, including viewport-relative crops on a scrolled page", async () => {
     await withFixture(async ({ driver, observation }) => {

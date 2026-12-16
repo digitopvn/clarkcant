@@ -84,6 +84,12 @@ The trusted host can use [`BrowserDriver.captureArtifact`](../packs/browser-play
 
 Success returns an in-memory PNG, dimensions, SHA-256 digest and source information including the origin, viewport, scroll position, zoom and layout revision. The ordinary `act` path discards the image and returns a receipt. The takeover preview stays separate. Treat every raw frame as private. This call does not redact arbitrary page content or grant permission to store, share or send pixels to a model.
 
+The host can request `reducedMotion: true` when creating a managed profile. Sites that honor the preference can present a still layout. An animation that keeps running still blocks capture. The optional `deviceScaleFactor` accepts values from 1 to 3. Rectangles and output dimensions remain in CSS pixels. These are browser settings and do not describe a physical display.
+
+On a stable page, `observe()` can return up to 128 `captureRegions` with a browser role, integer viewport bounds and a flag for clipping at a viewport edge. A region is a hint for framing an image. It cannot be used to click, prove what is visible under an overlay, or authorize an action. Use the matching observation and refresh it before changing a crop.
+
+[`inspectCaptures`](../packs/browser-playwright/src/inspect-captures.ts) checks each PNG against its digest and dimensions, then decodes it in a separate, offline Chromium context. It rejects uniform images and repeated pixels in a batch. It returns WebP only when it is smaller and decodes to the same pixels. The host still has to check the subject, coverage, private data and permission to save or share each image.
+
 ## 5. Managed browser profiles
 
 Each profile is bound to a node, purpose, and account/trust scope. Never attach to the user's Chrome or read the system's personal cookies on its own. Native profile import is a future explicit workflow if it is done at all, not a default.

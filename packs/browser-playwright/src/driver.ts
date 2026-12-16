@@ -26,12 +26,13 @@ import {
   capturePng,
   readLayout,
   refuseCapture,
+  type BrowserCaptureRegion,
   type BrowserCaptureResult,
   type CaptureObservation,
 } from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
 
-export type { BrowserCaptureArtifact, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
+export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
 
 /**
  * Playwright-backed browser driver.
@@ -62,6 +63,10 @@ export interface DriverProfile {
   target: AutomationTarget;
   allowedOrigins: string[];
   downloadRoot?: string;
+  /** Ask sites for their reduced-motion layout before the first navigation. */
+  reducedMotion?: boolean;
+  /** Device pixels per CSS pixel in the managed browser. */
+  deviceScaleFactor?: number;
 }
 
 /**
@@ -84,6 +89,8 @@ export interface ObservedElement {
 
 export interface ObserveResult {
   observation: Observation;
+  /** Bounded, untrusted hints in viewport CSS pixels. Use only with this observation's screenshot action. */
+  captureRegions?: BrowserCaptureRegion[];
   /** What each stamped reference is, in the order the page lists them. */
   elements: ObservedElement[];
   /** Where the page is now, so a caller can hold it to the declared origins. */
@@ -351,6 +358,8 @@ export class BrowserDriver {
     mkdirSync(this.#profileDir, { recursive: true });
     const context = await chromium.launchPersistentContext(this.#profileDir, {
       headless: true,
+      ...(this.#profile.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
+      ...(this.#profile.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: this.#profile.deviceScaleFactor }),
       ...(this.#hostResolverRules.length === 0
         ? {}
         : { args: [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] }),
@@ -525,7 +534,13 @@ export class BrowserDriver {
         ...after,
       };
     }
-    return { observation, elements, url: page.url(), title: await page.title() };
+    const title = await page.title();
+    const current = this.#captureObservation;
+    const captureRegions = current?.observation.observationId === observation.observationId &&
+      current.layout.stable && !containsSensitiveInput && page.frames().length === 1
+      ? structuredClone(current.layout.regions)
+      : [];
+    return { observation, elements, url: page.url(), title, captureRegions };
   }
 
   /**
@@ -1020,11 +1035,17 @@ export function createDriver(input: {
   allowedOrigins: string[];
   profileDir: string;
   downloadRoot?: string;
+  reducedMotion?: boolean;
+  deviceScaleFactor?: number;
   /** How long a click waits for the answers to what it sent before calling the outcome unknown. */
   answerTimeoutMs?: number;
   /** Chromium `--host-resolver-rules` entries (`MAP host address`) that pin where each named site is found. */
   hostResolverRules?: readonly string[];
 }): { ok: true; driver: BrowserDriver } | { ok: false; refused: string } {
+  const scale = input.deviceScaleFactor;
+  if (scale !== undefined && (!Number.isFinite(scale) || scale < 1 || scale > 3)) {
+    return { ok: false, refused: "the managed device scale must be between 1 and 3" };
+  }
   for (const rule of input.hostResolverRules ?? []) {
     // One rule each, never a list smuggled into one: the switch takes a comma-separated list.
     if (!/^MAP [A-Za-z0-9.-]+ (?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\])$/u.test(rule)) {
@@ -1043,6 +1064,8 @@ export function createDriver(input: {
       profile: {
         target,
         allowedOrigins: input.allowedOrigins,
+        ...(input.reducedMotion === true ? { reducedMotion: true } : {}),
+        ...(scale === undefined ? {} : { deviceScaleFactor: scale }),
         ...(input.downloadRoot === undefined ? {} : { downloadRoot: input.downloadRoot }),
       },
       profileDir: input.profileDir,
