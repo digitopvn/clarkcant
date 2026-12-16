@@ -33,6 +33,8 @@ const site = createServer((request, response) => {
     response.writeHead(302, { location: "/other" }).end();
   } else if (path === "/image-redirect") {
     response.writeHead(302, { location: foreignOrigin + "/redirected.svg" }).end();
+  } else if (path === "/local-image-redirect") {
+    response.writeHead(302, { location: "/redirected.svg" }).end();
   } else if (path === "/with-frame") {
     response.writeHead(200, { "content-type": "text/html" });
     response.end('<!doctype html><iframe src="/embedded"></iframe>');
@@ -49,7 +51,7 @@ const site = createServer((request, response) => {
       <link rel="stylesheet" href="/site.css">
       <script>document.title = "Script ran"</script><script src="/active.js"></script>
       <main><h1>Getting started</h1><p>Introduction</p></main>
-      <img src="${foreignOrigin}/image.svg"><img src="/image-redirect">
+      <img src="${foreignOrigin}/image.svg"><img src="/image-redirect"><img src="/local-image-redirect">
       <a href="/other">Open</a><input aria-label="Search">`);
   } else {
     response.writeHead(path === "/unavailable" ? 503 : 200, { "content-type": "text/html" });
@@ -135,7 +137,8 @@ it("loads one static page without profile cookies or foreign assets and captures
     expect((await navigate(driver, url)).status).toBe("applied");
     const observed = await driver.observe();
     expect(observed).toMatchObject({ url, title: "Static page" });
-    expect(requests).toEqual(expect.arrayContaining(["/site.css", "/image-redirect"]));
+    expect(requests).toEqual(expect.arrayContaining(["/site.css", "/image-redirect", "/local-image-redirect"]));
+    expect(requests).not.toContain("/redirected.svg");
     expect(requests).not.toContain("/active.js");
     expect(withProfileCookie).not.toContain("/public");
     expect(foreignRequests).toEqual([]);

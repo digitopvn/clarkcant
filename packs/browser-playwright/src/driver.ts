@@ -340,7 +340,7 @@ export class BrowserDriver {
       if (document) {
         const url = URL.parse(event.request.url);
         const main = event.resourceType === "Document";
-        allowed = !!url && !url.username && !url.password && url.origin === document.origin &&
+        allowed = !event.redirectedRequestId && !!url && !url.username && !url.password && url.origin === document.origin &&
           event.request.method === "GET" && (main ? !started && url.href === document.href :
             ["Stylesheet", "Font", "Image"].includes(event.resourceType));
         if (main && allowed) started = true;
@@ -388,9 +388,11 @@ export class BrowserDriver {
       } : {}),
       ...(this.#profile.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
       ...(this.#profile.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: this.#profile.deviceScaleFactor }),
-      ...(this.#hostResolverRules.length === 0
-        ? {}
-        : { args: [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] }),
+      args: [
+        // An HTTP proxy would resolve the hostname itself instead of using the checked address.
+        ...(isolated ? ["--proxy-server=direct://"] : []),
+        ...(this.#hostResolverRules.length ? [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] : []),
+      ],
     });
     this.#context = context;
     let page: Page;
