@@ -235,6 +235,8 @@ export class BrowserDriver {
   #launching: Promise<Page> | undefined;
   #closed = false;
   #epoch = 0;
+  #commands = new AbortController();
+  readonly #pendingDocuments = new Set<string>();
   #leaseActive = false;
   #observations = new Map<string, Observation>();
   #stopped = false;
@@ -339,6 +341,16 @@ export class BrowserDriver {
     const document = this.#profile.publicDocument ? new URL(this.#profile.publicDocument) : undefined;
     let started = false;
     session.on("Fetch.requestPaused", (event) => {
+      const { requestId } = event;
+      if (event.responseStatusCode !== undefined || event.responseErrorReason !== undefined) {
+        // An interrupted navigation can race stopLoading. A stale response must never replace the
+        // person's page, even if the server has already received the request.
+        const answer = this.#pendingDocuments.delete(requestId)
+          ? session.send("Fetch.continueRequest", { requestId })
+          : session.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+        answer.catch(() => undefined);
+        return;
+      }
       let allowed = this.#documentAllowed(event.request.url);
       if (document) {
         const url = URL.parse(event.request.url);
@@ -348,8 +360,10 @@ export class BrowserDriver {
             ["Stylesheet", "Font", "Image"].includes(event.resourceType));
         if (main && allowed) started = true;
       }
+      const interceptResponse = allowed && event.resourceType === "Document" && !this.#humanTakeover && !this.#stopped;
+      if (interceptResponse) this.#pendingDocuments.add(requestId);
       const answer = allowed
-        ? session.send("Fetch.continueRequest", { requestId: event.requestId })
+        ? session.send("Fetch.continueRequest", { requestId, interceptResponse })
         : document ? session.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
         : session.send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 204 });
       // A request whose page closed or navigated on meanwhile has nobody left to answer.
@@ -440,6 +454,23 @@ export class BrowserDriver {
     return url;
   }
 
+  /** Cancel both Playwright's wait and the load on this managed page. */
+  async #navigate(page: Page, url: string, signal: AbortSignal): Promise<Response | null> {
+    const session = this.#session;
+    if (!session) throw new Error("the managed browser session is unavailable");
+    const cancel = () => {
+      void session.send("Page.stopLoading").catch(() => undefined);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await page.goto(url, this.#profile.publicDocument
+        ? { waitUntil: "load", timeout: 15_000, signal }
+        : { waitUntil: "domcontentloaded", signal });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
   /**
    * Start a fresh lease epoch.
    *
@@ -474,8 +505,13 @@ export class BrowserDriver {
 
   #advanceEpoch(): void {
     this.#epoch += 1;
+    this.#pendingDocuments.clear();
     this.#observations.clear();
     this.#invalidateCapture();
+    // Cancel Playwright's own waits as well as invalidating their results. A disabled button could
+    // otherwise become actionable and submit while the person is already in control.
+    this.#commands.abort();
+    this.#commands = new AbortController();
   }
 
   #controlRefusal(epoch: number): ActResult | undefined {
@@ -493,15 +529,15 @@ export class BrowserDriver {
     if (refusal) throw new Error(refusal.message);
   }
 
-  /** Once input reached Playwright, losing control cannot prove the action had no effect. */
-  #interruptedInput(actionId: string, sentEffect?: boolean): ActResult {
+  /** After dispatch a missing observation is not evidence that nothing was sent. */
+  #interruptedAction(actionId: string, sentEffect = false): ActResult {
     this.#unresolved.add(actionId);
     return {
       status: "unknown",
       verification: "not-observed",
-      message: "browser control changed during input; the page must be observed before retrying",
+      message: "the browser could not verify the action; the page must be observed before retrying",
       requiresReobservation: true,
-      ...(sentEffect !== undefined && { sentEffect }),
+      ...(sentEffect && { sentEffect: true }),
     };
   }
 
@@ -659,7 +695,7 @@ export class BrowserDriver {
     return this.#readPage(async (page, check) => {
       const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
       check();
-      const bytes = await page.screenshot({ type: "png" });
+      const bytes = await page.screenshot({ type: "png", signal: this.#commands.signal });
       return { bytes, contentType: "image/png", viewport };
     });
   }
@@ -746,6 +782,7 @@ export class BrowserDriver {
     const epoch = action.leaseEpoch;
     const paused = this.#controlRefusal(epoch);
     if (paused) return paused;
+    const { signal } = this.#commands;
 
     if (this.#unresolved.has(action.actionId)) {
       return {
@@ -780,22 +817,23 @@ export class BrowserDriver {
         };
       }
 
+      let dispatched = false;
       try {
         const page = await this.#ensurePage();
         this.#assertControl(epoch);
+        dispatched = true;
         if (this.#profile.publicDocument) {
           this.#publicLoaded = false;
           this.#invalidateCapture();
-          const response = await page.goto(url, { waitUntil: "load", timeout: 15_000 });
-          this.#assertControl(epoch);
+        }
+        const response = await this.#navigate(page, url, signal);
+        this.#assertControl(epoch);
+        if (this.#profile.publicDocument) {
           if (response?.status() !== 200 || page.url() !== url ||
             !/^text\/html(?:;|$)/i.test(response.headers()["content-type"] ?? "")) {
             throw new Error("The requested public page was unavailable.");
           }
           this.#publicLoaded = true;
-        } else {
-          await page.goto(url, { waitUntil: "domcontentloaded" });
-          this.#assertControl(epoch);
         }
         // Navigation replaces every reference stamped on the previous document.
         this.#bumpTargetVersion();
@@ -817,6 +855,7 @@ export class BrowserDriver {
           requiresReobservation: true,
         };
       } catch (cause) {
+        if (dispatched && signal.aborted) return this.#interruptedAction(action.actionId);
         return this.#controlRefusal(epoch) ?? {
           status: "refused",
           verification: "not-applicable",
@@ -879,7 +918,7 @@ export class BrowserDriver {
               requiresReobservation: true,
             };
           }
-          const text = (await page.textContent("body")) ?? "";
+          const text = (await page.textContent("body", { signal })) ?? "";
           return this.#controlRefusal(epoch) ?? {
             status: "applied",
             verification: "observed-applied",
@@ -918,7 +957,7 @@ export class BrowserDriver {
             return await this.#click(page, locator, action, resolution.elementRef, epoch);
           }
           filling = true;
-          await locator.first().fill(String(action.arguments.value ?? ""), { timeout: 5000 });
+          await locator.first().fill(String(action.arguments.value ?? ""), { timeout: 5000, signal });
           this.#assertControl(epoch);
           // Reading the page back is what turns "the click landed" into an outcome claim.
           const stillThere = (await locator.count()) > 0;
@@ -940,7 +979,7 @@ export class BrowserDriver {
       }
     } catch (cause) {
       const interrupted = this.#controlRefusal(epoch);
-      if (interrupted) return filling ? this.#interruptedInput(action.actionId) : interrupted;
+      if (interrupted) return filling ? this.#interruptedAction(action.actionId) : interrupted;
       const message = cause instanceof Error ? cause.message : String(cause);
       // A timeout is an unknown outcome, never a failed one: the action may have landed.
       const timedOut = /timeout/i.test(message);
@@ -1006,10 +1045,10 @@ export class BrowserDriver {
     const current = () => !this.#controlRefusal(epoch);
     const watch = watchClickRequests(page, (request) => this.#blocks(request), current);
     try {
-      await locator.first().click({ timeout: 5000 });
+      await locator.first().click({ timeout: 5000, signal: this.#commands.signal });
     } catch (cause) {
       watch.stop();
-      if (!current()) return this.#interruptedInput(action.actionId, watch.sent() > 0);
+      if (!current()) return this.#interruptedAction(action.actionId, watch.sent() > 0);
       // Broken after it sent something: whatever the error says, the submission left, and nothing says it was not kept.
       if (watch.sent() > 0) {
         this.#unresolved.add(action.actionId);
@@ -1026,13 +1065,13 @@ export class BrowserDriver {
     }
     const answer = await watch.settle(this.#answerTimeoutMs);
     const sentEffect = watch.sent() > 0;
-    if (!current()) return this.#interruptedInput(action.actionId, sentEffect);
+    if (!current()) return this.#interruptedAction(action.actionId, sentEffect);
     const left = this.#pageAllowed(page.url()) ? undefined : page.url();
     if (left !== undefined) {
       // The page got somewhere undeclared some way the browser did not stop. It is taken back, so nothing further is
       // read from or done on a page this profile was never allowed to be on.
       await page.goto("about:blank").catch(() => undefined);
-      if (!current()) return this.#interruptedInput(action.actionId, sentEffect);
+      if (!current()) return this.#interruptedAction(action.actionId, sentEffect);
     }
     // A new document replaced every reference the plan was made against.
     if (watch.navigated() || left !== undefined) this.#bumpTargetVersion();
@@ -1086,11 +1125,11 @@ export class BrowserDriver {
         };
       }
       case "none": {
-        const stillThere = left === undefined && (await locator.count()) > 0;
-        if (!current()) return this.#interruptedInput(action.actionId, sentEffect);
+        const count = left === undefined ? await locator.count().catch(() => undefined) : 0;
+        if (count === undefined || !current()) return this.#interruptedAction(action.actionId, sentEffect);
         return {
           status: "applied",
-          verification: stillThere ? "observed-applied" : "not-observed",
+          verification: count > 0 ? "observed-applied" : "not-observed",
           message: `click on ${elementRef} completed; it sent nothing that carries an effect${leftNote}`,
           requiresReobservation: left !== undefined,
           sentEffect: false,
@@ -1144,6 +1183,8 @@ export class BrowserDriver {
    */
   async close(): Promise<void> {
     this.#closed = true;
+    this.#pendingDocuments.clear();
+    this.#commands.abort();
     this.#invalidateCapture();
     await this.#launching?.catch(() => undefined);
     await this.#context?.close();
