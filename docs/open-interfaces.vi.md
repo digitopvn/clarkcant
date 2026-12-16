@@ -211,6 +211,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
   lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
   Bản nháp gõ bằng chữ luôn được giữ riêng.
+- Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
+  dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
+  trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.
 - Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
   không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
   trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi
