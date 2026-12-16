@@ -157,3 +157,4 @@ export { ESCALATION_ORDER, isConsequential };
 export const PLAYWRIGHT_BINDING_STATUS = "implemented-engine-installed-on-demand";
 export * from "./driver.ts";
 export { inspectCaptures, type BrowserCaptureInspection, type BrowserCaptureMask } from "./inspect-captures.ts";
+export { verifyReadmeImages } from "./readme-images.ts";

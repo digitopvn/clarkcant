@@ -61,7 +61,7 @@ function maskRectangles(input: InspectionInput): Rectangle[] | undefined {
 }
 
 // Check bounds before decoding. A browser may display a partial PNG or only the first frame of an animation.
-function completePng(bytes: Buffer, width: number, height: number): boolean {
+export function completePng(bytes: Buffer, width: number, height: number): boolean {
   if (
     !fitsCaptureSize(width, height) || bytes.length < 45 ||
     bytes.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" ||
