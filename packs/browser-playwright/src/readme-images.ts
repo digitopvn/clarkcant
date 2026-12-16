@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { createHash } from "node:crypto";
 
-import type { Digest } from "@clarkcant/contracts";
+import { readmeGalleryLines, type Digest } from "@clarkcant/contracts";
 import { Marked } from "marked";
 import { chromium, type Browser } from "playwright";
 
@@ -30,7 +30,8 @@ function render(markdown: string, files: ReadonlyMap<string, Buffer>) {
       },
     },
   });
-  const body = parser.parse(markdown, { async: false });
+  const { lines, kinds } = readmeGalleryLines(markdown);
+  const body = parser.parse(lines.filter((_, i) => kinds[i] !== "decoration").join(""), { async: false });
   return `<!doctype html><meta charset="utf-8"><style>
     body{margin:0;font:16px/1.5 system-ui}main{max-width:900px;margin:auto;padding:4vw;overflow-wrap:anywhere}
     img{display:block;max-width:100%;height:auto}pre{overflow:auto}table{width:100%;table-layout:fixed}
