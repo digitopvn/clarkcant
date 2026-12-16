@@ -50,11 +50,16 @@ function setEnv(name: string, value: string): void {
   process.env[name] = value;
 }
 
-/** A marketplace feed on loopback, serving `entries` until it is closed. */
-async function startFeed(entries: unknown[]): Promise<{ url: string; requests: () => number }> {
+/** A loopback feed that serves entries or drops each connection until teardown. */
+async function startFeed(entries: unknown[] | "unavailable"): Promise<{ url: string; requests: () => number }> {
   let count = 0;
   const server = createServer((request, response) => {
     count += 1;
+    if (entries === "unavailable") {
+      // Keep the port bound so another feed cannot take over this address.
+      request.socket.destroy();
+      return;
+    }
     if (request.url?.startsWith("/api/v1/directory") !== true) {
       response.writeHead(404).end();
       return;
@@ -117,13 +122,6 @@ function askBeforeInstalling(): void {
     },
   );
   if (!written.ok) throw new Error(written.message);
-}
-
-/** A feed address on loopback that nothing answers: closed right after it bound. */
-async function deadFeedUrl(): Promise<string> {
-  const feed = await startFeed([]);
-  await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
-  return feed.url.replace("/api/v1/directory", "/api/v1/directory?dead");
 }
 
 function installedSource(packageId: string) {
@@ -198,8 +196,7 @@ describe("installing a package a marketplace lists", () => {
   });
 
   it("says the marketplace could not be reached rather than that the package does not exist", async () => {
-    const feed = await startFeed([]);
-    await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
+    const feed = await startFeed("unavailable");
     setEnv("CC_DIRECTORY_MARKETPLACES", feed.url);
 
     const response = await install({ packageId: "com.example.quick-notes", version: "1.0.0" });
@@ -231,12 +228,13 @@ describe("which source a package is installed from", () => {
     const { entry, tarball } = await authorPackage();
     const registry = await startFakeNpmRegistry({ name: "quick-notes", version: entry.version, tarball });
     try {
-      const first = await deadFeedUrl();
+      const first = await startFeed("unavailable");
       const second = await startFeed([entry]);
-      setEnv("CC_DIRECTORY_MARKETPLACES", `${first} ${second.url}`);
+      setEnv("CC_DIRECTORY_MARKETPLACES", `${first.url} ${second.url}`);
       setEnv("CC_NPM_REGISTRY_URL", registry.url);
 
       const unchosen = await install(entry);
+      expect(first.requests()).toBeGreaterThan(0);
       expect(unchosen.status).toBe(409);
       const refusal = unchosen.body as Record<string, unknown>;
       expect(refusal["code"]).toBe("DIRECTORY_SOURCE_UNREAD");
@@ -244,7 +242,7 @@ describe("which source a package is installed from", () => {
       expect(installedSource(entry.packageId)).toBeUndefined();
 
       // A row on a search card names its source; pressing Install there is the person's choice of that source.
-      const wrongRow = await install(entry, customFeedId(first));
+      const wrongRow = await install(entry, customFeedId(first.url));
       expect(wrongRow.status).toBe(409);
       expect((wrongRow.body as Record<string, unknown>)["code"]).toBe("DIRECTORY_SOURCE_CHANGED");
 
