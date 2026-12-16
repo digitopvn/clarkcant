@@ -11,7 +11,7 @@ Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng 
 - `GEMINI_API_KEY` phải có quyền truy cập Gemini Live. Bộ kiểm thử sẽ bỏ qua các bài này nếu biến bị trống hoặc `CC_LIVE_PROVIDER_TEST` khác `1`.
 - Đặt `CC_MODEL_PROVIDER` và `CC_MODEL_ID` để chọn mô hình hội thoại có thể gọi công cụ. Cung cấp cả thông tin xác thực cho mô hình này. Nhà cung cấp `google` có thể dùng chung khóa Gemini. Gemini Live xử lý lời nói và mô hình hội thoại quyết định có gọi `control_app` hay không.
 
-[Cấu hình](../playwright.config.ts) tạo lại thư mục `.data/e2e` mỗi khi khởi động. Khi kiểm thử qua mic, nút chạy bỏ qua `.env`, tắt bộ nhận dạng riêng, tắt chế độ giả lập giọng nói và mô hình, đồng thời tắt đường dẫn chèn văn bản. Tránh để lộ khóa trong lịch sử dòng lệnh.
+[Cấu hình](../playwright.config.ts) tạo lại thư mục `.data/e2e` mỗi khi khởi động. Khi kiểm thử qua mic, máy chạy bỏ qua `.env`, tắt chế độ giả lập giọng nói và mô hình, đồng thời tắt đường dẫn chèn văn bản. Mặc định, Live nhận dạng lời nói. Tránh để lộ khóa trong lịch sử dòng lệnh.
 
 ## Chạy bài kiểm thử qua mic
 
@@ -34,6 +34,14 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 ```
 
 Chromium phát tệp một lần qua bộ thu âm của trình duyệt. Bài kiểm thử theo dõi tín hiệu âm thanh khác không trên `/voice`, một đoạn lời nói đang được nhận dạng và câu yêu cầu mở Cài đặt mà bộ đối chiếu lệnh không tự xử lý. Bài kiểm thử chỉ đạt khi tác nhân phát quyết định `settings.tab` cho thẻ `ai` kèm `controlId`, giao diện hiển thị thẻ AI đang được chọn và nút chạy chấp nhận báo cáo `ran: true` từ trang với đúng mã đó. [Công cụ](../apps/runtime/src/node-tools.ts) dùng báo cáo này để trả kết quả `done`.
+
+## Đo thời gian cho một lượt nói đã ghi âm
+
+Đặt thêm `CC_LIVE_VOICE_TIMING=1` khi thử mic, tệp hoặc ảnh. Dùng bản ghi ít tạp âm và chỉ chứa một yêu cầu. Để thử bộ nhận dạng riêng, đặt `CC_LIVE_VOICE_RECOGNIZER=gemini-transcribe` rồi kiểm tra nhật ký nhận dạng để biết dịch vụ nào thực sự xử lý âm thanh. Để so sánh cách chọn công cụ, chạy lại cùng bản ghi trong phiên mới với `CLARKCANT_TOOL_DISCLOSURE=progressive`. Bỏ các biến này sau khi so sánh.
+
+[Bộ đo](../apps/web/e2e/voice-turn-timing.ts) ước tính lúc dứt lời từ mẫu PCM16 cuối cùng có biên độ tuyệt đối ít nhất 256, trừ phần im lặng ở cuối khối âm thanh 16 kHz. Tạp âm có thể làm lệch mốc này. Dòng `Voice timing` ghi số mili giây từ mốc đó đến bản chép lời cuối, xác nhận thao tác hoặc biên nhận tệp, văn bản trả lời cuối và khối âm thanh phản hồi đầu tiên vượt cùng ngưỡng sau văn bản đó. Với tệp và ảnh, bộ đo còn ghi thời điểm đầu tiên nội dung trả lời khớp yêu cầu. Phép đo thất bại nếu có nhiều lượt, thiếu âm thanh hoặc biên nhận không khớp.
+
+Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh đến kết nối chưa cho biết loa phát lúc nào hay câu trả lời có hữu ích hay không. [Đợt thử với người thật](https://github.com/digitopvn/clarkcant/issues/796) vẫn cần đo riêng âm thanh phát ra và đánh giá nội dung.
 
 ## Ngắt tiếng khi Clark đang đọc câu hỏi
 

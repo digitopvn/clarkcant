@@ -11,7 +11,7 @@ Run from the repository root with the pinned dependencies and Playwright Chromiu
 - `GEMINI_API_KEY` must have Gemini Live access. The suite skips if this variable is empty or `CC_LIVE_PROVIDER_TEST` is not `1`.
 - Set `CC_MODEL_PROVIDER` and `CC_MODEL_ID` to a conversation model that can call tools. Supply its credential too. The `google` provider can use the same Gemini key. Gemini Live handles speech and the conversation model decides whether to call `control_app`.
 
-The [configuration](../playwright.config.ts) recreates `.data/e2e` at startup. The microphone run ignores `.env` and disables the dedicated recognizer, voice and model fixtures, and the text injection endpoint. Keep secrets out of command history.
+The [configuration](../playwright.config.ts) recreates `.data/e2e` at startup. The microphone run ignores `.env` and disables the voice and model fixtures and text injection endpoint. It uses Live recognition by default. Keep secrets out of command history.
 
 ## Run the microphone test
 
@@ -34,6 +34,14 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 ```
 
 Chromium plays the file once through the browser's microphone capture worklet. The test observes non-silent audio on `/voice`, a user transcription fragment and a final Settings request outside the registry. It requires a `settings.tab` decision for `ai` with an agent-issued `controlId`, a visible selected AI tab, and a matching page report with `ran: true` accepted by the node. That accepted report is what [the tool](../apps/runtime/src/node-tools.ts) uses to answer `done`.
+
+## Measure one recorded turn
+
+Add `CC_LIVE_VOICE_TIMING=1` to a microphone, file or image test above or below. Use a single request in a quiet recording. To exercise the dedicated recognizer, also set `CC_LIVE_VOICE_RECOGNIZER=gemini-transcribe` and check the runtime's recognition log for the provider actually used. To compare the existing tool selection setting, run the same clip in a new session with `CLARKCANT_TOOL_DISCLOSURE=progressive`. Unset these options after the comparison.
+
+The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of the request from the last input PCM16 sample with absolute amplitude of at least 256. It subtracts the frame's quiet tail at 16 kHz. Background sound can move that estimate. The `Voice timing` line records milliseconds from this point to final transcription, a confirmed action or an attachment receipt, final text and the first returned audio frame over the same threshold after that text. For a file or image it also times the first text that passes the answer check. Multiple turns, missing audio and unmatched receipts fail the timing run.
+
+An attachment receipt measures delivery. Audio arriving at a socket cannot establish what was played or whether the answer was useful. The [pilot](https://github.com/digitopvn/clarkcant/issues/796) still needs human evaluation and separate playback measurements.
 
 ## Interrupt a spoken question
 
