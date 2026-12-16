@@ -188,7 +188,7 @@ describe("tracked links in a fresh README draft", () => {
       git(repoPath, ["config", "--file", branchConfig, "core.symlinks", "false"]);
       git(repoPath, ["config", "--file", config, "includeIf.onbranch:clarkcant/**.path", branchConfig.replaceAll("\\", "/")]);
       expect(await ensureManagedWorktree(input)).toMatchObject({
-        ok: false, code: "WORKTREE_FAILED", message: expect.stringContaining("checkout was kept"),
+        ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true, message: expect.stringContaining("checkout was kept"),
       });
       const path = managedWorktreePath(worktreesDir, taskId, repoPath);
       expect(git(path, ["config", "--bool", "core.symlinks"])).toBe("false");

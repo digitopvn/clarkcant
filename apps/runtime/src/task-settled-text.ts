@@ -26,6 +26,7 @@ export type DispatchRefusal =
   | { code: "model-no-tools"; model: string }
   /** `reason` is the policy's own English sentence, kept for the message a peer is sent. */
   | { code: "policy-denied"; refusal: PolicyRefusal; reason: string }
+  | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
   | { code: "no-browser" }
@@ -76,6 +77,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `refused: ${reason.reason}`;
     case "no-worktree-place":
       return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
+    case "draft-links-unverified":
+      return "Git links could not be verified in the new checkout. No README edit was made.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
     case "no-browser":

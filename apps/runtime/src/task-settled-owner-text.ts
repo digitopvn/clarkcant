@@ -68,6 +68,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return `refused: ${policyRefusalText(reason.refusal, "en")}`;
     case "no-worktree-place":
       return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
+    case "draft-links-unverified":
+      return "I could not verify Git links in the new checkout. The README is unchanged. Use git worktree list to inspect it before restarting. A restart may remove a clean checkout.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
@@ -129,6 +131,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã từ chối: ${policyRefusalText(reason.refusal, "vi")}`;
     case "no-worktree-place":
       return `đã từ chối: node này không có chỗ cho worktree của việc, nên không thể làm việc trên một repository; ${never}`;
+    case "draft-links-unverified":
+      return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
     case "no-browser":

@@ -170,7 +170,7 @@ export interface ManagedWorktree {
 
 export type ManagedWorktreeOutcome =
   | { ok: true; worktree: ManagedWorktree }
-  | { ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string };
+  | { ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string; unverifiedLinks?: true };
 
 /** A task id as a directory and branch name: nothing a shell or git would read as syntax. */
 function safeName(taskId: string): string {
@@ -350,7 +350,7 @@ export async function ensureManagedWorktree(
           if (await effectiveSymlinks(path, input.signal) !== enabled) throw new Error("Git link settings changed.");
         } catch {
           return {
-            ok: false, code: "WORKTREE_FAILED",
+            ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true,
             message: "Git links could not be verified. The new task checkout was kept. No README edit was made.",
           };
         }
