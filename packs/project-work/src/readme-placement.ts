@@ -4,7 +4,7 @@ import { composeGalleryMarkdown } from "./gallery-markdown.ts";
 import type { GalleryImage } from "./readme-gallery.ts";
 
 // Only ordinary image paragraphs and table cells suggest a directory. Never adopt arbitrary repository paths.
-const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs|gallery|images|img|media|public|screenshots|static)\/){0,4})[\w-][\w.-]*\.(?:png|webp|jpe?g|gif|svg)\)$/i;
+const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs(?:-[\w-]+)?|gallery|images|img|media|public|screenshots|static)\/){0,4})[\w-][\w.-]*\.(?:png|webp|jpe?g|gif|svg)\)$/i;
 const galleryTitle = /^(?:demo|gallery|screenshots?|ảnh chụp(?: màn hình)?|thư viện ảnh)$/iu;
 
 function placement(before: string) {

@@ -776,6 +776,12 @@ function withActivity(
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
+      // This draft is confined to the attached files and a named repository. A missing target
+      // must not send the model hunting through a shell or a different checkout to finish it.
+      if (turn.toolsUsed.has("draft_readme_images") &&
+        ["run_command", "terminal_open", "terminal_run", "terminal_read", "search_files", "find_project"].includes(tool.name)) {
+        return { text: "Use the draft task's result. Ask the person for any missing project or files before searching elsewhere." };
+      }
       turn.toolsUsed.add(tool.name);
       turn.toolSequence += 1;
       const toolCallId = `${tool.name}-${turn.toolSequence}`;
@@ -1099,6 +1105,9 @@ export async function createModelTurn(options: {
     channel: () => "voice" | "chat";
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
+    /** The inbound message, distinct from the reply. A queued request owns its own selection. */
+    userMessageId?: () => string | undefined;
+    signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
@@ -1287,6 +1296,8 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       messageId: () => turn.messageId,
+      userMessageId: () => turn.userMessageId,
+      signal: () => turn.abort?.signal,
       origin: () => turn.origin,
       allowed: () => turn.allowed,
     }) ?? [];

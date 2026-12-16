@@ -15,6 +15,11 @@ const first = source("../../../apps/desktop/assets/icon.png", "Cài_đặt.PNG")
 const second = source("../../../docs/system-architecture.png", "Cài đặt.png");
 
 describe("placing selected PNGs in a README", () => {
+  it("follows a documentation site's existing nested image directory", () => {
+    const draft = planReadmeImages("## Demo\n\n| ![Old](docs-portal/public/images/overview.webp) |\n", [first]);
+    expect(draft.images[0]?.path).toMatch(/^docs-portal\/public\/images\//);
+  });
+
   it("uses the gallery's local folder, preserves Unicode and keeps same-name images distinct in selection order", () => {
     const intro = "# Công cụ\r\n\r\n![Logo](assets/logo.png)\r\n\r\n## Ảnh chụp màn hình ##\r\n";
     const rest = "\r\n| ![Old](./docs/images/old.webp) | Guide |\r\n\r\n## Use\r\n";

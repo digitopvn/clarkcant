@@ -45,7 +45,7 @@ export async function managedGitBytes(cwd: string, args: readonly string[], sign
   return stdout;
 }
 
-async function inspectionGit(args: readonly string[], cwd: string): Promise<string> {
+export async function inspectionGit(args: readonly string[], cwd: string): Promise<string> {
   return (await managedGitBytes(cwd, args)).toString("utf8").trim();
 }
 
@@ -55,6 +55,24 @@ async function checkConfig(path: string, signal?: AbortSignal): Promise<void> {
   if (names.toString().split("\0").some((key) => /^(?:filter\.|core\.worktree$)/i.test(key))) {
     throw new Error("Repository content requires unsupported Git configuration");
   }
+}
+
+/** Pin a named repository and its tracked README before creating a task checkout. */
+export async function inspectReadmeSource(root: string, taskId: string, signal: AbortSignal) {
+  if (lstatSync(root).isSymbolicLink()) throw new Error("Check the project folder.");
+  const repositoryId = managedRepositoryId(taskId, root);
+  await checkConfig(root, signal);
+  const git = async (...args: string[]) => (await managedGitBytes(root, args, signal)).toString("utf8").trim();
+  if (await git("rev-parse", "--show-prefix")) throw new Error("Choose the repository root.");
+  const head = await git("rev-parse", "--verify", "HEAD");
+  const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
+  const entry = await git("ls-tree", head, "--", "README.md");
+  if (!/^100(?:644|755) blob [0-9a-f]+\tREADME\.md$/.test(entry) ||
+    await git("status", "--porcelain", "--", "README.md")) throw new Error("Choose a tracked, unchanged README.md.");
+  const bytes = await managedGitBytes(root, ["show", head + ":README.md"], signal);
+  if (bytes.length > 1024 * 1024) throw new Error("README.md is too large.");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { repositoryId, head, branch, text };
 }
 
 function pointer(path: string): string {

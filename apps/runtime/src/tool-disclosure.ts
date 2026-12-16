@@ -59,8 +59,8 @@ export interface ToolFamily {
  */
 export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
   projects: {
-    tools: ["find_project", "search_files", "search_directory"],
-    hints: ["project", "du an", "repo", "repository", "file", "files", "tep", "thu muc", "folder", "directory", "code", "ma nguon", "source"],
+    tools: ["find_project", "search_files", "search_directory", "draft_readme_images"],
+    hints: ["project", "du an", "repo", "repository", "readme", "read me", "file", "files", "tep", "thu muc", "folder", "directory", "code", "ma nguon", "source"],
     about: "finding a project, files or folders on this machine",
   },
   terminal: {

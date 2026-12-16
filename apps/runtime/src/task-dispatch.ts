@@ -45,6 +45,7 @@ import {
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
+  inspectionGit,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   workerCapabilitiesFor,
@@ -58,6 +59,7 @@ import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
+import { currentReadmeSource, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -201,6 +203,7 @@ export interface WorkerModelSource {
 
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
+  readmeImages?: ImageDraftHost;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -763,12 +766,23 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
+    const galleryHost = deps.readmeImages;
+    const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
+    if (gallery && (task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
+      task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
+      job.capabilityRef !== CONTROLLED_CODE_TASK.ref || plan.repositories.length !== 1 || task.resources?.length !== 1)) {
+      freeLease();
+      await refuse(job, invalidDraft);
+      return;
+    }
+
     /*
      * The model the worker runs, decided before the policy is asked about the task: a node with nothing to do the work
      * refuses it now, rather than asking a person to approve work that could never be done.
      */
     let launch: WorkerModelLaunch | undefined;
-    if (deps.workerModel !== undefined) {
+    if (!gallery && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
         launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
@@ -873,7 +887,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
-            browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
+            gallery ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
           const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
@@ -925,6 +939,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
+    if (gallery) {
+      try {
+        if (!galleryHost || !admission) throw new Error("No local write admission.");
+        await currentReadmeSource(galleryHost, task, gallery, stopped);
+        stopped.throwIfAborted();
+      } catch {
+        freeLease();
+        await refuse(job, invalidDraft);
+        return;
+      }
+    }
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
@@ -932,7 +957,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId });
+          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+              ...(gallery ? { git: inspectionGit } : {}) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
@@ -977,7 +1003,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = browsing || gallery || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1042,6 +1068,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * the lease, the browser, the worktrees and the timer are still released below.
      */
     try {
+      if (gallery) {
+        const tree = worktrees[0];
+        const principalId = deps.ownerPrincipalId?.();
+        if (!galleryHost || !tree || !principalId || !admission) {
+          await refuse(job, invalidDraft);
+          return;
+        }
+        journal((j) => j.taskStarted({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }));
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
+        const result = await runReadmeImages({
+          host: galleryHost, task, request: gallery, tree, principalId, runId, leaseId, epoch: lease.lease.epoch,
+          deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+          signal, granted: admission === "granted",
+        }).catch(() => ({ kind: "file-diff" as const, verified: false, summary: invalidDraft.detail }));
+        const outcome = await runDispatchedTask(deps.conductor, { taskId: job.taskId, collectEvidence: async () => result });
+        journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
+        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason);
+        return;
+      }
       const context = await taskContext(task, launch);
       const instructions = browsing ? "" : instructionsFor(plan, job.capabilityRef, launch, job.taskId);
       /*
