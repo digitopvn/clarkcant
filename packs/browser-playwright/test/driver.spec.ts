@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
@@ -30,26 +31,39 @@ const PAGE = `<!doctype html>
   <input id="pw" name="password" type="password" aria-label="Password" />
 </body></html>`;
 
-// Native buttons in a fixed layer can repaint their edges when Chromium captures beyond the viewport.
-// Use document-positioned, explicitly styled controls for byte comparisons. Exercise fixed controls separately.
+// Use the web app's pinned font at a 9px glyph advance. A flex gap replaces inline whitespace in the
+// platform font, whose fractional text ranges can change when Chromium lays out a full-page screenshot.
+const webAssets = createRequire(new URL("../../../apps/web/package.json", import.meta.url));
+const fixtureFont = readFileSync(
+  webAssets.resolve("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"),
+).toString("base64");
+
 const CAPTURE_PAGE = `<!doctype html>
-<html><head><title>Private page title</title><style>
+<html><head><title>Private page title</title>
+<script>
+  const bytes = Uint8Array.from(atob("${fixtureFont}"), c => c.charCodeAt(0));
+  document.fonts.add(new FontFace("Fixture", bytes.buffer));
+</script>
+<style>
+  body, button { font: 15px/20px Fixture, monospace; font-kerning: none; font-variant-ligatures: none; text-rendering: geometricPrecision }
   body { margin: 0; height: 1400px; background: #123456 }
   #chart, #end { position: absolute; left: 24px; width: 100px; background: #fb6816 }
   #chart { top: 512px; height: 60px }
   #end { top: 1392px; height: 8px }
   #plain { position: absolute; left: 10px; top: 632px; width: 60px; height: 40px; background: #1ec790 }
+  #label { position: absolute; left: 80px; top: 800px; width: 135px; height: 20px; color: white }
   main::before, main::after {
     position: absolute; left: 10px; width: 30px; height: 30px; overflow: hidden; background: red;
   }
   main::before { top: 450px; content: "" }
   main::after { top: 480px; content: "Private generated text" }
-  nav { position: absolute; top: 680px; left: 0 }
-  button { appearance: none; border: 0; border-radius: 0; padding: 2px 6px; font: 14px/20px sans-serif; background: #f4f4f4; color: #111 }
+  nav { position: absolute; top: 680px; left: 0; display: flex; gap: 4px }
+  button { appearance: none; border: 0; border-radius: 0; padding: 2px 6px; background: #f4f4f4; color: #111 }
 </style></head><body>
   <main></main>
   <div data-testid="chart" id="chart" aria-label="Private chart name"></div>
   <div id="plain"></div>
+  <div id="label">Read</div>
   <div id="end"></div>
   <nav>
     <button onclick="movePlain()">Reposition via stylesheet</button>
@@ -61,6 +75,7 @@ const CAPTURE_PAGE = `<!doctype html>
     <button onclick="document.body.appendChild(document.createElement('input')).type='password'">Login</button>
     <button onclick="location.hash='elsewhere'">Route</button>
     <button onclick="document.styleSheets[0].insertRule('nav { top: 20px !important }')">Shift controls</button>
+    <button onclick="document.styleSheets[0].insertRule('#label { text-indent: 45px }')">Shift text</button>
   </nav>
   <script>
     function movePlain() {
@@ -312,6 +327,29 @@ describe("in-memory browser capture", () => {
       const fresh = (await driver.observe()).observation;
       expect((await driver.captureArtifact(screenshot(driver, fresh), allowed)).ok).toBe(true);
     }, "/capture?during-observe");
+  });
+
+  it("rejects a crop when only the rendered text moves inside a stationary box", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const crop = { kind: "rectangle", space: "viewport-css", x: 80, y: 400, width: 36, height: 20 };
+      const request = screenshot(driver, observation, crop);
+      const original = await driver.captureArtifact(request, allowed);
+      if (!original.ok) throw new Error(original.message);
+      const elementRef = await driver.findRefByName(observation, "Shift text");
+      const click = action(driver, { observationId: observation.observationId, arguments: { elementRef } });
+      expect((await driver.act(click, { approvalGranted: false })).status).toBe("applied");
+      const stale = await driver.captureArtifact(request, allowed);
+      expect(stale).toMatchObject({ ok: false, status: "refused", requiresReobservation: true });
+      if (stale.ok) throw new Error("the stale crop returned an image");
+      expect(stale.message).toContain("rendered text moved before the screenshot");
+      const fresh = (await driver.observe()).observation;
+      const moved = await driver.captureArtifact(screenshot(driver, fresh, { ...crop, x: 125 }), allowed);
+      if (!moved.ok) throw new Error(moved.message);
+      expect(moved.artifact.digest).toBe(original.artifact.digest);
+      const empty = await driver.captureArtifact(screenshot(driver, fresh, crop), allowed);
+      if (!empty.ok) throw new Error(empty.message);
+      expect(empty.artifact.digest).not.toBe(original.artifact.digest);
+    }, path);
   });
 
   it("rejects stale rectangles after CSS moves generated content without moving its host", async () => {
