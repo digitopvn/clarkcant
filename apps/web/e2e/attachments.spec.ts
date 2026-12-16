@@ -46,7 +46,7 @@ async function openApp(page: Page): Promise<void> {
 }
 
 /** A one-pixel PNG. Small enough to embed, real enough that a browser decodes it and reports a width. */
-const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/AP//AAA=";
+const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 const TEXT = { name: "ghi-chu.md", mimeType: "text/markdown", buffer: Buffer.from("# Ghi chú\nnội dung thử.\n") };
 const IMAGE = { name: "anh.png", mimeType: "image/png", buffer: Buffer.from(PNG_BASE64, "base64") };
@@ -252,7 +252,7 @@ test("speaking about four screenshots stores the corrected order once and preser
   await page.locator("[data-composer]").fill(draft);
   const files = [];
   for (const [index, name] of ["z.png", "c.png", "a.png", "b.png"].entries()) {
-    const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + index } });
+    const buffer = await page.screenshot({ clip: { x: 360, y: 80 + 100 * index, width: 560, height: 200 + 8 * index } });
     files.push({ name, mimeType: "image/png", buffer });
   }
   let finishUpload!: () => void;
@@ -271,8 +271,9 @@ test("speaking about four screenshots stores the corrected order once and preser
     await attach(page, files);
     await expect(page.locator('[data-attachment-state="checking"]')).toHaveCount(4);
     await expect(speak).toBeDisabled();
-    await expect.poll(() => previews.evaluateAll((nodes) => nodes.map((node) => (node as HTMLImageElement).naturalHeight)))
-      .toEqual([200, 201, 202, 203]);
+    await expect.poll(() => previews.evaluateAll((nodes) => nodes.map((node) =>
+      node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [])))
+      .toEqual([[144, 51], [144, 53], [144, 56], [144, 58]]);
     original = await previews.evaluateAll((nodes) => nodes.map((node) => (node as HTMLImageElement).src));
     expect(original.every((url) => url.startsWith("blob:"))).toBe(true);
     const later = page.getByRole("button", { name: "Đưa z.png ra sau" });
@@ -315,12 +316,51 @@ test("speaking about four screenshots stores the corrected order once and preser
     await expect(blocks.nth(index)).toContainText(name);
     await expect.poll(() => blocks.nth(index).locator("img").evaluate((image) =>
       image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : []))
-      .toEqual([560, 200 + files.findIndex((file) => file.name === name)]);
+      .toEqual([560, 200 + 8 * files.findIndex((file) => file.name === name)]);
   }
 });
 
 test.describe("touch with reduced motion", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+
+  test("an animated file has a still preview and keeps every original frame when sent", async ({ page }) => {
+    // Keep the actual bytes handed to the browser. The app's policy allows blob images but forbids fetching their URLs.
+    type Observed = Window & { imageBlobs?: Map<string, Blob> };
+    await page.addInitScript(() => {
+      const images = new Map<string, Blob>();
+      (window as Observed).imageBlobs = images;
+      const create = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (object) => {
+        const url = create(object);
+        if (object instanceof Blob) images.set(url, object);
+        return url;
+      };
+    });
+    await openApp(page);
+    // Two one-pixel frames alternating red and blue every 100 ms.
+    const buffer = Buffer.from(
+      "R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==",
+      "base64",
+    );
+    const inspect = async (image: Element) => {
+      const blob = (window as Observed).imageBlobs?.get((image as HTMLImageElement).src);
+      if (!blob) throw new Error("No local image for this preview");
+      const data = await blob.arrayBuffer();
+      const decoder = new ImageDecoder({ data, type: blob.type });
+      try {
+        await decoder.tracks.ready;
+        return { frames: decoder.tracks.selectedTrack?.frameCount, bytes: [...new Uint8Array(data)] };
+      } finally {
+        decoder.close();
+      }
+    };
+    await attach(page, [{ name: "colour.gif", mimeType: "image/gif", buffer }]);
+    const preview = await chips(page).locator("img").evaluate(inspect);
+    await send(page, "xem ảnh này");
+    const sent = await page.locator("[data-attachment-image]").evaluate(inspect);
+    expect(sent).toEqual({ frames: 2, bytes: [...buffer] });
+    expect(preview.frames).toBe(1);
+  });
 
   test("moving a file to the front keeps it in view and sends the typed request in that order", async ({ page }) => {
     await openApp(page);
@@ -423,6 +463,12 @@ test("a chip can be removed before sending", async ({ page }) => {
   const preview = chips(page).locator("img");
   await expect(preview).toHaveAttribute("src", /^blob:/u);
   const url = await preview.evaluate((image) => (image as HTMLImageElement).src);
+  const readable = () => page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    return image.decode().then(() => true, () => false);
+  }, url);
+  expect(await readable()).toBe(true);
   await page.locator("[data-attachment-remove]").first().click();
   await expect(chips(page)).toHaveCount(1);
   await expect(preview).toHaveAttribute("src", url);
@@ -431,7 +477,7 @@ test("a chip can be removed before sending", async ({ page }) => {
   await page.locator("[data-attachment-remove]").first().click();
   await expect(chips(page)).toHaveCount(0);
   await expect(page.locator("[data-composer]")).toBeFocused();
-  await expect.poll(() => page.evaluate(async (src) => fetch(src).then(() => true, () => false), url)).toBe(false);
+  await expect.poll(readable).toBe(false);
 
   // Nothing was sent, so nothing is in the timeline: removing a chip has to mean the file is not attached.
   await send(page, "không gửi tệp nào");

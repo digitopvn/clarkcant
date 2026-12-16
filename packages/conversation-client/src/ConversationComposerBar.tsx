@@ -58,6 +58,26 @@ function LineIcon({ name, children }: { name: string; children: ReactNode }): Re
   );
 }
 
+/** A still first frame even for animated PNG, WebP or GIF. Only the preview is resized, to twice its display size. */
+async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
+  const frame = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  try {
+    signal.throwIfAborted();
+    const scale = Math.min(1, 144 / frame.width, 88 / frame.height);
+    canvas.width = Math.max(1, Math.round(frame.width * scale));
+    canvas.height = Math.max(1, Math.round(frame.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Cannot draw an attachment preview");
+    context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  } finally {
+    frame.close();
+  }
+  const thumbnail = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+  if (!thumbnail) throw new Error("Cannot encode an attachment preview");
+  return URL.createObjectURL(thumbnail);
+}
+
 function AttachmentList({
   chips, onMoveChip, onRemoveChip, composerInput,
 }: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput">): ReactElement {
@@ -65,7 +85,7 @@ function AttachmentList({
   // Keep the same local URL across upload completion and moves. A stored widget file has no local bytes to preview.
   const images = new Map<string, Blob>();
   for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
-  const preview = useObjectUrls(async (id) => URL.createObjectURL(images.get(id)!), [...images.keys()]);
+  const preview = useObjectUrls((id, signal) => thumbnailUrl(images.get(id)!, signal), [...images.keys()]);
   const [movedId, setMovedId] = useState<string>();
   const restoreFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
