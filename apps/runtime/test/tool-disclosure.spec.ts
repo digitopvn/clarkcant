@@ -224,7 +224,8 @@ describe("the model turn applies the plan through the adapter", () => {
   const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);
 
   it.each(["Thêm mấy ảnh này vào. của", "Thêm mấy ảnh này vào dễ ở mở của",
-    "Thêm mấy ảnh này vào dự án Atlas.", "Add these pictures to my project."])(
+    "Thêm mấy ảnh này vào dự án Atlas.", "Add these pictures to my project.",
+    "Find a place for these pictures.", "Tìm chỗ để thêm ảnh này vào dự án Atlas."])(
     "keeps an incomplete spoken image request on the attachments from the first call (%s)", async (text) => {
       const adapter = new CountingAdapter({ script: ["Which destination?", { callTool: { name: "run_command", params: {} } }] });
       const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
@@ -236,6 +237,13 @@ describe("the model turn applies the plan through the adapter", () => {
       expect(adapter.allPrompts()[1]).toBe("Chạy git status");
     },
   );
+
+  it.each(["Find the project Atlas.", "Tìm thư mục Atlas."])("keeps an explicit local lookup separate from running a command (%s)", async (text) => {
+    const adapter = new CountingAdapter({ script: ["OK"] });
+    const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
+    await turn!.answer({ ...request, text });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["ask_user", "read_attachment", "find_project", "search_files"]);
+  });
 
   it.each(["all", "progressive"] as const)("offers the direct README tool even after a command, with disclosure %s", async (mode) => {
     const adapter = new CountingAdapter({ script: ["OK", "OK", "OK"] });

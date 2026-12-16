@@ -2578,7 +2578,7 @@ export async function createModelTurn(options: {
       // The session's instruction code, said once in the host's own guidance before any block can carry it: on the first
       // turn the session is prompted, and only while conditional instructions are on.
       const statesNonce = options.instructions !== undefined && !turn.nonceStated && !participant;
-      const imageNote = turn.imageScope === undefined ? ""
+      const imageNote = turn.imageScope === undefined || turn.imageScope === "local-search" ? ""
         : turn.imageScope === "readme" && (turn.activeTools ?? turn.registeredTools).includes("draft_readme_images")
           ? "For a README image edit, use draft_readme_images directly with the project name the person gave. " +
             "If queued, acknowledge the background task immediately without polling. If refused, ask for clarification. Never guess another checkout."

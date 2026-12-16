@@ -149,7 +149,7 @@ export function hintedFamilies(text: string): Set<string> {
 }
 
 /** A restriction for this message only. Project selection and authorization belong to the draft tool. */
-export type ImageToolScope = "readme" | "attachments";
+export type ImageToolScope = "readme" | "attachments" | "local-search";
 
 export function imageToolScope(
   text: string,
@@ -162,14 +162,19 @@ export function imageToolScope(
   // context cannot supply a request to search this machine or run a command.
   if (channel !== "voice" || !refs.some((ref) => ref.mime === "image/png")) return;
   const direct = fold(text).trim().replace(/^(?:clark )?(?:please |hay |lam on )?/, "");
-  return /^(?:run|execute|open terminal|search|find|locate|chay|thuc thi|mo terminal|tim|tim kiem) /.test(direct)
-    ? undefined : "attachments";
+  if (/^(?:run |execute |chay |thuc thi |(?:open|mo) (?:the )?terminal(?: |$))/.test(direct)) return;
+  // Looking for a place to put a picture is not a request for a terminal or a filesystem search.
+  if (/^(?:search|find|locate|tim|tim kiem) (?:for )?(?:the |my )?(?:files?|folders?|directories|directory|projects?|repos?|repository|tep|thu muc|du an)(?: |$)/.test(direct)) {
+    return "local-search";
+  }
+  return "attachments";
 }
 
 /** Enforce the same boundary at execution even when the adapter cannot hide a tool. */
 export function withheldForImages(scope: ImageToolScope, tool: string): boolean {
-  return familyOf(tool) === "terminal" || tool === "find_project" || tool === "search_files" ||
-    (scope === "attachments" && tool === "draft_readme_images");
+  return familyOf(tool) === "terminal" ||
+    (scope !== "local-search" && (tool === "find_project" || tool === "search_files")) ||
+    (scope !== "readme" && tool === "draft_readme_images");
 }
 
 export interface ToolDisclosurePlan {
