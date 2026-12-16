@@ -1,18 +1,27 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type AppIntentDecision, type Instant, nodeIdSchema, instantSchema, type VoiceState } from "@clarkcant/contracts";
-import { createConversation, deleteAttachmentsForConversation, migrate, messagesSince, openDatabase } from "@clarkcant/storage";
+import {
+  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
+  type VoiceState,
+} from "@clarkcant/contracts";
+import { applyTaskEvent, createTask } from "@clarkcant/core";
+import {
+  createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
+} from "@clarkcant/storage";
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
-import { handleRequest } from "../src/gateway.ts";
+import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
+import { answerQuestion, createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { readmeTaskId } from "../src/readme-images-tool.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import {
   attachVoiceGateway,
@@ -21,6 +30,7 @@ import {
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { png } from "./fixtures/selected-images.ts";
 
 /**
  * The voice socket's boundary.
@@ -242,6 +252,14 @@ describe("one spoken turn with selected files", () => {
     gateway = attachVoiceGateway({
       server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
       answer: (input) => answerSpokenSentence(services, input),
+      pendingFor: (id) => {
+        const question = pendingForConversation(interactionDepsFor(services, id)).at(-1);
+        return question && { ...question, voicePrompt: voicePromptFor(question) };
+      },
+      answerQuestion: async ({ conversationId, questionId, ...answer }) => {
+        const result = answerQuestion(interactionDepsFor(services, conversationId), questionId, { ...answer, viaVoice: true });
+        return result.ok ? { ok: true, message: result.note } : result;
+      },
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
@@ -254,15 +272,16 @@ describe("one spoken turn with selected files", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  async function upload(name: string) {
+  async function upload(name: string, image?: Buffer) {
     const response = await handleRequest({ services }, {
       method: "POST", path: "/attachments", query: {}, headers: { authorization: `Bearer ${token}` },
       body: JSON.stringify({
-        filename: name, conversationId: CONVERSATION, mime: "text/plain", contentBase64: Buffer.from(name).toString("base64"),
+        filename: name, conversationId: CONVERSATION, mime: image ? "image/png" : "text/plain",
+        contentBase64: (image ?? Buffer.from(name)).toString("base64"),
       }),
     });
     expect(response.status).toBe(201);
-    return (response.body as { attachmentRef: { attachmentId: string; blobRef: string } }).attachmentRef;
+    return (response.body as { attachmentRef: AttachmentRef }).attachmentRef;
   }
 
   async function openSelection(attachmentIds: string[], conversationId: string = CONVERSATION, version = 1) {
@@ -272,19 +291,192 @@ describe("one spoken turn with selected files", () => {
     return client;
   }
 
+  function spokenTurns() {
+    return messagesSince(services.runtime.db, CONVERSATION, 0)
+      .filter((message) => message.role === "user")
+      .map(({ blocks }) => ({
+        text: blocks.find((block) => block.type === "text")?.content,
+        refs: blocks.flatMap((block) => block.type === "attachment" ? [block.attachment] : []),
+      }));
+  }
+
+  function receipts(client: ReturnType<typeof connect>) {
+    return client.received.filter((msg) => !msg.binary && msg.control["type"] === "attachments-used");
+  }
+
   it("stores the exact order once, even when the next sentence arrives while the files are being checked", async () => {
-    const files = await Promise.all(["a.txt", "b.txt", "c.txt", "d.txt"].map(upload));
-    const ids = files.reverse().map((file) => file.attachmentId);
+    const files = await Promise.all(["a.txt", "b.txt", "c.txt", "d.txt"].map((name) => upload(name)));
+    const refs = files.reverse();
+    const ids = refs.map((file) => file.attachmentId);
     const client = await openSelection(ids);
     expect(await client.control("ready")).toMatchObject({ control: { attachmentSelectionVersion: 1 } });
     sayFor(adapter, "So sánh bốn tệp này");
     sayFor(adapter, "Cảm ơn");
     await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
-    const turns = () => messagesSince(services.runtime.db, CONVERSATION, 0).filter((message) => message.role === "user");
-    await expect.poll(() => turns().length).toBe(2);
-    expect(turns().map((turn) => turn.blocks.flatMap((block) =>
-      block.type === "attachment" ? [block.attachment.attachmentId] : []))).toEqual([ids, []]);
-    expect(client.received.filter((msg) => !msg.binary && msg.control["type"] === "attachments-used")).toHaveLength(1);
+    await expect.poll(spokenTurns).toEqual([{ text: "So sánh bốn tệp này", refs }, { text: "Cảm ơn", refs: [] }]);
+    expect(receipts(client)).toHaveLength(1);
+  });
+
+  const incomplete = "Thêm mấy ảnh này vào. của";
+  const correction = "Thêm mấy ảnh vừa rồi vào README của Atlas.";
+
+  async function sayAndWait(client: ReturnType<typeof connect>, text: string) {
+    const start = client.received.length;
+    sayFor(adapter, text);
+    await client.waitFor(
+      (msg) => !msg.binary && msg.control["type"] === "transcript" && msg.control["role"] === "assistant" &&
+        msg.control["final"] === true && client.received.indexOf(msg) >= start,
+      "the next completed answer",
+    );
+    adapter.finishSpeaking();
+  }
+
+  async function askWithImages(text = incomplete) {
+    for (const name of ["Atlas", "Research and Development"]) {
+      const path = join(dir, name);
+      mkdirSync(path);
+      expect(indexDirectoryPath({ ...services.projects, roots: () => [dir] }, path).ok).toBe(true);
+    }
+    const first = await upload("a.png", png(50));
+    const second = await upload("b.png", png(190));
+    const refs = [second, first];
+    const ids = refs.map((ref) => ref.attachmentId);
+    const client = await openSelection(ids);
+    await client.control("ready");
+    clock = instantSchema.parse("2026-09-17T03:01:00.000Z");
+    await sayAndWait(client, text);
+    await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
+    expect(spokenTurns()).toEqual([{ text, refs }]);
+    const { db, identity } = services.runtime;
+    const [original] = messagesSince(db, CONVERSATION, 0);
+    const taskId = readmeTaskId(identity.nodeId, identity.ownerPrincipalId, CONVERSATION, original!.messageId);
+    return { client, refs, taskId };
+  }
+
+  it.each([
+    { request: incomplete, prompt: /2 ảnh vào đâu\?.*mấy ảnh vừa rồi.*tên dự án/u, text: correction },
+    { request: incomplete, prompt: /2 ảnh vào đâu/u, text: "Add those same images to the Research and Development README." },
+    {
+      request: "Add these images to the README for.",
+      prompt: /Where.*2 selected images\?.*those same images.*project name/u,
+      text: "Add those same images to the Atlas README.",
+    },
+  ])(
+    "speaks a clarification, then reuses the same images once without a second receipt for $request",
+    async ({ request, prompt, text }) => {
+      const { client, refs } = await askWithImages(request);
+      expect(adapter.spoken).toEqual([expect.stringMatching(prompt)]);
+      const replies = messagesSince(services.runtime.db, CONVERSATION, 0).filter((message) => message.role === "assistant");
+      expect(replies).toMatchObject([{ blocks: [{ type: "text", content: adapter.spoken[0] }] }]);
+      clock = instantSchema.parse("2026-09-17T03:01:59.999Z");
+      await sayAndWait(client, text);
+      await sayAndWait(client, text);
+      expect(spokenTurns()).toEqual([{ text: request, refs }, { text, refs }, { text, refs: [] }]);
+      expect(adapter.spoken.at(-1)).toMatch(/chọn lại ảnh|select the images again/u);
+      expect(receipts(client)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    "Add those same images to the canvas, not the README.",
+    "Add those same images to the README of Atlas only if I agree.",
+    "Add those same images to the README of Atlas after I confirm.",
+    "Add those same images to the README of Atlas when I say go.",
+    "Thêm mấy ảnh vừa rồi vào README của Atlas sau khi mình đồng ý.",
+    "Add those same images to the README of a different project.",
+    "Thêm mấy ảnh vừa rồi vào README của Atlas nếu mình đồng ý.",
+  ])("does not reattach images when the destination is conditional or negated: %s", async (text) => {
+    const { client, refs } = await askWithImages();
+    await sayAndWait(client, text);
+    expect(spokenTurns()).toEqual([{ text: incomplete, refs }, { text, refs: [] }]);
+    expect(receipts(client)).toHaveLength(1);
+  });
+
+  it("forgets the selection after an unrelated sentence", async () => {
+    const { client, refs } = await askWithImages();
+    await sayAndWait(client, "thanks");
+    await sayAndWait(client, correction);
+    expect(spokenTurns()).toEqual([
+      { text: incomplete, refs }, { text: "thanks", refs: [] }, { text: correction, refs: [] },
+    ]);
+    expect(receipts(client)).toHaveLength(1);
+  });
+
+  it("does not recover images from the same conversation on a new voice connection", async () => {
+    const { client, refs } = await askWithImages();
+    client.send({ type: "end" });
+    await client.closed;
+    const next = connect(url);
+    await next.opened;
+    next.auth(token, CONVERSATION);
+    await next.control("ready");
+    await sayAndWait(next, correction);
+    expect(spokenTurns()).toEqual([{ text: incomplete, refs }, { text: correction, refs: [] }]);
+    expect(receipts(next)).toHaveLength(0);
+  });
+
+  async function expectRejectedCorrection({ client, taskId }: Awaited<ReturnType<typeof askWithImages>>) {
+    const { db } = services.runtime;
+    const before = messagesSince(db, CONVERSATION, 0);
+    const taskEvents = () => eventsSince(db, { conversationId: CONVERSATION, stream: "task", afterSequence: 0 });
+    const previousEvents = taskEvents();
+    sayFor(adapter, correction);
+    await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(messagesSince(db, CONVERSATION, 0)).toEqual(before);
+    expect(taskEvents()).toEqual(previousEvents);
+    expect(effectsForTask(db, taskId)).toEqual([]);
+    expect(receipts(client)).toHaveLength(1);
+  }
+
+  it.each(["expired", "revoked", "modified"])("rejects a correction when the original selection is %s", async (reason) => {
+    const request = await askWithImages();
+    if (reason === "expired") clock = instantSchema.parse("2026-09-17T03:02:00.000Z");
+    if (reason === "revoked") deleteAttachmentsForConversation(services.runtime.db, CONVERSATION);
+    if (reason === "modified") writeFileSync(join(blobsDir(dir), request.refs[1]!.blobRef), png(120));
+    await expectRejectedCorrection(request);
+  });
+
+  it("rejects reuse if a composer client sent a newer message in the same conversation", async () => {
+    const request = await askWithImages();
+    const result = await handleRequest({ services }, {
+      method: "POST", path: `/conversations/${CONVERSATION}/messages`, query: {},
+      headers: { authorization: `Bearer ${token}`, "x-clarkcant-surface": "composer" },
+      body: JSON.stringify({ text: "What time is it?" }),
+    });
+    expect(result.status).toBe(202);
+    const users = messagesSince(services.runtime.db, CONVERSATION, 0).filter((message) => message.role === "user");
+    expect(users.map((message) => message.surface)).toEqual(["voice", "composer"]);
+    await expectRejectedCorrection(request);
+  });
+
+  it("leaves a question raised during image verification unanswered and rejects the correction", async () => {
+    const { client, refs, taskId } = await askWithImages();
+    const questions = interactionDepsFor(services, CONVERSATION);
+    sayFor(adapter, correction);
+    // Let the recognition and answer queues start the file read, before any filesystem callback can run.
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    const asked = createQuestion(questions, { kind: "text", question: "Which branch should I use?" });
+    if (!asked.ok) throw new Error(asked.message);
+    await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(pendingForConversation(questions)).toMatchObject([{ questionId: asked.interaction.questionId, status: "waiting" }]);
+    expect(spokenTurns()).toEqual([{ text: incomplete, refs }]);
+    expect(receipts(client)).toHaveLength(1);
+    expect(effectsForTask(services.runtime.db, taskId)).toEqual([]);
+  });
+
+  it("does not reuse images from a request whose README task failed", async () => {
+    const text = "Add these images to the Atlas README.";
+    const request = await askWithImages(text);
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    createTask(services.conductor, {
+      taskId: request.taskId, conversationId: CONVERSATION, goal: text,
+      principal: { kind: "user", nodeId: nodeIdSchema.parse(nodeId), principalId: principalIdSchema.parse(ownerPrincipalId) },
+    });
+    expect(applyTaskEvent(services.conductor, request.taskId, "resolve.start").ok).toBe(true);
+    expect(applyTaskEvent(services.conductor, request.taskId, "resolve.failed")).toMatchObject({ ok: true, task: { state: "failed" } });
+    await expectRejectedCorrection(request);
   });
 
   it("rejects unavailable, malformed and cross-conversation selections before opening the provider", async () => {
@@ -313,7 +505,7 @@ describe("one spoken turn with selected files", () => {
     await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
     await client.closed;
     expect(messagesSince(services.runtime.db, CONVERSATION, 0)).toHaveLength(0);
-    expect(client.received.some((msg) => !msg.binary && msg.control["type"] === "attachments-used")).toBe(false);
+    expect(receipts(client)).toHaveLength(0);
   });
 });
 

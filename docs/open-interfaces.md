@@ -206,6 +206,12 @@ The origin stays with the work it started:
   within two minutes of authentication. Invalid selections end the session without a text-only retry.
   Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
   The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
+- To correct the destination after a spoken PNG selection, wait for the reply and say, for example, “Add those
+  same images to the Atlas README.” This works once, on the next utterance of the same connection, within the
+  original two minutes. The node checks the latest user message, ordered references and bytes again. It cannot
+  reuse the selection across a pending interaction, another user message or an existing README task for the
+  first request. An accepted correction stores the same references on the new message without a second
+  `attachments-used` receipt. If the selection is unavailable, check the earlier request before selecting again.
 - For a README draft, name one indexed local Git project and its README in the same typed or spoken request as the
   [selection](../apps/runtime/src/selected-images.ts). Attach one to eight distinct, nonblank static PNGs in the
   desired order, totaling at most 8 MiB. Only the host sets the optional

@@ -29,6 +29,10 @@ export interface ReadmeImagesToolDeps {
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+export function readmeTaskId(nodeId: string, principalId: string, conversationId: string, messageId: string) {
+  return taskIdSchema.parse("task_" + hash([nodeId, principalId, conversationId, messageId, "readme-images:1"]));
+}
+
 /** An intermediate directory can be a junction outside a lexically approved workspace. */
 export function ownsReadmeProject(projects: ProjectFinderDeps, path: string): boolean {
   const physical = realpathSync.native(path);
@@ -63,11 +67,22 @@ function directEdit(text: string, project: string, count: number): boolean {
   if (!selection || !destination) return false;
   const units = ["one một", "two hai", "three ba", "four bốn", "five năm", "six sáu", "seven bảy", "eight tám"];
   const counts = [String(count), ...(units[count - 1]?.split(" ") ?? [])];
-  const words = selection.split(" ");
+  const words = selection.replace(/^(?:those|the|these) same /u, "these ").replace(/ vừa (?:rồi|chọn|gửi)$/u, " này").split(" ");
   if (!words.every((word) => counts.includes(word) ||
     /^(these|the|this|my|all|selected|attached|images?|photos?|pictures?|screenshots?|files?|pngs?|mấy|các|những|ảnh|hình|chụp|màn|tệp|này|đã|chọn|đính|kèm)$/u.test(word))) return false;
   if (words.includes("this") && count !== 1) return false;
   return /^(?:the |file |tệp )?(?:readme (?:for |of |của |cho )?(?:the |dự án |project )?@(?: project)?|@(?:['’]s| project)? readme)(?: nhé| nha| please)?$/u.test(destination);
+}
+
+/** Both a correction and a draft require the entire destination to match one indexed project. */
+export function readmeDestination(tasks: Pick<TaskServiceDeps, "db" | "nodeId">, text: string, count: number) {
+  const lower = text.normalize().toLowerCase();
+  const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
+    [project.name, ...project.aliases].some((word) => namedIn(lower, word.normalize())));
+  const [project] = named;
+  if (!project || named.length !== 1) return;
+  return [project.name, ...project.aliases].some((word) => directEdit(lower, word.normalize(), count))
+    ? project.projectId : undefined;
 }
 
 /** Re-read the exact ordered selection, even when a newer turn has already arrived. */
@@ -80,7 +95,7 @@ export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, me
   const refs = record.blocks.flatMap((block) => block.type === "attachment" ? [block.attachment] : []);
   if (!refs.length || refs.length > 8 || refs.some((ref) => ref.mime !== "image/png") ||
       refs.reduce((sum, ref) => sum + ref.sizeBytes, 0) > 8 * 1024 * 1024) return;
-  const taskId = taskIdSchema.parse("task_" + hash([tasks.nodeId, principalId, conversationId, messageId, "readme-images:1"]));
+  const taskId = readmeTaskId(tasks.nodeId, principalId, conversationId, messageId);
   const selection = hash([text, refs.map((ref) => [ref.attachmentId, ref.sha256, ref.filename])]);
   return { taskId, text, selection, count: refs.length };
 }
@@ -116,10 +131,7 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
         const prior = () => ({ text: `This message already has draft task ${taskId} (${existing()?.state}). No second task was started.` });
         if (existing()) return prior();
         const found = await resolveProject(deps.projects, { intent: name });
-        const text = request.text.toLowerCase();
-        const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
-          [project.name, ...project.aliases].some((word) => namedIn(text, word.normalize())));
-        if (found.status !== "resolved" || named.length !== 1 || named[0]?.projectId !== found.project.projectId ||
+        if (found.status !== "resolved" || readmeDestination(tasks, request.text, count) !== found.project.projectId ||
           ![found.project.name, ...found.project.aliases].some((candidate) => candidate.normalize().toLowerCase() === name.toLowerCase())) {
           return { text: "No draft started. Ask which approved repository to use. The project name was missing or ambiguous." };
         }

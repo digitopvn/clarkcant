@@ -46,6 +46,7 @@ import {
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
+import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
 /**
@@ -162,7 +163,7 @@ export interface VoiceGatewayOptions {
     text: string;
     at: Instant;
     attachmentRefs?: readonly AttachmentRef[];
-    onAttachmentsUsed?: (ids: string[]) => void;
+    onAttachmentsUsed?: (ids: string[], messageId: string) => void;
     /**
      * The answer as it is being written, for a caller already showing it.
      *
@@ -581,7 +582,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let authenticated = false;
     let conversationId: ConversationId | undefined;
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
-    let selection: { refs: AttachmentRef[]; expiresAt: number } | undefined;
+    let selection: SpokenFiles | undefined;
+    let previousImages: PreviousImages | undefined;
+    let sentence = 0;
     let selectionFailed = false;
     const selectionLifetime = new AbortController();
     const selectedRefs = (id: string, ids: string[]) => resolveAttachmentRefs({
@@ -792,7 +795,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       send({ type: "transcript", role: "user", text, final: true });
-      if (!playbackOnly) ask(text, at);
+      sentence++;
+      if (playbackOnly) previousImages = undefined;
+      else ask(text, at);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -1017,6 +1022,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
 
     const ask = (text: string, at: Instant): void => {
+      const turn = sentence;
+      const previous = previousImages;
+      previousImages = undefined;
       const askIn = conversationId;
       const answer = options.answer;
       // Only a sentence and a conversation are required to get this far. Whether an agent is wired is checked
@@ -1271,13 +1279,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (answer === undefined) return;
 
       // Reserve before queuing. Two closely spaced finals must never send the same selection twice.
-      const reserved = selection;
+      const destination = !selection && previous ? correctionTarget(options.services, text, previous) : undefined;
+      const correction = destination ? previous : undefined;
+      const reserved = selection ?? correction;
       selection = undefined;
       let accepted = false;
+      let originalId: string | undefined;
       const rejectSelection = (): void => {
         selectionFailed = true;
         closing = true;
-        send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: selectionError() });
+        const unavailable = locale() === "en"
+          ? "The previous images can no longer be reused. Check the earlier request before selecting them again."
+          : "Không thể dùng lại các ảnh vừa chọn. Hãy kiểm tra yêu cầu trước rồi chọn lại ảnh.";
+        send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
       answerQueue = answerQueue
@@ -1287,6 +1301,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             const ids = reserved.refs.map((ref) => ref.attachmentId);
             const current = (): boolean => {
               if (closing || ws.readyState !== ws.OPEN || Date.parse(now()) >= reserved.expiresAt) return false;
+              // Another client can reopen a question without sending a new user message during the file read.
+              if (correction && (waiting || waitingWidget || waitingIntent || options.pendingFor?.(askIn) ||
+                !mayRepeatImages(options.services, askIn, correction) ||
+                correctionTarget(options.services, text, correction) !== destination)) return false;
               const resolved = selectedRefs(askIn, ids);
               return resolved.ok && isDeepStrictEqual(resolved.refs, reserved.refs);
             };
@@ -1309,9 +1327,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             at,
             ...(reserved === undefined ? {} : {
               attachmentRefs: reserved.refs,
-              onAttachmentsUsed: (attachmentIds: string[]) => {
+              onAttachmentsUsed: (attachmentIds: string[], messageId: string) => {
                 if (accepted) return;
                 accepted = true;
+                if (correction) return;
+                originalId = messageId;
                 send({ type: "attachments-used", attachmentIds });
               },
             }),
@@ -1333,6 +1353,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             return;
           }
           if (result === undefined) return;
+          // A late reply must never re-arm an older selection after a newer utterance or Stop.
+          if (reserved && originalId && turn === sentence && !closing && !result.pendingInteraction &&
+            reserved.refs.every((ref) => ref.mime === "image/png")) {
+            previousImages = { ...reserved, messageId: originalId, text };
+          }
           answeredMessages += result.recordedMessages;
           const reply = result.reply.trim();
           if (reply === "") return;
