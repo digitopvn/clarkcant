@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
-import { attachNodeWork } from "../src/bootstrap/work-bootstrap.ts";
+import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
@@ -221,7 +221,7 @@ for (const outcome of ["submitted", "confirmed"] as const) {
     dispatcher.close();
     services.runtime.close();
     services = bootNodeServices({ dataDir, label: "README test" });
-    attachNodeWork({ services, env: {}, envLoaded: [] }).recover();
+    recoverNodeTasks(services, services.conductor.newId("boot"));
     const restarted = services.runtime.db;
     const confirmed = outcome === "confirmed";
     expect(getTask(restarted, task.taskId)?.state).toBe(confirmed ? "succeeded" : "uncertain");
@@ -255,8 +255,8 @@ for (const boundary of ["queued", "running", "verifying"] as const) {
     dispatcher.close();
     services.runtime.close();
     services = bootNodeServices({ dataDir, label: "README test" });
-    const work = attachNodeWork({ services, env: {}, envLoaded: [] });
-    work.recover();
+    const boot = services.conductor.newId("boot");
+    recoverNodeTasks(services, boot);
     const restarted = services.runtime.db;
     expect(getTask(restarted, id)?.state).toBe(boundary === "queued" ? "failed" : "succeeded");
     const review = (await check()).body;
@@ -265,7 +265,7 @@ for (const boundary of ["queued", "running", "verifying"] as const) {
       expect(review).not.toHaveProperty("undoAvailable", true);
     } else expect(review).toEqual({ status: "undone", digest: binding.digest });
     const count = messagesSince(restarted, conversationId, 0).length;
-    work.recover();
+    recoverNodeTasks(services, boot);
     expect(messagesSince(restarted, conversationId, 0)).toHaveLength(count);
     expect(effectsForTask(restarted, id)).toEqual(effects);
     expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(after);
