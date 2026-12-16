@@ -136,6 +136,7 @@ export function workerCapabilitiesFor(ref: string): readonly string[] {
  * package, which only declares what a worker is allowed to be granted.
  */
 export * from "./managed-worktree.ts";
+export * from "./worktree-diff.ts";
 export * from "./worktree.ts";
 
 export const EXECUTION_STATUS = "descriptors-real-implementations-supplied-by-worker";

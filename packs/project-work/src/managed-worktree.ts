@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { mkdir, rmdir } from "node:fs/promises";
+import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -33,8 +33,8 @@ export interface ManagedWorktree {
   /** The worktree the worker is given. */
   path: string;
   branch: string;
-  /** The commit the worktree started from. */
-  baseSha: string;
+  /** The admitted commit. An older task with no recorded base can continue, but cannot claim a bound diff. */
+  baseSha: string | undefined;
   /** True when a worktree for this task already existed and was reused, as after an approval or a restart. */
   reused: boolean;
 }
@@ -50,6 +50,22 @@ function safeName(taskId: string): string {
 
 export function managedBranchFor(taskId: string): string {
   return `clarkcant/task-${safeName(taskId)}`;
+}
+
+/** A stable repository identifier for a task. Avoid disclosing local paths in run evidence. */
+export function managedRepositoryId(taskId: string, repoPath: string): string {
+  return createHash("sha256").update(JSON.stringify([taskId, canonical(repoPath)])).digest("hex");
+}
+
+// A worker can change HEAD and every file in its checkout. Keep the original revision in the node's
+// directory, outside that grant and the task folder removed on clean checkout. The branch outlives both.
+function baseFile(worktreesDir: string, taskId: string, repoPath: string): string {
+  return join(resolve(worktreesDir), `.base-${managedRepositoryId(taskId, repoPath)}`);
+}
+
+export async function managedBaseSha(worktreesDir: string, taskId: string, repoPath: string): Promise<string | undefined> {
+  const sha = await readFile(baseFile(worktreesDir, taskId, repoPath), "utf8").catch(() => undefined);
+  return sha !== undefined && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? sha : undefined;
 }
 
 /**
@@ -152,7 +168,7 @@ export async function ensureManagedWorktree(
   try {
     for (const candidate of [path, earlier]) {
       if (existsSync(candidate) && (await isRegisteredWorktree(gitRun, repo, candidate))) {
-        const baseSha = await gitRun(["rev-parse", "HEAD"], candidate);
+        const baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
         return {
           ok: true,
           worktree: { taskId: input.taskId, repoPath: repo, path: candidate, branch, baseSha, reused: true },
@@ -162,15 +178,20 @@ export async function ensureManagedWorktree(
     await mkdir(dirname(path), { recursive: true });
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
+    let baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
     if (await branchExists(gitRun, repo, branch)) {
       await gitRun(["worktree", "prune"], repo);
       await gitRun(["worktree", "add", path, branch], repo);
     } else {
-      await gitRun(["worktree", "add", "-b", branch, path, identity.headSha], repo);
+      if (baseSha === undefined) {
+        baseSha = identity.headSha;
+        await writeFile(baseFile(input.worktreesDir, input.taskId, repo), baseSha, { mode: 0o600, flag: "wx" });
+      }
+      await gitRun(["worktree", "add", "-b", branch, path, baseSha], repo);
     }
     return {
       ok: true,
-      worktree: { taskId: input.taskId, repoPath: repo, path, branch, baseSha: identity.headSha, reused: false },
+      worktree: { taskId: input.taskId, repoPath: repo, path, branch, baseSha, reused: false },
     };
   } catch (cause) {
     return {

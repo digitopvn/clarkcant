@@ -17,6 +17,7 @@ import {
   MODEL_DATA_CLASS_UNAVAILABLE,
   dataClassOfText,
   isTerminal,
+  runRecordSchema,
 } from "@clarkcant/contracts";
 import {
   acquireLease,
@@ -40,13 +41,17 @@ import {
   type PolicyDecision,
 } from "@clarkcant/core";
 import {
+  CONTROLLED_CODE_TASK,
+  captureManagedDiff,
+  checkManagedDiff,
   ensureManagedWorktree,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   workerCapabilitiesFor,
+  type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { hostText } from "./host-text.ts";
@@ -474,6 +479,28 @@ function narrowEvidenceKind(
  */
 export function settlingEvidence<T extends { verdict: string }>(evidence: readonly T[]): T | undefined {
   return evidence.find((piece) => piece.verdict !== "verified") ?? evidence.at(-1);
+}
+
+/** Host-only lookup. The revision is the one admitted to the worker, before settlement advanced the task. */
+export async function readTaskDiff(
+  deps: Pick<TaskDispatcherDeps, "conductor" | "ownedRoots" | "worktreesDir">,
+  input: { taskId: string; runId: string; taskRevision: number; repoPath: string },
+): Promise<ManagedDiffStatus> {
+  const { db, nodeId, now } = deps.conductor;
+  const task = getTask(db, input.taskId);
+  if (!deps.worktreesDir || task?.executionNodeId !== nodeId
+    || !task.resources?.some((resource) => resource.kind === "repository" && resource.path === input.repoPath)
+    || containingRoot(ownedResources(deps.ownedRoots()), input.repoPath) === undefined) {
+    return { status: "unavailable" };
+  }
+  const row = oneRow<{ document: string }>(
+    db, "SELECT document FROM runs WHERE task_id = ? AND run_id = ? AND task_revision = ?",
+    input.taskId, input.runId, input.taskRevision,
+  );
+  if (!row) return { status: "unavailable" };
+  const record = runRecordSchema.safeParse(parseJson(row.document, "runs.document"));
+  if (!record.success || record.data.executionNodeId !== nodeId) return { status: "unavailable" };
+  return checkManagedDiff(record.data, { ...input, worktreesDir: deps.worktreesDir() }, now);
 }
 
 /**
@@ -1031,6 +1058,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
+      const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
         brief: {
@@ -1103,6 +1131,28 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // reported before then is reported without knowing whether one of its effects landed. A browser action the same.
       await broker?.idle();
       await browser?.idle();
+
+      // Pin what the host actually saw, separately from the worker's claims and the single observation
+      // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
+      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
+        const report = result.record;
+        const matches = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
+          && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId;
+        const observations = [];
+        if (matches) {
+          for (const tree of worktrees) observations.push(await captureManagedDiff(tree, at));
+        }
+        const current = getTask(deps.conductor.db, job.taskId);
+        if (current !== undefined) {
+          recordRun(deps.conductor.db, {
+            runId, taskId: job.taskId, taskRevision: task.revision, executionNodeId: job.executionNodeId,
+            leaseEpoch: lease.lease.epoch, startedAt, endedAt: at(),
+            evidence: matches && current.revision === task.revision && current.state === "running"
+              ? observations
+              : [{ kind: "file-diff", verdict: "not-verified", observedAt: at(), summary: "The run or task revision changed." }],
+          });
+        }
+      }
 
       if (wallClockExceeded) {
         journal((j) => j.taskEnded(job.taskId, "failed"));

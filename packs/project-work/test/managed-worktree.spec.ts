@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
+import type { Instant } from "@clarkcant/contracts";
+
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import {
   ensureManagedWorktree,
@@ -12,6 +14,7 @@ import {
   removeEmptyTaskFolder,
   removeManagedWorktree,
 } from "../src/managed-worktree.ts";
+import { captureManagedDiff } from "../src/worktree-diff.ts";
 
 /**
  * A task's own worktree.
@@ -26,6 +29,7 @@ import {
  * takes 3.5 s alone took up to 19 s there. The budget is that worst case with room to spare.
  */
 const { it, settled } = trackedTests(60_000);
+const now = () => new Date().toISOString() as Instant;
 
 let dirs: string[] = [];
 
@@ -137,6 +141,8 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     if (!againA.ok || !againB.ok) throw new Error("the worktrees were not found again");
     expect([againA.worktree.path, againA.worktree.reused]).toEqual([a.worktree.path, true]);
     expect([againB.worktree.path, againB.worktree.reused]).toEqual([b.worktree.path, true]);
+    expect(againA.worktree.baseSha).toBe(a.worktree.baseSha);
+    expect(againB.worktree.baseSha).toBe(b.worktree.baseSha);
   });
 
   it("continues in the worktree a task made before tasks could name several repositories", async () => {
@@ -151,6 +157,8 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     if (!made.ok) throw new Error(made.message);
     expect(made.worktree.reused).toBe(true);
     expect(made.worktree.path).toBe(earlier);
+    expect(made.worktree.baseSha).toBeUndefined();
+    expect(await captureManagedDiff(made.worktree, now)).toMatchObject({ verdict: "not-verified" });
     expect(readFileSync(join(made.worktree.path, "progress.txt"), "utf8")).toBe("half done\n");
   });
 
@@ -163,6 +171,46 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     expect(made.ok).toBe(false);
     if (made.ok) return;
     expect(made.code).toBe("NOT_A_REPOSITORY");
+  });
+});
+
+describe("a task's Git diff", () => {
+  it("keeps the admitted base across cleanup and binds HEAD and the index even when file bytes stay the same", async () => {
+    const repo = makeRepo();
+    const input = { repoPath: repo, worktreesDir: tempDir("managed-worktrees"), taskId: "task_review" };
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const file = join(tree.path, "readme.txt");
+    writeFileSync(file, "committed work\n");
+    git(tree.path, ["commit", "-am", "work"]);
+    const first = await captureManagedDiff(tree, now);
+    expect(first.verdict).toBe("verified");
+    expect(first.ref).toContain(`:${git(repo, ["rev-parse", "HEAD"])}:${git(tree.path, ["rev-parse", "HEAD"])}`);
+    expect(await removeManagedWorktree(tree)).toEqual({ removed: true });
+    git(repo, ["commit", "--allow-empty", "-m", "unrelated"]);
+    const again = await ensureManagedWorktree(input);
+    if (!again.ok) throw new Error(again.message);
+    expect(again.worktree.baseSha).toBe(tree.baseSha);
+    expect(await captureManagedDiff(again.worktree, now)).toMatchObject({ ref: first.ref, digest: first.digest });
+
+    git(tree.path, ["commit", "--allow-empty", "-m", "new revision"]);
+    const moved = await captureManagedDiff(again.worktree, now);
+    expect(moved.digest).toBe(first.digest);
+    expect(moved.ref).not.toBe(first.ref);
+    writeFileSync(file, "staged only\n");
+    git(tree.path, ["add", "readme.txt"]);
+    writeFileSync(file, "committed work\n");
+    const staged = await captureManagedDiff(again.worktree, now);
+    expect(staged.verdict).toBe("verified");
+    expect(staged.digest).not.toBe(moved.digest);
+    expect(git(tree.path, ["show", ":readme.txt"])).toBe("staged only");
+    expect(readFileSync(file, "utf8")).toBe("committed work\n");
+
+    git(tree.path, ["switch", "-c", "another-branch"]);
+    const unavailable = await captureManagedDiff(again.worktree, now);
+    expect(unavailable.verdict).toBe("not-verified");
+    expect(unavailable.digest).toBeUndefined();
   });
 });
 
