@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -104,7 +104,7 @@ function heldArtifact(artifactId: string, bytes: Uint8Array, mimeType: string, o
   } as never);
 }
 
-function heldAttachment(attachmentId: string, bytes: Uint8Array, filename: string, mime: string, kind: "pdf" | "text" | "audio"): void {
+function heldAttachment(attachmentId: string, bytes: Uint8Array, filename: string, mime: string, kind: "pdf" | "text" | "audio"): string {
   const blob = writeBlob({ dataDir: dir, bytes, extension: filename.split(".").at(-1) ?? "bin" });
   insertAttachment(services.runtime.db, {
     attachmentId,
@@ -118,6 +118,7 @@ function heldAttachment(attachmentId: string, bytes: Uint8Array, filename: strin
     blobPath: blob.blobPath,
     createdAt: AT,
   } as never);
+  return blob.blobPath;
 }
 
 function pdf(pages: readonly string[]): Uint8Array {
@@ -262,6 +263,13 @@ describe("placing an audio player from an allowed URL", () => {
 });
 
 describe("placing an audio player from a file the conversation holds", () => {
+  it("refuses another valid WAV of the same size before placing the player", async () => {
+    const path = heldAttachment("att_voice", toneWav({ seconds: 1 }), "voice.wav", "audio/wav", "audio");
+    writeFileSync(path, toneWav({ seconds: 1, frequency: 880 }));
+    await expect(place(AUDIO.id, { title: "Voice note", attachmentId: "att_voice" })).rejects.toThrow("no longer matches");
+    expect(instanceRows()).toBe(0);
+  });
+
   it("plays an artifact after checking its bytes, with the length read from the file", async () => {
     heldArtifact("art_tone", toneWav({ seconds: 3 }), "audio/x-wav");
     const block = await place(AUDIO.id, { title: "Tone", artifactId: "art_tone" });
@@ -348,6 +356,13 @@ describe("the player's state", () => {
 });
 
 describe("placing a document preview", () => {
+  it("refuses a substituted PDF before storing preview text", async () => {
+    const path = heldAttachment("att_report", pdf(["original"]), "report.pdf", "application/pdf", "pdf");
+    writeFileSync(path, pdf(["replaced"]));
+    await expect(place(DOCUMENT.id, { attachmentId: "att_report" })).rejects.toThrow("no longer matches");
+    expect(instanceRows()).toBe(0);
+  });
+
   it("reads a PDF attachment's text into pages and counts the PDF's own pages", async () => {
     heldAttachment("att_report", pdf(["First page text", "Second page text"]), "report.pdf", "application/pdf", "pdf");
     const block = await place(DOCUMENT.id, { attachmentId: "att_report", title: "Quarterly report" });

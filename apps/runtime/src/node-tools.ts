@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 
 import {
   ATTACHMENT_LIMITS,
@@ -38,7 +37,7 @@ import {
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
-import { blobsDir, readBlob } from "./blobs.ts";
+import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
 import { createAskUserQuestionTool } from "./ask-user-question.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
@@ -705,21 +704,6 @@ export function createReadAttachmentTool(input: {
         return { text: "Không có tệp đính kèm nào với id đó trong cuộc hội thoại này." };
       }
 
-      // An image is handed over as an image: the model receives the picture itself, so a question about what is
-      // in it is answered from the picture rather than from its file name. The sentence beside it stays, because
-      // a transcript that shows only an image loses which file it came from.
-      if (record.kind === "image") {
-        const picture = readBlob({
-          dataDir: input.dataDir,
-          blobPath: join(blobsDir(input.dataDir), record.blobPath.split(/[/\\]/).at(-1) ?? ""),
-        });
-        if (!picture.ok) return { text: `${record.filename}: ${picture.message}` };
-        return {
-          text: `Ảnh “${record.filename}” (${record.mime}, ${record.sizeBytes} byte) ở dưới.`,
-          image: { mimeType: record.mime, dataBase64: Buffer.from(picture.bytes).toString("base64") },
-        };
-      }
-
       // Sound has no reader on this node. Its bytes decoded as text would be noise the model then describes, so the
       // answer says what the file is and that its content cannot be heard here.
       if (record.kind === "audio") {
@@ -728,11 +712,16 @@ export function createReadAttachmentTool(input: {
         };
       }
 
-      const blob = readBlob({
-        dataDir: input.dataDir,
-        blobPath: join(blobsDir(input.dataDir), record.blobPath.split(/[/\\]/).at(-1) ?? ""),
-      });
+      const blob = readAttachmentBytes(input.dataDir, attachmentRefFromRecord(record));
       if (!blob.ok) return { text: `${record.filename}: ${blob.message}` };
+
+      // The transcript names the file beside the picture, so the model knows which file it received.
+      if (record.kind === "image") {
+        return {
+          text: `Ảnh “${record.filename}” (${record.mime}, ${record.sizeBytes} byte) ở dưới.`,
+          image: { mimeType: record.mime, dataBase64: Buffer.from(blob.bytes).toString("base64") },
+        };
+      }
 
       // A PDF is read here rather than named: the issue this tool exists for asks for a file's content, and a PDF's
       // text can be recovered without a provider. What cannot be read comes back with the reason.

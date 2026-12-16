@@ -196,6 +196,9 @@ The origin stays with the work it started:
   within two minutes of authentication. Invalid selections end the session without a text-only retry.
   Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
   The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
+- Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
+  bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
+  returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
 - On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
   file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
   `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -253,6 +253,25 @@ describe("reading an attachment back", () => {
     expect(response.binary?.headers?.["x-content-type-options"]).toBe("nosniff");
     expect(response.binary?.headers?.["content-disposition"]).toContain("inline");
     expect(Buffer.from(response.binary?.bytes ?? new Uint8Array()).toString("utf8")).toBe("noi dung that");
+  });
+
+  it.each(["replaced", "original with a tail", "short"])("keeps metadata but refuses content changed to %s", async (replacement) => {
+    const created = await upload({
+      conversationId,
+      filename: "notes.txt",
+      mime: "text/plain",
+      contentBase64: base64("original"),
+    });
+    const { attachmentRef } = created.body as RefBody;
+    const path = `/attachments/${attachmentRef.attachmentId}`;
+    writeFileSync(join(dir, "blobs", attachmentRef.blobRef), replacement);
+
+    const response = await request("GET", `${path}/content`);
+    expect(response.status).toBe(410);
+    expect(response.body).toMatchObject({ code: "BLOB_MISSING", message: expect.stringContaining("no longer matches") });
+    expect(response.binary).toBeUndefined();
+    expect(JSON.stringify(response.body)).not.toContain(attachmentRef.blobRef);
+    expect(await request("GET", path)).toMatchObject({ status: 200, body: { attachmentRef } });
   });
 
   it("downloads a pdf rather than rendering it in place", async () => {

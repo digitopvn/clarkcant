@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,7 +21,9 @@ import {
 
 import {
   attachmentBrief,
+  attachmentBytesMatch,
   attachmentRefFromRecord,
+  readAttachmentBytes,
   releaseConversationAttachments,
 } from "../src/attachments.ts";
 import { blobsDir, readBlob, sniffContentType, writeBlob } from "../src/blobs.ts";
@@ -193,6 +195,18 @@ describe("the bytes decide the type", () => {
 });
 
 describe("attachments are scoped, counted and releasable", () => {
+  it("requires the recorded size even when the digest matches and keeps stored paths inside the blob root", () => {
+    const ref = store({ attachmentId: "att_1", bytes: text("original"), extension: "txt", kind: "text", mime: "text/plain", filename: "a.txt" });
+    const record = getAttachment(db, ref.attachmentId, PRINCIPAL);
+    if (record === undefined) throw new Error("missing attachment");
+
+    expect(readAttachmentBytes(dir, { ...ref, sizeBytes: ref.sizeBytes + 1 })).toMatchObject({ ok: false, code: "BLOB_MISSING" });
+    expect(readAttachmentBytes(dir, { ...record, blobPath: join(dir, ref.blobRef) })).toMatchObject({
+      ok: false,
+      code: "BLOB_PATH_ESCAPES_ROOT",
+    });
+  });
+
   it("counts usage per principal from the rows, not from the disk", () => {
     store({ attachmentId: "att_1", bytes: text("12345"), extension: "txt", kind: "text", mime: "text/plain", filename: "a.txt" });
     store({ attachmentId: "att_2", bytes: text("1234567890"), extension: "txt", kind: "text", mime: "text/plain", filename: "b.txt" });
@@ -240,6 +254,25 @@ describe("attachments are scoped, counted and releasable", () => {
 });
 
 describe("the brief a turn carries", () => {
+  it("never inlines a same-size replacement after the selected file passed verification", async () => {
+    const ref = store({
+      attachmentId: "att_selected",
+      bytes: text("original"),
+      extension: "txt",
+      kind: "text",
+      mime: "text/plain",
+      filename: "notes.txt",
+    });
+    expect(await attachmentBytesMatch(dir, [ref], new AbortController().signal)).toBe(true);
+    writeFileSync(join(blobsDir(dir), ref.blobRef), "replaced");
+
+    const brief = attachmentBrief({ refs: [ref], dataDir: dir });
+    expect(brief).not.toContain("replaced");
+    expect(brief).toContain("no longer matches");
+    expect(brief).not.toContain(dir);
+    expect(brief).not.toContain(ref.blobRef);
+  });
+
   it("is empty when there is nothing attached", () => {
     expect(attachmentBrief({ refs: [], dataDir: dir })).toBe("");
   });

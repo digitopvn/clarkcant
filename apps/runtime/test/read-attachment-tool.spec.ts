@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
-import { insertAttachment } from "@clarkcant/storage";
+import { getAttachment, insertAttachment } from "@clarkcant/storage";
 
 import { writeBlob } from "../src/blobs.ts";
 import { createReadAttachmentTool } from "../src/node-tools.ts";
@@ -85,6 +85,23 @@ async function read(attachmentId: unknown, conversationId = "conv_here"): Promis
 }
 
 describe("reading an attached file", () => {
+  it.each([
+    { kind: "text", mime: "text/plain", filename: "notes.txt", content: "original" },
+    { kind: "image", mime: "image/gif", filename: "picture.gif", content: "GIF89a\x01\x00\x01\x00original" },
+    { kind: "pdf", mime: "application/pdf", filename: "report.pdf", content: "%PDF-1.4\nstream\nBT (original) Tj ET\nendstream\n%%EOF" },
+  ] as const)("withholds a substituted $kind file before decoding it", async ({ kind, mime, filename, content }) => {
+    const attachmentId = store({ attachmentId: "att_selected", kind, mime, filename, bytes: Buffer.from(content) });
+    const record = getAttachment(services.runtime.db, attachmentId, owner());
+    if (record === undefined) throw new Error("missing attachment");
+    writeFileSync(record.blobPath, content.replace("original", "replaced"));
+
+    const result = await tool().execute({ attachmentId });
+    expect(result.image).toBeUndefined();
+    expect(result.text).toContain("no longer matches");
+    expect(result.text).not.toContain("replaced");
+    expect(result.text).not.toContain(dir);
+  });
+
   it("reads a text attachment that belongs to the conversation", async () => {
     const id = store({
       attachmentId: "att_text",

@@ -11,8 +11,8 @@ import {
 } from "@clarkcant/storage";
 
 import { storedBytesForPrincipal } from "../artifact-broker.ts";
-import { attachmentRefFromRecord } from "../attachments.ts";
-import { readBlob, sniffContentType, writeBlob } from "../blobs.ts";
+import { attachmentRefFromRecord, readAttachmentBytes } from "../attachments.ts";
+import { sniffContentType, writeBlob } from "../blobs.ts";
 import { contentDisposition } from "./content-disposition.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 
@@ -127,7 +127,7 @@ export function handleAttachmentRoutes(deps: AttachmentRouteDeps): GatewayRespon
     const record = getAttachment(runtime.db, attachmentId, principalId);
     if (record === undefined) return fail(404, "RESOURCE_NOT_FOUND", "that attachment is not on this node");
 
-    const blob = readBlob({ dataDir: runtime.dataDir, blobPath: record.blobPath });
+    const blob = readAttachmentBytes(runtime.dataDir, record);
     if (!blob.ok) {
       return fail(blob.code === "BLOB_MISSING" ? 410 : 500, blob.code, blob.message);
     }

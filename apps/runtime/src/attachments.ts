@@ -20,7 +20,7 @@ import {
   messageById,
 } from "@clarkcant/storage";
 
-import { blobsDir, readBlob, removeBlob } from "./blobs.ts";
+import { type BlobReadResult, blobsDir, readBlobRange, removeBlob } from "./blobs.ts";
 import { extractPdfText } from "./pdf-text.ts";
 
 /**
@@ -156,6 +156,34 @@ export async function attachmentBytesMatch(dataDir: string, refs: readonly Attac
   return true;
 }
 
+const REVISION_UNAVAILABLE: BlobReadResult = {
+  ok: false,
+  code: "BLOB_MISSING",
+  message: "the stored file no longer matches the attachment. Please attach it again.",
+};
+
+/**
+ * A queued turn may read a file long after selection. Verify the very buffer the caller will use,
+ * including bytes beyond the prompt budget. One extra byte detects an appended tail without reading
+ * an arbitrarily large replacement.
+ */
+export function readAttachmentBytes(dataDir: string, file: AttachmentRef | AttachmentRecord): BlobReadResult {
+  const { sizeBytes, sha256 } = file;
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > ATTACHMENT_LIMITS.maxBytes) return REVISION_UNAVAILABLE;
+  const blobPath = "blobRef" in file ? join(blobsDir(dataDir), file.blobRef) : file.blobPath;
+  let blob: BlobReadResult;
+  try {
+    blob = readBlobRange({ dataDir, location: { blobPath }, offset: 0, length: sizeBytes + 1 });
+  } catch {
+    return { ok: false, code: "BLOB_MISSING", message: "the stored bytes for that file could not be read" };
+  }
+  if (!blob.ok) return blob;
+  if (blob.bytes.byteLength !== sizeBytes || `sha256:${createHash("sha256").update(blob.bytes).digest("hex")}` !== sha256) {
+    return REVISION_UNAVAILABLE;
+  }
+  return blob;
+}
+
 /**
  * The files the most recent user message of a conversation carries.
  *
@@ -249,7 +277,7 @@ export function attachmentBrief(input: {
       continue;
     }
 
-    const blob = readBlob({ dataDir: input.dataDir, blobPath: join(blobsDir(input.dataDir), ref.blobRef) });
+    const blob = readAttachmentBytes(input.dataDir, ref);
     if (!blob.ok) {
       lines.push(`${header}: ${blob.message}`);
       continue;
