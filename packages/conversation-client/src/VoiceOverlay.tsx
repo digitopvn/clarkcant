@@ -1,8 +1,9 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import type { AppIntentDecision, VoiceState } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
+import type { VoiceAttachments } from "./attachments.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -101,6 +102,9 @@ export interface VoiceOverlayProps {
   client?: GatewayClient;
   /** Omitted before the first message of a conversation; the node then records nothing. */
   conversationId?: string;
+  /** The files chosen at open, independent of later changes in the composer. */
+  selectedFiles?: Pick<VoiceAttachments, "attachmentIds" | "filenames">;
+  onAttachmentsUsed?: () => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -161,6 +165,8 @@ export interface VoiceOverlayProps {
 export function VoiceOverlay({
   client,
   conversationId,
+  selectedFiles,
+  onAttachmentsUsed,
   onClose,
   onAnswered,
   onProgress,
@@ -177,6 +183,8 @@ export function VoiceOverlay({
   const effectiveUnblockedBy = unblockedBy ?? t("voice.defaultUnblockedBy");
   const [state, setState] = useState<VoiceState>("connecting");
   const [muted, setMuted] = useState(false);
+  const [filesUsed, setFilesUsed] = useState(false);
+  const fileNoteId = useId();
   /**
    * Whether the session is out of the way.
    *
@@ -232,29 +240,17 @@ export function VoiceOverlay({
   /** Rolling levels, newest last. A ref because it is read per frame and only summarised into bars. */
   const levels = useRef<number[]>(new Array(WAVEFORM_BARS).fill(0));
 
+  const opening = useRef<AbortController | undefined>(undefined);
   const endSession = useCallback((): void => {
+    opening.current?.abort();
     const session = sessionRef.current;
     sessionRef.current = undefined;
     void session?.end().catch(() => undefined);
     setMuted(false);
   }, []);
 
-  // A surface that unmounts mid-session must not leave the microphone open: leaving the voice view is
-  // the moment the recording stops, whether the user ended it or navigated away.
-  useEffect(() => endSession, [endSession]);
-
-  const startingRef = useRef(false);
-  const start = useCallback((): void => {
-    /*
-     * One session per request, guarded synchronously.
-     *
-     * `sessionRef` is only assigned once the session has actually opened, so a second call arriving while the first
-     * was still connecting passed the check and opened a second socket. In development React mounts an effect twice,
-     * which made that the rule rather than the exception: measured in a real browser, one click produced two voice
-     * sessions, the second refused `VOICE_SESSION_BUSY`, with the surface still reading that it was listening. The guard
-     * is therefore set before anything is awaited, and cleared wherever an attempt ends.
-     */
-    if (client === undefined || startingRef.current || sessionRef.current !== undefined) return;
+  const start = (signal: AbortSignal): void => {
+    if (client === undefined || signal.aborted) return;
     /*
      * A session with no conversation cannot answer.
      *
@@ -267,7 +263,6 @@ export function VoiceOverlay({
       setState("failed");
       return;
     }
-    startingRef.current = true;
     setProblem(undefined);
     setAnswerProblem(undefined);
     setRecordedMessages(undefined);
@@ -277,9 +272,17 @@ export function VoiceOverlay({
 
     void client
       .openVoiceSession({
-        ...(conversationId === undefined ? {} : { conversationId }),
+        conversationId,
+        signal,
+        ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         events: {
           onState: setState,
+          onAttachmentsUsed: () => {
+            if (signal.aborted) return;
+            setFilesUsed(true);
+            onAttachmentsUsed?.();
+            onAnswered?.();
+          },
           onTranscript: (update) => {
             // A transcript means the path is working again, so a failure from an earlier sentence is
             // no longer news.
@@ -322,7 +325,6 @@ export function VoiceOverlay({
             setProblem(message);
             setState("failed");
             sessionRef.current = undefined;
-            startingRef.current = false;
           },
           onRefused: (refusal) => {
             // Only the refusal that has something to do about it sets this: the name comes from the node, so the field
@@ -335,7 +337,6 @@ export function VoiceOverlay({
             setRecordedMessages(count);
             setState("ended");
             sessionRef.current = undefined;
-            startingRef.current = false;
             // A sentence the agent could not answer is still written, by the fallback, when the session
             // closes. Asking once more here is what makes that visible without a reload.
             onAnswered?.();
@@ -343,27 +344,33 @@ export function VoiceOverlay({
         },
       })
       .then((session) => {
+        if (signal.aborted) {
+          void session.end().catch(() => undefined);
+          return;
+        }
         sessionRef.current = session;
         // Before the first captured audio leaves the page: the session resolves in the same turn capture starts, and
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
-        startingRef.current = false;
         setState(session.state);
       })
       .catch((cause: unknown) => {
+        if (signal.aborted) return;
         // The node's refusal is worded for a person, so it is shown as it arrived.
         setProblem(cause instanceof Error ? cause.message : t("voice.startFailedGeneric"));
         setState("failed");
         sessionRef.current = undefined;
-        startingRef.current = false;
       });
-  }, [client, conversationId, onAnswered, t]);
+  };
 
-  // Opening the view is the act of starting to talk: the button that opened it said "voice", and a
-  // surface that then waits for a second confirmation is a step nobody asked for.
+  // Start once per opening. A language change or a later chip must never retry a selection.
+  // During React's development effect replay the first signal is already cancelled by the microtask.
   useEffect(() => {
-    start();
-  }, [start]);
+    const controller = new AbortController();
+    opening.current = controller;
+    queueMicrotask(() => start(controller.signal));
+    return endSession;
+  }, [client, conversationId, endSession]);
 
   const toggleMute = useCallback((): void => {
     const next = !muted;
@@ -372,6 +379,7 @@ export function VoiceOverlay({
   }, [muted]);
 
   const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
+  const fileState = filesUsed ? "used" : live ? "pending" : "kept";
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
 
@@ -400,6 +408,14 @@ export function VoiceOverlay({
         role="dialog"
         aria-modal="true"
         aria-label={t("voice.dialogLabel")}
+        aria-describedby={selectedFiles === undefined ? undefined : fileNoteId}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            endSession();
+            onClose({ focusComposer: true });
+          }
+        }}
         data-voice-state={state}
         data-voice-level={level.toFixed(2)}
         data-voice-capture-frames={frames.captured}
@@ -427,7 +443,9 @@ export function VoiceOverlay({
           </div>
 
           <h1 className="cc-voice-headline">
-            {state === "failed"
+            {state === "connecting"
+              ? t("voice.state.connecting")
+              : state === "failed"
               ? t("voice.headline.failed")
               : state === "ended"
                 ? t("voice.headline.ended")
@@ -435,7 +453,15 @@ export function VoiceOverlay({
                   ? t("voice.micOff")
                   : t("voice.headline.listening")}
           </h1>
-          <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>
+          {live && state !== "connecting" && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
+          {selectedFiles !== undefined && (
+            <p className="cc-voice-sub" role="status" id={fileNoteId} data-voice-attachments={fileState}>
+              {t(selectedFiles.filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
+                .replace("{count}", String(selectedFiles.filenames.length))}
+              {" · "}<bdi>{selectedFiles.filenames.join(", ")}</bdi>{" · "}
+              {t(fileState === "used" ? "voice.filesUsed" : fileState === "pending" ? "voice.filesPending" : "voice.filesKept")}
+            </p>
+          )}
 
           <div className="cc-voice-wave" data-voice-wave="true" aria-hidden="true">
             {bars.map((height, index) => (
@@ -446,8 +472,8 @@ export function VoiceOverlay({
           </div>
 
           {problem !== undefined && (
-            <p className="cc-voice-problem" data-voice-problem="true">
-              {problem} — {effectiveUnblockedBy}
+            <p className="cc-voice-problem" role="alert" data-voice-problem="true">
+              {problem}{selectedFiles === undefined ? ` — ${effectiveUnblockedBy}` : null}
             </p>
           )}
           {needsKey !== undefined && client !== undefined && (
@@ -502,8 +528,8 @@ export function VoiceOverlay({
           )}
 
           {problem === undefined && answerProblem !== undefined && (
-            <p className="cc-voice-problem" data-voice-answer-problem="true">
-              {t("voice.answerProblem").replace("{message}", answerProblem)}
+            <p className="cc-voice-problem" role="alert" data-voice-answer-problem="true">
+              {live ? t("voice.answerProblem").replace("{message}", answerProblem) : answerProblem}
             </p>
           )}
 
@@ -545,7 +571,7 @@ export function VoiceOverlay({
             data-muted={muted ? "true" : "false"}
             aria-label={muted ? t("voice.unmute") : t("voice.mute")}
             onClick={toggleMute}
-            disabled={!live}
+            disabled={!live || state === "connecting"}
           >
             <span className="cc-voice-action-icon" aria-hidden="true">{muted ? "🎙" : "🔇"}</span>
             <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
@@ -566,6 +592,7 @@ export function VoiceOverlay({
             type="button"
             className="cc-voice-action cc-voice-action-end"
             data-voice-end="true"
+            autoFocus={selectedFiles !== undefined}
             aria-label={t("voice.end")}
             onClick={() => {
               endSession();

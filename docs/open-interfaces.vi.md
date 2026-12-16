@@ -183,6 +183,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. Client vẽ tin nhắn như vậy thành một dòng lặng lẽ của
   host bằng ngôn ngữ của chính client ("Đã duyệt — Clark tiếp tục") thay vì lời của người dùng, và xử lý y như vậy với
   mọi kind hoặc version nó không biết; tìm kiếm và phần tóm tắt cho phiên mới đều bỏ qua nó.
+- Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
+  cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
+  hiển thị. Trước khi gửi âm thanh, kiểm tra `ready` có `attachmentSelectionVersion: 1`. Nút mic thông thường không gửi tệp.
+  Lệnh ứng dụng, thao tác trên widget, câu trả lời cho yêu cầu xác nhận, câu hỏi đang chờ và bản chép lời tạm thời đều
+  giữ nguyên tệp đã chọn. Yêu cầu đầu tiên gửi cho agent sẽ dùng các tệp này. Trong hai phút kể từ khi xác thực, node
+  kiểm tra lại chủ sở hữu, hội thoại, thông tin tệp và mã băm nội dung. Nếu tệp không hợp lệ, phiên kết thúc mà không
+  tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
+  lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
+  Bản nháp gõ bằng chữ luôn được giữ riêng.
 - Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
   không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
   trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi

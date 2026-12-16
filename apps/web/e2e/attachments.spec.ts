@@ -246,6 +246,53 @@ test("the attachments are still in the timeline after a reload", async ({ page }
   await expect(page.locator("[data-attachment-block]").nth(1)).toContainText("anh.png");
 });
 
+test("speaking about four selected screenshots stores them once in order and preserves the draft", async ({ page }) => {
+  await openApp(page);
+  const draft = "Keep this as a separate typed request";
+  await page.locator("[data-composer]").fill(draft);
+  const files = [];
+  for (const [index, name] of ["z.png", "c.png", "a.png", "b.png"].entries()) {
+    const buffer = await page.screenshot({ clip: { x: 0, y: 20 * index, width: 560, height: 200 } });
+    files.push({ name, mimeType: "image/png", buffer });
+  }
+  await attach(page, files);
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(4);
+  const speak = page.locator('[data-voice-attachments-open="true"]');
+  await expect(speak).toBeEnabled();
+  await speak.press("Enter");
+  await expect(page.locator('[data-voice-attachments="used"]')).toBeVisible({ timeout: 20_000 });
+  mkdirSync(EVIDENCE, { recursive: true });
+  await page.screenshot({ path: join(EVIDENCE, "voice-four-screenshots.png"), fullPage: true });
+  await page.locator("[data-voice-end]").click();
+  await expect(chips(page)).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toHaveValue(draft);
+  await page.reload();
+  const turns = page.locator('[data-role="user"]').filter({ has: page.locator("[data-attachment-block]") });
+  await expect(turns).toHaveCount(1, { timeout: 15_000 });
+  await expect(turns).not.toContainText(draft);
+  const blocks = turns.locator("[data-attachment-block]");
+  await expect(blocks).toHaveCount(4);
+  for (const [index, file] of files.entries()) {
+    await expect(blocks.nth(index)).toContainText(file.name);
+    await expect.poll(() => blocks.nth(index).locator("img").evaluate((image) =>
+      image instanceof HTMLImageElement ? image.naturalWidth : 0)).toBe(560);
+  }
+});
+
+test("an ordinary voice session leaves unsent files in the composer", async ({ page }) => {
+  await openApp(page);
+  await attach(page, [TEXT]);
+  await expect(chips(page)).toHaveAttribute("data-attachment-state", "ready");
+  await page.locator('[data-voice-open="true"]').click();
+  await expect(page.locator(".cc-voice")).toContainText("audio giả lập từ thiết bị micro", { timeout: 20_000 });
+  await expect(page.locator("[data-voice-attachments]")).toHaveCount(0);
+  await page.locator("[data-voice-end]").click();
+  await expect(chips(page)).toHaveCount(1);
+  await expect(chips(page)).toContainText("ghi-chu.md");
+  await expect(page.locator('[data-role="user"]')).toBeVisible();
+  await expect(page.locator("[data-attachment-block]")).toHaveCount(0);
+});
+
 test("the image attachment renders as an image after reload", async ({ page }) => {
   mkdirSync(EVIDENCE, { recursive: true });
   await openApp(page);

@@ -333,6 +333,8 @@ export function Conversation({
   const {
     voiceOpen,
     setVoiceOpen,
+    selectedFiles,
+    openVoiceWithFiles,
     compactSurface,
     openVoice,
     scheduleVoiceRefresh,
@@ -656,7 +658,10 @@ export function Conversation({
           addFiles={addFiles}
           chips={chips}
           chipsKept={chipsKept}
-          onRemoveChip={(id) => dispatchChips({ type: "remove", id })}
+          onRemoveChip={(id) => {
+            if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
+            dispatchChips({ type: "remove", id });
+          }}
           references={references}
           draft={draft}
           setDraft={setDraft}
@@ -670,6 +675,7 @@ export function Conversation({
             composerInput.current?.focus();
           }}
           onOpenVoice={() => void openVoice()}
+          onOpenVoiceWithFiles={openVoiceWithFiles}
           modelAlias={modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}
@@ -810,13 +816,17 @@ export function Conversation({
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
+          {...(selectedFiles === undefined ? {} : {
+            selectedFiles,
+            onAttachmentsUsed: () => dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds }),
+          })}
           onAppIntent={appIntents.runIntent}
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           {...(focusedInstanceId === undefined ? {} : { focusedInstanceId })}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
-            if (focusComposer) composerInput.current?.focus();
+            if (focusComposer || selectedFiles !== undefined) composerInput.current?.focus();
           }}
         />
       )}

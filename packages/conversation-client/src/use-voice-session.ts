@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { GatewayClient } from "./api.ts";
+import type { VoiceAttachments } from "./attachments.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /** How often the conversation is re-read while a spoken turn runs, at most. */
@@ -15,6 +16,8 @@ export interface VoiceSessionState {
    */
   voiceOpen: boolean;
   setVoiceOpen: (open: boolean) => void;
+  selectedFiles: VoiceAttachments | undefined;
+  openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
    * Whether this window is showing the compact surface only.
    *
@@ -69,7 +72,20 @@ export function useVoiceSession({
   refreshTimeline,
   t,
 }: VoiceSessionDeps): VoiceSessionState {
-  const [voiceOpen, setVoiceOpen] = useState(false);
+  // The selection belongs to this opening only. Closing or leaving its conversation discards it.
+  const [voice, setVoice] = useState<{ client: GatewayClient; conversationId: string; files?: VoiceAttachments }>();
+  const voiceOpen = voice?.client === client && voice.conversationId === conversationId;
+  const setVoiceOpen = useCallback((open: boolean) => {
+    if (!open) setVoice(undefined);
+    else if (conversationId !== undefined) setVoice((current) => current ?? { client, conversationId });
+  }, [client, conversationId]);
+  const openVoiceWithFiles = (files: VoiceAttachments): void => {
+    // A ready chip was already stored in this conversation, including one made for the first upload.
+    if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
+  };
+  useEffect(() => {
+    if (voice !== undefined && !voiceOpen) setVoice(undefined);
+  }, [voice, voiceOpen]);
   const [compactSurface] = useState(
     () => new URLSearchParams(window.location.search).get("cc-compact") === "1",
   );
@@ -98,7 +114,7 @@ export function useVoiceSession({
     try {
       const target = (await client.createConversation("Conversation")).conversationId;
       onConversationCreated(target);
-      setVoiceOpen(true);
+      setVoice({ client, conversationId: target });
       return undefined;
     } catch (cause) {
       // Said where the person is looking, and the microphone stays off: a session that cannot
@@ -108,7 +124,7 @@ export function useVoiceSession({
       onOpenFailed(reason);
       return reason;
     }
-  }, [client, conversationId, onConversationCreated, onOpenFailed, t]);
+  }, [client, conversationId, onConversationCreated, onOpenFailed, setVoiceOpen, t]);
 
   /*
    * The compact surface opens voice by itself.
@@ -120,5 +136,5 @@ export function useVoiceSession({
     if (compactSurface) void openVoice();
   }, [compactSurface, openVoice]);
 
-  return { voiceOpen, setVoiceOpen, compactSurface, openVoice, scheduleVoiceRefresh };
+  return { voiceOpen, setVoiceOpen, selectedFiles: voice?.files, openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh };
 }

@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { join } from "node:path";
 
 import {
   ATTACHMENT_LIMITS,
+  attachmentRefSchema,
   type AttachmentRef,
   type AttachmentKind,
   type MessageRecord,
@@ -131,6 +134,26 @@ export function resolveAttachmentRefs(input: {
     refs.push(attachmentRefFromRecord(record));
   }
   return { ok: true, refs };
+}
+
+/** Verify the selected revision without blocking the voice socket on up to eight large files. */
+export async function attachmentBytesMatch(dataDir: string, refs: readonly AttachmentRef[], signal: AbortSignal): Promise<boolean> {
+  for (const ref of refs) {
+    if (!attachmentRefSchema.safeParse(ref).success || ref.sizeBytes > ATTACHMENT_LIMITS.maxBytes) return false;
+    const hash = createHash("sha256");
+    let size = 0;
+    try {
+      // end is inclusive. One extra byte distinguishes a longer file with an unchanged prefix.
+      for await (const chunk of createReadStream(join(blobsDir(dataDir), ref.blobRef), { end: ref.sizeBytes, signal })) {
+        size += chunk.length;
+        hash.update(chunk);
+      }
+    } catch {
+      return false;
+    }
+    if (size !== ref.sizeBytes || `sha256:${hash.digest("hex")}` !== ref.sha256) return false;
+  }
+  return true;
 }
 
 /**

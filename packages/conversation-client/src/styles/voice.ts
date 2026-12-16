@@ -112,6 +112,7 @@ export const VOICE_CSS = `
 .cc-voice-orb-canvas { border-radius: var(--cc-radius-pill); display: block; }
 .cc-voice-headline { margin: 0; font-size: var(--cc-text-heading-md); font-weight: 600; }
 .cc-voice-sub { margin: 0; color: var(--cc-text-muted); }
+.cc-voice-sub[data-voice-attachments] { max-width: min(52ch, 100%); overflow-wrap: anywhere; font-size: var(--cc-text-body-sm); }
 .cc-voice-wave {
   display: flex; align-items: center; justify-content: center; gap: 4px;
   height: 64px; width: min(420px, 100%);

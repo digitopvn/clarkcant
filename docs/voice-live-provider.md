@@ -35,6 +35,10 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 
 Chromium plays the file once through the browser's microphone capture worklet. The test observes non-silent audio on `/voice`, a user transcription fragment and a final Settings request outside the registry. It requires a `settings.tab` decision for `ai` with an agent-issued `controlId`, a visible selected AI tab, and a matching page report with `ran: true` accepted by the node. That accepted report is what [the tool](../apps/runtime/src/node-tools.ts) uses to answer `done`.
 
+## Ask about a selected file
+
+Use the microphone settings above with a different WAV. Ask “Read the attached file and tell me its exact verification code.” Change the filter to `--grep "spoken file question"`. The test uploads a text file with a new random value, speaks through the microphone, waits for the storage receipt, and checks the exact answer before and after reload. The model provider receives the file contents. The recording contains no answer. Run each microphone test separately with the matching recording.
+
 ## Run only the text tests
 
 Leave `CC_LIVE_PROVIDER_TEST=1` set, unset `CC_LIVE_VOICE_WAV`, then run `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. In PowerShell, clear the path with `Remove-Item Env:CC_LIVE_VOICE_WAV`. These tests submit completed sentences to `POST /voice-live/utterance` and check Settings and Home against the click path. They bypass speech recognition. Clear the opt-in variables before running other suites.

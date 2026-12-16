@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { startVoiceSession } from "../src/voice-session.ts";
+import { CATALOGS } from "../src/i18n/messages.ts";
+import { startVoiceSession, type StartVoiceSessionOptions, type VoiceSessionEvents } from "../src/voice-session.ts";
 
 /**
  * T68: mute and end stop capture on the real transport.
@@ -38,7 +39,7 @@ interface Frame {
  * node does - and it means `end` does not sit through its two-second fallback waiting for an acknowledgement that
  * a stub never sends.
  */
-function harness(): {
+function harness(attachmentSelectionVersion?: number): {
   sent: Frame[];
   tracks: { enabled: boolean; stopped: number; stop(): void }[];
   deliver: (data: string | ArrayBuffer | Blob) => void;
@@ -97,7 +98,7 @@ function harness(): {
         // frame sent during registration would arrive before anybody was listening for it - which is exactly what
         // made the first version of this harness hang.
         queueMicrotask(() => {
-          emit("message", { data: JSON.stringify({ type: "ready", willRecord: false }) });
+          emit("message", { data: JSON.stringify({ type: "ready", willRecord: false, attachmentSelectionVersion }) });
         });
       }
     },
@@ -151,7 +152,11 @@ function harness(): {
   };
 }
 
-async function open(h: ReturnType<typeof harness>): Promise<Awaited<ReturnType<typeof startVoiceSession>>> {
+async function open(
+  h: ReturnType<typeof harness>,
+  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "signal" | "mediaDevices"> = {},
+  events: Partial<VoiceSessionEvents> = {},
+): Promise<Awaited<ReturnType<typeof startVoiceSession>>> {
   return startVoiceSession({
     nodeBaseUrl: "http://127.0.0.1:9",
     token: "a-token",
@@ -162,14 +167,111 @@ async function open(h: ReturnType<typeof harness>): Promise<Awaited<ReturnType<t
       onTranscript: () => undefined,
       onError: () => undefined,
       onEnded: () => undefined,
+      ...events,
     },
     createSocket: () => h.socket as unknown as WebSocket,
     createAudioContext: () => h.context as unknown as AudioContext,
     mediaDevices: {
       getUserMedia: () => Promise.resolve({ getTracks: () => h.tracks } as unknown as MediaStream),
     },
+    ...options,
   });
 }
+
+describe("files for one spoken request", () => {
+  const files = { conversationId: "conv_files", attachmentIds: ["att_z", "att_a"] };
+  const receipt = JSON.stringify({ type: "attachments-used", attachmentIds: files.attachmentIds });
+
+  it("keeps ordinary voice compatible and ignores unsolicited receipts", async () => {
+    const h = harness();
+    let used = 0;
+    const session = await open(h, { conversationId: files.conversationId }, { onAttachmentsUsed: () => used++ });
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", conversationId: files.conversationId }]);
+    h.deliver(receipt);
+    expect(used).toBe(0);
+    await session.end();
+  });
+
+  it("sends only selected ids in order and accepts one exact receipt, never a transcript or a partial match", async () => {
+    const h = harness(1);
+    let used = 0;
+    const session = await open(h, files, { onAttachmentsUsed: () => used++ });
+    expect(h.sent).toEqual([{
+      type: "auth", token: "a-token", conversationId: files.conversationId,
+      attachmentSelection: { version: 1, attachmentIds: files.attachmentIds },
+    }]);
+    for (const final of [false, true]) h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "ghép lại", final }));
+    for (const attachmentIds of [undefined, ["att_z"], ["att_a", "att_z"], ["att_z", "att_other"], "att_z"]) {
+      h.deliver(JSON.stringify({ type: "attachments-used", attachmentIds }));
+    }
+    expect(used).toBe(0);
+    h.deliver(receipt);
+    h.deliver(receipt);
+    expect(used).toBe(1);
+    await session.end();
+  });
+
+  it.each([undefined, 2])("stops before microphone permission with unsupported file version %s", async (version) => {
+    const h = harness(version);
+    let requested = false;
+    await expect(open(h, {
+      ...files,
+      mediaDevices: { getUserMedia: async () => {
+        requested = true;
+        return { getTracks: () => h.tracks } as unknown as MediaStream;
+      } },
+    })).rejects.toThrow(CATALOGS.vi["voice.filesUnsupported"]);
+    h.deliver(JSON.stringify({ type: "ready", attachmentSelectionVersion: 1 }));
+    expect(requested).toBe(false);
+    expect(h.audioSent).toEqual([]);
+    expect(h.contextClosed()).toBe(true);
+    expect(h.socket).toMatchObject({ readyState: 3 });
+  });
+
+  it("refuses invalid or unscoped files before sending an auth frame", async () => {
+    const h = harness(1);
+    await expect(open(h, { attachmentIds: files.attachmentIds })).rejects.toThrow(CATALOGS.vi["voice.filesInvalid"]);
+    await expect(open(h, { ...files, attachmentIds: ["att_z", "att_z"] })).rejects.toThrow(CATALOGS.vi["voice.filesInvalid"]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("releases a microphone granted after cancellation and never accepts a late receipt", async () => {
+    const h = harness(1);
+    const controller = new AbortController();
+    let used = 0;
+    const states: string[] = [];
+    let grant!: (stream: MediaStream) => void;
+    const pending = open(h, {
+      ...files, signal: controller.signal,
+      mediaDevices: { getUserMedia: () => new Promise((resolve) => { grant = resolve; }) },
+    }, { onAttachmentsUsed: () => used++, onState: (state) => states.push(state) });
+    h.deliver(JSON.stringify({ type: "state", state: "listening" }));
+    await Promise.resolve();
+    expect(states).not.toContain("listening");
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    grant({ getTracks: () => h.tracks } as unknown as MediaStream);
+    await Promise.resolve();
+    h.deliver(receipt);
+    expect(used).toBe(0);
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(h.audioSent).toEqual([]);
+    expect(h.contextClosed()).toBe(true);
+  });
+
+  it("keeps the files after a rejection and a closed session", async () => {
+    const h = harness(1);
+    let used = 0;
+    const errors: string[] = [];
+    const session = await open(h, files, { onAttachmentsUsed: () => used++, onError: (message) => errors.push(message) });
+    h.deliver(JSON.stringify({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: "Files expired" }));
+    expect(errors).toEqual(["Files expired"]);
+    expect(h.tracks[0]?.stopped).toBe(1);
+    await session.end();
+    h.deliver(receipt);
+    expect(used).toBe(0);
+  });
+});
 
 describe("voice playback", () => {
   const frame = new Int16Array(2400).buffer;

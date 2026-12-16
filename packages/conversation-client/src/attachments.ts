@@ -97,6 +97,20 @@ export function readyChipIds(chips: readonly AttachmentChip[]): string[] {
   return readyChips(chips).map((chip) => chip.id);
 }
 
+export interface VoiceAttachments {
+  attachmentIds: string[];
+  filenames: string[];
+  chipIds: string[];
+}
+
+/** A single spoken request carries every displayed file or none. Reattaching a stored artifact can add two chips for it. */
+export function voiceAttachments(chips: readonly AttachmentChip[]): VoiceAttachments | undefined {
+  const ready = readyChips(chips);
+  if (ready.length === 0 || ready.length !== chips.length) return undefined;
+  const files = new Map(ready.map((chip) => [chip.attachmentId, chip.filename]));
+  return { attachmentIds: [...files.keys()], filenames: [...files.values()], chipIds: ready.map((chip) => chip.id) };
+}
+
 function readyChips(chips: readonly AttachmentChip[]): (AttachmentChip & { attachmentId: string })[] {
   return chips.filter(
     (chip): chip is AttachmentChip & { attachmentId: string } => chip.state === "ready" && chip.attachmentId !== undefined,

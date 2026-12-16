@@ -3,7 +3,7 @@ import { useRef, type ReactElement, type ReactNode, type RefObject } from "react
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { Timeline } from "./api.ts";
-import { formatFileSize, type AttachmentChip } from "./attachments.ts";
+import { formatFileSize, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { useT } from "./i18n/locale-context.tsx";
@@ -33,6 +33,7 @@ export interface ConversationComposerBarProps {
   /** Stops the reply being written. While a reply is being written, Send becomes Stop in the same place. */
   onStop: () => void;
   onOpenVoice: () => void;
+  onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
   modelNote: string;
   /** The model the next turn runs and its thinking level, drawn first on the statusline. */
@@ -79,6 +80,7 @@ export function ConversationComposerBar({
   onSubmit,
   onStop,
   onOpenVoice,
+  onOpenVoiceWithFiles,
   modelAlias,
   modelNote,
   activeModel,
@@ -86,6 +88,8 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const files = voiceAttachments(chips);
+  const fileCount = files?.attachmentIds.length ?? chips.length;
   const mirror = useRef<HTMLDivElement>(null);
   useComposerMirror(composerInput, mirror, draft);
   return (
@@ -155,6 +159,7 @@ export function ConversationComposerBar({
               {/* The node's own sentence, shown where the file is: a refusal the person cannot read is
                   indistinguishable from a click that did nothing. */}
               {chip.state === "failed" ? <span className="cc-chip-reason">{chip.reason}</span> : null}
+              {chip.state === "checking" ? <span className="cc-chip-size">{t("composer.attachments.uploading")}</span> : null}
               <button
                 type="button"
                 className="cc-chip-remove"
@@ -166,6 +171,23 @@ export function ConversationComposerBar({
               </button>
             </li>
           ))}
+          {onOpenVoiceWithFiles !== undefined && (
+            <li>
+              <button
+                type="button"
+                className="cc-action"
+                data-voice-attachments-open="true"
+                disabled={files === undefined || busy}
+                aria-description={files === undefined ? undefined : files.filenames.join(", ")}
+                onClick={() => {
+                  if (files !== undefined && !busy) onOpenVoiceWithFiles(files);
+                }}
+              >
+                {t(fileCount === 1 ? "composer.attachments.voiceOne" : "composer.attachments.voiceMany")
+                  .replace("{count}", String(fileCount))}
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {/* Beside the files it is about, so they are not mistaken for ones the last message carried. */}

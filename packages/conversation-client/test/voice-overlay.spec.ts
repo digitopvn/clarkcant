@@ -1,7 +1,33 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
+import { GatewayClient } from "../src/api.ts";
+import { LocaleProvider } from "../src/i18n/locale-context.tsx";
+import { CATALOGS } from "../src/i18n/messages.ts";
+import { VoiceOverlay, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
+
+describe("the selected file announcement", () => {
+  it.each(["en", "vi"] as const)("names the files, their count, and the single use in %s", (locale) => {
+    const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+      value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+      children: createElement(VoiceOverlay, {
+        client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+        conversationId: "conv_files",
+        selectedFiles: { attachmentIds: ["att_z", "att_a"], filenames: ["nháp.txt", "b.txt"] },
+        onClose: () => undefined,
+      }),
+    }));
+    const note = /<p[^>]*data-voice-attachments="pending"[^>]*>.*?<\/p>/u.exec(markup)?.[0];
+    expect(note).toContain('role="status"');
+    expect(note).toContain(CATALOGS[locale]["voice.fileMany"].replace("{count}", "2"));
+    expect(note).toContain("nháp.txt, b.txt");
+    expect(note).toContain(CATALOGS[locale]["voice.filesPending"]);
+    expect(markup).not.toContain("att_z");
+    expect(markup).not.toContain("att_a");
+  });
+});
 
 /**
  * What the voice screen shows when somebody speaks.
