@@ -94,6 +94,8 @@ The inspector rejects uniform images before and after masking, then checks for d
 
 Both `inspectCaptures` and [the README image check](../packs/browser-playwright/src/readme-images.ts) require the Chromium process sandbox. If it cannot start, verification is unavailable. The README check renders the proposed Markdown offline at 390 and 1280 CSS pixels with scripts disabled. It loads only the proposed PNGs and checks their order, decoding and horizontal fit. It refuses raw HTML except comments. This check cannot assess the rest of the images or guarantee the layout on a hosting site.
 
+On Ubuntu, [AppArmor can restrict Chromium user namespaces](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). The [CI verification job](../.github/workflows/ci.yml) probes the sandbox and, on a restricted disposable runner, grants that permission to the exact Playwright headless shell. Clark does not change local OS policy. If the sandbox cannot start on your machine, image verification stays unavailable.
+
 ## 5. Managed browser profiles
 
 Each profile is bound to a node, purpose, and account/trust scope. Never attach to the user's Chrome or read the system's personal cookies on its own. Native profile import is a future explicit workflow if it is done at all, not a default.
