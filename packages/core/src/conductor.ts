@@ -492,6 +492,8 @@ export interface UserMessageInput {
    * something outside — a channel's provider message — so the link exists even when the turn fails or is stopped.
    */
   onAccepted?: (message: MessageRecord) => void;
+  /** A host-bound turn can act only on the accepted message. Its reply replaces model resolution. */
+  resolveAccepted?: (message: MessageRecord) => { text: string; taskId?: string };
   /**
    * Files this message carries.
    *
@@ -757,7 +759,14 @@ export async function handleUserMessage(
     },
   );
   input.onAccepted?.(userMessage);
-
+  if (input.resolveAccepted) {
+    const { text, taskId } = input.resolveAccepted(userMessage);
+    const message = appendAssistant(deps, input.conversationId,
+      [{ type: "text", format: "plain", content: text, streaming: false }],
+      { at, ...(taskId ? { taskId } : {}) });
+    input.emit?.({ type: "text-delta", text });
+    return { messages: [message], taskId, resolution: taskId ? "task-dispatched" : "clarification" };
+  }
 
   // A host composer gets the first look, and only when one is configured. In production there is
   // none, so nothing about the ordering below changes.

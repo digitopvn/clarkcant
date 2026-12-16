@@ -46,6 +46,7 @@ import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
+import { websiteRetakeTurn } from "../website-retake.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -336,7 +337,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = imageClarification(text, attachmentRefs);
@@ -354,6 +355,7 @@ export async function answerSpokenSentence(
     },
     text,
     at: spokenAt as never,
+    ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>

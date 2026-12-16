@@ -253,7 +253,9 @@ export function VoiceOverlay({
    *
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
-  const [collapsed, setCollapsed] = useState(startCollapsed);
+  // The full-screen voice surface obscures the review. Hiding it again cannot restore a spoken reference.
+  const [collapsed, setCollapsed] = useState(startCollapsed || !!websiteReview);
+  const reviewCovered = useRef(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
@@ -339,7 +341,9 @@ export function VoiceOverlay({
         signal,
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
-        ...(websiteReview && !selectedFiles && { websiteReview }),
+        ...(websiteReview && !selectedFiles && {
+          websiteReview: { review: websiteReview.review, current: () => !reviewCovered.current && websiteReview.current() },
+        }),
         events: {
           onState: setState,
           onPicksFrozen: () => setPicksFrozen(true),
@@ -668,7 +672,10 @@ export function VoiceOverlay({
             aria-pressed={collapsed}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
-            onClick={() => setCollapsed((current) => !current)}
+            onClick={() => {
+              if (collapsed) reviewCovered.current = true;
+              setCollapsed((current) => !current);
+            }}
           >
             <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
             <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>

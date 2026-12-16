@@ -48,6 +48,7 @@ import {
   getActionBinding,
   getInstance,
   handleUserMessage,
+  type UserMessageInput,
   settleApprovedInvokeJob,
   invocationPreflight,
   liveOwnerOf,
@@ -120,6 +121,7 @@ import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { imageToolScope } from "../tool-disclosure.ts";
+import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { type OwnedResources, ownedResources } from "../preflight.ts";
@@ -177,6 +179,7 @@ import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-
  */
 export type ConversationServices = Pick<
   NodeServices,
+  | "taskDispatch"
   | "runtime"
   | "conductor"
   | "search"
@@ -1314,6 +1317,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, appIntent: sent.asked });
     const attachmentRefs = sent.attachmentRefs;
     const attachedFiles = attachmentRefs.length > 0;
+    const retake = websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview);
 
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
     // name instead of a turn starting without the thing it was asked about.
@@ -1338,7 +1342,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
+    const answering = !retake.resolveAccepted && control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
     // A message that points at something is its own turn: its references are briefed into the turn it starts, and
     // joining a running answer or a background worker would carry its words without them.
     if (control !== undefined && answering && references.blocks.length > 0) {
@@ -1424,6 +1428,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       at: at_,
       attachmentRefs,
       referenceBlocks: references.blocks,
+      ...retake,
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1528,6 +1533,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
+              ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
               performsWidgets: performsWidgets(request),
@@ -2637,6 +2643,7 @@ async function streamUserMessage(
     text: string;
     at: Instant;
     attachmentRefs?: readonly AttachmentRef[];
+    resolveAccepted?: UserMessageInput["resolveAccepted"];
     referenceBlocks?: readonly ReferenceBlock[];
     demo?: boolean;
     surface?: MessageSurface;
@@ -2654,6 +2661,7 @@ async function streamUserMessage(
       at: input.at,
       attachmentRefs: input.attachmentRefs ?? [],
       referenceBlocks: input.referenceBlocks ?? [],
+      ...(input.resolveAccepted ? { resolveAccepted: input.resolveAccepted } : {}),
       ...(input.demo === true ? { demo: true } : {}),
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
