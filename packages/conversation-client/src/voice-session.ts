@@ -149,7 +149,7 @@ export interface VoiceSession {
   readonly willRecord: boolean;
   setMuted(muted: boolean): void;
   /** Toggle one candidate in selection order. A false result leaves the selection unchanged. */
-  pickAttachment?(attachmentId: string): boolean;
+  pickAttachment?(attachmentId: string, eventTime?: number): boolean;
   /**
    * Say which widget the person is looking at, or that none is.
    *
@@ -183,7 +183,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     throw new Error(CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
   }
   let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
-  let picks = options.pickWhileSpeaking ? { ids: new Set<string>(), sequence: 0, through: 0 } : undefined;
+  let picks = options.pickWhileSpeaking ? {
+    ids: new Set<string>(), sequence: 0, through: 0,
+    frames: [] as { at: number; through: number }[],
+    pending: [] as { sequence: number; since: number; attachmentId: string; selected: boolean }[],
+    firstAt: undefined as number | undefined,
+  } : undefined;
   // In pick mode even an exact echo of all candidates is meaningless until the freeze is acknowledged.
   let expectedReceipt = picks === undefined ? pendingFiles?.attachmentIds : undefined;
   const events = options.events;
@@ -367,7 +372,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           const request = voiceAttachmentFreezeSchema.safeParse(control);
           const attachmentIds = [...picks.ids];
           // A correction may already be crossing the wire. Never confirm an earlier or reordered selection.
-          if (!request.success || request.data.sequence !== picks.sequence
+          if (!request.success || request.data.sequence !== picks.sequence || picks.pending.length
+            || picks.firstAt === undefined || performance.now() - picks.firstAt > 15_000
             || !sameAttachmentIds(attachmentIds, request.data.attachmentIds)) {
             fail(CATALOGS[readStoredLocale()]["voice.picksChanged"]);
             return;
@@ -527,12 +533,26 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     if (closed) return;
     capture = new AudioWorkletNode(context, "cc-capture");
     let captureFrames = 0;
-    capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array }>) => {
+    capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array } | { pick: number }>) => {
       if (!capturing || muted || socket.readyState !== WebSocket.OPEN) return;
+      if ("pick" in event.data) {
+        if (!picks || picks.pending[0]?.sequence !== event.data.pick) return;
+        // All earlier PCM deliveries on the audio thread precede this echo. The next chunk
+        // now bounds the activation even when the main thread had a backlog of worklet messages.
+        socket.send(JSON.stringify({
+          type: "attachment-pick", version: VOICE_ATTACHMENT_PICK_VERSION,
+          ...picks.pending.shift(), through: picks.through,
+        }));
+        return;
+      }
       const pcm = toPcm16(event.data.frame, context.sampleRate);
       if (pcm.length === 0) return;
       socket.send(pcm);
-      if (picks) picks.through += pcm.length;
+      if (picks) {
+        picks.through += pcm.length;
+        picks.frames.push({ at: performance.now(), through: picks.through });
+        if (picks.frames.length > 64) picks.frames.shift();
+      }
       captureFrames += 1;
       events.onCaptureFrame?.(captureFrames);
       events.onLevel?.({ source: "microphone", level: rmsLevel(event.data.frame) });
@@ -563,15 +583,18 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     get willRecord() {
       return willRecord;
     },
-    pickAttachment(attachmentId: string): boolean {
-      if (!picks || !capturing || muted || socket.readyState !== WebSocket.OPEN
+    pickAttachment(attachmentId: string, eventTime?: number): boolean {
+      if (!picks || !capture || !capturing || muted || socket.readyState !== WebSocket.OPEN
         || picks.sequence >= VOICE_ATTACHMENT_PICK_LIMIT || !pendingFiles?.attachmentIds.some((id) => id === attachmentId)) return false;
       const selected = !picks.ids.has(attachmentId);
-      socket.send(JSON.stringify({
-        type: "attachment-pick", version: VOICE_ATTACHMENT_PICK_VERSION,
-        sequence: picks.sequence + 1, through: picks.through, attachmentId, selected,
-      }));
+      // A DOM click can itself have waited in the event queue. Only count chunks already
+      // delivered before its timestamp. Zero is a conservative bound if history ran out.
+      const since = eventTime === undefined ? picks.through :
+        picks.frames.findLast(({ at }) => at < eventTime)?.through ?? 0;
+      picks.firstAt ??= eventTime ?? performance.now();
       picks.sequence += 1;
+      picks.pending.push({ sequence: picks.sequence, since, attachmentId, selected });
+      capture.port.postMessage({ pick: picks.sequence });
       if (selected) picks.ids.add(attachmentId);
       else picks.ids.delete(attachmentId);
       return true;

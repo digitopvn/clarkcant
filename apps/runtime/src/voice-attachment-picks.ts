@@ -60,11 +60,12 @@ export class VoiceAttachmentPicks {
   pick(input: unknown): boolean {
     const parsed = voiceAttachmentPickSchema.safeParse(input);
     if (!parsed.success || this.#frozen || this.#speechEnded || !this.#fresh()) return false;
-    const { attachmentId, through, sequence, selected } = parsed.data;
+    const { attachmentId, since, through, sequence, selected } = parsed.data;
     const ref = this.#available.get(attachmentId);
-    if (!ref || through !== this.#through || sequence !== this.#sequence + 1 ||
+    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < (this.#first?.sample ?? 0) ||
+      through !== this.#through || sequence !== this.#sequence + 1 ||
       selected === this.#chosen.has(attachmentId)) return false;
-    this.#first ??= { sample: through, at: performance.now() };
+    this.#first ??= { sample: since, at: performance.now() };
     this.#lastUpperBound = undefined;
     this.#sequence = sequence;
     if (selected) this.#chosen.set(attachmentId, ref);

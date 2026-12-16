@@ -20,6 +20,9 @@ class CaptureProcessor extends AudioWorkletProcessor {
     super();
     this.chunk = new Float32Array(CHUNK_SAMPLES);
     this.filled = 0;
+    // The same port preserves order with chunks already posted but still queued on the page.
+    // Only the sequence crosses the audio thread. It never learns which file was chosen.
+    this.port.onmessage = ({ data }) => this.port.postMessage({ pick: data.pick });
   }
 
   process(inputs) {

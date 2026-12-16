@@ -320,8 +320,8 @@ describe("one spoken turn with selected files", () => {
     client.send({ type: "auth", token, conversationId: CONVERSATION, attachmentPickVersion: 1,
       attachmentSelection: { version: 1, attachmentIds: ids } });
     expect(await client.control("ready")).toMatchObject({ control: { attachmentPickVersion: 1 } });
-    const pick = (sequence: number, through: number, index: number, selected = true) =>
-      client.send({ type: "attachment-pick", version: 1, sequence, through, attachmentId: ids[index], selected });
+    const pick = (sequence: number, through: number, index: number, selected = true, since = through) =>
+      client.send({ type: "attachment-pick", version: 1, sequence, since, through, attachmentId: ids[index], selected });
     const confirm = (sequence: number, attachmentIds: string[]) =>
       client.send({ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds });
     const audio = (samples = 2048) => client.ws.send(Buffer.alloc(samples * 2, 1), { binary: true });
@@ -398,6 +398,28 @@ describe("one spoken turn with selected files", () => {
     },
   );
 
+  it.each(["delayed microphone frame", "delayed click", "invalid range"])(
+    "does not bind a gesture whose bounds cross the utterance for a %s", async (reason) => {
+      const { client, pick, audio } = await picking();
+      audio();
+      audio();
+      await expect.poll(() => adapter.frames.length).toBe(2);
+      adapter.activity({ kind: "start", sample: 1024 });
+      // The page had received only the first chunk when the person pressed the button.
+      // The worklet confirms after the second arrives, so the third must still fit.
+      pick(1, 4096, 1, true, reason === "delayed click" ? 0 : reason === "invalid range" ? 4097 : 2048);
+      if (reason === "delayed microphone frame") {
+        audio();
+        await expect.poll(() => adapter.frames.length).toBe(3);
+        adapter.activity({ kind: "end", sample: 4096 });
+      }
+      await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+      await client.closed;
+      expect(spokenTurns()).toEqual([]);
+      expect(receipts(client)).toHaveLength(0);
+    },
+  );
+
   it("binds corrected picks in gesture order across a pause, then waits for agreement on the exact subset", async () => {
     const { client, files, ids, pick, confirm, audio } = await picking();
     audio();
@@ -445,7 +467,7 @@ describe("one spoken turn with selected files", () => {
       if (reason === "replayed") pick(1, 0, 0);
       if (reason === "wrong clock") pick(2, 1, 1);
       if (reason === "foreign") client.send({
-        type: "attachment-pick", version: 1, sequence: 2, through: 0, selected: true,
+        type: "attachment-pick", version: 1, sequence: 2, since: 0, through: 0, selected: true,
         attachmentId: (await upload("outside.txt")).attachmentId,
       });
       if (reason === "no audio") sayFor(adapter, "Use this image");

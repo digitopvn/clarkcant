@@ -69,7 +69,8 @@ export const voiceAttachmentPickSchema = z.strictObject({
   type: z.literal("attachment-pick"),
   version: z.literal(VOICE_ATTACHMENT_PICK_VERSION),
   sequence: z.int().min(1).max(VOICE_ATTACHMENT_PICK_LIMIT),
-  /** Complete PCM16 samples already sent at 16 kHz, never a wall-clock or ASR receipt time. */
+  /** PCM samples delivered before the activation and at the later audio-thread marker, respectively. */
+  since: z.int().nonnegative(),
   through: z.int().nonnegative(),
   attachmentId: attachmentIdSchema,
   selected: z.boolean(),

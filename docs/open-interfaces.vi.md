@@ -217,8 +217,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   khi bắt đầu và kiểm tra lại trước khi dùng tệp. Việc chọn tệp không thể thay cho quyết định duyệt.
   Gửi `attachmentPickVersion: 1` cùng danh sách tệp trong `auth` và kiểm tra cả hai phiên bản trong `ready`
   trước khi mở mic. Mỗi `attachment-pick` có `version: 1`, `sequence` liên tiếp từ 1 đến 64, `attachmentId`,
-  `selected` và `through` (số mẫu PCM 16 kHz đã gửi trên kết nối). Node đối chiếu số mẫu này. Mỗi lần bấm
-  có thể xảy ra ở bất cứ thời điểm nào từ `through` đến hết khối âm thanh kế tiếp. Với mỗi lần bấm, kể cả
+  `selected`, `since` và `through`. Đếm số mẫu PCM 16 kHz đã gửi qua kết nối này. Dùng số mẫu đã chuyển
+  trước sự kiện bấm nút làm `since`. Gửi số thứ tự đến luồng thu âm. Khi nhận lại số thứ tự trên cùng
+  cổng truyền âm thanh, gửi lựa chọn kèm số mẫu hiện tại trong `through`. Cách này tính cả những khối
+  đã thu nhưng còn chờ chuyển khi người dùng bấm. Node đối chiếu số mẫu và lấy khoảng từ `since` đến
+  hết khối âm thanh sau khi nhận lại số thứ tự. Với mỗi lần bấm, kể cả
   khi bỏ chọn, toàn bộ khoảng đó phải nằm trong đoạn có tiếng nói đầu tiên do nhà cung cấp dịch vụ nhận dạng
   xác định. Node đối chiếu vị trí mẫu âm thanh đầu vào nên bản chép lời đến muộn không thể kéo dài đoạn này.
   Mốc bắt đầu và kết thúc đoạn nói không cho biết thời điểm của từng từ hay từng câu.

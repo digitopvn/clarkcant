@@ -212,9 +212,11 @@ The origin stays with the work it started:
   The node checks before starting and again before using the files. Choosing files never decides an approval.
   Set `attachmentPickVersion: 1` alongside the candidate selection in `auth` and require both versions in
   `ready` before starting the mic. Send each `attachment-pick` with `version: 1`, consecutive `sequence`
-  from 1 through 64, `attachmentId`, `selected` and `through` (the number of 16 kHz PCM samples sent on this
-  socket). The node checks this count. A press can fall anywhere from `through` to the end of the next
-  audio chunk. For every press, including deselection, that whole range must fit inside the first speech
+  from 1 through 64, `attachmentId`, `selected`, `since` and `through`. Count 16 kHz PCM samples sent on
+  this socket. Use the last count delivered before the button event for `since`. Send a sequence marker
+  to the capture worklet. When it echoes on the same port as microphone chunks, send the pick with the
+  current count in `through`. This covers audio already queued when the button was pressed. The node
+  checks the count and bounds the press from `since` through the end of the chunk following the echo. For every press, including deselection, that whole range must fit inside the first speech
   interval the active recognition provider reports. The node compares input sample positions, so a late
   transcript cannot extend this interval. Speech boundaries provide no word or sentence timestamps.
   Both elapsed time and audio since the first press are limited to 15 seconds within the original two minutes.

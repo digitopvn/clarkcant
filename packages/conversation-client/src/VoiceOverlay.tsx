@@ -105,7 +105,7 @@ function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
   noteId: string;
   listening: boolean;
   frozen: boolean;
-  onPick: (id: string) => boolean;
+  onPick: (id: string, eventTime: number) => boolean;
 }): ReactElement {
   const t = useT();
   const [picks, setPicks] = useState<string[]>([]);
@@ -133,8 +133,8 @@ function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
                 index: position >= 0 ? position + 1 : index + 1,
                 count: position >= 0 ? picks.length : files.attachmentIds.length,
               })}
-              onClick={() => {
-                if (disabled || !onPick(id)) return;
+              onClick={(event) => {
+                if (disabled || !onPick(id, event.timeStamp)) return;
                 setChanges((n) => n + 1);
                 setPicks((current) => current.includes(id) ? current.filter((pick) => pick !== id) : [...current, id]);
               }}
@@ -533,7 +533,7 @@ export function VoiceOverlay({
               noteId={fileNoteId}
               listening={state === "listening" && !muted && frames.captured > 0}
               frozen={picksFrozen}
-              onPick={(id) => sessionRef.current?.pickAttachment?.(id) === true}
+              onPick={(id, eventTime) => sessionRef.current?.pickAttachment?.(id, eventTime) === true}
             />
           ) : selectedFiles !== undefined && (
             <p className="cc-voice-sub" role="status" id={fileNoteId} data-voice-attachments={fileState}>
