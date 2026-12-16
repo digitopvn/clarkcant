@@ -241,7 +241,9 @@ describe("the model turn applies the plan through the adapter", () => {
     for (const text of [
       "Screenshot the website at example.org", "Screenshot the homepage at https://example.org",
       "Capture a screenshot of the website at https://example.org", "Capture the home page at example.org",
-      "Chụp ảnh trang web tại https://example.org",
+      "Chụp ảnh trang web tại https://example.org", "Chụp ảnh trang web https://example.org nhé.",
+      "Screenshot the website at https://example.org please.", "Screenshot the https://example.org homepage",
+      "Screenshot the public website at example.org", "Take a screenshot of https://example.org/guide?q=site now please",
     ]) expect(imageToolScope(text, "voice", []), text).toBeUndefined();
   });
 

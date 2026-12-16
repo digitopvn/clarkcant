@@ -166,9 +166,10 @@ export function imageToolScope(
   // in a question or a file search is not an instruction to capture one.
   const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:(?:take|capture) (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
   if (command.test(folded) && / (?:website|web|webpage|site|home ?page|trang chu|trang web|dashboard) /u.test(folded)) {
-    const address = /(?:^|\s)(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?[.!]?\s*$/iu;
+    const address = /(?:^|\s)(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?[.,!]?(?=\s|$)/iu;
     const subject = fold(text.replace(address, " ")).replace(command, "");
-    if (!address.test(text) || !/^(?:of |the |anh |man hinh |cua |trang chu |trang web |website |webpage |home ?page |site |at |tai )*$/u.test(subject)) return "website";
+    const urlOnly = /^(?:(?:of|the|public|anh|man hinh|cua|trang chu|trang web|cong khai|website|webpage|home ?page|site|at|tai) )*(?:now )?(?:(?:please|nhe|nha|giup minh|giup toi) )?$/u;
+    if (!address.test(text) || !urlOnly.test(subject)) return "website";
   }
   if (!hasImages) return;
   if (readme) return "readme";
