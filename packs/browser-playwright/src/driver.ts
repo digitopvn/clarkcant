@@ -1,11 +1,14 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   type AutomationAction,
   type AutomationTarget,
   type Observation,
+  automationActionSchema,
   observationIdSchema,
 } from "@clarkcant/contracts";
 import {
@@ -18,7 +21,17 @@ import {
   type Response,
 } from "playwright";
 
+import {
+  REF_ATTRIBUTE,
+  capturePng,
+  readLayout,
+  refuseCapture,
+  type BrowserCaptureResult,
+  type CaptureObservation,
+} from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
+
+export type { BrowserCaptureArtifact, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
 
 /**
  * Playwright-backed browser driver.
@@ -90,8 +103,6 @@ export interface ActResult {
    */
   sentEffect?: boolean;
 }
-
-const REF_ATTRIBUTE = "data-cc-ref";
 
 /** How long a click waits for the answers to the requests it sent, unless the profile says otherwise. */
 const DEFAULT_ANSWER_TIMEOUT_MS = 5000;
@@ -203,6 +214,9 @@ export class BrowserDriver {
   readonly #profileDir: string;
   #context: BrowserContext | undefined;
   #page: Page | undefined;
+  #session: CDPSession | undefined;
+  #captureObservation: CaptureObservation | undefined;
+  #captureGeneration = 0;
   /** The browser start under way, shared by every caller that needs the page meanwhile and awaited by `close`. */
   #launching: Promise<Page> | undefined;
   #closed = false;
@@ -314,6 +328,9 @@ export class BrowserDriver {
       answer.catch(() => undefined);
     });
     await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
+    this.#session = session;
+    // Even a page-initiated reload at the same URL replaces the document the host saw.
+    page.on("framenavigated", () => this.#invalidateCapture());
   }
 
   /**
@@ -391,6 +408,7 @@ export class BrowserDriver {
     this.#epoch += 1;
     this.#stopped = false;
     this.#observations.clear();
+    this.#invalidateCapture();
     return this.#epoch;
   }
 
@@ -402,13 +420,20 @@ export class BrowserDriver {
     this.#stopped = true;
     this.#epoch += 1;
     this.#observations.clear();
+    this.#invalidateCapture();
     return { epoch: this.#epoch, reason };
   }
 
   /** A human taking the keyboard pauses agent input rather than racing them. */
   setHumanTakeover(active: boolean): void {
     this.#humanTakeover = active;
+    this.#invalidateCapture();
     if (active) this.#observations.clear();
+  }
+
+  #invalidateCapture(): void {
+    this.#captureGeneration += 1;
+    this.#captureObservation = undefined;
   }
 
   /**
@@ -425,7 +450,14 @@ export class BrowserDriver {
     const page = await this.#ensurePage();
     await this.#leaveIfOutside(page);
 
-    const elements: ObservedElement[] = await page.evaluate((attribute: string) => {
+    this.#invalidateCapture();
+    const generation = this.#captureGeneration;
+    // Bracket reference collection so a concurrent layout change never becomes the baseline for an earlier view.
+    // A page too large to verify can still be observed for ordinary DOM actions.
+    const measure = () => this.#session && !this.#humanTakeover && !this.#stopped &&
+      readLayout(this.#session).catch(() => undefined);
+    const before = await measure();
+    const elements = await page.evaluate((attribute: string) => {
       const selector = 'a[href], button, input, select, textarea, [role], [data-testid]';
       const nodes = [...document.querySelectorAll(selector)].slice(0, 500);
       let index = 0;
@@ -464,7 +496,7 @@ export class BrowserDriver {
     });
 
     const observation: Observation = {
-      observationId: observationIdSchema.parse(`obs_${Date.now().toString(36)}_${refs.length}`),
+      observationId: observationIdSchema.parse(`obs_${randomUUID()}`),
       targetId: this.#profile.target.targetId,
       leaseEpoch: this.#epoch,
       capturedAt: new Date().toISOString() as Observation["capturedAt"],
@@ -481,15 +513,21 @@ export class BrowserDriver {
     };
 
     this.#observations.set(observation.observationId, observation);
+    const after = before && await measure();
+    if (
+      before && after && generation === this.#captureGeneration && !this.#humanTakeover && !this.#stopped &&
+      isDeepStrictEqual(before.layout, after.layout)
+    ) {
+      // Retain only the latest geometry, separate from the mutable observation returned to the caller.
+      this.#captureObservation = {
+        observation: structuredClone(observation),
+        version: this.#targetVersion,
+        ...after,
+      };
+    }
     return { observation, elements, url: page.url(), title: await page.title() };
   }
 
-  /**
-   * Perform one action.
-   *
-   * The policy check runs before anything touches the page, so a refused action has no
-   * observable side effect at all.
-   */
   /**
    * Capture the frame as bytes.
    *
@@ -509,7 +547,79 @@ export class BrowserDriver {
     return { bytes, contentType: "image/png", viewport };
   }
 
-  async act(action: AutomationAction, options: { approvalGranted: boolean }): Promise<ActResult> {
+  /**
+   * Trusted host only. A capture grant applies to this screenshot action, independently of input approval.
+   * Bytes stay in memory for local review. Never put this result on the worker channel or in an event.
+   */
+  async captureArtifact(
+    action: AutomationAction,
+    options: { approvalGranted: boolean; captureAllowed: boolean },
+  ): Promise<BrowserCaptureResult> {
+    if (options.captureAllowed !== true) return refuseCapture("the host has not granted capture", false);
+    const parsed = automationActionSchema.safeParse(action);
+    if (!parsed.success || parsed.data.operation !== "screenshot") return refuseCapture("invalid screenshot action", false);
+    const request = parsed.data;
+    const observed = this.#captureObservation;
+    const decision = reviewAction(request, {
+      observation: observed?.observation,
+      currentLeaseEpoch: this.#epoch,
+      currentTargetVersion: this.#targetVersion,
+      humanTakeover: this.#humanTakeover,
+      stopRequested: this.#stopped,
+      approvalGranted: options.approvalGranted === true,
+    });
+    if (!decision.allowed) {
+      // These two contract messages quote caller-supplied values. Keep them out of screenshot receipts.
+      if (decision.code === "TARGET_STALE" || decision.code === "OBSERVATION_EXPIRED") {
+        return refuseCapture("this screenshot no longer refers to the current observation; observe again");
+      }
+      return refuseCapture(decision.message, decision.code !== "STALE_LEASE_EPOCH");
+    }
+    const page = this.#page;
+    const session = this.#session;
+    if (
+      !observed || !page || !session || this.#closed || this.#epoch === 0 ||
+      observed.version !== this.#targetVersion || this.#unresolved.has(request.actionId)
+    ) {
+      return refuseCapture("a current observation and active lease are required for capture");
+    }
+    const url = page.url();
+    if (!/^https?:\/\//.test(url) || !this.#pageAllowed(url)) return refuseCapture("no declared origin is available for capture");
+    const stillCurrent = () =>
+      this.#captureObservation === observed && this.#targetVersion === observed.version &&
+      !this.#closed && !page.isClosed() && page.url() === url && this.#pageAllowed(url) && options.captureAllowed === true;
+    try {
+      const result = await capturePng({
+        page, session, observed, args: request.arguments, origin: new URL(url).origin, stillCurrent,
+      });
+      return stillCurrent() ? result : refuseCapture("capture was interrupted; observe again");
+    } catch {
+      // Playwright errors can include the page URL, selectors, or text.
+      return { ok: false, status: "failed", message: "the browser could not verify the screenshot", requiresReobservation: true };
+    }
+  }
+
+  async act(action: AutomationAction, options: { approvalGranted: boolean; captureAllowed?: boolean }): Promise<ActResult> {
+    if (action.operation === "screenshot") {
+      const result = await this.captureArtifact(action, {
+        approvalGranted: options.approvalGranted,
+        captureAllowed: options.captureAllowed === true,
+      });
+      if (!result.ok) {
+        return {
+          status: result.status,
+          verification: "not-observed",
+          message: result.message,
+          requiresReobservation: result.requiresReobservation,
+        };
+      }
+      return {
+        status: "applied",
+        verification: "observed-applied",
+        message: "screenshot captured for the observation",
+        requiresReobservation: false,
+      };
+    }
     // A stop and a human takeover outrank every operation, including navigation.
     if (this.#stopped) {
       return {
@@ -633,13 +743,6 @@ export class BrowserDriver {
 
     try {
       switch (action.operation) {
-        case "screenshot":
-          return {
-            status: "applied",
-            verification: "not-applicable",
-            message: "screenshot captured for the observation",
-            requiresReobservation: false,
-          };
         case "read-dom": {
           const left = await this.#leaveIfOutside(page);
           if (left !== undefined) {
@@ -901,10 +1004,12 @@ export class BrowserDriver {
    */
   async close(): Promise<void> {
     this.#closed = true;
+    this.#invalidateCapture();
     await this.#launching?.catch(() => undefined);
     await this.#context?.close();
     this.#context = undefined;
     this.#page = undefined;
+    this.#session = undefined;
   }
 }
 

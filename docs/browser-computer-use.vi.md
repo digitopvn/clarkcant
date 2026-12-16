@@ -78,6 +78,12 @@ Target/observation/lease do host cấp, không tự tin vào coordinates do mode
 
 Browser: prefer stable locator/element reference từ recent observation; locator not found thì observe lại, không random click fallback. Native: validate window/display/scale trước input; nếu target changed/observation expired thì refresh. OS không enforce được app-only containment phải nói rõ capture/input grant thực tế rộng hơn app selection.
 
+### Chụp ảnh trình duyệt
+
+Máy chủ tin cậy có thể gọi [`BrowserDriver.captureArtifact`](../packs/browser-playwright/src/driver.ts) với yêu cầu chụp còn hiệu lực và quyền chụp riêng. [Bộ phận chụp ảnh](../packs/browser-playwright/src/capture.ts) nhận vùng đang hiển thị, toàn trang, một phần tử đã quan sát hoặc hình chữ nhật có tọa độ nguyên tính bằng pixel CSS trong vùng hiển thị. Trình điều khiển kiểm tra quyền sử dụng phiên, đích, bố cục và giới hạn ảnh. Cần quan sát lại sau khi cuộn, đổi trang hoặc người dùng tiếp quản. Hộp nhập thông tin xác thực, khung lồng nhau hoặc hệ tọa độ chưa hỗ trợ có thể khiến thao tác bị từ chối.
+
+Khi chụp thành công, kết quả gồm ảnh PNG trong bộ nhớ, kích thước, mã băm SHA-256 và thông tin nguồn gồm địa chỉ gốc, vùng hiển thị, vị trí cuộn, độ thu phóng và phiên bản bố cục. Đường gọi `act` thông thường bỏ ảnh và chỉ trả biên nhận. Bản xem trước khi tiếp quản vẫn tách riêng. Mọi ảnh thô đều là dữ liệu riêng tư. Lệnh chụp chưa che được mọi nội dung nhạy cảm và không cấp quyền lưu, chia sẻ hay gửi điểm ảnh đến mô hình.
+
 ## 5. Managed browser profiles
 
 Mỗi profile gắn node, purpose, account/trust scope. Không tự attach user Chrome hoặc đọc hệ cookies cá nhân. Native profile import là future explicit workflow nếu làm, không mặc định.
