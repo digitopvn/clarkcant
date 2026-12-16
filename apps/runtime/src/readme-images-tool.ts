@@ -48,17 +48,35 @@ function namedIn(text: string, name: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}_.-])${name.replaceAll(".", "\\.")}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "iu").test(words);
 }
 
+// Only a direct instruction to put the selected images in this project's README can start
+// unattended work. Leave quotations, conditions and requests for confirmation to the conversation.
+function directEdit(text: string, project: string, count: number): boolean {
+  if (!namedIn(text.toLowerCase(), project) || text.includes("@")) return false;
+  const request = text.toLowerCase().trim().replace(/\s+/gu, " ").replace(/[.!]$/, "")
+    .replace(/\bread\s?me(?:\.md)?\b/gu, "readme")
+    .replace(project.toLowerCase(), "@");
+  const action = /^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|làm ơn) )?(?:add|append|include|insert|put|embed|place|thêm|chèn|đưa|gắn|bổ sung) /u.exec(request);
+  if (!action) return false;
+  const parts = request.slice(action[0].length).split(/ (?:to|in|into|on|vào|vô|trong|lên) /u);
+  if (parts.length !== 2) return false;
+  const [selection, destination] = parts;
+  if (!selection || !destination) return false;
+  const units = ["one một", "two hai", "three ba", "four bốn", "five năm", "six sáu", "seven bảy", "eight tám"];
+  const counts = [String(count), ...(units[count - 1]?.split(" ") ?? [])];
+  const words = selection.split(" ");
+  if (!words.every((word) => counts.includes(word) ||
+    /^(these|the|this|my|all|selected|attached|images?|photos?|pictures?|screenshots?|files?|pngs?|mấy|các|những|ảnh|hình|chụp|màn|tệp|này|đã|chọn|đính|kèm)$/u.test(word))) return false;
+  if (words.includes("this") && count !== 1) return false;
+  return /^(?:the |file |tệp )?(?:readme (?:for |of |của |cho )?(?:the |dự án |project )?@(?: project)?|@(?:['’]s| project)? readme)(?: nhé| nha| please)?$/u.test(destination);
+}
+
 /** Re-read the exact ordered selection, even when a newer turn has already arrived. */
 export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, messageId: string, principalId: string) {
   const record = messageById(tasks.db, conversationId, messageId);
   if (!record || record.hostWritten || record.delivery !== "accepted" ||
     (record.authorPrincipalId && record.authorPrincipalId !== principalId) || (record.origin && record.origin !== "person")) return;
   const text = personTextOf([record], tasks.nodeId).normalize();
-  // A repository mention in a question, refusal or read-only request is not an instruction to edit it.
-  const words = " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
-  if (!/\bread\s?me\b/iu.test(text) ||
-    !/ (add|append|include|insert|put|embed|place|draft|thêm|chèn|đưa|gắn|bổ sung|soạn) /u.test(words) ||
-    / (no|not|never|don t|dont|without|leave|unchanged|read only|how|should|đừng|không|chưa|chỉ xem|giữ nguyên|có nên|làm sao) /u.test(words)) return;
+  if (!/\bread\s?me\b/iu.test(text)) return;
   const refs = record.blocks.flatMap((block) => block.type === "attachment" ? [block.attachment] : []);
   if (!refs.length || refs.length > 8 || refs.some((ref) => ref.mime !== "image/png") ||
       refs.reduce((sum, ref) => sum + ref.sizeBytes, 0) > 8 * 1024 * 1024) return;
@@ -92,7 +110,7 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
       if (!dispatcher || !signal || signal.aborted || !messageId || (deps.origin() ?? "person") !== "person") return missing;
       try {
         const request = readmeRequest(tasks, conversationId, messageId, principalId);
-        if (!request || !namedIn(request.text.toLowerCase(), name)) return missing;
+        if (!request || !directEdit(request.text, name, request.count)) return missing;
         const { taskId, selection, count } = request;
         const existing = () => getTask(tasks.db, taskId);
         const prior = () => ({ text: `This message already has draft task ${taskId} (${existing()?.state}). No second task was started.` });

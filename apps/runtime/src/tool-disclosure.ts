@@ -161,8 +161,9 @@ export function imageToolScope(
   // Speech recognition can drop the destination entirely. Earlier turns, filenames and other prompt
   // context cannot supply a request to search this machine or run a command.
   if (channel !== "voice" || !refs.some((ref) => ref.mime === "image/png")) return;
-  const hints = hintedFamilies(text);
-  return hints.has("terminal") || hints.has("projects") ? undefined : "attachments";
+  const direct = fold(text).trim().replace(/^(?:clark )?(?:please |hay |lam on )?/, "");
+  return /^(?:run|execute|open terminal|search|find|locate|chay|thuc thi|mo terminal|tim|tim kiem) /.test(direct)
+    ? undefined : "attachments";
 }
 
 /** Enforce the same boundary at execution even when the adapter cannot hide a tool. */

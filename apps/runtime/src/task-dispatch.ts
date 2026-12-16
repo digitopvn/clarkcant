@@ -339,8 +339,8 @@ export interface TaskDispatcher {
     authorizedByApprovalId?: string;
   }): boolean;
   /**
-   * Stops every worker currently running (the whole process group, SIGTERM then SIGKILL) and fails anything still
-   * queued with a reason. Returns how many workers were stopped.
+   * Stops running tasks, including work performed by the host, and fails anything still queued with a reason.
+   * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
   /**
@@ -619,8 +619,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
   };
   let closing = false;
-  /** Tasks whose worker is running, by task id, with when it started — what `work()` lists. */
-  const active = new Map<string, { startedAt: string; capture: AbortController }>();
+  /** Admitted runs, including host drafts that never spawn a worker. */
+  const active = new Map<string, { startedAt: string; capture: AbortController; hostDraft: boolean }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -684,7 +684,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     reported.delete(job.taskId);
     const capture = new AbortController();
-    active.set(job.taskId, { startedAt: at(), capture });
+    const hostDraft = task.origin?.kind === "interactive" && task.origin.readmeImages !== undefined;
+    active.set(job.taskId, { startedAt: at(), capture, hostDraft });
     try {
       await runAdmitted(job, task, capture.signal);
     } finally {
@@ -769,6 +770,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
+    const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
     if (gallery && (task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
       task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
       job.capabilityRef !== CONTROLLED_CODE_TASK.ref || plan.repositories.length !== 1 || task.resources?.length !== 1)) {
@@ -958,7 +960,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         stopped.throwIfAborted();
       } catch {
         freeLease();
-        await refuse(job, invalidDraft);
+        await refuse(job, draftRefusal());
         return;
       }
     }
@@ -976,7 +978,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        await refuse(job, gallery ? invalidDraft : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
         return;
       }
       worktrees.push(made.worktree);
@@ -1091,9 +1093,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         const result = await runReadmeImages({
           ...draftAdmission, host: galleryHost, tree, runId, signal,
         }).catch(() => ({ kind: "file-diff" as const, verified: false, summary: invalidDraft.detail }));
-        const outcome = await runDispatchedTask(deps.conductor, { taskId: job.taskId, collectEvidence: async () => result });
-        journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
-        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason);
+        const interrupted = stopped.aborted && !result.verified ? { code: "stopped-during-run" } as const : undefined;
+        const outcome = await runDispatchedTask(deps.conductor, {
+          taskId: job.taskId,
+          collectEvidence: async () => interrupted ? { ...result, summary: dispatchRefusalMessage(interrupted) } : result,
+        });
+        journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : outcome.outcome === "cancelled" ? "stopped" : "failed"));
+        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted);
         return;
       }
       const context = await taskContext(task, launch);
@@ -1441,13 +1447,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return true;
     },
     stopAll() {
-      const stopped = liveChildren.size;
-      // Admitted and still being prepared: its worker is stopped as soon as it exists.
+      const stopped = new Set<string>();
       for (const [taskId, entry] of active) {
+        if (reported.has(taskId)) continue;
+        stopped.add(taskId);
         stopping.add(taskId);
+        // The host can confirm a stop before submission. Once submitted the effect ledger decides what is known.
+        if (entry.hostDraft && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
         entry.capture.abort();
       }
       for (const { taskId, child } of liveChildren.values()) {
+        stopped.add(taskId);
         stopping.add(taskId);
         void stopTree(child);
         stopEffectsOf(taskId);
@@ -1455,7 +1465,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // A queued task is failed with a reason rather than dropped: dropped, it would stay `dispatched` with nothing
       // behind it, which is the state this module exists to end.
       for (const job of queue.splice(0)) void track(refuse(job, { code: "stopped-before-start" }));
-      return stopped;
+      return stopped.size;
     },
     stop(taskId) {
       const queuedAt = queue.findIndex((job) => job.taskId === taskId);

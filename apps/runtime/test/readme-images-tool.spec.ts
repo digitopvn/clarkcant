@@ -7,11 +7,12 @@ import { DEFAULT_EXECUTION_POLICY_CONFIG, taskRecordSchema } from "@clarkcant/co
 import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
 import {
-  allRows, appendMessage, createConversation, effectsForTask, getTask, nextMessageSequence, oneRow,
+  allRows, appendMessage, createConversation, effectsForTask, getTask, listAuditEvents, nextMessageSequence, oneRow,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { performEmergencyStop } from "../src/application/emergency-stop.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
@@ -190,7 +191,18 @@ it("rejects an intermediate junction or link outside the authorized root", () =>
   expect(ownsReadmeProject(projects, join(link, "Atlas"))).toBe(false);
 });
 
-for (const instruction of ["Compare these with the Atlas README.", "Do not add these to the Atlas README.", "Đừng thêm vào README của Atlas."]) {
+for (const instruction of [
+  "Compare these with the Atlas README.",
+  "Add two images to the Atlas README.",
+  "Do not add these to the Atlas README.",
+  "Đừng thêm vào README của Atlas.",
+  "Before you add these to the Atlas README, ask me to confirm.",
+  "Wait before you add these to the Atlas README.",
+  "Add these to the Atlas README only after I confirm.",
+  "Translate “Add these to the Atlas README”.",
+  "Thêm ảnh vào README của Atlas khi mình đồng ý.",
+  "Thêm ảnh vào README của Atlas được không?",
+]) {
   it("refuses a proposed write for: " + instruction, async () => {
     const { tool, tasks } = setup("execute", instruction);
     expect((await tool.execute({ project: "Atlas" })).text).toContain("No draft started");
@@ -257,6 +269,28 @@ for (const change of ["attachment", "branch", "task branch"]) {
     expect(getTask(db, task.taskId)?.state).toBe("failed");
     expect(effectsForTask(db, task.taskId)).toEqual([]);
     expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  });
+}
+
+for (const timing of ["before", "after"]) {
+  it(`counts and audits an emergency stop ${timing} the host submits the README edit`, async () => {
+    const { atlas, db, principalId, nodeId, tool, tasks } = setup();
+    await tool.execute({ project: "Atlas" });
+    const taskId = tasks()[0]!.task_id;
+    expect(getTask(db, taskId)?.state).toBe("running");
+    if (timing === "after") {
+      await expect.poll(() => effectsForTask(db, taskId)[0]?.state, { interval: 5, timeout: 45_000 }).toBe("submitted");
+    }
+    const report = await performEmergencyStop({
+      db, ownerPrincipalId: principalId, nodeId, newId: services.conductor.newId, taskDispatch: dispatcher,
+    });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect({ tasks: report.tasks, state: getTask(db, taskId)?.state }).toEqual({
+      tasks: 1, state: timing === "before" ? "cancelled" : "uncertain",
+    });
+    expect(listAuditEvents(db, principalId).filter((event) => event.kind === "stop")).toMatchObject([{ outcome: "stopped" }]);
+    expect(effectsForTask(db, taskId)).toMatchObject(timing === "before" ? [] : [{ state: "unknown", submitAttempts: 1 }]);
     expect(git(atlas.path, "status", "--porcelain")).toBe("");
   });
 }

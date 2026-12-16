@@ -223,7 +223,8 @@ describe("the model turn applies the plan through the adapter", () => {
   const localTools = ["find_project", "search_files", "run_command", "terminal_open", "terminal_run", "terminal_read"];
   const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);
 
-  it.each(["Thêm mấy ảnh này vào. của", "Thêm mấy ảnh này vào dễ ở mở của"])(
+  it.each(["Thêm mấy ảnh này vào. của", "Thêm mấy ảnh này vào dễ ở mở của",
+    "Thêm mấy ảnh này vào dự án Atlas.", "Add these pictures to my project."])(
     "keeps an incomplete spoken image request on the attachments from the first call (%s)", async (text) => {
       const adapter = new CountingAdapter({ script: ["Which destination?", { callTool: { name: "run_command", params: {} } }] });
       const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
