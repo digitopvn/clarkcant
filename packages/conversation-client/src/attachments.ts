@@ -22,6 +22,8 @@ export interface AttachmentChip {
   filename: string;
   mime: string;
   sizeBytes: number;
+  /** Only the local image the person picked, dropped or pasted. Never part of a message or voice selection. */
+  localImage?: Blob | undefined;
   /**
    * `ready` means the node stored it and its id is usable in a message.
    *
@@ -37,6 +39,7 @@ export interface AttachmentChip {
 
 export type AttachmentAction =
   | { type: "add"; chips: readonly AttachmentChip[] }
+  | { type: "move"; id: string; by: -1 | 1 }
   | { type: "remove"; id: string }
   | { type: "stored"; id: string; attachmentId: string }
   | { type: "failed"; id: string; reason: string }
@@ -57,6 +60,16 @@ export function attachmentReducer(
   switch (action.type) {
     case "add":
       return [...state, ...action.chips];
+    case "move": {
+      const from = state.findIndex((chip) => chip.id === action.id);
+      const to = from + action.by;
+      const chip = state[from];
+      if (chip === undefined || to < 0 || to >= state.length) return state;
+      const moved = [...state];
+      moved.splice(from, 1);
+      moved.splice(to, 0, chip);
+      return moved;
+    }
     case "remove":
       return state.filter((chip) => chip.id !== action.id);
     case "stored":
@@ -65,7 +78,7 @@ export function attachmentReducer(
       );
     case "failed":
       return state.map((chip) =>
-        chip.id === action.id ? { ...chip, state: "failed" as const, reason: action.reason } : chip,
+        chip.id === action.id ? { ...chip, state: "failed" as const, reason: action.reason, localImage: undefined } : chip,
       );
     case "sent": {
       // The chips the message carried are gone because the message now owns them, matched by each chip's own key rather
@@ -87,7 +100,7 @@ export function attachmentReducer(
   }
 }
 
-/** The ids a message should carry: the stored ones, in the order the person added them. */
+/** The ids a message should carry: the stored ones, in the order the person chose. */
 export function readyAttachmentIds(chips: readonly AttachmentChip[]): string[] {
   return readyChips(chips).map((chip) => chip.attachmentId);
 }

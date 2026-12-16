@@ -9,7 +9,7 @@ import {
   type AttachmentChip,
 } from "./attachments.ts";
 import type { MessageKey } from "./i18n/messages.ts";
-import { ATTACHMENT_LIMITS, type AttachmentRefusalCode } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, classifyAttachment, type AttachmentRefusalCode } from "@clarkcant/contracts";
 
 /** Why a chip failed: the code the node or the client gave, when there is one, beside its own (English) sentence. */
 interface Failure {
@@ -102,6 +102,8 @@ export function useAttachmentComposer({
 }: AttachmentComposerDeps): AttachmentComposerState {
   const [chips, dispatchChips] = useReducer(attachmentReducer, [] as readonly AttachmentChip[]);
   const [dragging, setDragging] = useState(false);
+  // Two additions in the same millisecond still have separate previews and upload receipts.
+  const nextChip = useRef(0);
   /**
    * Where each chip still being stored reads its bytes from, by chip id: what lets a restart carry a file that is still
    * uploading into the conversation it left (`carryOver`), from the same bytes, instead of dropping it.
@@ -170,20 +172,19 @@ export function useAttachmentComposer({
       if (files.length === 0) return;
       onErrorCleared();
 
-      const stamped = Date.now();
-      const additions: AttachmentChip[] = files.map((file, index) => ({
-        id: `chip_${stamped}_${index}`,
+      const stamped = new Date();
+      const room = Math.max(0, ATTACHMENT_LIMITS.maxPerMessage - chips.length);
+      const additions: AttachmentChip[] = files.map((file, index) => {
         // A pasted file often arrives with no name at all, and the node refuses an empty one —
         // rightly, since a nameless attachment is a row nobody can recognise later.
-        filename: file.name === "" ? nameForPastedFile(file.type, new Date(stamped)) : file.name,
-        mime: file.type,
-        sizeBytes: file.size,
-        state: "checking",
-      }));
+        const filename = file.name === "" ? nameForPastedFile(file.type, stamped) : file.name;
+        const info = { filename, mime: file.type, sizeBytes: file.size };
+        const preview = index < room && classifyAttachment(info) === "image" && clientAccepts(info).ok;
+        return { id: `chip_${++nextChip.current}`, ...info, state: "checking", localImage: preview ? file : undefined };
+      });
       dispatchChips({ type: "add", chips: additions });
 
       // Where a chip can still become ready. Past this, the message could not carry them anyway.
-      const room = Math.max(0, ATTACHMENT_LIMITS.maxPerMessage - chips.length);
       for (const [index, chip] of additions.entries()) {
         if (index >= room) {
           dispatchChips({
@@ -205,7 +206,6 @@ export function useAttachmentComposer({
 
   const carryOver = useCallback(
     (carried: readonly AttachmentChip[]) => {
-      const stamped = Date.now();
       /*
        * A ready file is read back from the conversation left behind. One still uploading there is stored again from the
        * same bytes its upload reads, so it is not lost with the conversation it was on its way to. A failed chip already
@@ -224,11 +224,12 @@ export function useAttachmentComposer({
       storedAs.current.clear();
       if (sources.length === 0) return;
       // Checking again until stored in the new conversation, so a send waits for it rather than leaving it behind.
-      const again = sources.map(({ chip }, index): AttachmentChip => ({
-        id: `chip_${stamped}_carried_${index}`,
+      const again = sources.map(({ chip }): AttachmentChip => ({
+        id: `chip_${++nextChip.current}`,
         filename: chip.filename,
         mime: chip.mime,
         sizeBytes: chip.sizeBytes,
+        localImage: chip.localImage,
         state: "checking",
       }));
       dispatchChips({ type: "add", chips: again });
@@ -267,7 +268,7 @@ export function useAttachmentComposer({
     (attachment: { attachmentId: string; filename: string; mime: string; sizeBytes: number }) => {
       onErrorCleared();
       const chip: AttachmentChip = {
-        id: `chip_${Date.now()}_${attachment.attachmentId}`,
+        id: `chip_${++nextChip.current}`,
         filename: attachment.filename,
         mime: attachment.mime,
         sizeBytes: attachment.sizeBytes,

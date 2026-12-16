@@ -61,6 +61,39 @@ export const COMPOSER_CSS = `
   font: inherit; line-height: 1; padding: 0 2px;
 }
 .cc-chip-remove:hover { color: var(--cc-text); }
+.cc-tray[data-attachment-chips] { align-items: center; }
+.cc-attachment-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cc-space-xs);
+  width: 100%; max-height: min(32vh, 18rem); overflow-y: auto; scrollbar-width: thin;
+  list-style: none; padding: 0; margin: 0;
+}
+.cc-attachment-list:has(> :only-child) { display: flex; width: auto; min-width: 0; }
+.cc-attachment-list > .cc-tray-chip {
+  min-width: 0; flex-wrap: wrap; border-radius: var(--cc-radius-card); padding-block: var(--cc-space-xs);
+}
+.cc-chip-index { color: var(--cc-text-muted); font-variant-numeric: tabular-nums; }
+.cc-chip-preview { width: 72px; height: 44px; object-fit: contain; border-radius: var(--cc-radius-badge); }
+.cc-chip-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 3rem; overflow-wrap: anywhere; }
+.cc-chip-reason { flex-basis: 100%; overflow-wrap: anywhere; }
+.cc-attachment-list button {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+  border: none; border-radius: var(--cc-radius-pill); background: none;
+  padding: 0; color: var(--cc-text-muted); cursor: pointer;
+}
+.cc-attachment-list button[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.cc-attachment-list button:is(:hover, :active):not([aria-disabled="true"]) {
+  color: var(--cc-text); background: color-mix(in oklab, var(--cc-text) 9%, transparent);
+}
+@media (pointer: coarse) {
+  .cc-attachment-list button { width: 44px; height: 44px; }
+}
+@media (max-width: 560px) {
+  .cc-chip-move .cc-icon { transform: rotate(90deg); }
+}
+@media (max-width: 360px) {
+  .cc-chip-preview { width: 44px; }
+  .cc-chip-info { flex-basis: 2rem; }
+}
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
 /* Why the files are still here after a command answered: quiet, under the files it is about. */
 .cc-tray-note {

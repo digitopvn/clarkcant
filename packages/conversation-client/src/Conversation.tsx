@@ -658,6 +658,7 @@ export function Conversation({
           addFiles={addFiles}
           chips={chips}
           chipsKept={chipsKept}
+          onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
           onRemoveChip={(id) => {
             if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
             dispatchChips({ type: "remove", id });

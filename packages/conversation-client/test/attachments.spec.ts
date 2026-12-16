@@ -81,6 +81,31 @@ describe("what the composer refuses before any upload", () => {
 });
 
 describe("the chip list", () => {
+  it("keeps the chosen order through late uploads and takes independent typed and spoken snapshots", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const second = chip({ id: "chip_2" });
+    const third = chip({ id: "chip_3", state: "ready", attachmentId: "att_b" });
+    const original = [first, second, third];
+    const pending = attachmentReducer(original, { type: "move", id: second.id, by: -1 });
+    expect(voiceAttachments(pending)).toBeUndefined();
+    expect(original).toEqual([first, second, third]);
+    const stored = attachmentReducer(pending, { type: "stored", id: second.id, attachmentId: "att_a" });
+    const spoken = voiceAttachments(stored);
+    const typed = readyAttachmentIds(stored);
+    const changed = attachmentReducer(stored, { type: "move", id: first.id, by: 1 });
+    expect(readyAttachmentIds(changed)).toEqual(["att_a", "att_b", "att_z"]);
+    expect(typed).toEqual(["att_a", "att_z", "att_b"]);
+    expect(spoken?.attachmentIds).toEqual(typed);
+    expect(spoken?.chipIds).toEqual([second.id, first.id, third.id]);
+  });
+
+  it("ignores moves of removed files and moves beyond either end", () => {
+    const pair = [chip(), chip({ id: "chip_2" })];
+    expect(attachmentReducer(pair, { type: "move", id: "chip_1", by: -1 })).toBe(pair);
+    expect(attachmentReducer(pair, { type: "move", id: "chip_2", by: 1 })).toBe(pair);
+    expect(attachmentReducer(pair, { type: "move", id: "removed", by: 1 })).toBe(pair);
+  });
+
   it("offers a voice request only when every visible file is ready", () => {
     const ready = chip({ state: "ready", attachmentId: "att_1" });
     expect(voiceAttachments([])).toBeUndefined();

@@ -194,7 +194,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   mọi kind hoặc version nó không biết; tìm kiếm và phần tóm tắt cho phiên mới đều bỏ qua nó.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
-  hiển thị. Trước khi gửi âm thanh, kiểm tra `ready` có `attachmentSelectionVersion: 1`. Nút mic thông thường không gửi tệp.
+  hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.
+  Nếu có từ hai tệp, bạn có thể dùng các mũi tên để đưa từng tệp lên trước hoặc ra sau, hoặc bỏ tệp không muốn gửi.
+  Tin nhắn bằng chữ và **Hỏi bằng giọng nói** đều dùng thứ tự hiển thị lúc gửi. Đổi thứ tự không làm tệp tải lên lần nữa.
+  Trước khi gửi âm thanh, kiểm tra `ready` có `attachmentSelectionVersion: 1`. Nút mic thông thường không gửi tệp.
   Lệnh ứng dụng, thao tác trên widget, câu trả lời cho yêu cầu xác nhận, câu hỏi đang chờ và bản chép lời tạm thời đều
   giữ nguyên tệp đã chọn. Yêu cầu đầu tiên gửi cho agent sẽ dùng các tệp này. Trong hai phút kể từ khi xác thực, node
   kiểm tra lại chủ sở hữu, hội thoại, thông tin tệp và mã băm nội dung. Nếu tệp không hợp lệ, phiên kết thúc mà không
