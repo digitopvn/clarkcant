@@ -4,14 +4,14 @@
 
 **Baseline:** blueprint v2, 16/09/2026. NodeLink là protocol đề xuất cho các installation của app. Không tuyên bố Pi hoặc A2A đã cung cấp mọi semantics này.
 
-## 1. Mô hình cộng tác: nodes tự chủ, conversation thống nhất
+## 1. Mô hình cộng tác trong một không gian làm việc liền mạch
 
-Chọn **federation có kiểm soát**, không distributed shared-memory và không swarm tự trò chuyện vô hạn. Mỗi node chạy độc lập. Một conversation có home node giữ ordered user timeline; node khác được giao task có scope và trả events/artifacts.
+**Mục tiêu Mesh theo [ADR-005](research/adr-005-voice-first-workspace.vi.md).** Mỗi ngữ cảnh làm việc có một nút chủ quản điều phối siêu dữ liệu. Mỗi hội thoại giữ thứ tự tin nhắn riêng. Đổi thiết bị chỉ đổi góc nhìn, không thay nút sở hữu lượt chạy, tài nguyên hay thông tin xác thực. Phiên truy cập và định danh nút thực thi đã ghép cặp là hai thứ riêng biệt. Đăng nhập trên web không ghép trình duyệt thành một nút thực thi.
 
 Ví dụ:
 
 ```text
-Desktop conversation client
+Ứng dụng trên máy tính
     -> Home runtime trên VPS A
          -> Desktop node: đọc file đã được cho phép
          -> VPS A: tổng hợp dữ liệu và giữ timeline
@@ -35,15 +35,19 @@ Scope đầu: same owner, nhiều machines. Không có implicit trust transitive
 
 Không tự implement đầy đủ tất cả chuẩn ở milestone đầu. MCP/MCP Apps nằm trong baseline; external A2A adapter giữ extension seam nhưng chưa bắt buộc certified release.
 
-## 3. Deployment profiles
+## 3. Các mô hình triển khai
 
-### 3.1 Local desktop
+Đây là mục tiêu thiết kế. Xem [bảng đối chiếu](conformance-traceability.md) để biết phần đã kiểm thử và những kiểm tra còn thiếu về nền tảng, nhà cung cấp hoặc các máy độc lập.
+
+### 3.1 Máy tính độc lập
 
 App bundle chứa runtime và UI. Socket local private + authenticated handshake. Không public port, không account cloud bắt buộc. Node pairing chỉ bật khi người dùng yêu cầu kết nối máy.
 
-### 3.2 Headless server
+### 3.2 Chỉ chạy máy chủ
 
-OCI core image non-root, data volume persistent, loopback/private bind default. TLS ingress và application auth phải được kiểm tra trước remote use. Người dùng mở web chat hoặc attach bằng desktop client; server không cần monitor/GPU/browser engine cho text/runtime.
+Ảnh OCI chạy với người dùng không có quyền root, lưu dữ liệu bền vững và mặc định chỉ lắng nghe trên địa chỉ cục bộ hoặc mạng riêng. Kiểm tra TLS và xác thực ứng dụng trước khi cho phép truy cập từ xa. Người dùng có thể làm việc qua ứng dụng máy tính hoặc trình duyệt, kể cả trình duyệt nhẹ trên điện thoại hay máy tính bảng. Các tác vụ cốt lõi trên máy chủ không cần Electron, màn hình, mic, GPU hoặc bộ máy trình duyệt.
+
+Chỉ thiết bị truy cập đã được cấp quyền mới được thu âm hay chụp màn hình. Không mặc định thiết bị cho phép truy cập tệp hoặc màn hình. Nếu không thể thu âm, chụp màn hình, dùng nhà cung cấp hoặc thiết bị, hãy giải thích giới hạn và giữ cách nhập văn bản, điều khiển hỗ trợ tiếp cận và bản nháp. Máy chủ không có môi trường đồ họa không thể cung cấp thao tác trực tiếp trên màn hình của máy đó.
 
 Native alternative: signed/checksummed release bundle, unprivileged service account, systemd unit với hardening được test. Config/secrets không nhét vào world-readable flags hoặc shell history. Không bắt user cài Node/Pi globals; launcher sử dụng runtime bundled.
 
@@ -55,14 +59,20 @@ Browser driver/binary thêm khi cần; version engine ghép với Playwright đ�
 
 Optional Linux image có desktop/display server và input/screenshot adapter. Không phải một flag “headless=false” trên server không display. Preview/human takeover qua authenticated short-lived transport. Default không mount host home, host display hoặc Docker socket; restrict egress/CPU/memory/PIDs. Container không được coi tương đương VM trước host-kernel adversary.
 
+### 3.5 Các nút ghép cặp trong Mesh
+
+Dùng NodeLink, hàng đợi gửi hiện có, quyền theo phạm vi và cơ chế khóa có kiểm tra thế hệ. Mỗi nút chỉ được thực thi trong phần giao giữa chính sách của mình và quyền được ủy nhiệm. Tham chiếu trong cảnh không cho phép chuyển tệp. Tuyệt đối không sao chép nguyên trạng SQLite, thư mục, thông tin xác thực hay quyền để đồng bộ giao diện.
+
+Khi mất kết nối, đánh dấu dữ liệu cũ và giữ bản nháp. Hoãn quyết định cần nút chủ quản. Khi kết nối lại, kiểm tra phiên bản và quyền đã thu hồi, nêu rõ xung đột và đối chiếu kết quả chưa chắc chắn trước khi thử lại. Mở lại khung không chạy lại việc hay tự phát âm thanh. Chỉ chuyển kết quả một lần và giữ im lặng trên thiết bị không hoạt động.
+
 ## 4. Bootstrap và pairing
 
-Cài binary/image là một bước bootstrap ngoài model khi chưa có app. Mục tiêu: installer hoặc command mẫu ngắn do release thực cung cấp, sau đó toàn bộ setup qua chat. Không yêu cầu user học terminal vận hành hằng ngày.
+Bắt đầu bằng trình cài đặt hoặc lệnh được tài liệu phát hành chỉ dẫn. Sau đó, người dùng có thể hoàn tất thiết lập từ vùng làm việc hoặc chat mà không cần dùng dòng lệnh hằng ngày.
 
 Pairing flow:
 
 1. Node đích tạo device identity và một invite single-use, expiry ngắn; chưa mở quyền tài nguyên.
-2. Người dùng đưa endpoint/invite vào chat hoặc scan QR trên một client trusted. Secrets của invite không được lưu nguyên văn vào transcript dài hạn.
+2. Từ vùng làm việc hoặc chat, người dùng mở giao diện ghép cặp đáng tin cậy để nhập địa chỉ và lời mời hoặc quét mã QR. Giữ bí mật trong lời mời ngoài bản ghi hội thoại.
 3. Client hiển thị host fingerprint/node name và network reachability. TLS/mTLS hoặc signed app handshake xác minh key; endpoint DNS không đủ để tin node.
 4. Owner xác nhận cặp nodes và grants ban đầu: ví dụ chỉ `projects.read`, `build.run` trên workspace cụ thể, không host filesystem/root shell.
 5. Receiver policy kiểm tra own limits; lưu trust relationship + bounded delegation permissions.

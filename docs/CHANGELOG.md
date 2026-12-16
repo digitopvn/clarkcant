@@ -1,4 +1,15 @@
-# Changelog — constraints v1 superseded in v2
+# Changelog — superseded product constraints
+
+[ADR-005](research/adr-005-voice-first-workspace.md) supersedes the v2 rule requiring a
+visible conversation. Voice, canvas and optional full chat share one workspace.
+The B09 lifecycle and consent requirements below still apply from any view.
+
+[ADR-005 bằng tiếng Việt](research/adr-005-voice-first-workspace.vi.md) thay quy tắc v2
+bắt buộc hiển thị hội thoại. Giọng nói, vùng thao tác trực tiếp và khung chat tùy chọn
+với đầy đủ chức năng cùng dùng một không gian làm việc. Các yêu cầu về vòng đời và
+sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
+
+## Historical record of v1 constraints superseded in v2
 
 > **Note on provenance.** This file is listed in `docs/manifest.json` and linked from
 > `docs/README.md` as required reading, but it was absent from the document set as

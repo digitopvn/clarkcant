@@ -3,17 +3,16 @@
 > English (default) · [Tiếng Việt](DESIGN.vi.md)
 
 > Status: canonical design direction for UI/UX.
-> Updated: 2026-10-05.
-> Scope: web, desktop, conversation client, voice, host-owned cards, built-in widgets, custom widgets and marketplace.
+> Updated: 2026-12-16.
+> Scope: web, desktop, voice, canvas, chat, host-owned cards, built-in widgets, custom widgets and marketplace.
 
 ## 0. North Star
 
 ClarkCant must feel **simpler than the system running underneath it**.
 
-The user only needs to learn two things:
+**One Clark, one continuous workspace.** Voice is the primary interaction. People can manipulate results on the canvas and open a fully functional chat view whenever they want. A microphone and an open transcript are both optional.
 
-1. **One conversation frame** — where you hand off work, see results, operate widgets, change settings, manage integrations and control the app.
-2. **One voice agent** — the same Clark, same context, same actions, not a separate product.
+[ADR-005](docs/research/adr-005-voice-first-workspace.md) defines the target. The existing conversation client remains the compatibility baseline. See [conformance](docs/conformance-traceability.md) for tested behavior.
 
 Pi sessions, Jev routing/decisions, memory, node topology, tool registry, capability host, workers, package generations and the policy engine are infrastructure. They must not turn into a navigation model the user has to learn.
 
@@ -29,16 +28,13 @@ AI should make ClarkCant simpler over time, not more complex: simple enough that
 
 ## 1. Mandatory design principles
 
-### 1.1 Conversation is the app
+### 1.1 Work stays within reach
 
-- Do not add a fixed sidebar just to hold navigation.
-- Do not add a session picker to the main UI. Past and background sessions are summoned instead (`/sessions` or asking), and arrive as an agent message with a list widget.
-- Do not turn widgets into a parallel dashboard.
-- Hidden is not the goal; summonable is. Everything the user may need — sessions, provider sign-in/out, model and thinking, settings, diagnostics — can be called up in chat, by voice or with a slash command, and appears as an agent message with widget UIs (a mini app). Slash commands, words and voice converge on the same typed action.
-- Answers that benefit from structure are composed as a mini app: asked to compare two models' benchmarks, Clark researches and replies with tables, charts and diagrams wired into one coherent surface, not a wall of text.
-- Settings is a secondary surface, opened over the conversation and closed back to where it was. The gear, "open settings" typed or spoken, and `/settings` (`/settings <tab>` for one tab) all open that one dialog.
-- The marketplace may have a browser surface, but it must open from chat/settings and must not become a second home screen.
-- Every important action must have an equivalent chat and voice path.
+- With chat closed, use the Orb or direct controls to summon past sessions, running work, sign-in, model and thinking choices, settings or diagnostics. Keep the chat header, natural-language requests and slash commands such as `/sessions` and `/settings <tab>`.
+- Show a result where the person is working. A canvas frame, pin, detached window and chat message can refer to one widget. Changing views preserves drafts and selection. Closing a frame never cancels its task.
+- Let people describe a new tool, combine approved sources, change one part, save it and remix it with different data. For example, a field team could combine a map and inspection notes, change the filters and reuse the tool at another site. Test unfamiliar combinations with developers and general users.
+- Keep settings and marketplace secondary. Return to the original view and focus. Avoid fixed navigation, session pickers and parallel dashboards.
+- Route voice, text, slash commands, pointer, touch and keyboard through the same typed actions. Keep privileged prompts in trusted host or platform UI.
 
 ### 1.2 Progressive disclosure
 
@@ -156,8 +152,8 @@ On a light surface the Orb keeps its own deep glass. The interior is light added
 
 The desktop host needs to support four presentation modes, all controllable by click, keyboard, chat and voice:
 
-1. normal — full conversation.
-2. expanded — wider/taller conversation for content-heavy tasks.
+1. normal — workspace with optional full chat.
+2. expanded — more space for content-heavy work or chat.
 3. compact — a small bar for composer/voice status/pinned widget controls.
 4. orb — a minimal icon/orb always ready to summon Clark.
 
@@ -176,10 +172,10 @@ Widgets must not call generic Electron IPC themselves.
 
 ### 2.2 Pin vs detach
 
-- **Pin:** keeps the widget inside the conversation space; it's a presentation preference.
+- **Pin:** keeps a widget within reach across workspace views as a presentation preference.
 - **Detach:** moves the same logical widget instance into a host-owned floating window.
 - **Inline snapshot:** an immutable history.
-- **One live owner:** inline/pin/detached must not create multiple effect owners for the same instance.
+- **One live owner:** canvas, inline, pinned and detached views share one effect owner per instance.
 - Detach does not create a new session.
 - Closing a detached window does not delete widget state.
 - Voice can focus a pinned/detached widget by semantic ID and label.
@@ -364,12 +360,12 @@ The new onboarding should have at most two moments.
 
 **A. Welcome**
 - ClarkCant + orb.
-- One sentence: "Say what you want to do."
+- One sentence: "Say or type what you want to do."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
 
 **B. First useful action**
-- go straight into the conversation;
+- show the Orb with visible ways to speak, type or choose an action. Typing and direct controls need neither chat nor microphone access.
 - if no model is configured yet, sample/local capabilities still work;
 - when the user needs a real model, an inline setup card appears at the right time;
 - when the user opens voice for the first time, inline/host voice setup appears at the right time;
@@ -410,7 +406,9 @@ Onboarding/setup checkpoints must be resumable. Closing the app mid-OAuth/key se
 
 ---
 
-## 6. Main conversation UX
+## 6. Chat view
+
+The following interactions apply when chat is open. Keep its history, drafts, attachments and commands usable without voice. Opening chat returns to the same work without repeating any action.
 
 ### 6.1 Header
 
@@ -749,12 +747,12 @@ route doesn't exist yet.
 
 ## 7. Voice agent UX
 
-Voice is the same Clark, not a Settings tab or a sub-app.
+Start from the Orb with chat closed. If speech is unavailable, explain why and keep text and direct controls available with the current work intact. Capture must be explicit, visible and revocable. An inactive device stays silent when a result arrives.
 
 ### 7.1 Entry
 
-- mic button in the composer;
-- Hey Clark;
+- Orb control or mic button in the composer,
+- Hey Clark when enabled locally,
 - configurable shortcut;
 - chat command "turn on voice".
 
@@ -764,7 +762,7 @@ The voice surface has 3 levels:
 
 1. **Expanded:** orb, live state, transcript, waveform, controls.
 2. **Compact voice bar:** status + mute + end + expand.
-3. **Orb mode:** just a visual listening/speaking indicator; transcript opens when the user asks.
+3. **Orb mode:** indicate the actual audio state, keep local mute and end within reach and show a transcript on request.
 
 ### 7.3 App-control voice commands
 
@@ -793,7 +791,9 @@ The focused widget publishes a semantic summary:
 - available local actions;
 - available effect actions.
 
-Clark can say "select tomorrow on the calendar" and call a local view action, or "create an event tomorrow" and call a server effect action.
+Bind “this” to the selection, client, scene and revision at speech time. A late transcript or reflow cannot retarget an action. Highlight the intended item and clarify a stale or ambiguous reference. Only the final corrected intent may act, once.
+
+Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
 
 ---
 
@@ -941,7 +941,7 @@ The UI must look different enough for the user to tell "viewing" apart from "doi
 
 The repo currently has: overview/layout, metrics, filter, line/bar/donut, table, calendar, image, carousel, gallery, YouTube/video, CTA and a note fixture.
 
-This is a good foundation but not enough for "do everything inside the conversation."
+The catalog supplies building blocks for tools people can compose and remix.
 
 ### 9.1 P0 — must add
 
@@ -1255,7 +1255,7 @@ A package must not change the global app theme or global shortcuts on its own wi
 
 ## 11. Settings redesign
 
-Settings remains a modal/surface over the conversation. It doesn't turn into an admin console.
+Open Settings over the current workspace view and restore its state and focus on close.
 
 Six groups, named for what the user wants to do, not for the parts of the system:
 
@@ -1611,7 +1611,8 @@ Don't use a generic "Something went wrong" if the backend has a bounded reason.
 
 - Minimum target should aim for 40–44 px for primary touch controls; the 24 px token is only for dense desktop affordances with enough spacing.
 - Focus visible.
-- Full keyboard path.
+- Full keyboard path, including a linear, labelled alternative to spatial navigation and dragging. Preserve focus after reflow.
+- With chat closed and the microphone denied, let a screen-reader user select, edit, inspect results and stop work.
 - Text alternatives for charts/images/complex widgets.
 - State never communicated by color alone.
 - Voice transcript accessible.
@@ -1685,8 +1686,8 @@ Perceived targets:
 
 A UI change is not complete if the answer to any of the following is "no":
 
-1. Can the user accomplish it via chat or voice?
-2. Is the main conversation still the primary surface?
+1. Can the user finish with chat closed, and separately without speaking?
+2. Does reopening chat restore the same work, history and drafts without repeating effects?
 3. Does it avoid adding an unnecessary new navigation concept?
 4. Does the control give clear press/focus/loading/error feedback?
 5. Is the transition smooth and purposeful?

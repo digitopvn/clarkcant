@@ -267,9 +267,9 @@ A task may already be complete while the instance action is still valid, because
 
 ## 6. Pin UX and state ownership
 
-**A pin is a gesture that keeps a mini-app in the conversation, not the opening of an extra dashboard product.** The user can say "pin this calendar", press pin, "minimize the player", "unpin".
+**A pin keeps a mini-app within reach across workspace views.** Ask Clark to pin the calendar, minimize the player or unpin an item, or use the direct controls.
 
-By default there are no pins. When there are, the compact area sits next to the chat/composer or header, not a session/sidebar. Only one expanded surface by default; other pins are compact chips/cards; overflow does not take over the whole screen. All operations remain callable through chat. No auto-pin at the agent's discretion when the user has not asked for it.
+Start with no pins. Keep the shelf compact, with one expanded item by default and bounded overflow. In chat the shelf can sit by the composer or header. Make the same actions available with chat closed. Never pin without a user request.
 
 A pin points at the same logical instance. The timeline can show its snapshot and a focus button. **A player/call must not mount two live effect owners** when it is both inline and pinned. The renderer moves the location/ownership; the other copy is only a read-only preview. Reordering pins does not restart audio.
 
@@ -291,7 +291,7 @@ A schema change does not automatically send a draft into different fields. State
 
 ## 7. Custom widget development
 
-The user has three options, all discoverable from chat:
+The user can discover all three options from the workspace and chat.
 
 1. Compose existing components and action descriptors; no code build needed.
 2. Ask the agent to create a UI package from the SDK template in an isolated build workspace; preview, test, approve capabilities, install into user scope.

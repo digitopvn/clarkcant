@@ -2,13 +2,16 @@
 
 > [English](README.md) (mặc định) · Tiếng Việt
 
-Nền tảng agent lấy hội thoại làm trung tâm: một runtime di động mà ai cũng có thể cài trên
-máy của mình hoặc trên VPS, cùng các execution node được ghép cặp, widget phong phú ngay trong
-hội thoại, và các capability pack được cài qua chat.
+ClarkCant chạy trên máy cá nhân hoặc máy chủ của bạn. Bản máy tính và bản web
+dùng chung nền tảng thực thi. Các máy ghép cặp có thể nhận việc trong phạm vi
+bạn cấp quyền.
 
-Hội thoại là giao diện duy nhất người dùng phải học. Desktop và web là client của một runtime
-cũng chạy được ở chế độ headless; các runtime đã ghép cặp có thể chuyển việc cho nhau và trả
-kết quả về cùng một hội thoại.
+**Định hướng của chúng tôi là một Clark, một không gian làm việc liền mạch.**
+Bạn chủ yếu giao việc bằng giọng nói, chỉnh kết quả trực tiếp trên vùng làm việc
+và mở khung chat với đầy đủ chức năng khi cần. Mục tiêu là để bạn mô tả công cụ,
+kết hợp dữ liệu và thao tác từ nhiều ứng dụng, lưu rồi biến tấu kết quả. Mọi công việc
+cốt lõi đều phải có cách hoàn thành mà không cần nói.
+[ADR-005](docs/research/adr-005-voice-first-workspace.vi.md) mô tả định hướng này.
 
 ## Trạng thái
 
@@ -16,13 +19,9 @@ kết quả về cùng một hội thoại.
 kiểm chứng của P2–P9: contracts, độ bền dữ liệu (durability), các invariant cốt lõi, các
 security primitive, và adapter cho mọi thứ cần tài khoản bên ngoài.
 
-[`docs/conformance-traceability.md`](docs/conformance-traceability.md) là sổ cái trung thực:
-mọi hạng mục scope (V01–V18) và mọi acceptance test (T01–T72) trong
-[`docs/implementation-plan.vi.md`](docs/implementation-plan.vi.md) đều có trạng thái PASS,
-BLOCKED hoặc NOT-IMPLEMENTED, kèm bằng chứng cho từng mục. Không mục nào ở đó được đánh dấu là
-hoàn tất.
-
-Tra trạng thái và điều kiện còn thiếu tại [bảng conformance](docs/conformance-traceability.md).
+[Bảng đối chiếu](docs/conformance-traceability.md) ghi lại kiểm thử và giới hạn
+của [kế hoạch nền tảng](docs/implementation-plan.vi.md). Kết quả kiểm thử khung
+chat hiện có chưa chứng minh không gian làm việc ưu tiên giọng nói đã phát hành.
 Test từng lớp không thay thế kiểm chứng hành trình; các hành trình trình duyệt nằm
 trong [apps/web/e2e](apps/web/e2e). Fixture không chứng minh provider thật hoạt động.
 

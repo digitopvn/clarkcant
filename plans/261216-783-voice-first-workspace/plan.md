@@ -1,0 +1,16 @@
+# ClarkCant qua giọng nói
+
+Ngày 16/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
+Mốc đối chiếu là `ae71a759`. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
+
+| Giai đoạn | Điều kiện qua mốc | Trạng thái |
+| --- | --- | --- |
+| [M0–M1](phase-01-baseline-and-voice.md) | Build lặp lại, thống nhất quy tắc, kiểm chứng giọng nói và đích thao tác | Đang làm |
+| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | Chưa đạt |
+| [M5–M14](phase-03-platform.md) | Không gian làm việc, công cụ, thiết bị và kiểm thử phát hành | Chưa đạt |
+
+[Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
+[Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
+[Quyết định sản phẩm](../../docs/research/adr-005-voice-first-workspace.vi.md) giữ nguyên quyền của máy thực thi và khả năng quay lại chat.
+
+Chỉ đánh dấu đạt khi có bằng chứng trên bản đã tích hợp. Mỗi PR cần người kiểm tra độc lập, kết quả trên đúng commit và kiểm tra hồi quy. Không tự phát hành.

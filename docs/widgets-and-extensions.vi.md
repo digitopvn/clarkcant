@@ -267,9 +267,9 @@ Task có thể đã complete nhưng instance action vẫn hợp lệ, vì invoca
 
 ## 6. Pin UX và state ownership
 
-**Pin là một gesture giữ mini-app trong conversation, không phải mở thêm sản phẩm dashboard.** User có thể nói “ghim cái lịch này”, bấm pin, “thu nhỏ player”, “bỏ ghim”.
+**Mục ghim giúp người dùng luôn tiếp cận được ứng dụng nhỏ khi đổi chế độ xem.** Có thể nhờ Clark ghim lịch, thu nhỏ trình phát hoặc bỏ ghim, hay dùng các điều khiển trực tiếp.
 
-Default không có pin. Khi có, vùng compact nằm sát chat/composer hoặc header, không session/sidebar. Chỉ một expanded surface mặc định; các pin khác là compact chips/cards; overflow không chiếm toàn màn hình. Tất cả operations vẫn gọi được bằng chat. Không auto-pin theo ý agent khi user chưa yêu cầu.
+Ban đầu không có mục ghim. Giữ vùng ghim gọn, mặc định chỉ mở rộng một mục và giới hạn phần tràn. Trong chat, vùng ghim có thể nằm cạnh ô soạn thảo hoặc thanh tiêu đề. Giữ các thao tác này khi đóng chat. Chỉ ghim khi người dùng yêu cầu.
 
 Pin points tới cùng logical instance. Timeline có thể hiện snapshot của nó và nút focus. **Một player/call không được mount hai live effect owners** khi vừa inline vừa pinned. Renderer chuyển vị trí/ownership; bản khác chỉ preview read-only. Pin reordering không restart audio.
 
@@ -291,7 +291,7 @@ Thay schema không tự gửi draft sang fields khác. State migrations có vers
 
 ## 7. Custom widget development
 
-User có ba lựa chọn, tất cả discover được từ chat:
+Người dùng có thể tìm cả ba lựa chọn từ vùng làm việc và chat.
 
 1. Ghép existing components và action descriptors; không cần build code.
 2. Nhờ agent tạo package UI từ template SDK trong isolated build workspace; preview, test, approve capabilities, cài vào user scope.

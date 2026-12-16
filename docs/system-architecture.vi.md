@@ -1,17 +1,19 @@
-# System Architecture v2 — Conversation Platform
+# Kiến trúc hệ thống v2 — ClarkCant
 
 > [English](system-architecture.md) (mặc định) · Tiếng Việt
 
-**Ngày:** 16/09/2026, cập nhật 19/09/2026 · **Trạng thái:** thiết kế; phần đã implement nằm trong `apps/` và `packages/` của repo này, và code là nguồn sự thật cho hành vi — tài liệu này giữ ranh giới, quyết định và nơi cư trú của từng phần. Sơ đồ tổng quan mới nhất: [system-architecture.png](system-architecture.png); khi văn bản và sơ đồ khác nhau, sơ đồ thắng và văn bản phải được sửa theo.
+**Bản thiết kế:** 16/09/2026, cập nhật 16/12/2026 · **Trạng thái:** thiết kế; phần đã implement nằm trong `apps/` và `packages/` của repo này, và code là nguồn sự thật cho hành vi — tài liệu này giữ ranh giới, quyết định và nơi cư trú của từng phần. Sơ đồ tổng quan mới nhất: [system-architecture.png](system-architecture.png); ưu tiên sơ đồ khi khác phần mô tả, ngoại trừ các nhãn về vị trí hiển thị trong chat đã được [ADR-005](research/adr-005-voice-first-workspace.vi.md) thay thế.
 **Phạm vi:** [scope-lock.md](scope-lock.vi.md). Tất cả API/types có tên `agent.*`, NodeLink và CapabilityPack bên dưới là contract đề xuất của app, không phải API chính thức của Pi/MCP.
 
 ## 1. Thay đổi kiến trúc cốt lõi
 
-Không còn thiết kế “desktop app có một helper, sau này đưa helper lên server”. Sản phẩm là **portable runtime với nhiều conversation clients** ngay từ đầu. Desktop là một distribution gồm runtime + Electron shell; server là cùng runtime không Electron, có web client tùy chọn. Chạy hai node không bắt buộc một cloud account của nhà phát triển app.
+Cùng một nền tảng thực thi phục vụ bản máy tính và bản web. Bản máy tính có thể chạy độc lập hoặc kết nối với máy chủ. Máy chủ chạy cùng nền tảng mà không cần Electron. Việc ghép cặp các máy không cần tài khoản đám mây của ClarkCant.
 
 Core không cố biến toàn bộ mạng thành một máy tính có filesystem và database chung. Mỗi node có danh tính, quyền, credentials và tài nguyên riêng. Sự liền mạch nằm ở giao tiếp, delegation và presentation; không nằm ở việc giấu mọi sự khác biệt hay tự copy secrets.
 
-Hướng đi kế tiếp — nhiều agent runtime thay thế được, khám phá năng lực, một lần đồng ý trước khi mở rộng phạm vi, việc định kỳ và tự cải thiện — được mô tả là **kiến trúc mục tiêu, chưa ship** trong [adaptive-substrate.vi.md](adaptive-substrate.vi.md). Tài liệu này vẫn mô tả những gì đang chạy.
+**Mục tiêu của không gian làm việc.** Giọng nói, vùng thao tác trực tiếp và khung chat tùy chọn với đầy đủ chức năng dùng chung cổng lệnh và các thao tác có kiểu xác định. Người dùng có thể gọi công việc từ Orb khi đóng chat. Mỗi cảnh tham chiếu hội thoại, lượt chạy, widget hoặc phiên bản bất biến của sản phẩm đã tạo bằng định danh có phạm vi. Vị trí góc nhìn, độ phóng to và lựa chọn thuộc về từng thiết bị. Ghi nhận lựa chọn lúc nhận yêu cầu rồi kiểm tra lại phiên bản, quyền được cấp và chủ sở hữu trước khi tác động. Giao diện được tạo có thể kết hợp các tính năng sẵn có nhưng không thể tự cấp quyền, hiện hộp phê duyệt đáng tin cậy hay tạo bộ máy thực thi thứ hai.
+
+Hướng đi kế tiếp — nhiều agent runtime thay thế được, khám phá năng lực, một lần đồng ý trước khi mở rộng phạm vi, việc định kỳ và tự cải thiện — được mô tả là **kiến trúc mục tiêu, chưa ship** trong [adaptive-substrate.vi.md](adaptive-substrate.vi.md). Sơ đồ dưới đây thể hiện giao diện hội thoại hiện có và các ranh giới thực thi.
 
 ## 2. Sơ đồ tổng quan
 
@@ -109,11 +111,12 @@ Một remote task không có nghĩa audio phải đi vòng qua tất cả VPS. C
 |---|---|---|
 | Owner / Principal | Người dùng, client, node peer hoặc extension identity | Auth/policy của node nhận request |
 | Node | Một runtime installation, có key identity và capability inventory | Chính node đó |
+| Không gian làm việc và cảnh (mục tiêu) | Công việc và tham chiếu chung trong một ngữ cảnh | Một nút chủ quản siêu dữ liệu, mỗi thiết bị có chế độ xem riêng |
 | Conversation | Timeline người dùng tương tác | Một home node tại một thời điểm |
 | Task | Mục tiêu người dùng, revision, outcomes | Node tạo task; child task ở execution node có lineage |
 | Run | Attempt cụ thể trên task revision | Execution node |
 | Pi session | Agent context và session history | Một worker owner; không đồng thời ở nhiều nodes |
-| Resource | Workspace, file, browser profile, desktop, integration account | Node nắm resource |
+| Resource | Thư mục dự án, tệp, browser profile, desktop, integration account | Node nắm resource |
 | Delegation | Phạm vi công việc và capabilities được ủy quyền | Sender grant + receiver policy, dùng phép giao |
 | Surface snapshot | Response UI ở một thời điểm | Home conversation store |
 | Widget instance | Mini-app có persistent state, actions, connections | Một instance owner node; user/account scoped |
@@ -851,7 +854,7 @@ Các thư mục không buộc thành hàng chục services. Bắt đầu core mo
 
 ## 15. Invariants bắt buộc cho implementation
 
-- Một conversation có một home authority; một run có một execution owner.
+- Một nút chủ quản điều phối siêu dữ liệu của không gian làm việc. Mỗi hội thoại có một nơi quyết định thứ tự tin nhắn và mỗi lượt chạy có một nơi chịu trách nhiệm thực thi.
 - Cùng command retry không tạo logical task thứ hai; unknown external effect không tự replay.
 - Pack update/reload không thay quyền, tự đổi action target hoặc làm mất continuation.
 - Pin không bật task/camera/music/subscription khi chưa được cho phép.

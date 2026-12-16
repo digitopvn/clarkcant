@@ -4,14 +4,14 @@
 
 **Baseline:** blueprint v2, 16/09/2026. NodeLink is the proposed protocol between installations of the app. This does not claim that Pi or A2A already provide all of these semantics.
 
-## 1. Collaboration model: autonomous nodes, one unified conversation
+## 1. Collaboration model for one continuous workspace
 
-Choose **controlled federation**, not distributed shared memory and not a swarm that talks to itself without end. Each node runs independently. A conversation has a home node that keeps the ordered user timeline; other nodes are given scoped tasks and return events/artifacts.
+**Mesh target under [ADR-005](research/adr-005-voice-first-workspace.md).** One home orders workspace metadata for a working context. Each conversation retains its ordered timeline. Switching clients changes the view of work, never the node that owns a run, resource or credential. A client session and a paired runtime identity are distinct. Authenticating a web session does not pair the browser as an execution node.
 
 Example:
 
 ```text
-Desktop conversation client
+Desktop client
     -> Home runtime on VPS A
          -> Desktop node: read files that have been permitted
          -> VPS A: aggregate data and keep the timeline
@@ -37,13 +37,17 @@ Do not implement every standard in full in the first milestone. MCP/MCP Apps are
 
 ## 3. Deployment profiles
 
-### 3.1 Local desktop
+These are design targets. Check [conformance](conformance-traceability.md) for tested paths and outstanding platform, provider and independent-host checks.
+
+### 3.1 Standalone desktop
 
 The app bundle contains the runtime and the UI. Private local socket + authenticated handshake. No public port, no mandatory cloud account. Node pairing is enabled only when the user asks to connect a machine.
 
-### 3.2 Headless server
+### 3.2 Server-only home
 
-Non-root OCI core image, persistent data volume, loopback/private bind by default. TLS ingress and application auth must be checked before remote use. The user opens web chat or attaches with the desktop client; the server needs no monitor/GPU/browser engine for text/runtime.
+A non-root OCI image uses persistent storage and binds to loopback or a private interface by default. Verify TLS and application authentication before remote use. A desktop or web client, including a lightweight phone or tablet browser, can present the work. The home requires no Electron, display, microphone, GPU or browser engine for core runtime work.
+
+Capture belongs to the authorized client. Never assume it can expose local files or screens. If capture, a provider or a device is unavailable, explain the limitation and preserve text, accessible controls and drafts. A server without a desktop cannot offer native desktop input.
 
 Native alternative: signed/checksummed release bundle, unprivileged service account, systemd unit with tested hardening. Config/secrets are not put into world-readable flags or shell history. The user is not made to install Node/Pi globals; the launcher uses the bundled runtime.
 
@@ -55,14 +59,20 @@ The browser driver/binary is added when needed; the engine version is matched to
 
 Optional Linux image with a desktop/display server and an input/screenshot adapter. It is not a "headless=false" flag on a server with no display. Preview/human takeover goes over an authenticated short-lived transport. By default it does not mount the host home, host display or Docker socket; egress/CPU/memory/PIDs are restricted. A container is not treated as equivalent to a VM against a host-kernel adversary.
 
+### 3.5 Paired Mesh
+
+Use NodeLink, the existing outbox, scoped grants and fenced leases. A peer may execute only within the intersection of its own policy and the delegated rights. A scene reference does not authorize file transfer. Never mirror SQLite, folders, credentials or grants to keep views in sync.
+
+On disconnect, label stale state and keep drafts. Defer decisions that need the home. Check revisions and revocations on reconnect, surface conflicts and reconcile uncertain effects before any new attempt. Reopening a frame neither reruns work nor starts playback. Deliver an outcome once and keep inactive clients silent.
+
 ## 4. Bootstrap and pairing
 
-Installing the binary/image is a bootstrap step outside the model while no app exists yet. Goal: an installer or a short sample command provided by the actual release, then all setup through chat. The user is not required to learn the terminal for day-to-day operation.
+Bootstrap uses the installer or a documented release command. Then let people finish setup from the workspace or chat without needing the terminal for daily use.
 
 Pairing flow:
 
 1. The target node creates a device identity and a single-use, short-expiry invite; no resource rights are opened yet.
-2. The user puts the endpoint/invite into chat or scans a QR code on a trusted client. Invite secrets are not stored verbatim in the long-term transcript.
+2. The user opens trusted pairing controls from the workspace or chat and enters the endpoint and invite, or scans a QR code. Keep invite secrets out of the transcript.
 3. The client shows the host fingerprint/node name and network reachability. TLS/mTLS or a signed app handshake verifies the key; a DNS endpoint is not enough to trust a node.
 4. The owner confirms the node pair and the initial grants: for example only `projects.read`, `build.run` on a specific workspace, no host filesystem/root shell.
 5. Receiver policy checks its own limits; stores the trust relationship + bounded delegation permissions.

@@ -70,7 +70,7 @@ Example UI copy (hypothetical, not a real package):
 
 > “To do this, I need to add a calendar tool. It will run on your VPS and only read the calendar of the account you choose. It cannot create or edit events. The Google connection will open in your browser. Install and connect?”
 
-The summary is short; a “Details” button in the same chat shows the source, publisher, exact version/digest, dependencies, target node, filesystem/network/native code permissions, data sent out, and cost/download size when applicable. Do not invent a size or claim it is free if it has not been measured/verified.
+The summary is short; a “Details” button in the host setup panel shows the source, publisher, exact version/digest, dependencies, target node, filesystem/network/native code permissions, data sent out, and cost/download size when applicable. Do not invent a size or claim it is free if it has not been measured/verified.
 
 Consent signs the plan digest. If the source/version/permissions/node change, it must be re-reviewed. If the user declines, the task does not keep nagging with retries; propose an alternative with clear limits.
 
@@ -141,7 +141,7 @@ Store `connectionRef`, provider, actual account ID, resource selections, granted
 - API key: host-owned secure field, masked entry, encrypted transport directly to the vault node; only the connectionRef/status enters the chat.
 - MCP OAuth: capability-negotiated protected-resource metadata/authorization requirements; do not assume every server has DCR/auto-client registration. Validate the token audience; do not pass an upstream token through to another server [R08–R09].
 
-**Conversation-led does not mean embedding all of auth in the conversation.** Google installed-app OAuth requires a supported external browser flow; embedded user agents may be rejected [R18]. The app explains briefly, opens the right place, receives the callback and then continues the chat automatically.
+**Keep consent on the provider's trusted surface.** Google installed-app OAuth requires a supported external browser flow; embedded user agents may be rejected [R18]. The app explains briefly, opens the right place, receives the callback and then returns to the originating workspace view.
 
 The native Google flow must not be assumed to support incremental authorization the way the web flow does. Start read-only if that is enough; when a new permission is needed, the adapter performs authorization/reauthorization correctly for the client type and verifies the actual returned scopes; do not assume the union is granted automatically. A user may grant only some of the scopes [R18–R20].
 
@@ -174,7 +174,7 @@ A direct API connector is chosen as the first-party reference so it does not dep
 7. “Pin it”: create a pin for the instance; propose on-open refresh, optional standing read refresh budget.
 8. “Move this event to tomorrow afternoon”: resolve the event, timezone, conflicts; draft a preview; request additional auth if needed; **explicit mutation confirmation** in the reference beta.
 9. Execute with concurrency/version handling when the API supports it; verify the result. A timeout does not blindly repeat create/update.
-10. Token expired/revoked → preserve the widget snapshot/drafts, guide the reconnect in the chat.
+10. Token expired/revoked → preserve the widget snapshot/drafts, offer reconnection in the current view.
 
 ### Refresh semantics
 
@@ -224,7 +224,7 @@ Persist a checkpoint per user/node/connection/plan. A restart or closed browser 
 
 ## 8. Pi-like personalization
 
-Small, scoped, composable resources: user preferences, aliases, skills, recipes, packages, widget templates, pinned instances and theme tokens. Good defaults; advanced configuration is discovered through chat.
+Small, scoped, composable resources: user preferences, aliases, skills, recipes, packages, widget templates, pinned instances and theme tokens. Good defaults; advanced configuration is available from the workspace and chat.
 
 A direct user statement such as “reply briefly” or “use repo X when I say website” is consent for that specific change; the app reports it and offers undo. Do not infer additional sensitive memory or a silent behavioral profile. Configuration is tied to source/scope/revision; project instructions cannot raise the security ceiling.
 
@@ -236,7 +236,7 @@ Example: “Create a button on the calendar to find a free 30-minute slot” →
 
 An install/auth task has one system card updated in place, not a spam of 30 messages. States include needs decision, downloading, verifying, needs sign-in, ready, blocked. The user can ask for details at any time.
 
-There is back/skip/cancel, clear resume, and the input draft is kept. Native OS/security surfaces are a reasonable exception to chat-first; do not make users install an app through conversation before a binary exists.
+Provide back, skip, cancel and resume while preserving the input draft. Allow setup with chat closed and without speech. Keep installation and mandatory OS or provider consent on their trusted surfaces.
 
 Core does not show “connected” when only auth succeeded but the capability probe failed. The user can say “remove this connection”, “show which apps have permission to read my calendar”, “revoke VPS B's permissions”; a completed action has a verified state.
 

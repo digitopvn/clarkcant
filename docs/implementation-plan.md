@@ -3,7 +3,7 @@
 > English (default) · [Tiếng Việt](implementation-plan.vi.md)
 
 **Date:** 16/09/2026 · **Target release:** v0.2 foundation beta.
-**This is a plan**; no app, provider smoke, signing, VPS deployment or benchmark has been confirmed in this document set.
+**This is a plan.** [Conformance](conformance-traceability.md) records tested behavior and external gates.
 
 ## 1. Implementation principles
 
@@ -14,6 +14,10 @@ Prioritize vertical slices that actually run. Spike the expensive risks at the v
 Do not fork Pi, do not rewrite a browser/OS engine, do not invent crypto/NAT, do not turn each module into a microservice. Keep schema-backed contracts, fake adapters/test fixtures and live-provider gates separate. Do not automatically call real SaaS in every PR.
 
 ## 2. Milestones and dependencies
+
+[ADR-005](research/adr-005-voice-first-workspace.md) maps the foundation checks below to the voice-first target. The diagram preserves the foundation sequence. For [#783](https://github.com/digitopvn/clarkcant/issues/783), establish product rules and workspace identity first. In parallel, prove local creation and remix, authenticated headless access and real speech with chat closed. Reuse #209 for continuity, #507 for runtime capabilities, #764 for realtime interaction and #772/#778 for accessible work controls.
+
+Test recovery on independent hosts and return to existing chat with the new surface disabled. Record device, build, provider or fixture, persisted outcome and actual effect count separately for each [#796 scenario](https://github.com/digitopvn/clarkcant/issues/796). Compare matched tasks for developers and general users, including unfamiliar tools. No automatic rollout.
 
 ```mermaid
 flowchart LR
@@ -124,9 +128,9 @@ Pair invite/identity verification, scoped grants, revoke/rotation. Capability ad
 
 Golden demo: desktop web/Electron client attaches home VPS A; A delegates build to B, asks read-only action on paired desktop. Each node uses own resources/credentials. Close desktop UI; jobs continue. Drop connection after external fixture effect; no duplicate rerun. Distinguish private-network adapter reachability from app pairing.
 
-Gate: local + two genuinely independent Linux runtimes/VPS, at least one realistic TLS/private-network deployment; no auth bypass just because IP is private. No automatic failover of unknown write task. One conversation home authority always.
+Gate: local + two genuinely independent Linux runtimes/VPS, at least one realistic TLS/private-network deployment; no auth bypass just because IP is private. No automatic failover of unknown write task. Keep one home for workspace metadata and one authority per conversation.
 
-## 8. P5 — Chat-driven install and lifecycle
+## 8. P5 — Capability installation and lifecycle
 
 ### Work packages
 
@@ -146,7 +150,7 @@ Gate: package URL/digest changed invalidates approval; install scripts cannot ru
 
 Implement definition registry, instance/snapshot/pin storage, built-in catalog wrappers from widgets spec, action proposal compiler, server authoritative bindings, workflow bounds, semantic view for agent/voice.
 
-Two render paths: trusted catalog and isolated mini-app/MCP Apps adapter. User can generate composition; advanced custom note package generated in isolated workspace, preview/test/approve then install. Code never evaluated in privileged chat origin.
+Two render paths: trusted catalog and isolated mini-app/MCP Apps adapter. User can generate composition; advanced custom note package generated in isolated workspace, preview/test/approve then install. Never evaluate custom code in the privileged host origin.
 
 Pin shelf is optional and compact. One active media owner per instance, snapshot fallback in timeline, no autoplay/camera on restore. Per-widget drafts/conflicts/version migrations, visible refresh policy, accessibility, quotas, independent error boundaries.
 
@@ -192,7 +196,7 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 
 | Scope ID | Phase | Proof |
 |---|---|---|
-| V01 | P1,P2,P6,P9 | Same chat UI/commands across desktop/web/voice |
+| V01 | P1,P2,P6,P9 | Preserve full desktop and web chat. Exercise the same actions with chat closed and without speech (UX-01, UX-02, UX-06, UX-16). |
 | V02 | P0,P1,P10 | Mac helper + Linux headless OCI/native clean install |
 | V03 | P2,P3,P4 | Tasks/sessions/concurrency/recovery |
 | V04 | P4 | Pair/revoke local+2 peers |
@@ -203,12 +207,12 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 | V09 | P3,P7 | Vault + actual OAuth/MCP/API-key readiness |
 | V10 | P7 | Live Calendar read/create/edit verified |
 | V11 | P6 | Rich catalog family component tests |
-| V12 | P6,P5 | Custom package + MCP App sandbox conformance |
+| V12 | P6,P5 | Preserve custom package and MCP App isolation. Compose, edit, save and reuse tools on fresh data (UX-07–UX-10). |
 | V13 | P6,P9 | Pin persistence/no duplicate media |
 | V14 | P8 | Managed browser end-to-end |
 | V15 | P8 | Native Mac + Linux virtual display |
 | V16 | P7 | Quick play + guided setup + personalization undo |
-| V17 | P0,P9 | Live voice/correction/shared widgets |
+| V17 | P0,P9 | Use real speech with chat closed. Correct the intended target once, preserve widget parity and distinguish interruption from Stop (UX-03–UX-05, UX-18). |
 | V18 | P3,P10 | Security/backups/upgrade/release evidence |
 
 ## 15. Acceptance matrix
@@ -287,10 +291,13 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 | T70 | Disk/budget/CPU limit reached | Stop new work safely, explain actual status |
 | T71 | Credentials copied between nodes implicitly | Prohibited; connection owner preserved |
 | T72 | Real vendor SDK unavailable/policy blocked | Functional fallback or unsupported, not fixture passed as integration |
+| T73 | Speak an app command and repeat it by click | Both reach the same Settings state |
 
 These tests do not prove absolute safety; they are verifiable release acceptance and regression boundaries.
 
 ## 16. Quality targets — not yet measurements
+
+These are foundation targets. Report the separate [workspace pilot](https://github.com/digitopvn/clarkcant/issues/796) against its own cohorts and timing definitions. Its proposed p95 of 1.5 seconds measures the first meaningful reply after speech ends.
 
 | Metric | Initial target / condition |
 |---|---|

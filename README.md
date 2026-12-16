@@ -2,13 +2,14 @@
 
 > English (default) · [Tiếng Việt](README.vi.md)
 
-Conversation-first agent platform: a portable runtime that anyone can install on their
-own machine or VPS, plus paired execution nodes, rich widgets in the conversation, and
-capability packs that install through chat.
+ClarkCant runs on your own machine or server. Desktop and web clients share one
+runtime family. Paired machines can take on work within the permissions you grant.
 
-The conversation is the only interface a user has to learn. Desktop and web are clients
-of a runtime that also runs headless; paired runtimes can hand work to each other and
-return results into the same conversation.
+**Our direction is one Clark, one continuous workspace.** Voice leads, the canvas
+lets you edit results directly, and chat stays fully usable whenever you want it.
+The goal is to describe a tool, combine data and actions across apps, then save
+and remix the result. The same core tasks must be possible without speaking.
+[ADR-005](docs/research/adr-005-voice-first-workspace.md) defines this target.
 
 ## Status
 
@@ -16,14 +17,10 @@ return results into the same conversation.
 of P2–P9: contracts, durability, the core invariants, the security primitives, and the
 adapters for everything that needs an external account.
 
-[`docs/conformance-traceability.md`](docs/conformance-traceability.md) is the honest
-ledger: every scope item (V01–V18) and every acceptance test (T01–T72) from
-[`docs/implementation-plan.md`](docs/implementation-plan.md) with a status of PASS,
-BLOCKED or NOT-IMPLEMENTED, and the evidence for each. Nothing there is marked complete.
-
-Look up status and the conditions still missing in the [conformance ledger](docs/conformance-traceability.md).
-Per-layer tests do not replace journey verification; the browser journeys live
-in [apps/web/e2e](apps/web/e2e). A fixture does not prove that a real provider works.
+The [conformance ledger](docs/conformance-traceability.md) records tests and limits
+for the [foundation plan](docs/implementation-plan.md). The existing chat client
+is the baseline. Its tests do not establish that the voice-first workspace has shipped.
+See the [browser journeys](apps/web/e2e). A fixture does not prove that a real provider works.
 
 ## What actually works
 
