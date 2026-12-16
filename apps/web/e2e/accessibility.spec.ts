@@ -52,7 +52,7 @@ async function tabUntil(page: Page, selector: string, maxPresses = 80): Promise<
 test("the main journey can be completed with the keyboard alone", async ({ page }) => {
   await openApp(page);
 
-  // Reached by Tab, not by clicking: the composer is the primary control and it has to be in the tab order.
+  // Chat must remain keyboard-accessible even when voice is the default entry point.
   const presses = await tabUntil(page, "[data-composer='true']");
   expect(presses, "the composer was not reachable with Tab alone").toBeGreaterThan(0);
 

@@ -49,6 +49,8 @@ export interface VoiceProviderAdapter {
    * latency is the whole experience.
    */
   onAudio(listener: (pcm16: Uint8Array) => void): () => void;
+  /** Discard queued output on barge-in. A normal turn ending leaves its audio to play out. */
+  onPlaybackInterrupted?(listener: () => void): () => void;
   /** Provider events, already normalised to app shapes by this adapter. */
   onTranscript(listener: (fragment: VoiceTranscriptFragment) => void): () => void;
   onStateChange(listener: (state: VoiceState) => void): () => void;
