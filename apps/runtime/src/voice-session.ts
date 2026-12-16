@@ -649,26 +649,26 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
     const playing = (): boolean => awaitingSpeech || performance.now() < queuedUntil;
-    const playbackAtOnset = (): number | undefined => {
+    // null means the first words arrived in silence. Only undefined lacks an observation.
+    const playbackAtOnset = (): number | null => {
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return playing() || interrupted ? replyNumber : undefined;
+      return playing() || interrupted ? replyNumber : null;
     };
     const interruptPlayback = (): void => {
       awaitingSpeech = false;
       queuedUntil = 0;
       if (!closing) send({ type: "playback-interrupted" });
     };
-    const silencePlayback = (raw: string, onset: number | undefined): boolean => {
-      const target = onset ?? playbackAtOnset();
+    const silencePlayback = (raw: string, onset: number | null = playbackAtOnset()): boolean => {
       interruptedAt = undefined;
-      if (target === undefined || !bareStop(raw)) return false;
+      if (onset === null || !bareStop(raw)) return false;
       // A late final still refers to the original speech, even after drain or a subsequent reply.
-      if (target === replyNumber && playing()) interruptPlayback();
+      if (onset === replyNumber && playing()) interruptPlayback();
       return true;
     };
-    let livePlayback: number | undefined;
-    let interimPlayback: { id: string; reply: number | undefined } | undefined;
+    let livePlayback: number | null | undefined;
+    let interimPlayback: { id: string; reply: number | null } | undefined;
     let liveText = "";
     let userText = "";
     const keepUnanswered = (text: string): void => {
@@ -889,7 +889,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       pendingInterim = "";
       if (inProgress !== "") {
         liveText = inProgress;
-        livePlayback = interimPlayback?.reply ?? playbackAtOnset();
+        livePlayback = interimPlayback === undefined ? playbackAtOnset() : interimPlayback.reply;
         armSettle();
       }
       interimPlayback = undefined;

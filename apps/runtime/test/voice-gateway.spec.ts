@@ -602,6 +602,37 @@ describe("a live session", () => {
     expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(0);
   });
 
+  it("preserves a stop begun in silence when a different reply starts before the final", async () => {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    context = await startGateway(() => "credential", adapter, {
+      answer: async ({ text, onText }) => {
+        requests.push(text);
+        if (text === "begin") {
+          onText?.("working");
+          await pending;
+        }
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "working", "a pending reply");
+    adapter.emitTranscript("dừng lại", "user", false);
+    release();
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "the late reply");
+    adapter.emitTranscript("", "user", true);
+    sayFor(adapter, "next");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to next", "the follow-up");
+    expect(requests).toEqual(["begin", "dừng lại", "next"]);
+    expect(client.received.some((m) => !m.binary && m.control["type"] === "playback-interrupted")).toBe(false);
+  });
+
   it("keeps a paused stop prefix with its task name until the final transcript", async () => {
     const adapter = new FakeAdapter();
     const requests: string[] = [];
