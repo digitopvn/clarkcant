@@ -147,6 +147,10 @@ ngữ nghĩa trong desktop shell (`apps/desktop/src/window-controller.mjs`). She
 sổ làm (`applied`) và những phần phiên này không làm được (`unsupported`), nên client không bao giờ hiển thị kích thước,
 vị trí hay ghim chưa hề xảy ra.
 
+Thử cửa sổ thật với một bản nháp có tệp đính kèm. Khi chưa mở phiên thoại, chọn **Thu nhỏ về Orb** trên thanh tiêu đề. Trong bản dựng hỗ trợ chọn chế độ cửa sổ theo tên, cuộc trò chuyện vẫn được giữ và Orb trở thành nút mở lại. Nhấn phím cách hoặc Enter hay chạm vào Orb. Kiểm tra đúng cuộc trò chuyện, bản nháp, tệp đính kèm và con trỏ trong ô soạn tin. Việc đổi kích thước không được yêu cầu quyền micro. Thử lại khi đang nói và dùng nút trên thanh thoại thu gọn để trở về mà không mở phiên mới. Bản ứng dụng cũ có thể chỉ hỗ trợ thanh thu gọn.
+
+So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. Trên Windows ở mức thu phóng 150%, Electron 44.3.0 có thể làm tròn kích thước lệch một điểm ảnh độc lập với thiết bị trong lần mở lại đầu tiên. Hãy kiểm tra riêng xem sai lệch có tích lũy hay không.
+
 Mỗi loại phiên Linux hiện được gì:
 
 - **X11 và XWayland** (một phiên Wayland chạy với `--ozone-platform=x11`): cùng hình học Electron như macOS và
@@ -177,8 +181,8 @@ pnpm install
 pnpm --filter @clarkcant/app-desktop run smoke
 # 2. Một cửa sổ thật dưới backend Hyprland; stderr sẽ nói nếu nó bỏ Hyprland giữa chừng.
 CLARKCANT_WINDOW_BACKEND=hyprland pnpm dev:desktop
-# 3. Dùng các nút compact, ghim và toàn màn hình trên dải điều khiển cửa sổ. Với chế độ orb và expanded, mở công cụ
-#    nhà phát triển (Ctrl+Shift+I) rồi chạy: await window.clarkcant.setWindowMode("orb"), sau đó "expanded" và "normal".
+# 3. Thử nút thu nhỏ về Orb, mở lại, ghim và toàn màn hình. Mở công cụ nhà phát triển (Ctrl+Shift+I) rồi thử
+#    await window.clarkcant.setWindowMode("compact"), sau đó "expanded" và "normal".
 #    Sau mỗi bước, ở terminal thứ hai, đọc xem Hyprland báo gì về cửa sổ:
 hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned, fullscreen, at, size}'
 ```
