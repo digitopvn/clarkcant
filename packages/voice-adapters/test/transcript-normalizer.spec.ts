@@ -169,6 +169,14 @@ describe("spelling a project one letter at a time", () => {
     }
   });
 
+  it("keeps a possible article or pronoun separate even when only the longer project is known", () => {
+    const session = buildRecognitionContext({ repositories: ["apng", "Amultix", "Multixi"] });
+    for (const text of ["open a P N G file", "open a M U L T I X repo", "open repo M U L T I X I use"]) {
+      expect(normalizeTranscript(text, session).text).toBe(text);
+    }
+    expect(normalizeTranscript("open the repo A-P-N-G", session).text).toBe("open the repo apng");
+  });
+
   it("does not fold a possible English word into a competing project or infer a shorter project", () => {
     const session = buildRecognitionContext({ repositories: ["Multix", "Amultix", "Multixi"] });
     for (const text of ["open a M U L T I X repo", "open the repo M U L T I X I use"]) {

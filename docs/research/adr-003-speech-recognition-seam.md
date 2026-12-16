@@ -110,7 +110,9 @@ them before they mean anything.
      a technical anchor outside the span.
    - For a repository name in this context, the spacing rule also accepts a complete sequence of four or more
      ASCII letters separated by spaces or hyphens. The spelling must match one local term unambiguously. A
-     longer spelling cannot supply a partial name. This rule does not send project names to the recogniser.
+     longer spelling cannot supply a partial name. At either end, a space-separated A or I can be a word on
+     its own, so joining the name requires a hyphen at that boundary. This rule does not send project names
+     to the recogniser.
    - Near-match only corrects a spoken slip in one word of a glossary, provider or model name. It never reaches a
      symbol, path, branch or package, whose one-edit neighbours are other real names (`setUser` and `getUser`), never
      a word with a digit in it ("claude opus 3" is another version, not a slip of `claude-opus-4`), and never applies

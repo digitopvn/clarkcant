@@ -111,7 +111,9 @@ phiên live vẫn là giọng nói. Điều thay đổi là lời người dùng
      Việt, hoặc có một mốc kỹ thuật nằm ngoài đoạn được sửa.
    - Với tên kho mã trong ngữ cảnh này, quy tắc khoảng cách còn nhận cả chuỗi từ bốn chữ cái ASCII trở lên
      được đánh vần cách nhau bằng dấu cách hoặc gạch nối. Toàn bộ chuỗi phải khớp với đúng một tên trong
-     vốn từ cục bộ. Không lấy một phần của chuỗi dài hơn làm tên. Quy tắc này không gửi tên kho cho dịch vụ nhận dạng.
+     vốn từ cục bộ. Không lấy một phần của chuỗi dài hơn làm tên. Ở đầu hoặc cuối chuỗi, chữ A hoặc I đứng
+     riêng có thể là một từ tiếng Anh nên cần có gạch nối với chữ bên cạnh để ghép thành tên kho. Quy tắc
+     này không gửi tên kho cho dịch vụ nhận dạng.
    - Near-match chỉ sửa một lỗi nói nhầm ở một từ của tên glossary, provider hoặc model. Nó không bao giờ chạm tới
      symbol, path, branch hay package, vốn có hàng xóm cách một lỗi là những tên thật khác (`setUser` và `getUser`),
      không bao giờ chạm tới một từ có chữ số ("claude opus 3" là một phiên bản khác, không phải lỗi nói nhầm của

@@ -294,14 +294,10 @@ function spelledForms(tokens: readonly Token[], text: string, from: number, to: 
   const spelling = letters.join("");
   const sameLetters = lexicon.compacts.filter((entry) => entry.compact === spelling);
   if (!sameLetters.some(({ term }) => term.kind === "repository" && term.text.toLowerCase() === spelling)) return forms;
-  // A space-separated "a" or "I" may be its own word beside a known name. A hyphen explicitly joins the letter.
+  // A space-separated "a" or "I" may be its own word even when the other letters are unknown. A hyphen explicitly joins the letter.
   const leadingWord = /^[ai]$/u.test(letters[0]!) && !text.slice(tokens[from]!.end, tokens[from + 1]!.start).includes("-");
   const trailingWord = /^[ai]$/u.test(letters.at(-1)!) && !text.slice(tokens[to - 2]!.end, tokens[to - 1]!.start).includes("-");
-  if (lexicon.compacts.some(({ compact }) =>
-    (leadingWord && compact === spelling.slice(1)) ||
-    (trailingWord && compact === spelling.slice(0, -1)) ||
-    (leadingWord && trailingWord && compact === spelling.slice(1, -1)),
-  )) return [];
+  if (leadingWord || trailingWord) return [];
   // Other identifiers or aliases with these letters still make the spelling ambiguous.
   const aliases = lexicon.forms.get(spelling)?.filter((form) => form.rule === "alias") ?? [];
   return [...forms, ...aliases, ...sameLetters.map(({ term }): Form => ({ term, rule: "spacing" }))];
