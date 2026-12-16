@@ -41,11 +41,18 @@ interface Frame {
 function harness(): {
   sent: Frame[];
   tracks: { enabled: boolean; stopped: number; stop(): void }[];
+  deliver: (data: string | ArrayBuffer | Blob) => void;
+  sources: { startAt: number; stopped: boolean }[];
+  capture: (frame: Float32Array) => void;
+  audioSent: Int16Array[];
   socket: unknown;
   context: unknown;
   contextClosed: () => boolean;
 } {
   const sent: Frame[] = [];
+  const sources: { startAt: number; stopped: boolean }[] = [];
+  const audioSent: Int16Array[] = [];
+  let capture: AudioWorkletNode | undefined;
   const tracks = [
     {
       enabled: true,
@@ -63,8 +70,11 @@ function harness(): {
 
   const socket = {
     readyState: 1,
-    send(payload: string | ArrayBuffer): void {
-      if (typeof payload !== "string") return;
+    send(payload: string | Int16Array): void {
+      if (typeof payload !== "string") {
+        audioSent.push(payload);
+        return;
+      }
       const frame = JSON.parse(payload) as Frame;
       sent.push(frame);
       if (frame.type === "end") {
@@ -102,20 +112,43 @@ function harness(): {
     close: async (): Promise<void> => {
       closed = true;
     },
-    createMediaStreamSource: () => ({ connect: () => undefined }),
-    createGain: () => ({ gain: { value: 0 }, connect: () => ({ connect: () => undefined }) }),
-    createBuffer: () => ({ duration: 0, getChannelData: () => new Float32Array(0) }),
-    createBufferSource: () => ({
-      buffer: null,
-      connect: () => undefined,
-      start: () => undefined,
-      stop: () => undefined,
-      onended: null,
+    createMediaStreamSource: () => ({
+      connect(node: AudioWorkletNode) {
+        capture = node;
+      },
     }),
+    createGain: () => ({ gain: { value: 0 }, connect: () => ({ connect: () => undefined }) }),
+    createBuffer: (_channels: number, length: number, rate: number) => ({
+      duration: length / rate,
+      getChannelData: () => new Float32Array(length),
+    }),
+    createBufferSource: () => {
+      const source = { startAt: 0, stopped: false };
+      return {
+        connect: () => undefined,
+        start(at: number) {
+          source.startAt = at;
+          sources.push(source);
+        },
+        stop() {
+          source.stopped = true;
+        },
+      };
+    },
     audioWorklet: { addModule: () => Promise.resolve() },
   };
 
-  return { sent, tracks, socket, context, contextClosed: () => closed };
+  return {
+    sent,
+    tracks,
+    socket,
+    context,
+    contextClosed: () => closed,
+    sources,
+    deliver: (data) => emit("message", { data }),
+    capture: (frame) => capture?.port.onmessage?.(new MessageEvent("message", { data: { frame } })),
+    audioSent,
+  };
 }
 
 async function open(h: ReturnType<typeof harness>): Promise<Awaited<ReturnType<typeof startVoiceSession>>> {
@@ -137,6 +170,62 @@ async function open(h: ReturnType<typeof harness>): Promise<Awaited<ReturnType<t
     },
   });
 }
+
+describe("voice playback", () => {
+  const frame = new Int16Array(2400).buffer;
+  const decoded = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("lets the tail of a completed reply play even if its last frame is still decoding", async () => {
+    const h = harness();
+    const session = await open(h);
+    h.deliver(frame);
+    h.deliver(JSON.stringify({ type: "state", state: "speaking" }));
+    await decoded();
+    h.deliver(frame);
+    h.deliver(JSON.stringify({ type: "state", state: "listening" }));
+    await decoded();
+    expect(h.sources).toEqual([{ startAt: 0, stopped: false }, { startAt: 0.1, stopped: false }]);
+    await session.end();
+  });
+
+  it("immediately silences current and queued sound, skips a late decode and starts the next reply on time", async () => {
+    const h = harness();
+    const session = await open(h);
+    h.deliver(frame);
+    h.deliver(frame);
+    await decoded();
+    let release!: (frame: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>((resolve) => {
+      release = resolve;
+    });
+    h.deliver(Object.assign(new Blob(), { arrayBuffer: () => pending }));
+
+    h.deliver(JSON.stringify({ type: "playback-interrupted" }));
+    expect(h.sources).toEqual([{ startAt: 0, stopped: true }, { startAt: 0.1, stopped: true }]);
+    expect(h.tracks[0]).toMatchObject({ enabled: true, stopped: 0 });
+    expect(h.contextClosed()).toBe(false);
+    expect(h.sent.map((message) => message.type)).toEqual(["auth"]);
+    h.capture(new Float32Array([0.5]));
+    expect(h.audioSent).toEqual([new Int16Array([16384])]);
+
+    h.deliver(frame);
+    await decoded();
+    release(frame);
+    await decoded();
+    expect(h.sources.slice(2)).toEqual([{ startAt: 0, stopped: false }]);
+    await session.end();
+  });
+
+  it("ignores pending and newly delivered audio once the session ends", async () => {
+    const h = harness();
+    const session = await open(h);
+    h.deliver(frame);
+    await session.end();
+    h.deliver(frame);
+    await decoded();
+    expect(h.sources).toEqual([]);
+  });
+});
 
 describe("mute and end on the transport", () => {
   it("mute stops the track producing and tells the node", async () => {

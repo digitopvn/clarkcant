@@ -214,6 +214,31 @@ describe("sending audio", () => {
 });
 
 describe("state", () => {
+  it("signals interrupted playback even when already listening, but lets completed audio drain", async () => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    const events: string[] = [];
+    adapter.onStateChange((state) => events.push(state));
+    const unsubscribe = adapter.onPlaybackInterrupted(() => events.push("interrupted"));
+    const part = { inlineData: { data: "AAA=", mimeType: "audio/pcm;rate=24000" } };
+    const audio = { serverContent: { modelTurn: { parts: [part] } } };
+
+    socket.deliver(audio);
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(events.splice(0)).toEqual(["listening", "speaking", "listening"]);
+
+    socket.deliver(audio);
+    socket.deliver({ serverContent: { interrupted: true } });
+    expect(events.splice(0)).toEqual(["speaking", "interrupted", "listening"]);
+    socket.deliver({ serverContent: { interrupted: true, turnComplete: true } });
+    unsubscribe();
+    socket.deliver({ serverContent: { interrupted: true } });
+    expect(events).toEqual(["interrupted"]);
+    expect(socket.closed).toBe(false);
+  });
+
   it("moves connecting to listening to speaking and back to listening", async () => {
     const { adapter, socket, connected } = await begin();
     const seen: VoiceState[] = [];
@@ -284,6 +309,7 @@ describe("transcripts", () => {
     socket.deliver({ setupComplete: {} });
     await connected;
 
+    socket.deliver({ serverContent: { interimInputTranscription: { text: "discard this guess" } } });
     socket.deliver({ serverContent: { inputTranscription: { text: "hello there" } } });
     socket.deliver({ serverContent: { inputTranscription: { text: " how are you" } } });
     socket.deliver({ serverContent: { turnComplete: true } });

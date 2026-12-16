@@ -225,14 +225,12 @@ function audioFrom(server: Record<string, unknown>): LiveEvent[] {
 /**
  * Transcription fields of a server message.
  *
- * Interim and final are separate fields on the wire and both matter: the interim one is what
- * makes the surface update while the user is still speaking, and the final one is what can be
- * trusted after the turn. Interim input is emitted at the same index the final will arrive at,
- * so a caller that keeps every fragment sees the interim replaced rather than appended.
+ * Only committed input belongs in the append-only fragment stream. An interim hypothesis
+ * replaces prior guesses and cannot be made final by silence, interruption or a turn boundary.
+ * The dedicated recognizer has its own replacing interim channel.
  */
 function transcriptsFrom(server: Record<string, unknown>): LiveEvent[] {
   const fields: Array<[string, VoiceRole]> = [
-    ["interimInputTranscription", "user"],
     ["inputTranscription", "user"],
     ["outputTranscription", "assistant"],
   ];

@@ -59,16 +59,16 @@ describe("settling an utterance", () => {
     expect(settled.provenance).toMatchObject({ utteranceId: "voice-1:s0", provider: "fake", contextApplied: true, abstained: 0, termCount: CONTEXT.terms.length });
   });
 
-  it("recognizes an ambiguous utterance again, focused on its candidates, and keeps the reading that resolves it", async () => {
+  it("focuses the retry on its candidates but keeps indistinguishable symbol spellings ambiguous", async () => {
     const seen: Array<{ reason: string; first: string | undefined; bytes: number }> = [];
     const retry: UtteranceRetry = async ({ audio, context, reason }) => {
       seen.push({ reason, first: context.terms[0]?.text, bytes: audio.byteLength });
       return "đổi tên biến voiceSession cho rõ hơn";
     };
     const settled = await settleUtterance({ utterance: utterance(AMBIGUOUS), context: CONTEXT, audio: AUDIO, retry });
-    expect(settled.text).toBe("đổi tên biến voiceSession cho rõ hơn");
-    expect(settled.provenance.retry).toEqual({ reason: "ambiguous-technical-span", outcome: "used-retry" });
-    expect(settled.provenance.abstained).toBe(0);
+    expect(settled.text).toBe(AMBIGUOUS);
+    expect(settled.provenance.retry).toEqual({ reason: "ambiguous-technical-span", outcome: "kept-original" });
+    expect(settled.provenance.abstained).toBe(1);
     expect(seen).toEqual([{ reason: "ambiguous-technical-span", first: "voiceSession", bytes: 4 }]);
   });
 
@@ -123,14 +123,22 @@ describe("settling an utterance", () => {
   it("retries a technical span the provider was unsure of, and carries the provider's confidence through", async () => {
     const text = "sửa lỗi use effect trong ui state";
     const start = text.indexOf("use effect");
-    const settled = await settleUtterance({
-      utterance: utterance(text, { confidence: 0.8, spans: [{ start, end: start + "use effect".length, confidence: 0.3 }] }),
+    const unchanged = await settleUtterance({
+      utterance: utterance(text, { spans: [{ start, end: start + "use effect".length, confidence: 0.3 }] }),
       context: CONTEXT,
       audio: AUDIO,
       retry: async () => "sửa lỗi use effect trong use state",
     });
+    expect(unchanged.provenance.retry?.outcome).toBe("kept-original");
+    expect(unchanged.text).toBe("sửa lỗi useEffect trong ui state");
+    const settled = await settleUtterance({
+      utterance: utterance(text, { confidence: 0.8, spans: [{ start, end: start + "use effect".length, confidence: 0.3 }] }),
+      context: CONTEXT,
+      audio: AUDIO,
+      retry: async () => "sửa lỗi useEffect trong ui state",
+    });
     expect(settled.provenance.retry).toEqual({ reason: "low-confidence-technical-span", outcome: "used-retry" });
-    expect(settled.text).toBe("sửa lỗi useEffect trong useState");
+    expect(settled.text).toBe("sửa lỗi useEffect trong ui state");
     expect(settled.provenance.confidence).toEqual({ utterance: 0.8, lowestSpan: 0.3, lowSpans: 1 });
   });
 
@@ -148,6 +156,57 @@ describe("settling an utterance", () => {
 });
 
 describe("choosing between two readings", () => {
+  it.each([
+    ["đừng chạy git status cho voice session", "chạy git status cho voiceSession"],
+    ["chạy git status cho voice session này nhé", "chạy git stash cho voiceSession này nhé"],
+    ["đổi tên biến voice session trên nhánh main", "đổi tên biến voiceSession trên nhánh dev"],
+    ["mở file voice session và sửa lỗi này", "mở file useEffect và sửa lỗi này"],
+    ["giữ UserService và sửa voice session nhé", "giữ userService và sửa voiceSession nhé"],
+  ])("refuses unrelated changes on a second hearing of %s", (original, retry) => {
+    expect(preferAlternative(original, retry, CONTEXT)).toBe(false);
+  });
+
+  it("does not let a retry invent a case distinction that cannot be heard", () => {
+    const context = buildRecognitionContext({ symbols: ["getUserID", "getUserId"] });
+    expect(preferAlternative("đổi tên hàm get user ID cho rõ hơn", "đổi tên hàm getUserId cho rõ hơn", context)).toBe(false);
+  });
+
+  it("keeps shared aliases ambiguous even when the recognizer picks a spelling on retry", () => {
+    const context = buildRecognitionContext({ symbols: ["playWrite"] });
+    expect(preferAlternative("đừng sửa play write trong file", "đừng sửa Playwright trong file", context)).toBe(false);
+    expect(preferAlternative("đừng sửa play write trong file", "sửa Playwright trong file", context)).toBe(false);
+  });
+
+  it("can resolve a fuzzy spelling to an exact provider only when all surrounding words stay intact", () => {
+    const context = buildRecognitionContext({ providers: ["OpenCloud", "OpenClout"] });
+    const original = "đừng thử openclou trong dự án";
+    expect(preferAlternative(original, "đừng thử OpenCloud trong dự án", context)).toBe(true);
+    expect(preferAlternative(original, "thử OpenCloud trong dự án", context)).toBe(false);
+  });
+
+  it.each(["OpenClouD", "Open-Cloud"])("keeps fuzzy readings ambiguous next to %s", (other) => {
+    const context = buildRecognitionContext({ providers: ["OpenCloud", "OpenClout", other] });
+    const original = "đừng thử openclou trong dự án";
+    expect(preferAlternative(original, "đừng thử OpenCloud trong dự án", context)).toBe(false);
+    expect(preferAlternative(original, `đừng thử ${other} trong dự án`, context)).toBe(false);
+  });
+
+  it("cannot remove a negation by introducing a symbol inside a broad confidence span", async () => {
+    const text = "kiểm tra use effect rồi do not deploy";
+    const result = await settleUtterance({
+      utterance: utterance(text, { spans: [{ start: 0, end: text.length, confidence: 0.2 }] }),
+      context: buildRecognitionContext({ symbols: ["doNow"] }),
+      audio: AUDIO,
+      retry: async () => "kiểm tra use effect rồi do now deploy",
+    });
+    expect(result.text).toBe("kiểm tra useEffect rồi do not deploy");
+    expect(result.provenance.retry?.outcome).toBe("kept-original");
+  });
+
+  it("does not trade a changed command for additional vocabulary on a low-confidence retry", () => {
+    expect(preferAlternative("chạy git status để kiểm tra ui state", "chạy git stash để kiểm tra use state", CONTEXT, 1)).toBe(false);
+  });
+
   it("keeps the original on a tie", () => {
     expect(preferAlternative(AMBIGUOUS, AMBIGUOUS, CONTEXT)).toBe(false);
     expect(preferAlternative(AMBIGUOUS, "", CONTEXT)).toBe(false);

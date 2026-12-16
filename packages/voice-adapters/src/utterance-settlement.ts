@@ -85,7 +85,7 @@ export async function settleUtterance(input: SettleInput): Promise<SettledUttera
           input.retryTimeoutMs ?? DEFAULT_RETRY_TIMEOUT_MS,
           abort,
         );
-        if (alternative !== undefined && preferAlternative(utterance.text, alternative, context, lowTechnical.length)) {
+        if (alternative !== undefined && preferAlternative(utterance.text, alternative, context, lowTechnical)) {
           heard = alternative;
           chosen = normalizeTranscript(alternative, context);
           retry = { reason, outcome: "used-retry" };
@@ -177,15 +177,42 @@ function provenanceOf(
  *
  * - the retry must be the same sentence (at most half its words differ), so a retry that misheard everything cannot
  *   replace one that misheard one word;
- * - it must leave fewer ambiguous technical spans, or, when the trigger was low confidence, recognize more known
- *   terms without adding ambiguity.
+ * - an alias shared by multiple targets stays unresolved. A second spelling can only settle a
+ *   fuzzy match if it names an original candidate and leaves the surrounding words intact;
+ * - confidence alone cannot license replacing words. The retry may confirm a known normalization.
  */
-export function preferAlternative(original: string, alternative: string, context: RecognitionContext, lowTechnicalSpans = 0): boolean {
+export function preferAlternative(
+  original: string, alternative: string, context: RecognitionContext, lowTechnicalSpans: number | readonly RecognitionSpan[] = [],
+): boolean {
   if (alternative.trim() === "" || wordErrorRate(original, alternative) > MAX_RETRY_DIVERGENCE) return false;
-  const before = normalizeTranscript(original, context);
-  const after = normalizeTranscript(alternative, context);
-  if (after.abstained.length < before.abstained.length && after.technical.length >= before.technical.length) return true;
-  return lowTechnicalSpans > 0 && after.abstained.length <= before.abstained.length && after.technical.length > before.technical.length;
+  const source = original.normalize("NFC");
+  const retry = alternative.normalize("NFC");
+  const before = normalizeTranscript(source, context);
+  const after = normalizeTranscript(retry, context);
+  if (before.abstained.length > 0) {
+    if (after.abstained.length !== before.abstained.length - 1 || after.technical.length <= before.technical.length) return false;
+    // A vocabulary term can collide even if its hyphenated spelling did not qualify
+    // for the original fuzzy match. Check the full vocabulary, including aliases.
+    const spoken = (name: string): string => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+    return before.abstained.some(({ start, end, candidates, near }) =>
+      near && candidates.some((candidate) => {
+        if (source.slice(0, start) + candidate + source.slice(end) !== retry) return false;
+        const name = spoken(candidate);
+        return !context.terms.some((term) => term.text !== candidate &&
+          (spoken(term.text) === name || term.aliases?.some((alias) => spoken(alias) === name)));
+      }),
+    );
+  }
+  if (typeof lowTechnicalSpans === "number" || source !== original || before.text !== after.text || source === retry) return false;
+
+  // Consider only the exact technical span the provider marked uncertain. A broad span
+  // can also contain a negation, a different symbol, or an unrelated command.
+  return before.technical.some(({ start, end }) =>
+    lowTechnicalSpans.some((span) => span.start === start && span.end === end) &&
+    before.changes.some(({ from, to }) =>
+      source.slice(start, end) === from && source.slice(0, start) + to + source.slice(end) === retry,
+    ),
+  );
 }
 
 /** The session context with the uncertain candidates first and at full weight, for a retry. */

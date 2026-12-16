@@ -1,33 +1,18 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { appIntentDecisionSchema, hostControlReportSchema } from "@clarkcant/contracts";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-/**
- * Live-provider test for voice (V17).
- *
- * This test uses the real Gemini Live model to verify that:
- * 1. The model can route a spoken command that does not match the deterministic registry
- * 2. The model decides to call `control_app` with the appropriate intent
- * 3. The app-intent decision reaches the renderer through the same wire frame a click uses
- * 4. The executor (`runAppIntent`) delivers the same result as a header button click
- *
- * This is an opt-in test that requires:
- * - `CC_LIVE_PROVIDER_TEST=1` environment variable on the node
- * - `GEMINI_API_KEY` to be present (either in environment or vault)
- *
- * Unlike the fixture-based tests (`apps/web/e2e/voice-agent-control.spec.ts`), this test
- * proves that a real model (Gemini Live) can understand and route a voice command correctly,
- * which is the missing piece for V17 to move from PARTIAL to PASS.
- *
- * The test is skipped (with a named reason) if the live provider is not available, so it
- * never breaks CI. It is not run by default in `pnpm verify` or `pnpm test:e2e`.
- *
- * Run with: `GEMINI_API_KEY=sk-... CC_LIVE_PROVIDER_TEST=1 pnpm test:live`
- */
+import { matchAppIntent, normaliseIntentText } from "../../../packages/core/src/app-intents.ts";
 
+// Gemini Live transcribes speech. The conversation model decides whether to call
+// control_app. Only the microphone journey exercises both halves (docs/voice-live-provider.md).
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
-const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");
+const hasRecording = Boolean(process.env.CC_LIVE_VOICE_WAV?.trim());
+test.skip(process.env.CC_LIVE_PROVIDER_TEST !== "1", "Live provider calls require CC_LIVE_PROVIDER_TEST=1.");
+test.skip(!process.env.GEMINI_API_KEY?.trim(), "Export GEMINI_API_KEY for the live provider check.");
+test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;
 if (NODE_PORT === undefined || NODE_PORT === "") {
@@ -36,13 +21,6 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
   );
 }
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
-
-/**
- * Names of the things this test looks for before proceeding.
- * These are printed in skip reasons so a reader can tell what is missing.
- */
-const LIVE_PROVIDER_TEST_ENV = "CC_LIVE_PROVIDER_TEST";
-const GEMINI_API_KEY_ENV = "GEMINI_API_KEY";
 
 function token(): string {
   const path = join(DATA_DIR, "identity.json");
@@ -54,10 +32,14 @@ function token(): string {
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.route("**/suggestions", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
+  // Avoid placing the local bearer in a URL or a navigation error.
+  await page.addInitScript(
+    ({ origin, bearer }) => {
+      if (window === window.top && location.origin === origin) sessionStorage.setItem("cc_token", bearer);
+    },
+    { origin: `http://127.0.0.1:${process.env.CC_E2E_WEB_PORT}`, bearer: token() },
   );
-  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await page.goto(`/?gateway=${encodeURIComponent(GATEWAY)}`);
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
@@ -77,15 +59,7 @@ async function startConversation(page: Page): Promise<void> {
   await expect(page.locator('[data-role="assistant"]').last()).toBeVisible({ timeout: 15_000 });
 }
 
-/**
- * Script what the live model will be understood to have heard.
- *
- * This sends an utterance to the /voice-live/utterance endpoint for processing by the real Gemini Live
- * model. The model's response determines whether it calls `control_app`.
- *
- * Refused with 404 if the node is not running with CC_LIVE_PROVIDER_TEST=1, which means this test
- * properly fails if run against a node without the test flag explicitly enabled.
- */
+/** Inject a completed sentence into the node, downstream of speech recognition. */
 async function scriptLiveVoice(request: APIRequestContext, words: string): Promise<void> {
   const response = await request.post(`${GATEWAY}/voice-live/utterance`, {
     headers: { authorization: `Bearer ${token()}` },
@@ -93,7 +67,7 @@ async function scriptLiveVoice(request: APIRequestContext, words: string): Promi
   });
   if (response.status() === 404) {
     throw new Error(
-      `Voice live-provider test endpoint not found. Is the node running with ${LIVE_PROVIDER_TEST_ENV}=1?`,
+      "Voice live-provider text endpoint not found. Is the node running with CC_LIVE_PROVIDER_TEST=1?",
     );
   }
   expect(response.status()).toBe(200);
@@ -101,7 +75,10 @@ async function scriptLiveVoice(request: APIRequestContext, words: string): Promi
 
 async function openVoice(page: Page): Promise<void> {
   await page.locator('[data-voice-open="true"]').click();
-  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => page.locator('[data-voice-state="listening"]').isVisible(), {
+    message: "The live session should start listening",
+    timeout: 15_000,
+  }).toBe(true);
 }
 
 /**
@@ -111,21 +88,71 @@ async function selectedTab(page: Page): Promise<string | null> {
   return page.locator('[role="tab"][data-selected="true"]').getAttribute("id");
 }
 
-// Detect missing preconditions and decide whether to skip the suite
-const skipReason = (() => {
-  const liveProviderTestEnabled = process.env[LIVE_PROVIDER_TEST_ENV] === "1";
-  const hasGeminiKey = process.env[GEMINI_API_KEY_ENV] !== undefined && process.env[GEMINI_API_KEY_ENV] !== "";
+test("microphone audio reaches Gemini Live, control_app and the AI settings tab", async ({ page }) => {
+  test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Opt in with CC_LIVE_PROVIDER=1 and an approved CC_LIVE_VOICE_WAV.");
+  test.setTimeout(90_000);
+  await openApp(page);
+  await expect(page.locator("#cc-tab-ai")).toHaveCount(0);
 
-  if (!liveProviderTestEnabled) {
-    return `${LIVE_PROVIDER_TEST_ENV} is not set to 1. Run with: ${LIVE_PROVIDER_TEST_ENV}=1 pnpm test:live`;
-  }
-  if (!hasGeminiKey) {
-    return `${GEMINI_API_KEY_ENV} is not set. This test requires a real Gemini Live API key to be available in the environment or the node's vault.`;
-  }
-  return null;
-})();
+  // Observe the real socket before opening voice. Hold only checkpoints and the
+  // issued control id so a failing assertion cannot print audio or transcripts.
+  let captured = false;
+  let recognizedAt = 0;
+  let acceptedAt = 0;
+  let transcribed = false;
+  let recognizedRequest = false;
+  let controlId: string | undefined;
+  let answerFailed = false;
+  let replied = false;
+  page.on("websocket", (socket) => {
+    if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (Buffer.isBuffer(payload) && payload.some((byte) => byte !== 0)) captured = true;
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" || !captured) return;
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      if (frame.type === "error" && frame.code === "VOICE_ANSWER_FAILED") answerFailed = true;
+      if (frame.type === "transcript" && frame.role === "assistant" && frame.final === true) replied = true;
+      if (frame.type === "transcript" && frame.role === "user" && typeof frame.text === "string" && frame.text.trim()) {
+        // Only the live adapter emits the in-progress user line in this configuration.
+        if (frame.final === false) transcribed = true;
+        if (frame.final === true && transcribed) {
+          const words = normaliseIntentText(frame.text);
+          recognizedRequest = /\b(cai dat|settings)\b/.test(words) && /\b(ai|a[. ]+i)\b/.test(words)
+            && matchAppIntent(frame.text) === undefined;
+          if (recognizedRequest) recognizedAt = performance.now();
+        }
+      }
+      if (frame.type !== "app-intent" || !recognizedRequest) return;
+      const decision = appIntentDecisionSchema.safeParse(frame.decision).data;
+      if (decision?.kind === "intent" && decision.intent.kind === "settings.tab" && decision.intent.tab === "ai") {
+        controlId = decision.controlId;
+      }
+    });
+  });
 
-const shouldSkip = skipReason !== null;
+  // The page may finish before the next assertion polls. Register the observer
+  // first and require the node to have accepted this exact page's report.
+  let done = false;
+  page.on("response", async (response) => {
+    if (!controlId || response.url() !== `${GATEWAY}/app-intents/host-control/${controlId}`) return;
+    const request = response.request();
+    if (request.method() !== "POST" || response.status() !== 200) return;
+    const report = hostControlReportSchema.safeParse(request.postDataJSON()).data;
+    const ack = (await response.json()) as { settled?: boolean };
+    done = report?.ran === true && ack.settled === true;
+    if (done) acceptedAt = performance.now();
+  });
+
+  await openVoice(page);
+  await expect.poll(() => ({ captured, transcribed, recognizedRequest }), { timeout: 25_000 })
+    .toEqual({ captured: true, transcribed: true, recognizedRequest: true });
+  await expect.poll(() => ({ agentDecision: Boolean(controlId), done, answerFailed, replied }), { timeout: 35_000 })
+    .toEqual({ agentDecision: true, done: true, answerFailed: false, replied: true });
+  await expect.poll(() => page.locator('#cc-tab-ai[aria-selected="true"]').isVisible()).toBe(true);
+  console.log(`Final transcript to accepted page report: ${Math.round(acceptedAt - recognizedAt)} ms`);
+});
 
 /**
  * A long sentence that doesn't match the deterministic registry, so it goes through
@@ -134,13 +161,11 @@ const shouldSkip = skipReason !== null;
  */
 const LIVE_SETTINGS_SENTENCE = "nhờ agent xử lý giúp tôi mở cài đặt để tôi chọn lại mô hình nhé";
 
-test("a spoken settings-open command reaches control_app and lands on the same panel as a click", async ({
+test("an injected settings request reaches control_app and lands on the same panel as a click", async ({
   page,
   request,
 }) => {
-  test.skip(shouldSkip, skipReason ?? undefined);
-
-  mkdirSync(EVIDENCE, { recursive: true });
+  test.skip(hasRecording, "Text injection is disabled for microphone runs.");
   await openApp(page);
   await startConversation(page);
 
@@ -162,8 +187,6 @@ test("a spoken settings-open command reaches control_app and lands on the same p
 
   await openVoice(page);
 
-  // Now send the utterance to the live Gemini Live session that is listening
-  // This uses a long sentence that doesn't match the registry, forcing it through the agent
   await scriptLiveVoice(request, LIVE_SETTINGS_SENTENCE);
 
   // Wait for the agent to respond via the real model and decide to call control_app
@@ -171,7 +194,6 @@ test("a spoken settings-open command reaches control_app and lands on the same p
 
   const voiceTab = await selectedTab(page);
   expect(voiceTab).toBe(clickedTab);
-  await page.screenshot({ path: join(EVIDENCE, "voice-live-01-settings-parity.png"), fullPage: false });
 });
 
 /**
@@ -180,8 +202,8 @@ test("a spoken settings-open command reaches control_app and lands on the same p
  */
 const LIVE_HOME_SENTENCE = "nhờ agent xử lý giúp tôi việc quay về màn hình bắt đầu nhé";
 
-test("a spoken home-navigation command reaches control_app", async ({ page, request }) => {
-  test.skip(shouldSkip, skipReason ?? undefined);
+test("an injected home-navigation request reaches control_app", async ({ page, request }) => {
+  test.skip(hasRecording, "Text injection is disabled for microphone runs.");
 
   await openApp(page);
   await startConversation(page);
@@ -193,8 +215,6 @@ test("a spoken home-navigation command reaches control_app", async ({ page, requ
   await startConversation(page);
   await openVoice(page);
 
-  // Now send the utterance to the live Gemini Live session that is listening
-  // This uses a long sentence that doesn't match the registry, forcing it through the agent
   await scriptLiveVoice(request, LIVE_HOME_SENTENCE);
 
   // The agent should understand this and call `control_app` with `nav.home`. Asserted on the

@@ -1,100 +1,46 @@
-# Live-Provider Voice Testing (V17)
+# Test voice with a live provider
 
-This document records the live-provider check for voice (V17), which tests that the real Gemini Live model can route a spoken command correctly when it does not match the deterministic registry.
+> English (default) · [Tiếng Việt](voice-live-provider.vi.md)
 
-## Status
+The [Playwright suite](../apps/web/e2e/voice-live-provider.spec.ts) has two modes. The microphone test covers [#218](https://github.com/digitopvn/clarkcant/issues/218). The two text tests cover agent routing after recognition. Both use real services and may incur charges.
 
-**Opt-in test implemented.** The test requires:
-- `CC_LIVE_PROVIDER=1` environment variable
-- `GEMINI_API_KEY` in environment or node vault (a key saved in the vault wins when both hold one)
-- An active Gemini Live API account
+## Before running
 
-The test is skipped (with a named reason) if these preconditions are not met, so it never blocks CI.
+Run from the repository root with the pinned dependencies and Playwright Chromium installed. Export these settings in the process that runs Playwright.
 
-## What is tested
+- `GEMINI_API_KEY` must have Gemini Live access. The suite skips if this variable is empty or `CC_LIVE_PROVIDER_TEST` is not `1`.
+- Set `CC_MODEL_PROVIDER` and `CC_MODEL_ID` to a conversation model that can call tools. Supply its credential too. The `google` provider can use the same Gemini key. Gemini Live handles speech and the conversation model decides whether to call `control_app`.
 
-The live-provider voice test (`apps/web/e2e/voice-live.live.spec.ts`) verifies:
+The [configuration](../playwright.config.ts) recreates `.data/e2e` at startup. The microphone run ignores `.env` and disables the dedicated recognizer, voice and model fixtures, and the text injection endpoint. Keep secrets out of command history.
 
-1. **Real model routing**: The Gemini Live model processes a spoken utterance that does not match the deterministic app-command registry (e.g., "mở cài đặt" / "open settings").
+## Run the microphone test
 
-2. **Control app decision**: The model decides to call `control_app` with the appropriate intent (e.g., `settings.open` or `nav.home`).
+Use a short PCM WAV outside the checkout that you have permission to send to the provider. Include a little silence before and after one request. Ask for **Settings** and the **AI** tab in a full sentence that the [command registry](../packages/core/src/app-intents.ts) will pass to the agent. For example, “Bạn giúp tôi mở ngay phần cài đặt ở thẻ AI và định tuyến nhé.” An English equivalent is “Could you please open Settings on the AI tab for me?”
 
-3. **Socket delivery**: The `control_app` decision reaches the renderer through the voice socket's existing `{type: "app-intent"}` wire frame (`apps/runtime/src/voice-session.ts`), not a new transport.
+In PowerShell, run the following with the absolute path to your WAV.
 
-4. **Executor parity**: The decision is executed through `runAppIntent`, the same executor a click or a typed command uses, landing on the same screen a header button would reach.
-
-## What is NOT tested here
-
-- **Per-test model interception**: This suite does not replace the model with a scripted one. That is proven by fixture-based tests (`apps/web/e2e/voice-agent-control.spec.ts`), which can inject scripted decisions repeatedly and deterministically.
-
-- **Live session establishment**: The test does not prove that Gemini Live can open a session with audio capture from a real browser. That requires actual audio input, which CI environments and headless test runners cannot provide reliably.
-
-## Infrastructure
-
-### The live utterance endpoint
-
-The route `/voice-live/utterance` (POST) allows tests to inject text that will be processed as if it were transcribed by the live model:
-
-```
-POST /voice-live/utterance
-Authorization: Bearer {token}
-Content-Type: application/json
-
-{ "words": "mở cài đặt" }
+```powershell
+$env:CC_LIVE_PROVIDER_TEST = "1"
+$env:CC_LIVE_PROVIDER = "1"
+$env:CC_LIVE_VOICE_WAV = (Resolve-Path "D:\audio\settings-ai.wav").Path
+ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "microphone audio"
 ```
 
-This endpoint:
-- Only exists when `CC_LIVE_PROVIDER=1` (i.e., not when running the voice fixture)
-- Returns 404 on a fixture node or a node with no voice configured
-- Is safe to have in production because it does not expose any capability that doesn't already exist (the voice session itself handles utterances)
+In a POSIX shell, use the equivalent command.
 
-### Why text instead of audio
-
-The test injects text utterances rather than audio because:
-1. The test environment (headless, CI) cannot provide reliable audio input
-2. The text represents what the real Gemini Live model would transcribe
-3. The agent's response path (what to do with the transcript) is what matters for proving `control_app` routing
-
-The audio processing itself is proven by the real voice session (`apps/runtime/src/voice-session.ts`) when it receives a live provider credential.
-
-## Running the tests
-
-Run the live-provider voice tests with:
-
-```bash
-# Load the API key and run the tests
-GEMINI_API_KEY=sk-... CC_LIVE_PROVIDER=1 pnpm test:live
-
-# Or use the script directly
-GEMINI_API_KEY=sk-... CC_LIVE_PROVIDER=1 pnpm exec playwright test --grep @live
+```sh
+CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-ai.wav \
+  ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "microphone audio"
 ```
 
-The tests are skipped (not run) in the default `pnpm test:e2e` and `pnpm verify:full` suites.
+Chromium plays the file once through the browser's microphone capture worklet. The test observes non-silent audio on `/voice`, a user transcription fragment and a final Settings request outside the registry. It requires a `settings.tab` decision for `ai` with an agent-issued `controlId`, a visible selected AI tab, and a matching page report with `ran: true` accepted by the node. That accepted report is what [the tool](../apps/runtime/src/node-tools.ts) uses to answer `done`.
 
-## Evidence
+## Run only the text tests
 
-When run successfully, the test produces:
-- Two passing tests that demonstrate agent routing of spoken commands
-- Screenshot evidence in `plans/reports/evidence/` showing the same screen state reached by click and voice
+Leave `CC_LIVE_PROVIDER_TEST=1` set, unset `CC_LIVE_VOICE_WAV`, then run `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "injected"`. In PowerShell, clear the path with `Remove-Item Env:CC_LIVE_VOICE_WAV`. These tests submit completed sentences to `POST /voice-live/utterance` and check Settings and Home against the click path. They bypass speech recognition. Clear the opt-in variables before running other suites.
 
-A sample run without the prerequisite credentials produces:
+## Record the result
 
-```
-1 skipped | CC_LIVE_PROVIDER is not set to 1. Run with: CC_LIVE_PROVIDER=1 pnpm exec playwright test --grep '@live'
-```
+Check the pass count. A skip supplies no evidence. Record the date, outcome and audio source (human or synthesized) separately from fixture results in [V17](conformance-traceability.md). A file-backed microphone cannot verify physical microphone quality. Synthesized speech is a smoke test and cannot establish accuracy across human speakers.
 
-or
-
-```
-1 skipped | GEMINI_API_KEY is not set. This test requires a real Gemini Live API key to be available in the environment or the node's vault.
-```
-
-## References
-
-- **V17 in conformance traceability**: `docs/conformance-traceability.md`
-- **Fixture-based voice tests**: `apps/web/e2e/voice-agent-control.spec.ts` (fixture model, deterministic)
-- **Deterministic registry tests**: `apps/web/e2e/voice-control.spec.ts` (app-command lookup)
-- **Voice socket and session**: `apps/runtime/src/voice-session.ts`
-- **Live adapter**: `packages/voice-adapters/src/gemini-live.ts`
-- **Control app tool**: `apps/runtime/src/node-tools.ts` (`decideControlApp`)
-- **Agent routing**: `apps/runtime/src/bootstrap/voice-bootstrap.ts`
+The live tests disable screenshots, traces and video. Treat the test node's local conversation data as private. Keep keys, bearer URLs, recordings, transcripts and page captures out of reports and commits.

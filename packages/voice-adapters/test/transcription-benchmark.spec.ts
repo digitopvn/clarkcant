@@ -43,6 +43,19 @@ describe("the metrics", () => {
     expect(termPreserved("useEffect", "sửa useeffect nhé")).toBe(false);
     expect(termPreserved("pnpm", "pnpmx")).toBe(false);
     expect(termPreserved("voice-session.ts", "mở voice-session.ts.")).toBe(true);
+    expect(termPreserved("main", "main-old, rồi main.")).toBe(true);
+    expect(termPreserved("tên", "te\u0302n!")).toBe(true);
+    expect(termPreserved("", "")).toBe(false);
+  });
+
+  it.each([
+    ["main", "main-old"], ["v1.2", "v1.2.3"], ["voice-session.ts", "voice-session.ts.bak"],
+    ["@scope/pkg", "@scope/pkg-legacy"], ["getUser", "getUser-v2"], ["git stash", "git stash-pop"],
+    ["claude-opus-4", "claude-opus-4.1"], ["main", "origin/main"], ["main", "main_"],
+    ["file.ts", "src\\file.ts"], ["main", "main𐐀"], ["file.ts", "/file.ts"], ["pkg", "@pkg"],
+    ["value", "$value"], ["vector", "std::vector"], ["value", "object?.value"], ["v1", "v1+build"],
+  ])("does not credit %s inside %s", (expected, heard) => {
+    expect(termPreserved(expected, heard)).toBe(false);
   });
 
   it("scores a technical term error rate and preservation per kind", () => {
