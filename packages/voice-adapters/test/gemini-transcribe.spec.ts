@@ -14,6 +14,7 @@ import {
 } from "../src/gemini-transcribe.ts";
 import type { VoiceActivity } from "../src/index.ts";
 import { containsCredential } from "../src/protocol.ts";
+import { focusContext } from "../src/utterance-settlement.ts";
 
 /**
  * The dedicated recognizer against protocol fixtures shaped like the documented Live transcription messages.
@@ -129,6 +130,14 @@ describe("the transcription setup", () => {
     expect(new Set(words.map((word) => word.toLowerCase())).size).toBe(words.length);
     expect(transcribeVocabulary(undefined)).toEqual([]);
     expect(transcribeVocabulary(CONTEXT, 3)).toHaveLength(3);
+  });
+
+  it("keeps project spellings local even when a retry focuses on their names", () => {
+    const projects = ["Multix", "multiX"];
+    const context = buildRecognitionContext({ repositories: projects });
+    const baseline = transcribeVocabulary(buildRecognitionContext({}));
+    expect(transcribeVocabulary(context)).toEqual(baseline);
+    expect(transcribeVocabulary(focusContext(context, projects))).toEqual(baseline);
   });
 
   // Measured on audio: with these terms in the vocabulary, "Jeff" came back as Jev, "claude opus 3" as claude-opus-4
