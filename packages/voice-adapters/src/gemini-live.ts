@@ -158,9 +158,9 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #state: VoiceState = "idle";
   #muted = false;
   #sequence = 0;
-  #turn = 0;
-  #openUtterances = new Set<string>();
-  readonly #fragmentCounts = new Map<string, number>();
+  #interrupted = false;
+  readonly #utterances = { user: 0, assistant: 0, system: 0 };
+  readonly #fragmentCounts = new Map<VoiceRole, number>();
   #audioFramesSent = 0;
   #audioFramesDropped = 0;
 
@@ -392,6 +392,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "audio": {
+        this.#interrupted = false;
         // Forwarded before the state change, because the caller plays it and the state it implies
         // is only true once the audio exists.
         for (const listener of this.#audioListeners) listener(event.pcm16);
@@ -407,14 +408,18 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "turnComplete": {
-        this.#closeUtterances();
+        // Completion of the interrupted output says nothing about the person still speaking.
+        this.#closeUtterance("assistant");
+        if (!this.#interrupted) this.#closeUtterance("user");
+        this.#interrupted = false;
         this.#setState("listening");
         return;
       }
       case "interrupted": {
         // Playback can still be draining even if the provider is already listening.
         for (const listener of this.#interruptionListeners) listener();
-        this.#closeUtterances();
+        this.#interrupted = true;
+        this.#closeUtterance("assistant");
         this.#setState("listening");
         return;
       }
@@ -448,7 +453,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   }
 
   #utteranceId(role: VoiceRole): string {
-    return `${this.#sessionId}:${role === "user" ? "u" : "a"}${this.#turn}`;
+    return `${this.#sessionId}:${role[0]}${this.#utterances[role]}`;
   }
 
   /**
@@ -460,9 +465,14 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    */
   #emitFragment(role: VoiceRole, text: string, final: boolean): void {
     const utteranceId = this.#utteranceId(role);
-    const existing = this.#fragmentCounts.get(utteranceId) ?? 0;
-    this.#fragmentCounts.set(utteranceId, existing + 1);
-    if (!final) this.#openUtterances.add(utteranceId);
+    const existing = this.#fragmentCounts.get(role) ?? 0;
+    if (existing === 0 && !text) return;
+    if (final) {
+      this.#fragmentCounts.delete(role);
+      this.#utterances[role] += 1;
+    } else {
+      this.#fragmentCounts.set(role, existing + 1);
+    }
 
     const fragment = voiceTranscriptFragmentSchema.parse({
       voiceSessionId: this.#sessionId,
@@ -479,33 +489,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     for (const listener of this.#transcriptListeners) listener(fragment);
   }
 
-  /**
-   * Close every utterance the turn left open.
-   *
-   * A final fragment carries no new text: the provider's transcription is already complete, and
-   * what the contract needs is an utterance whose last fragment is marked final so that
-   * `assembleUtterance` will report it complete and an intent can emerge from it.
-   */
-  #closeUtterances(): void {
-    for (const utteranceId of this.#openUtterances) {
-      const role: VoiceRole = utteranceId.includes(":u") ? "user" : "assistant";
-      const index = this.#fragmentCounts.get(utteranceId) ?? 0;
-      this.#fragmentCounts.set(utteranceId, index + 1);
-      const fragment = voiceTranscriptFragmentSchema.parse({
-        voiceSessionId: this.#sessionId,
-        utteranceId,
-        fragmentIndex: index,
-        isFinal: true,
-        text: "",
-        role,
-        at: this.#now(),
-        sequence: this.#sequence,
-      });
-      this.#sequence += 1;
-      for (const listener of this.#transcriptListeners) listener(fragment);
-    }
-    this.#openUtterances.clear();
-    this.#turn += 1;
+  #closeUtterance(role: VoiceRole): void {
+    if (this.#fragmentCounts.has(role)) this.#emitFragment(role, "", true);
   }
 }
 

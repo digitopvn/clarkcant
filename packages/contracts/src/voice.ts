@@ -30,6 +30,9 @@ export const voiceStateSchema = z.enum([
 ]);
 export type VoiceState = z.infer<typeof voiceStateSchema>;
 
+/** A playback receipt describes this socket's audio queue only. It never authorizes a decision. */
+export const VOICE_PLAYBACK_VERSION = 1;
+
 /**
  * Who currently controls a media device.
  *

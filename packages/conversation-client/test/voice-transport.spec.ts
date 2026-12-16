@@ -39,11 +39,12 @@ interface Frame {
  * node does - and it means `end` does not sit through its two-second fallback waiting for an acknowledgement that
  * a stub never sends.
  */
-function harness(attachmentSelectionVersion?: number, autoEnd = true): {
+function harness(attachmentSelectionVersion?: number, autoEnd = true, playbackVersion?: number): {
   sent: Frame[];
   tracks: { enabled: boolean; stopped: number; stop(): void }[];
   deliver: (data: string | ArrayBuffer | Blob) => void;
   sources: { startAt: number; stopped: boolean }[];
+  finishSource: (index: number) => void;
   capture: (frame: Float32Array) => void;
   audioSent: Int16Array[];
   socket: unknown;
@@ -52,6 +53,7 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true): {
 } {
   const sent: Frame[] = [];
   const sources: { startAt: number; stopped: boolean }[] = [];
+  const finishes: (() => void)[] = [];
   const audioSent: Int16Array[] = [];
   let capture: AudioWorkletNode | undefined;
   const tracks = [
@@ -98,7 +100,7 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true): {
         // frame sent during registration would arrive before anybody was listening for it - which is exactly what
         // made the first version of this harness hang.
         queueMicrotask(() => {
-          emit("message", { data: JSON.stringify({ type: "ready", willRecord: false, attachmentSelectionVersion }) });
+          emit("message", { data: JSON.stringify({ type: "ready", willRecord: false, attachmentSelectionVersion, playbackVersion }) });
         });
       }
     },
@@ -126,10 +128,12 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true): {
     createBufferSource: () => {
       const source = { startAt: 0, stopped: false };
       return {
+        onended: undefined as (() => void) | undefined,
         connect: () => undefined,
         start(at: number) {
           source.startAt = at;
           sources.push(source);
+          finishes.push(() => this.onended?.());
         },
         stop() {
           source.stopped = true;
@@ -145,6 +149,7 @@ function harness(attachmentSelectionVersion?: number, autoEnd = true): {
     socket,
     context,
     contextClosed: () => closed,
+    finishSource: (index) => finishes[index]!(),
     sources,
     deliver: (data) => emit("message", { data }),
     capture: (frame) => capture?.port.onmessage?.(new MessageEvent("message", { data: { frame } })),
@@ -186,7 +191,7 @@ describe("files for one spoken request", () => {
     const h = harness();
     let used = 0;
     const session = await open(h, { conversationId: files.conversationId }, { onAttachmentsUsed: () => used++ });
-    expect(h.sent).toEqual([{ type: "auth", token: "a-token", conversationId: files.conversationId }]);
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", playbackVersion: 1, conversationId: files.conversationId }]);
     h.deliver(receipt);
     expect(used).toBe(0);
     await session.end();
@@ -197,7 +202,7 @@ describe("files for one spoken request", () => {
     let used = 0;
     const session = await open(h, files, { onAttachmentsUsed: () => used++ });
     expect(h.sent).toEqual([{
-      type: "auth", token: "a-token", conversationId: files.conversationId,
+      type: "auth", token: "a-token", playbackVersion: 1, conversationId: files.conversationId,
       attachmentSelection: { version: 1, attachmentIds: files.attachmentIds },
     }]);
     for (const final of [false, true]) h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "ghép lại", final }));
@@ -290,6 +295,43 @@ describe("files for one spoken request", () => {
 describe("voice playback", () => {
   const frame = new Int16Array(2400).buffer;
   const decoded = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("reports actual drain through the last received frame, including pending decodes", async () => {
+    const h = harness(undefined, true, 1);
+    const session = await open(h);
+    h.deliver(frame);
+    await decoded();
+    let release!: (frame: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>((resolve) => { release = resolve; });
+    h.deliver(Object.assign(new Blob(), { arrayBuffer: () => pending }));
+    h.deliver(JSON.stringify({ type: "state", state: "listening" }));
+    h.finishSource(0);
+    expect(h.sent).toHaveLength(1);
+    release(frame);
+    await decoded();
+    h.finishSource(1);
+    expect(h.sent.slice(1)).toEqual([{ type: "playback-drained", version: 1, through: 2 }]);
+    h.deliver(frame);
+    await decoded();
+    h.deliver(JSON.stringify({ type: "playback-interrupted" }));
+    h.deliver(frame);
+    await decoded();
+    h.finishSource(2);
+    expect(h.sent).toHaveLength(2);
+    h.finishSource(3);
+    expect(h.sent.at(-1)).toEqual({ type: "playback-drained", version: 1, through: 4 });
+    await session.end();
+  });
+
+  it("does not send playback reports to an older node", async () => {
+    const h = harness();
+    const session = await open(h);
+    h.deliver(frame);
+    await decoded();
+    h.finishSource(0);
+    expect(h.sent).toHaveLength(1);
+    await session.end();
+  });
 
   it("lets the tail of a completed reply play even if its last frame is still decoding", async () => {
     const h = harness();

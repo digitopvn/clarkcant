@@ -95,6 +95,9 @@ class FakeAdapter implements VoiceProviderAdapter {
   interrupt(): void {
     this.#onInterrupted?.();
   }
+  finishSpeaking(): void {
+    this.#onState?.("listening");
+  }
   onStateChange(listener: (state: VoiceState) => void): () => void {
     this.#onState = listener;
     return () => undefined;
@@ -206,7 +209,7 @@ function connect(url: string) {
     closed,
     waitFor,
     auth: (token: string, conversationId?: string): void =>
-      ws.send(JSON.stringify({ type: "auth", token, ...(conversationId === undefined ? {} : { conversationId }) })),
+      ws.send(JSON.stringify({ type: "auth", token, playbackVersion: 1, ...(conversationId === undefined ? {} : { conversationId }) })),
     send: (payload: Control): void => ws.send(JSON.stringify(payload)),
     sendAudio: (bytes: number[]): void => ws.send(Buffer.from(bytes), { binary: true }),
     control: (type: string): Promise<Received> =>
@@ -533,6 +536,125 @@ describe("a live session", () => {
     expect(audio.map((message) => [...message.bytes])).toEqual([[1, 2], [5, 6]]);
     expect(asked).toEqual(["first", "second"]);
     expect(adapter.spoken).toEqual(["answer to first", "answer to second"]);
+  });
+
+  it.each([1, 2, 3])("only accepts a drain report through the latest output frame (reported %i)", async (through) => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter, {
+      answer: async ({ text }) => ({ reply: `answer to ${text}`, recordedMessages: 1 }),
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    expect(await client.control("ready")).toMatchObject({ control: { playbackVersion: 1 } });
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "the first answer");
+    adapter.sendAudioBack(new Uint8Array([1, 2]));
+    adapter.sendAudioBack(new Uint8Array([3, 4]));
+    adapter.finishSpeaking();
+    await client.waitFor((m) => m.binary && m.bytes[0] === 3, "the second chunk");
+    client.send({ type: "playback-drained", version: 1, through });
+    // The pong orders this client report before the next provider event.
+    await new Promise<void>((resolve) => {
+      client.ws.once("pong", () => resolve());
+      client.ws.ping();
+    });
+    sayFor(adapter, "stop");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "stop" && m.control["final"] === true, "the stop");
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(through === 2 ? 0 : 1);
+  });
+
+  it.each([true, false])("uses playback at speech onset across drain and a late final (receipts %s)", async (supportsDrain) => {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      answer: async ({ text }) => {
+        requests.push(text);
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.send({ type: "auth", token: TOKEN, conversationId: CONVERSATION, ...(supportsDrain ? { playbackVersion: 1 } : {}) });
+    await client.control("ready");
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "first answer");
+    adapter.sendAudioBack(new Uint8Array(4800));
+    adapter.emitTranscript("stop", "user", false);
+    adapter.finishSpeaking();
+    await client.waitFor((m) => m.binary, "the audio");
+    if (supportsDrain) {
+      client.send({ type: "playback-drained", version: 1, through: 1 });
+      await new Promise<void>((resolve) => {
+        client.ws.once("pong", () => resolve());
+        client.ws.ping();
+      });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 140));
+    }
+    adapter.emitTranscript("", "user", true);
+    sayFor(adapter, "dừng lại");
+    sayFor(adapter, "next");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to next", "next answer");
+    expect(requests).toEqual(["begin", "dừng lại", "next"]);
+    const finalStops = client.received.filter((m) => !m.binary && m.control["text"] === "stop" && m.control["final"] === true);
+    expect(finalStops).toHaveLength(1);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(0);
+  });
+
+  it("preserves a stop begun in silence when a different reply starts before the final", async () => {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    context = await startGateway(() => "credential", adapter, {
+      answer: async ({ text, onText }) => {
+        requests.push(text);
+        if (text === "begin") {
+          onText?.("working");
+          await pending;
+        }
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "working", "a pending reply");
+    adapter.emitTranscript("dừng lại", "user", false);
+    release();
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "the late reply");
+    adapter.emitTranscript("", "user", true);
+    sayFor(adapter, "next");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to next", "the follow-up");
+    expect(requests).toEqual(["begin", "dừng lại", "next"]);
+    expect(client.received.some((m) => !m.binary && m.control["type"] === "playback-interrupted")).toBe(false);
+  });
+
+  it("keeps a paused stop prefix with its task name until the final transcript", async () => {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      utteranceSettleMs: 10,
+      answer: async ({ text }) => {
+        requests.push(text);
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "begin");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to begin", "the first answer");
+    adapter.emitTranscript("stop", "user", false);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(client.received.some((m) => !m.binary && m.control["type"] === "playback-interrupted")).toBe(false);
+    adapter.emitTranscript(" Alpha", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to stop Alpha", "the named request");
+    expect(requests).toEqual(["begin", "stop Alpha"]);
   });
 
   it("stops accepting sessions once it has ended one", async () => {
@@ -1008,6 +1130,51 @@ describe("approving a command by voice", () => {
 
     // Exactly the binding the button sends: the same approval and the same digest that was displayed.
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+  });
+
+  it("silences a spoken question without taking a bare stop as an approval decision", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    sayFor(adapter, "Stop!");
+    await client.waitFor((m) => said("Stop!")(m) && !m.binary && m.control["final"] === true, "the control");
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
+  });
+
+  it("keeps a late Vietnamese stop after barge-in out of the decision path", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    const spoken = [...adapter.spoken];
+    adapter.interrupt();
+    await client.control("playback-interrupted");
+    sayFor(adapter, "DỪNG.".normalize("NFD"));
+    await client.waitFor((m) => !m.binary && m.control["role"] === "user" &&
+      m.control["final"] === true && String(m.control["text"]).normalize() === "DỪNG.", "the stop");
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+    expect(adapter.spoken).toEqual([...spoken, "đã chạy"]);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
+  });
+
+  it.each([true, false])("keeps an approval open after generation finished with provider interruption %s", async (interrupted) => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    adapter.sendAudioBack(new Uint8Array([1, 2]));
+    adapter.finishSpeaking();
+    if (interrupted) adapter.interrupt();
+    sayFor(adapter, "Stop!");
+    await client.waitFor((m) => said("Stop!")(m) && !m.binary && m.control["final"] === true, "the control");
+    if (!interrupted) adapter.interrupt();
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
+    expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
   });
 
   it("carries out a spoken refusal, and runs nothing", async () => {
