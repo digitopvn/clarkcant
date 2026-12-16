@@ -66,27 +66,39 @@ function overview(regions: BrowserCaptureRegion[], main: Bounds | undefined, vie
   return { kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: view.width, height };
 }
 
-// An explicit retake keeps only the heading and its first paragraph. A sidebar may have its own
+function cutsControl(frame: Bounds, controls: Bounds[]): boolean {
+  return controls.some((box) => overlaps(frame, box) && !contains(frame, box));
+}
+
+// An explicit retake keeps only the heading and an adjacent paragraph. A sidebar may have its own
 // headings before the page title in layout order, even inside a full-width main landmark.
-function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined): Rectangle | undefined {
+function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined, controls: Bounds[]): Rectangle | undefined {
   const sidebars = regions.filter(sidebar);
   const title = regions.find(({ role, bounds }) => role === "heading" &&
     (!main || contains(main, bounds) || bottom(bounds) <= main.y) &&
     !sidebars.some((part) => contains(part.bounds, bounds)));
   if (!title || title.clipped) return;
-  const copy = regions.find(({ role, bounds }) => role === "paragraph" &&
+  const after = regions.find(({ role, bounds }) => role === "paragraph" &&
     bounds.y >= bottom(title.bounds) && sameColumn(bounds, title.bounds));
-  if (!copy || copy.clipped) return;
-
-  const x = Math.min(title.bounds.x, copy.bounds.x);
-  const y = title.bounds.y;
-  const width = Math.max(right(title.bounds), right(copy.bounds)) - x;
-  const frame = { x, y, width, height: bottom(copy.bounds) - y };
-  // Only the two complete text blocks and their enclosing landmarks may intersect the crop.
-  const content = regions.filter(({ role, bounds }) => overlaps(frame, bounds) &&
-    !((role === "main" || role === "article") && contains(bounds, frame)));
-  if (content.length !== 2) return;
-  return { kind: "rectangle", space: "viewport-css", ...frame };
+  // A tall headline may push the following copy off screen. Only use a lead-in confined to
+  // the headline column so a caption in an adjacent column cannot stand in for it.
+  const before = regions.findLast(({ role, bounds }) => role === "paragraph" && bottom(bounds) <= title.bounds.y &&
+    bounds.x >= title.bounds.x && right(bounds) <= right(title.bounds));
+  for (const copy of [after, before]) {
+    if (!copy || copy.clipped) continue;
+    const x = Math.min(title.bounds.x, copy.bounds.x);
+    const y = Math.min(title.bounds.y, copy.bounds.y);
+    const width = Math.max(right(title.bounds), right(copy.bounds)) - x;
+    const height = Math.max(bottom(title.bounds), bottom(copy.bounds)) - y;
+    const frame = { x, y, width, height };
+    // Only the two complete text blocks and their enclosing landmarks may intersect the crop.
+    const content = regions.filter(({ role, bounds }) => overlaps(frame, bounds) &&
+      !((role === "main" || role === "article") && contains(bounds, frame)));
+    if (content.length === 2 && !cutsControl(frame, controls)) {
+      return { kind: "rectangle", space: "viewport-css", ...frame };
+    }
+  }
+  return;
 }
 
 function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | undefined {
@@ -127,9 +139,11 @@ export function contentFrame(observed: ObserveResult, purpose: "overview" | "sec
   // Layout order can differ from DOM order. Never reorder the caller's observation.
   const regions = captureRegions.toSorted((a, b) => a.bounds.y - b.bounds.y);
   const controls = observed.captureControls ?? [];
-  if (purpose === "overview" && !withoutSidebar) return overview(regions, main?.bounds, view, controls);
-  const frame = purpose === "overview" ? introduction(regions, main?.bounds)
-    : purpose === "section" && main ? section(regions, main.bounds) : undefined;
-  if (withoutSidebar && frame && controls.some((box) => overlaps(frame, box) && !contains(frame, box))) return;
+  if (purpose === "overview") {
+    return withoutSidebar ? introduction(regions, main?.bounds, controls) : overview(regions, main?.bounds, view, controls);
+  }
+  if (purpose !== "section" || !main) return;
+  const frame = section(regions, main.bounds);
+  if (withoutSidebar && frame && cutsControl(frame, controls)) return;
   return frame;
 }

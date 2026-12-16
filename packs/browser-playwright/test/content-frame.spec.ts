@@ -27,6 +27,8 @@ const server = createServer((request, response) => {
   const pages: Record<string, string> = {
     "/home": `<main>${intro}</main>`,
     "/hero": `<header>${intro}</header><main></main>`,
+    "/caption": `<main><p style="margin-left:319px;width:160px">Image caption</p>
+      <h1 style="width:320px">Welcome</h1><p>Read the guide</p></main>`,
     "/split": `<main>${split}</main>`,
     "/bleed": `<main class="bleed">${split}</main>`,
     "/standalone": `<div class="lead">${lead}</div>${cards}`,
@@ -153,8 +155,26 @@ it("retakes only the heading and introduction between navigation and complementa
   expect(shot.artifact.provenance.bounds).toEqual({ x: frame.x, y: frame.y, width: frame.width, height: frame.height });
 });
 
+it("uses a complete introduction above the heading only when the following copy is unavailable", async () => {
+  const { observed, viewport } = await open("/home");
+  const frame = contentFrame(observed, "overview", true);
+  if (!frame) throw new Error("expected the leading paragraph and heading");
+  expect(frame).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 0, y: 48, width: viewport.width, height: 32 + 60,
+  });
+  const shot = await driver.captureArtifact(action("screenshot", frame, observed.observation.observationId), {
+    approvalGranted: false, captureAllowed: true,
+  });
+  if (!shot.ok) throw new Error(shot.message);
+  expect(shot.artifact).toMatchObject({ width: viewport.width, height: 32 + 60 });
+  expect(contentFrame((await open("/hero")).observed, "overview", true)).toMatchObject({
+    y: 48 + 32, height: 60 + 11 + 32,
+  });
+  expect(contentFrame((await open("/caption")).observed, "overview", true)).toBeUndefined();
+});
+
 it("refuses an explicit crop through either sidebar, clipped copy or another content block", async () => {
-  for (const path of ["/overlap", "/right-overlap", "/home"]) {
+  for (const path of ["/overlap", "/right-overlap", "/bleed"]) {
     expect(contentFrame((await open(path)).observed, "overview", true)).toBeUndefined();
   }
   const { observed, regions } = await open("/standalone");
