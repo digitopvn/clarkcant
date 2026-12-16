@@ -1498,7 +1498,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       adapter.onPlaybackInterrupted?.(() => {
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
-        interruptedSpeech ||= awaitingSpeech;
+        // A provider may already be listening while the browser still has queued audio.
+        interruptedSpeech = true;
         awaitingSpeech = false;
         if (!closing) send({ type: "playback-interrupted" });
       });

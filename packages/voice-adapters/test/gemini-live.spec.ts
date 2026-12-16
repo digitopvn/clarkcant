@@ -300,6 +300,42 @@ describe("state", () => {
 });
 
 describe("transcripts", () => {
+  it.each(["alone", "together", "followed by completion"])("keeps input across a playback interruption %s", async (order) => {
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+
+    socket.deliver({ serverContent: { outputTranscription: { text: "Speaking" } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "stop", finished: false } } });
+    socket.deliver({ serverContent: { interrupted: true, turnComplete: order === "together" } });
+    if (order === "followed by completion") socket.deliver({ serverContent: { turnComplete: true } });
+    expect(fragments.filter((f) => f.role === "assistant").at(-1)?.isFinal).toBe(true);
+    expect(fragments.some((f) => f.role === "user" && f.isFinal)).toBe(false);
+    socket.deliver({ serverContent: { inputTranscription: { text: " Alpha", finished: true } } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    const user = fragments.filter((f) => f.role === "user");
+    expect(user.map((f) => f.isFinal)).toEqual([false, true]);
+    expect(assembleUtterance(user).text).toBe("stop Alpha");
+    expect(new Set(user.map((f) => f.utteranceId)).size).toBe(1);
+  });
+
+  it("accepts a final with no new words after barge-in", async () => {
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ serverContent: { interrupted: true } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "dừng" } } });
+    socket.deliver({ serverContent: { inputTranscription: { finished: true } } });
+    expect(fragments.map((f) => f.isFinal)).toEqual([false, true]);
+    expect(assembleUtterance(fragments).text).toBe("dừng");
+  });
+
   it("turns provider transcription into contract fragments that complete a turn", async () => {
     const { adapter, socket, connected } = await begin();
     const fragments: VoiceTranscriptFragment[] = [];

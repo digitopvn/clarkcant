@@ -95,6 +95,9 @@ class FakeAdapter implements VoiceProviderAdapter {
   interrupt(): void {
     this.#onInterrupted?.();
   }
+  finishSpeaking(): void {
+    this.#onState?.("listening");
+  }
   onStateChange(listener: (state: VoiceState) => void): () => void {
     this.#onState = listener;
     return () => undefined;
@@ -1061,6 +1064,21 @@ describe("approving a command by voice", () => {
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
     expect(adapter.spoken).toEqual([...spoken, "đã chạy"]);
     expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
+  });
+
+  it("keeps an approval open when playback is interrupted after generation finished", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    adapter.sendAudioBack(new Uint8Array([1, 2]));
+    adapter.finishSpeaking();
+    adapter.interrupt();
+    await client.control("playback-interrupted");
+    sayFor(adapter, "Stop!");
+    await client.waitFor((m) => said("Stop!")(m) && !m.binary && m.control["final"] === true, "the control");
+    sayFor(adapter, "đồng ý");
+    await client.waitFor(said("đã chạy"), "the actual decision");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
   });
 
   it("carries out a spoken refusal, and runs nothing", async () => {
