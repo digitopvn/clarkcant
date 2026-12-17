@@ -269,23 +269,30 @@ test("the Widget Library previews the map fixture with the production renderer a
   await page.screenshot({ path: testInfo.outputPath("map-library-dark-narrow.png") });
 });
 
-test("a key pressed after a selection is answered, before the page draws the answer, is kept", async ({ page }) => {
+interface MapKeyProbe {
+  __pressAfterAnswer?: { url: string; selectedId: "hanoi" | "danang" };
+}
+
+async function checkQuickSelection(page: Page, pressAfter: "hanoi" | "danang"): Promise<void> {
   test.setTimeout(120_000);
   const refused: string[] = [];
   page.on("response", (response) => {
     if (response.url().includes("/actions") && response.status() === 409) refused.push(response.request().postData() ?? "");
   });
-  // The press is put in the gap a person's quick second press can land in: the answer to the write before it has been
-  // read, and the page has not drawn it yet. Only the next answer that arrives while the switch is set is held to it.
+  // The node may already hold the first selection while its answer is still on the way. Only the chosen
+  // selection on this map should trigger the press between the client reading that answer and React drawing it.
   await page.addInitScript(() => {
     // SAFETY: a switch and a hook this spec sets; nothing in the application reads them.
-    const probe = window as unknown as { __pressAfterAnswer?: boolean };
+    const probe = window as unknown as MapKeyProbe;
     const original = window.fetch.bind(window);
     window.fetch = async (...args: Parameters<typeof fetch>) => {
       const response = await original(...args);
       const url = typeof args[0] === "string" ? args[0] : args[0] instanceof URL ? args[0].href : args[0].url;
-      if (!url.includes("/actions") || probe.__pressAfterAnswer !== true) return response;
-      probe.__pressAfterAnswer = false;
+      const target = probe.__pressAfterAnswer;
+      if (target === undefined || url !== target.url || typeof args[1]?.body !== "string") return response;
+      const request = JSON.parse(args[1].body) as { input?: { selectedId?: string } };
+      if (request.input?.selectedId !== target.selectedId) return response;
+      delete probe.__pressAfterAnswer;
       const read = response.text.bind(response);
       response.text = () =>
         read().then((body) => {
@@ -306,16 +313,83 @@ test("a key pressed after a selection is answered, before the page draws the ans
   const card = page.locator("[data-widget-instance]").filter({ has: viewport }).last();
   const instanceId = await instanceOf(viewport);
   const conversation = await conversationId(page);
-  await viewport.focus();
-  await page.keyboard.press("n");
-  await expect.poll(() => heldState(page, conversation, instanceId), { timeout: 10_000 }).toMatchObject({ selectedId: "hanoi" });
-
-  await page.evaluate(() => {
-    (window as unknown as { __pressAfterAnswer?: boolean }).__pressAfterAnswer = true;
+  const url = `${GATEWAY}/conversations/${conversation}/widgets/${instanceId}/actions`;
+  const writes: { selectedId: string; expectedRevision: number }[] = [];
+  page.on("request", (request) => {
+    if (request.url() !== url || request.method() !== "POST") return;
+    const { input, expectedRevision } = request.postDataJSON() as { input: { selectedId?: string }; expectedRevision: number };
+    if (input.selectedId !== undefined) writes.push({ selectedId: input.selectedId, expectedRevision });
   });
-  await page.keyboard.press("n");
-  // The second press selected the place after Đà Nẵng, and the node holds it rather than refusing it.
+  await page.evaluate((target) => {
+    (window as unknown as MapKeyProbe).__pressAfterAnswer = target;
+  }, { url, selectedId: pressAfter });
+
+  // In the earlier gap, the injected press chooses Đà Nẵng. Keep its write in flight while React draws
+  // the Hà Nội answer and the person presses the key again. The selection must not jump back to Hà Nội.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  if (pressAfter === "hanoi") {
+    await page.route(url, async (route) => {
+      const { input } = route.request().postDataJSON() as { input: { selectedId?: string } };
+      if (input.selectedId === "danang") await held;
+      await route.continue();
+    });
+  }
+  await viewport.focus();
+  try {
+    await page.keyboard.press("n");
+    await expect.poll(() => heldState(page, conversation, instanceId), { timeout: 10_000 }).toMatchObject({ selectedId: "hanoi" });
+    if (pressAfter === "hanoi") {
+      await expect(card).toHaveAttribute("data-widget-revision", "2");
+      await expect(card.locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
+    }
+    await page.keyboard.press("n");
+  } finally {
+    release();
+  }
   await expect.poll(() => heldState(page, conversation, instanceId), { timeout: 10_000 }).toMatchObject({ selectedId: "hcm" });
   await expect(card.locator("[data-map-feature='hcm']")).toHaveAttribute("data-selected", "true");
+  await expect(card).toHaveAttribute("data-widget-revision", "4");
+  expect(writes).toEqual([
+    { selectedId: "hanoi", expectedRevision: 1 },
+    { selectedId: "danang", expectedRevision: 2 },
+    { selectedId: "hcm", expectedRevision: 3 },
+  ]);
   expect(refused).toEqual([]);
+}
+
+test("a key pressed after a selection is answered, before the page draws the answer, is kept", async ({ page }) => {
+  await checkQuickSelection(page, "danang");
+});
+
+test("a key pressed while the page catches up with an earlier selection steps from the latest choice", async ({ page }) => {
+  await checkQuickSelection(page, "hanoi");
+});
+
+test("a refused local map selection yields to a newer choice from another page", async ({ page }) => {
+  await openApp(page);
+  await say(page, "đặt bản đồ");
+  const viewport = page.getByRole("region", { name: "Bản đồ: Chặng giao hàng" }).last();
+  await expect(viewport).toBeVisible({ timeout: 20_000 });
+  const instanceId = await instanceOf(viewport);
+  const conversation = await conversationId(page);
+  const card = `[data-widget-instance='${instanceId}']`;
+  const url = `${GATEWAY}/conversations/${conversation}/widgets/${instanceId}/actions`;
+  const other = await page.context().newPage();
+  await other.addInitScript((id) => sessionStorage.setItem("cc_conversation", id), conversation);
+  await openApp(other);
+  await expect(other.locator(card)).toHaveAttribute("data-widget-revision", "1");
+
+  // Both pages saw revision one. Let the other page save its choice before the local press reaches the node.
+  await page.route(url, async (route) => {
+    await other.locator(card).locator("[data-map-select='danang']").click();
+    await expect(other.locator(card)).toHaveAttribute("data-widget-revision", "2");
+    await route.continue();
+  }, { times: 1 });
+  const answer = page.waitForResponse(url);
+  await viewport.press("n");
+  expect((await answer).status()).toBe(409);
+  await expect(page.locator(card)).toHaveAttribute("data-widget-revision", "2");
+  await expect(page.locator(card).locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
+  expect(await heldState(page, conversation, instanceId)).toMatchObject({ selectedId: "danang" });
 });

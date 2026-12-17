@@ -141,6 +141,8 @@ export interface ViewQueue {
   inFlight: boolean;
   /** In flight: the revision the write was sent at. Settled: the revision the node answered with. */
   revision?: number;
+  /** For a map selection in flight, the chosen feature (an empty id clears it). */
+  mapSelection?: string;
   queued?: { action?: TimelineAction; view: Record<string, unknown>; onSettled?: (timeline: Timeline) => void }[];
 }
 
@@ -368,7 +370,12 @@ export function useSurfaceRenderer({
         send(0).catch(() => undefined);
         return;
       }
-      viewQueues.current.set(instanceId, { inFlight: true, revision: plan.expectedRevision, ...(queue?.queued === undefined ? {} : { queued: queue.queued }) });
+      viewQueues.current.set(instanceId, {
+        inFlight: true,
+        revision: plan.expectedRevision,
+        ...(action.viewOperation === MAP_SELECT_OPERATION && typeof view.selectedId === "string" ? { mapSelection: view.selectedId } : {}),
+        ...(queue?.queued === undefined ? {} : { queued: queue.queued }),
+      });
       clearViewRefusal(instanceId);
       void client
         .invokeAction(
@@ -617,6 +624,12 @@ export function useSurfaceRenderer({
             ? [MEDIA_VIEW_OPERATION]
             : viewOperation === undefined ? [] : [viewOperation];
       const viewRefusal = viewRefusals[instance.instanceId];
+      // An earlier answer can be drawn after the next key has already picked a place. Keep that pick only
+      // over the revision it was sent against or an older one. A newer view or a refusal always wins.
+      const mapQueue = definitionId === MAP_ID ? viewQueues.current.get(instance.instanceId) : undefined;
+      const mapSelection = mapQueue?.inFlight === true && mapQueue.revision !== undefined && instance.revision <= mapQueue.revision
+        ? mapQueue.queued?.find((entry) => entry.action?.viewOperation === MAP_SELECT_OPERATION)?.view.selectedId ?? mapQueue.mapSelection
+        : undefined;
       // A player's own state-only writes are answered without a timeline, so the newest of the two is the node's view.
       const nodeState = stateWriter.nodeState(instance.instanceId, instance.stateRevision, instance.state);
       const widgetState: Record<string, unknown> | undefined =
@@ -624,6 +637,7 @@ export function useSurfaceRenderer({
         ? {
             // The view the node holds; the widget draws a change at once and adopts this when it moves.
             ...(nodeState ?? {}),
+            ...(typeof mapSelection === "string" ? { selectedId: mapSelection } : {}),
             ...(definitionId === BOARD_ID && boundAction !== undefined ? { externalBound: true } : {}),
             ...(definitionId === BOARD_ID && actionRun?.message !== undefined ? { actionMessage: actionRun.message, actionTone: actionRun.tone } : {}),
             ...(viewRefusal === undefined ? {} : { message: viewRefusal.message, viewReset: viewRefusal.count }),
