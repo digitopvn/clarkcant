@@ -175,6 +175,16 @@ describe("reviewing a recorded README draft", () => {
     ]) expect(view(readmeReviewResponseSchema.parse({ ...current, card }))).not.toContain("data-readme-preview");
   });
 
+  it("retains only the fresh text and Undo when a second review confirms the edit but its images are unavailable", () => {
+    const review = readmeReviewResponseSchema.parse({ ...current, undoAvailable: true });
+    const html = view({ ...review, previewUnavailable: true });
+    expect(html).toContain("verify the draft images");
+    expect(html).toContain('data-readme-undo="true"');
+    expect(html).toContain('data-diff-keyboard="true"');
+    expect(html).not.toContain("data-readme-preview");
+    expect(view({ status: "stale", digest: binding.digest })).not.toMatch(/data-readme-undo|data-readme-preview|code-diff/u);
+  });
+
   it("sends a fresh cancelable request for each preview and stops before reading images when unavailable", async () => {
     const { draw, requests } = session({ version: 1, status: "unavailable" });
     const preview = draw(summary).actions.readmeReview!.preview!;

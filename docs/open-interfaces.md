@@ -279,9 +279,11 @@ The origin stays with the work it started:
   the recorded diff `digest` and ordered `images`. Each entry has `path`, `alt`, `attachmentId`, `sha256` and
   `sizeBytes`. Read only the authenticated attachment content. Never open the paths or render project HTML.
   Match the ordered paths to the current diff, check the length and SHA-256 of every PNG, then request the
-  manifest again. Show the gallery only if both responses match. Discard it on close, recheck or Undo.
+  manifest again. Show the gallery only if both responses match. This is a dated snapshot. Recheck after
+  external edits. Close, hiding the page, recheck and Undo all discard the images.
   A stale draft, lost access, missing original checkpoint or unavailable image gives `status: "unavailable"`.
-  The existing text review can still work when the gallery is unavailable.
+  If verification fails, retire the old diff and check the review again. A fresh text review can still
+  work when only the gallery is unavailable.
 - Offer Undo only for `current` with `undoAvailable: true`. A draft may still be readable after the original
   branch moves or the original README changes. Restore the original source state and check again before Undo.
   Send the same reference unchanged to

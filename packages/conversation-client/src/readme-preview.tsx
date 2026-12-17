@@ -20,20 +20,33 @@ export function reviewedImages(review: CurrentReview, preview: Preview) {
 }
 
 const PHASE = {
-  closed: undefined, loading: "pending", ready: "success", unavailable: "unavailable", failed: "error",
+  closed: undefined, loading: "pending", ready: "success", failed: "error",
 } as const;
-type State = "closed" | "loading" | "unavailable" | "failed" |
+type State = "closed" | "loading" | "failed" |
   { images: NonNullable<Preview>["images"]; loaded: ReadonlySet<string> };
 
 /** Mounted only alongside a current diff. Rechecking or undoing retires the entire reader. */
-export function ReadmePreview({ review, read, t }: {
+export function ReadmePreview({ review, read, onUnavailable, t }: {
   review: CurrentReview;
   read: ReadmePreviewReader;
+  onUnavailable: (focused: boolean) => void;
   t: (key: MessageKey) => string;
 }): ReactElement {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<State>("closed");
   const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    function hide() {
+      if (!document.hidden) return;
+      request.current?.abort();
+      setState("closed");
+    }
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      request.current?.abort();
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, []);
 
   const images = typeof state === "string" ? [] : state.images;
   const status = typeof state === "string" ? state : state.loaded.size === images.length ? "ready" : "loading";
@@ -53,6 +66,7 @@ export function ReadmePreview({ review, read, t }: {
       setState("closed");
       return;
     }
+    const invalidate = () => onUnavailable(document.activeElement === trigger.current);
     const controller = new AbortController();
     request.current = controller;
     setState("loading");
@@ -60,15 +74,17 @@ export function ReadmePreview({ review, read, t }: {
       const result = await read(controller.signal);
       if (controller.signal.aborted) return;
       const checked = reviewedImages(review, result);
-      setState(checked ? { images: checked, loaded: new Set() } : "unavailable");
+      // A missing manifest may also mean this diff is stale or access was lost.
+      if (!checked) return invalidate();
+      setState({ images: checked, loaded: new Set() });
     } catch {
-      if (!controller.signal.aborted) setState("failed");
+      if (!controller.signal.aborted) invalidate();
     }
   }
 
   return (
     <>
-      <button type="button" className="cc-action" data-readme-preview={status} aria-expanded={open} onClick={() => void toggle()}>
+      <button ref={trigger} type="button" className="cc-action" data-readme-preview={status} aria-expanded={open} onClick={() => void toggle()}>
         {t(open ? "blocks.readmePreview.hide" : "blocks.readmePreview.open")}
       </button>
       <LiveNote phase={PHASE[status]} data-readme-preview-status={status}>

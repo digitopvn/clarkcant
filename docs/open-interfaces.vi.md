@@ -287,9 +287,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Chỉ `status: "current"` trả về mã băm `digest` của bản diff và danh sách `images` theo thứ tự. Mỗi mục có
   `path`, `alt`, `attachmentId`, `sha256` và `sizeBytes`. Chỉ tải nội dung tệp đính kèm qua API có xác thực.
   Không mở đường dẫn hay chạy HTML của dự án. Đối chiếu thứ tự đường dẫn với bản diff, kiểm tra dung lượng
-  và SHA-256 của từng PNG rồi lấy lại danh sách. Chỉ hiển thị khi hai phản hồi khớp nhau. Bỏ ảnh khi đóng,
-  kiểm tra lại hoặc hoàn tác. Bản nháp đã đổi, mất quyền đọc, thiếu bản gốc để đối chiếu hoặc ảnh không còn
-  khả dụng đều cho `status: "unavailable"`. Khi đó vẫn có thể xem phần thay đổi nếu còn đủ dữ liệu.
+  và SHA-256 của từng PNG rồi lấy lại danh sách. Chỉ hiển thị khi hai phản hồi khớp nhau. Ảnh phản ánh thời
+  điểm đã ghi trên thẻ. Hãy kiểm tra lại sau khi sửa ở nơi khác. Bỏ ảnh khi đóng, ẩn trang, kiểm tra lại
+  hoặc hoàn tác. Bản nháp đã đổi, mất quyền đọc, thiếu bản gốc để đối chiếu hoặc ảnh không còn khả dụng
+  đều cho `status: "unavailable"`. Khi không xác minh được ảnh, bỏ bản so sánh cũ và kiểm tra lại. Nếu chỉ
+  thiếu ảnh, vẫn có thể xem phần thay đổi vừa được xác minh.
 - Chỉ hiển thị nút hoàn tác khi nhận `current` kèm `undoAvailable: true`. Có thể vẫn xem được bản nháp khi nhánh
   hoặc README gốc đã thay đổi. Sau khi dự án trở về trạng thái ban đầu, hãy kiểm tra lại trước khi hoàn tác.
   Gửi nguyên tham chiếu trên đến

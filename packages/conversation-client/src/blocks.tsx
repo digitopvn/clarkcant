@@ -1709,7 +1709,8 @@ export function TaskSummaryCardBlock({
   );
 }
 
-type ReviewState = ReadmeReviewResponse | { status: "idle" | "pending" | "sending" | "unknown" | "failed" };
+type ReviewAction = "read" | "undo" | "recheck-after-preview";
+type ReviewState = (ReadmeReviewResponse & { previewUnavailable?: true }) | { status: "idle" | "pending" | "sending" | "unknown" | "failed" };
 
 const REVIEW_PHASE: Record<ReviewState["status"], SurfacePhase | undefined> = {
   idle: undefined,
@@ -1738,14 +1739,18 @@ function ReadmeReview({
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
 
-  async function press(action: "read" | "undo"): Promise<void> {
+  async function press(action: ReviewAction): Promise<void> {
     if (request.current !== undefined) return;
     const controller = new AbortController();
     request.current = controller;
     setReview({ status: action === "undo" ? "sending" : "pending" });
     try {
-      const result = await actions[action](taskId, binding, controller.signal);
-      if (!controller.signal.aborted) setReview(result);
+      const run = action === "undo" ? actions.undo : actions.read;
+      const result = await run(taskId, binding, controller.signal);
+      if (!controller.signal.aborted) {
+        setReview(action === "recheck-after-preview" && result.status === "current"
+          ? { ...result, previewUnavailable: true } : result);
+      }
     } catch {
       // A lost reply may follow a completed write. Offer a fresh read, never replay the write.
       if (!controller.signal.aborted) setReview({ status: action === "undo" ? "unknown" : "failed" });
@@ -1770,7 +1775,7 @@ export function ReadmeReviewView({
   review, onPress, onPreview, t, locale,
 }: {
   review: ReviewState;
-  onPress: (action: "read" | "undo") => void;
+  onPress: (action: ReviewAction) => void;
   onPreview?: ReadmePreviewReader | undefined;
   t: (key: MessageKey) => string;
   locale: string;
@@ -1806,7 +1811,18 @@ export function ReadmeReviewView({
           </button>
         )}
         {review.status === "current" && onPreview && !review.card.truncated && review.card.files.length > 1 && (
-          <ReadmePreview key={review.card.updatedAt} review={review} read={onPreview} t={t} />
+          review.previewUnavailable
+            ? <LiveNote phase="unavailable">{t("blocks.readmePreview.unavailable")}</LiveNote>
+            : <ReadmePreview
+                key={review.card.updatedAt}
+                review={review}
+                read={onPreview}
+                t={t}
+                onUnavailable={(focused) => {
+                  if (focused) checkButton.current?.focus();
+                  onPress("recheck-after-preview");
+                }}
+              />
         )}
         <LiveNote phase={phase}>
           {review.status === "current"
