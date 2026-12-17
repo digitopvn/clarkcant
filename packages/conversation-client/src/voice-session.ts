@@ -445,6 +445,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         return;
       }
       if (typeof event.data !== "string") {
+        // End can still be waiting for the node's recorded message count.
+        if (captureStarted && !capturing) return;
         const generation = playbackGeneration;
         receivedThrough += 1;
         decoding += 1;
@@ -809,8 +811,9 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     async end(): Promise<void> {
       if (closed) return closing;
       if (photoEdit) return closeSession(0);
-      // End stops the microphone immediately, even while the node is still acknowledging the request.
+      // Release both audio directions locally before waiting for the node.
       stopCapture();
+      stopPlayback();
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));
       // Resolved by the node's acknowledgement, or by the socket closing. A wait with no timeout
       // would hang the UI on a node that has gone away.

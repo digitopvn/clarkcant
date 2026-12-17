@@ -1106,6 +1106,33 @@ describe("voice playback", () => {
     await session.end();
   });
 
+  it("silences queued, decoding and arriving audio before the node acknowledges End", async () => {
+    const h = harness(undefined, { autoEnd: false, playbackVersion: 1 });
+    const onEnded = vi.fn();
+    const session = await open(h, {}, { onEnded });
+    h.deliver(frame);
+    h.deliver(frame);
+    await decoded();
+    let release!: (audio: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>((resolve) => { release = resolve; });
+    h.deliver(Object.assign(new Blob(), { arrayBuffer: () => pending }));
+
+    const ending = session.end();
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(h.sources.map((source) => source.stopped)).toEqual([true, true]);
+    release(frame);
+    h.deliver(frame);
+    await decoded();
+    expect(h.sources).toHaveLength(2);
+    expect(onEnded).not.toHaveBeenCalled();
+    expect(h.sent.map((message) => message.type)).toEqual(["auth", "end"]);
+
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 3 }));
+    await ending;
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith(3);
+    expect(h.contextClosed()).toBe(true);
+  });
+
   it("ignores pending and newly delivered audio once the session ends", async () => {
     const h = harness();
     const session = await open(h);

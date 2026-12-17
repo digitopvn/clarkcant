@@ -112,6 +112,12 @@ A returned audio frame alone cannot establish which words reached the speaker. R
 
 While Clark reads a question aloud, say “stop” or “dừng” on its own. Check that playback falls silent and the question still waits. Give the actual answer next. The answer should be recorded once. A bare playback command must leave running tasks alone. To test this separately from a named cancellation, keep two tasks running and check both states after interrupting. Record the audio source, device, time to silence and task outcomes. The automated gateway tests do not measure speaker latency.
 
+## Check End during playback
+
+While a long reply is playing, mute the microphone. Check that audio input stops and resumes when you unmute. During playback press **End**. Microphone capture and queued speech should stop locally, even if the node takes time to acknowledge the request. Check that late audio stays silent, the final message count still arrives when connected, and a new session can play sound.
+
+Measure speech onset to interruption notification separately from notification to local silence. For **End**, measure from the button press. Browser audio events show when the client stops scheduling or playing samples. Use a physical speaker and a separate recording to measure audible silence.
+
 ## Ask about a selected file
 
 Use the microphone settings above with a different WAV. Ask “Read the attached file and tell me its exact verification code.” Change the filter to `--grep "spoken file question"`. The test uploads a text file with a new random value, speaks through the microphone, waits for the storage receipt, and checks the exact answer before and after reload. The model provider receives the file contents. The recording contains no answer. Run each microphone test separately with the matching recording.
