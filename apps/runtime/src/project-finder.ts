@@ -1031,6 +1031,23 @@ export function findProjectAtPath(deps: ProjectFinderDeps, path: string): Projec
   return project && inspectProjectDirectory(deps.roots(), project.path).ok ? project : undefined;
 }
 
+function folderOption(roots: readonly string[], project: ProjectRecord): QuestionOption | undefined {
+  const checked = inspectProjectDirectory(roots, project.path);
+  if (!checked.ok) return;
+  // A refresh can keep the index row when a different directory replaces this
+  // one. Bind both identities, without storing a machine path on the card.
+  const { dev, ino, birthtimeMs } = checked.stats;
+  const identity = [project.projectId, checked.physical, dev, ino, birthtimeMs];
+  const id = "folder_" + createHash("sha256").update(JSON.stringify(identity)).digest("base64url");
+  return { id, label: relativeProjectPath(checked.root, project.path) };
+}
+
+/** A project chip identifies the row even when two roots share a displayed location. */
+export function indexedFolderOptionById(deps: ProjectFinderDeps, projectId: string) {
+  const project = getProject(deps.db, projectId);
+  return project?.nodeId === deps.nodeId ? folderOption(deps.roots(), project) : undefined;
+}
+
 // A relative location may occur under more than one root. Never pick a winner by
 // search rank, by root order or by silently indexing a new folder on an answer.
 function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
@@ -1047,16 +1064,9 @@ function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
     const project = findProjectByPath(deps.db, deps.nodeId, path);
     if (!project) continue;
     if (match) return;
-    const checked = inspectProjectDirectory(roots, project.path);
-    if (!checked.ok) return;
-    const label = relativeProjectPath(checked.root, project.path);
-    if (!absolute && label !== location.split(sep).join("/")) return;
-    // A refresh can keep the index row when a different directory replaces this
-    // one. Bind both identities, without storing a machine path on the card.
-    const { dev, ino, birthtimeMs } = checked.stats;
-    const identity = [project.projectId, checked.physical, dev, ino, birthtimeMs];
-    const id = "folder_" + createHash("sha256").update(JSON.stringify(identity)).digest("base64url");
-    match = { option: { id, label }, projectId: project.projectId };
+    const option = folderOption(roots, project);
+    if (!option || (!absolute && option.label !== location.split(sep).join("/"))) return;
+    match = { option, projectId: project.projectId };
   }
   return match;
 }

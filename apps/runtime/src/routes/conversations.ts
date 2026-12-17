@@ -26,6 +26,7 @@ import {
   turnOriginSchema,
   actionInvocationSchema,
   capabilityRefSchema,
+  composerReferencesSchema,
   conversationDeleteRequestSchema,
   commandEnvelopeSchema,
   graphSemanticState,
@@ -115,7 +116,7 @@ import {
   channelToolWords,
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
-import { resolveComposerReferences } from "../composer-references.ts";
+import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION,
 } from "../interactions.ts";
@@ -124,7 +125,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
-import { folderRetryId, projectCorrection } from "../local-project-turn.ts";
+import { folderRetryId, isProjectToken, projectCorrection } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
@@ -1202,7 +1203,8 @@ async function readSentMessage(
       attachmentRefs: AttachmentRef[];
       symbolEdit?: { selectionId?: string };
       alias?: UserMessageInput["resolveAccepted"];
-      checkCorrection?: () => string | undefined;
+      correcting?: boolean;
+      checkCorrection?: (blocks: ReferenceBlock[]) => string | undefined;
     }
 > {
   const { conversationId, text, at } = input;
@@ -1241,15 +1243,27 @@ async function readSentMessage(
   // A later attempt on the same question is still a different correction.
   const message = { kind: "message" as const, attachmentRefs: attachments.refs };
   if (attachedFiles || input.origin !== "person" || !services.conductor.resolveProjectCorrection) return message;
-  const marker = () => projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
-    principal, text, origin: input.origin, surface: "composer",
-  })?.messageId;
-  const original = marker();
-  if (!original) return message;
+  // Reserve only a single target, using the same identity as resolveComposerReferences.
+  // This does not establish availability or trust the label. Check the resolved blocks again at acceptance.
+  const items = input.references === undefined ? [] : composerReferencesSchema.safeParse(input.references).data?.items;
+  if (!items) return message;
+  const [first] = items;
+  if (first && (!isProjectToken(text, first) || items.some((item) => referenceIdentity(item) !== referenceIdentity(first)))) return message;
+  const marker = (words: string, blocks: ReferenceBlock[]) =>
+    projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+      principal, text: words, origin: input.origin, surface: "composer", referenceBlocks: blocks,
+    });
+  const original = marker(text, first ? [{ type: "reference", reference: first }] : []);
+  // An unprompted chip is an ordinary turn, but it cannot answer a prompt that appeared after Send.
+  if (!original && !first) return message;
   return {
     ...message,
-    checkCorrection() {
-      if (services.conductor.resolveProjectCorrection && marker() === original) return;
+    correcting: original !== undefined,
+    checkCorrection(blocks) {
+      const current = marker(text.slice(0, 20_000), blocks);
+      if (!original && !current) return;
+      if (original && services.conductor.resolveProjectCorrection && current?.messageId === original.messageId &&
+          current.projectId === original.projectId && current.name === original.name) return;
       return services.conductor.locale?.(principal.principalId) === "en"
         ? "The conversation changed. I skipped that correction. Ask me to find the project again."
         : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
@@ -1417,8 +1431,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const checkCorrection = references.blocks.length ? undefined : sent.checkCorrection;
-    const answering = !checkCorrection && !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
+    const answering = !sent.correcting && !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
       (control.answering?.() ?? control.running()).includes(conversationId) &&
       projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
         principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
@@ -1495,7 +1508,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
 
     const at_ = at() as never;
 
-    const stale = checkCorrection?.();
+    const stale = sent.checkCorrection?.(references.blocks);
     if (stale) return fail(409, "TURN_FAILED", stale);
 
     // A `control_app` call this turn makes is otherwise silent on this route: there is no stream to carry
@@ -1609,7 +1622,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       stream: {
         contentType: "text/event-stream",
         run: async (send) => {
-          const stale = !references.blocks.length && sent.checkCorrection?.();
+          const stale = sent.checkCorrection?.(references.blocks);
           if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
           return streamUserMessage(
             services,

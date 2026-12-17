@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { afterEach, beforeEach, expect } from "vitest";
 
-import { answerFromUtterance, capabilityRefSchema, conversationIdSchema, instantSchema } from "@clarkcant/contracts";
+import { answerFromUtterance, capabilityRefSchema, conversationIdSchema, instantSchema, type ComposerReference } from "@clarkcant/contracts";
 import { handleUserMessage, readExecutionPolicy, registerCapability } from "@clarkcant/core";
 import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
@@ -543,13 +543,220 @@ async function pendingFolderCorrection() {
   expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
 }
 
-function correctionRequest(text: string, stream: boolean) {
+function correctionRequest(text: string, stream: boolean, items: ComposerReference[] = []) {
   return {
     method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
     headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "x-clarkcant-surface": "composer" },
-    body: JSON.stringify({ text, references: { version: 1, items: [] } }),
+    body: JSON.stringify({ text, references: { version: 1, items } }),
   };
 }
+
+function projectChip(path: string) {
+  const indexed = indexDirectoryPath(services.projects, path);
+  if (!indexed.ok) throw new Error(indexed.message);
+  return { kind: "project" as const, projectId: indexed.projectId, label: basename(path) };
+}
+
+async function submitChip(project: ReturnType<typeof projectChip>, stream: boolean, text = ` @${project.label}  `) {
+  const response = await handleRequest({ services }, correctionRequest(text, stream, [project]));
+  if (stream) {
+    if (!response.stream) throw new Error("Expected a streamed reply");
+    const chunks: string[] = [];
+    await response.stream.run((chunk) => chunks.push(chunk));
+    expect(chunks.at(-1)).toMatch(/^event: done/u);
+  } else expect([200, 202]).toContain(response.status);
+}
+
+it("names the verified project when the selected checkout is itself the approved root", async () => {
+  const path = join(approved, "Pine");
+  initCheckout(path);
+  services.projects.roots = () => [path];
+  const chip = projectChip(path);
+  await request("Find the local Git project OldPine.", "composer");
+  await submitChip(chip, true);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+    type: "text", content: expect.stringContaining("“Pine”"),
+  });
+});
+
+for (const stream of [false, true]) {
+  const route = stream ? "stream" : "POST";
+  it("uses only the selected project chip after a Git miss on " + route, async () => {
+    const copy = indexCopy();
+    initCheckout(join(approved, "Pine"));
+    const chip = projectChip(copy);
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("Find the local Git project OldPine.", "composer");
+    await submitChip(chip, stream);
+    expect(scans).toBe(0);
+    expect(latestReply()).not.toContain("Pine");
+    initCheckout(copy);
+    await submitChip({ ...chip, label: "Not Pine" }, stream);
+    expect(latestReply()).not.toContain("Pine");
+    await submitChip(chip, stream);
+    expect(latestReply()).toContain("“copies/Pine”");
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(transcript()).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+  });
+
+  it("keeps a multiword project chip local after a folder miss without a model on " + route, async () => {
+    const path = join(approved, "Pine Forest");
+    mkdirSync(path);
+    const chip = projectChip(path);
+    await pendingFolderCorrection();
+    installTaskRunner();
+    const unexpected = (): never => { throw new Error("A project correction changed another turn"); };
+    services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
+    await submitChip(chip, stream);
+    expect(latestReply()).toContain("“Pine Forest”");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+  });
+}
+
+it("checks the original folder choice before accepting a project chip after replacement", async () => {
+  const { copies, cedar, questionId } = mixedFolderQuestion("single-choice");
+  const chip = projectChip(cedar);
+  expect((await answer(questionId, { optionIds: ["none"] })).status).toBe(200);
+  renameSync(cedar, join(copies, "moved"));
+  mkdirSync(cedar);
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await submitChip(chip, true);
+  expect(latestReply()).not.toContain("Cedar");
+  await submitChip(projectChip(join(copies, "Elm")), false);
+  expect(latestReply()).toContain("“copies/Elm”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(scans).toBe(0);
+});
+
+it("keeps a project chip bound to the original choice when a second root adds the same display path", async () => {
+  const { cedar, questionId } = mixedFolderQuestion("single-choice");
+  const original = projectChip(cedar);
+  expect((await answer(questionId, { optionIds: ["none"] })).status).toBe(200);
+  const copy = join(other, "copies", "Cedar");
+  mkdirSync(copy, { recursive: true });
+  services.projects.roots = () => [other, approved];
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await submitChip(projectChip(copy), false);
+  expect(latestReply()).not.toContain("Cedar");
+  await submitChip(original, true);
+  expect(latestReply()).toContain("“copies/Cedar”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("keeps a project chip with trailing whitespace local but requires the exact live label", async () => {
+  const chip = projectChip(join(approved, "Pine"));
+  await pendingFolderCorrection();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await submitChip({ ...chip, label: "Pine " }, false);
+  expect(scans).toBe(0);
+  expect(latestReply()).not.toContain("Pine");
+  await submitChip(chip, true);
+  expect(latestReply()).toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+for (const label of ["Pine", "Pine "]) it(`discards a delayed project chip “${label}” when a lookup prompt arrives after Send`, async () => {
+  const path = join(approved, "Pine");
+  initCheckout(path);
+  const chip = projectChip(path);
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const response = await handleRequest({ services }, correctionRequest("@Pine", true, [{ ...chip, label }]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  await request("Find the local Git project OldPine.", "composer");
+  const before = transcript();
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.map((chunk) => chunk.split("\n")[0])).toEqual(["event: error"]);
+  expect(chunks[0]).toContain("TURN_FAILED");
+  expect(transcript()).toBe(before);
+  await submitChip(chip, false);
+  expect(latestReply()).toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("preserves an independent instruction beside a delayed project chip across a new lookup prompt", async () => {
+  const adapter = await model("Ready to review.");
+  const chip = projectChip(join(approved, "Pine"));
+  const response = await handleRequest({ services }, correctionRequest("@Pine summarize this project", true, [chip]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  await request("Find the local Git project OldPine.", "composer");
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.at(-1)).toMatch(/^event: done/u);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(latestReply()).toContain("Ready to review.");
+});
+
+it("leaves an unprompted project chip on the ordinary turn route", async () => {
+  const adapter = await model("Which task?");
+  const interrupts: string[] = [];
+  const unexpected = (): never => { throw new Error("A chip joined a running turn"); };
+  services.turnControl = {
+    running: () => [conversationId], steer: unexpected, runInBackground: unexpected,
+    interrupt(id) { interrupts.push(id); return true; },
+  };
+  await submitChip(projectChip(join(approved, "Pine")), false);
+  expect(interrupts).toEqual([conversationId]);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(latestReply()).toContain("Which task?");
+});
+
+it("discards a delayed multiword project chip if a different reply arrived first", async () => {
+  const path = join(approved, "Pine Forest");
+  mkdirSync(path);
+  await pendingFolderCorrection();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const response = await handleRequest({ services }, correctionRequest("@Pine Forest", true, [projectChip(path)]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+  const before = transcript();
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(scans).toBe(0);
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(chunks).toEqual([expect.stringMatching(/^event: error\ndata: .*TURN_FAILED/u)]);
+  expect(transcript()).toBe(before);
+});
+
+it("rechecks a delayed project chip without substituting another checkout of the same name", async () => {
+  const copy = indexCopy();
+  const original = join(approved, "Pine");
+  initCheckout(copy);
+  initCheckout(original);
+  await request("Find the local Git project OldPine.", "composer");
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const response = await handleRequest({ services }, correctionRequest("@Pine", true, [projectChip(copy)]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  renameSync(copy, join(approved, "moved"));
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.at(-1)).toMatch(/^event: done/u);
+  expect(latestReply()).not.toContain("Pine");
+  await submitChip(projectChip(original), false);
+  expect(latestReply()).toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(scans).toBe(0);
+});
+
+it("preserves alias commands and explicit searches beside a project chip after a miss", async () => {
+  const path = join(approved, "Pine");
+  initCheckout(path);
+  const chip = projectChip(path);
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await pendingFolderCorrection();
+  await submitChip(chip, true, "@Pine list project aliases");
+  expect(latestReply()).toMatch(/chưa có tên gọi khác|has no aliases/u);
+  await pendingFolderCorrection();
+  await submitChip(chip, false, "@Pine Search all drives for outside-marker.");
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(scans).toBe(1);
+  expect(transcript()).toContain("outside-marker.txt");
+});
 
 it("discards a plain correction when another reply arrives during message validation", async () => {
   await pendingFolderCorrection();
