@@ -115,7 +115,8 @@ import {
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
 import { resolveComposerReferences } from "../composer-references.ts";
-import { type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion } from "../interactions.ts";
+import { type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, SYMBOL_QUESTION } from "../interactions.ts";
+import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
@@ -711,7 +712,7 @@ export function interactionDepsFor(
  * answer's shape: an utterance has already been matched against the question's own options before it arrives here.
  */
 export async function answerQuestionForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
   input: {
     conversationId: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
@@ -727,7 +728,9 @@ export async function answerQuestionForNode(
     origin?: TurnOrigin;
   },
 ): Promise<{ ok: true; note: string } | { ok: false; code: string; message: string }> {
-  const answered = answerQuestion(interactionDepsFor(services, input.conversationId), input.questionId, {
+  const deps = interactionDepsFor(services, input.conversationId);
+  if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
+  const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
     optionIds: input.optionIds,
     confirmed: input.confirmed,

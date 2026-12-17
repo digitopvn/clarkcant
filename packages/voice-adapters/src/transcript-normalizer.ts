@@ -121,6 +121,39 @@ const HAS_DIGIT = /\p{N}/u;
 
 const lexicons = new WeakMap<RecognitionContext, Lexicon>();
 
+/**
+ * A recognizer can write an exact identifier even when the speaker could have meant either spelling.
+ * Keep this separate from retry decisions and the bounded list of alternatives in normalization.
+ */
+export function spokenSymbolCollisions(input: string, context: RecognitionContext): Array<{ text: string; candidates: string[] }> {
+  const lexicon = lexiconFor(context);
+  if (lexicon.caseVariants.size === 0) return [];
+  const text = input.normalize("NFC");
+  const tokens = tokenize(text);
+  const collisions: Array<{ text: string; candidates: string[] }> = [];
+  for (const hit of hitsBetween(tokens, text, 0, tokens.length, lexicon)) {
+    const start = tokens[hit.from]!.start;
+    const end = tokens[hit.to - 1]!.end;
+    if (hasBareJoiner(text, start, end) || text[start - 1] === "$" || text[end] === "$") continue;
+    // A trailing period or colon can also introduce an extension or a path.
+    if (/^[.:][\p{L}\p{M}\p{N}_$/\\]/u.test(text.slice(end, end + 3))) continue;
+    const source = text.slice(start, end);
+    if (!/^[\p{L}\p{M}\p{N}_\s]+$/u.test(source)) continue;
+    const words = source.toLowerCase().replace(/\s+/gu, " ");
+    const spellings = new Set(hit.candidates
+      .filter(({ term, rule }) => term.kind === "symbol" && (rule === "casing" || rule === "spacing") && isCodeLike(term))
+      .map(({ term }) => term.text.toLowerCase()));
+    for (const spelling of spellings) {
+      // Keep code punctuation literal, allowing a spoken word break at an underscore.
+      if (spelling !== words.replaceAll(" ", "") && spelling.replaceAll("_", " ") !== words) continue;
+      const variants = lexicon.caseVariants.get(spelling) ?? [];
+      const candidates = [...new Set(variants.filter((term) => term.kind === "symbol").map((term) => term.text))];
+      if (candidates.length > 1) collisions.push({ text: source, candidates });
+    }
+  }
+  return collisions;
+}
+
 export function normalizeTranscript(input: string, context: RecognitionContext): NormalizationResult {
   const text = input.normalize("NFC");
   const tokens = tokenize(text);
@@ -299,10 +332,7 @@ function spelledForms(tokens: readonly Token[], text: string, from: number, to: 
   if (to - from > MAX_RECOGNITION_TERM_LENGTH) return [];
   const letters = tokens.slice(from, to).map((token) => token.lower);
   const forms = lexicon.forms.get(letters.join(" ")) ?? [];
-  // A bare path, handle or flag has no word before its prefix for embeddedInWord to detect.
-  const before = text[tokens[from]!.start - 1] ?? "";
-  const after = text[tokens[to - 1]!.end] ?? "";
-  if (JOINER.test(before) || (JOINER.test(after) && after !== "." && after !== ":")) return forms;
+  if (hasBareJoiner(text, tokens[from]!.start, tokens[to - 1]!.end)) return forms;
   const spelling = letters.join("");
   const sameLetters = lexicon.compacts.filter((entry) => entry.compact === spelling);
   if (!sameLetters.some(({ term }) => term.kind === "repository" && term.text.toLowerCase() === spelling)) return forms;
@@ -544,6 +574,13 @@ function presentBefore(text: string, at: number, marks: string): number {
 /** How much of `marks` the text already has just after `at`, taken whole or not at all. */
 function presentAfter(text: string, at: number, marks: string): number {
   return marks !== "" && text.slice(at, at + marks.length) === marks ? marks.length : 0;
+}
+
+/** A bare path, handle or flag has no word before its prefix for embeddedInWord to detect. */
+function hasBareJoiner(text: string, start: number, end: number): boolean {
+  const before = text[start - 1] ?? "";
+  const after = text[end] ?? "";
+  return JOINER.test(before) || (JOINER.test(after) && after !== "." && after !== ":");
 }
 
 /** Whether the span is glued to more of the same written word on either side, as `live` is in `gemini-live.tsx`. */

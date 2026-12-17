@@ -44,6 +44,7 @@ import {
   type VoiceProviderAdapter,
   settleUtterance,
   settleUtteranceNow,
+  spokenSymbolCollisions,
 } from "@clarkcant/voice-adapters";
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
@@ -63,6 +64,8 @@ import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
+import { SYMBOL_QUESTION } from "./interactions.ts";
+import { spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
 /**
@@ -192,6 +195,7 @@ export interface VoiceGatewayOptions {
     at: Instant;
     commandLimit?: { forbidden: boolean };
     websiteReview?: WebsiteReview;
+    symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
     /**
@@ -248,6 +252,7 @@ export interface VoiceGatewayOptions {
   answerQuestion?: (input: {
     conversationId: ConversationId;
     questionId: string;
+    cancel?: boolean;
     commandLimit: { forbidden: boolean };
     text?: string;
     optionIds?: string[];
@@ -1249,6 +1254,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const previous = previousImages;
       previousImages = undefined;
       const askIn = conversationId;
+      const vocabulary = recognitionContext;
       const answer = options.answer;
       // Only a sentence and a conversation are required to get this far. Whether an agent is wired is checked
       // further down, at the point that needs one: the command channel has nothing to do with the model, and a
@@ -1282,6 +1288,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An approval this session remembers may have been decided by a click, or expired, since it was asked: then it no
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
+      if (waiting?.kind === "question" && waiting.questionId.startsWith(SYMBOL_QUESTION) && options.pendingFor) {
+        const current = options.pendingFor(askIn);
+        if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
+      }
       const pending = waiting ?? options.pendingFor?.(askIn);
       const reviewIntent = websiteReviewIntent(text);
       const editIntent = websiteShotEditIntent(text);
@@ -1411,7 +1421,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        */
       if (pending !== undefined && pending.kind === "question" && options.answerQuestion !== undefined) {
         const record = options.answerQuestion;
-        const answer = answerFromUtterance(
+        const symbolChoice = pending.questionId.startsWith(SYMBOL_QUESTION);
+        const cancel = symbolChoice && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
+        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : symbolChoice ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,
         );
@@ -1423,7 +1435,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ? `I could not match that to the question. ${pending.prompt}${named}`
             : `Tui chưa khớp được câu trả lời với câu hỏi. ${pending.prompt}${named}`;
           send({ type: "transcript", role: "assistant", text: again, final: true });
-          say(again);
+          say(symbolChoice ? symbolSpeech(pending.options, english) : again);
           return;
         }
 
@@ -1433,11 +1445,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             conversationId: askIn,
             commandLimit,
             questionId: pending.questionId,
+            ...(cancel ? { cancel: true } : {}),
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),
           });
-          const said = recorded.ok
+          const said = symbolChoice && recorded.ok ? recorded.message : recorded.ok
             ? locale() === "en"
               ? "I recorded your answer."
               : "Đã ghi câu trả lời của bạn."
@@ -1445,7 +1458,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               ? `Could not record the answer: ${recorded.message}`
               : `Không ghi được câu trả lời: ${recorded.message}`;
           send({ type: "transcript", role: "assistant", text: said, final: true });
-          say(said);
+          const number = pending.options.findIndex((option) => option.id === answer.optionIds?.[0]) + 1;
+          say(symbolChoice && recorded.ok && !cancel
+            ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
+            : said);
         });
         return;
       }
@@ -1585,8 +1601,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           // The answer so far, accumulated here so the surface showing it never has to decide whether two
           // updates overlap.
           let draft = "";
+          const symbolCollisions = vocabulary && !reserved && !websiteReview ? spokenSymbolCollisions(text, vocabulary) : [];
           const result = await answer({
             conversationId: askIn,
+            ...(symbolCollisions.length ? { symbolCollisions } : {}),
             text,
             at,
             commandLimit,
@@ -1642,7 +1660,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 ? spokenApprovalQuestion(proposed.description, locale())
                 : proposed.voicePrompt;
             send({ type: "transcript", role: "assistant", text: question, final: true });
-            say(question);
+            say(proposed.kind === "question" && proposed.questionId.startsWith(SYMBOL_QUESTION)
+              ? symbolSpeech(proposed.options, locale() === "en") : question);
           } else if (reply) say(reply);
         },
       ).catch((cause: unknown) => {

@@ -55,6 +55,14 @@ Với [#788](https://github.com/digitopvn/clarkcant/issues/788), hãy so sánh b
 
 Nếu bộ nhận dạng trả về từng từ riêng và cả hai tên đều phù hợp, [bộ chuẩn hóa](../packages/voice-adapters/src/transcript-normalizer.ts) giữ nguyên cụm từ. Nếu giới hạn từ vựng khiến chỉ còn chỗ cho một tên, cả hai đều bị loại khỏi danh sách dùng để sửa. Nhà cung cấp cũng có thể trả về tên viết liền đã phân biệt hoa thường. Clark giữ nguyên cách viết đó. Ghi nhận riêng trường hợp này vì chữ hoa trong bản chép lời chưa đủ để xác định tệp hay tên mà người nói muốn chọn. Bài thử mở Cài đặt qua mic ở trên không kiểm tra tình huống này.
 
+### Chọn cách viết theo số
+
+Trong dự án thử Atlas đã được cấp quyền và lập chỉ mục, lưu một tên vào `account.ts` và tên còn lại vào `legacy.ts`, rồi tạo commit trên nhánh cục bộ `dev`. Nhắc đến cả hai tên trong cuộc trò chuyện và mở phiên thoại mới. Nói “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.” Thử thêm câu “Fix get user ID in project Atlas on branch dev.”
+
+Khi từ vựng của phiên có cả hai tên, [bộ tra cứu trên máy](../apps/runtime/src/spoken-symbol-turn.ts) kiểm tra nhánh được nêu mà không chuyển nhánh đang mở. Thẻ liệt kê tên và đường dẫn tương đối trong các tệp mã nguồn được hỗ trợ mà Git theo dõi. Tên có thể xuất hiện trong lời gọi hàm hoặc chú thích. Bộ đọc nhận phần khác biệt về chữ hoa, chữ thường hoặc lời nhắc xem thẻ. Nói “chọn số hai” hoặc “choose number two”, chọn trực tiếp trên thẻ hoặc nói “bỏ qua”. Tải lại để kiểm tra tên, tệp, nhánh và mã commit rút gọn. Bước này chỉ ghi nhận lựa chọn. Clark chưa giao việc cho tác nhân lập trình.
+
+Thử lại, đổi commit của nhánh trước khi trả lời và kiểm tra xem Clark có từ chối lựa chọn cũ không. Khi thiếu tên dự án hay nhánh, không có quyền đọc hoặc không tra cứu được đầy đủ, tác vụ phải giữ nguyên trạng thái chưa giao. [Bộ đọc Git](../packs/project-work/src/symbol-locations.ts) quy định loại tệp và kích thước kho được hỗ trợ. Ghi riêng kết quả nhận dạng trực tiếp và độ chính xác theo người nói với kết quả dùng bản chép lời có sẵn.
+
 ## Kiểm tra câu trả lời đến sớm
 
 [Cổng giọng nói](../apps/runtime/src/voice-session.ts) mặc định giữ kết nối micro để nhận dạng và dự phòng. Clark không phát âm thanh sinh ra trên kết nối này. Khi có câu trả lời cần đọc, [bộ đọc](../apps/runtime/src/live-reply-reader.ts) mở một kết nối riêng đến mô hình Live đã cấu hình cho đúng đoạn văn bản đó. Bộ đọc không nhận âm thanh micro. Việc mở kết nối cần thêm thời gian và có thể tiêu tốn thêm hạn mức của nhà cung cấp. Hãy thử cả nhận dạng trực tiếp bằng Live và bộ nhận dạng riêng.

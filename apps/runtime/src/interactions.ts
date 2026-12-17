@@ -59,6 +59,8 @@ export function asksForSecret(...texts: readonly string[]): boolean {
 export const SECRET_REQUEST_MESSAGE =
   "This question appears to request a secret. Use request_secret instead.";
 
+export const SYMBOL_QUESTION = "q_symbol_";
+
 export interface InteractionDeps {
   conversationId: string;
   now: () => Instant;
@@ -411,6 +413,12 @@ export function askQuestionAgain(deps: InteractionDeps, questionId: string): Ask
       return { ok: false, code: "ALREADY_ASKED_AGAIN", message: "Câu hỏi này đã được hỏi lại rồi." };
     case "expired":
       break;
+  }
+  if (questionId.startsWith(SYMBOL_QUESTION)) {
+    // An expired revision-bound choice needs fresh evidence from the original request.
+    return { ok: false, code: "QUESTION_CLOSED", message: deps.language?.() === "en"
+      ? "Repeat the request to check the project and branch again."
+      : "Hãy nói lại yêu cầu để kiểm tra lại dự án và nhánh." };
   }
   const previous = interactionFor(deps, questionId);
   if (previous === undefined) {

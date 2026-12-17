@@ -2,7 +2,7 @@ import { MAX_NORMALIZATION_CHANGES, MAX_RECOGNITION_TERM_LENGTH, MAX_RECOGNITION
 import { describe, expect, it } from "vitest";
 
 import { CODING_GLOSSARY, buildRecognitionContext, vocabularyFromText, vocabularyTerm } from "../src/coding-vocabulary.ts";
-import { normalizeTranscript, withinOneEdit } from "../src/transcript-normalizer.ts";
+import { normalizeTranscript, spokenSymbolCollisions, withinOneEdit } from "../src/transcript-normalizer.ts";
 
 /**
  * The vocabulary and the deterministic normaliser.
@@ -491,6 +491,68 @@ describe("a term the vocabulary spells two ways by case alone", () => {
   it("still restores the case of an unambiguous term in the same vocabulary", () => {
     expect(heard("RedactSecrets có bắt được token không").text).toBe("redactSecrets có bắt được token không");
     expect(heard("userService gọi RedactSecrets").text).toBe("userService gọi redactSecrets");
+  });
+});
+
+describe("spoken symbol collisions", () => {
+  const candidates = ["getUserId", "getUserID"];
+  const session = buildRecognitionContext({ symbols: candidates });
+
+  it("reports the spoken words and the recognizer's compact spelling without changing retry evidence", () => {
+    const spaced = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
+    const compact = "Giao Claude sửa getUserId trên main a0 nhánh dev.";
+    expect(spokenSymbolCollisions(spaced, session)).toEqual([{ text: "get user ID", candidates }]);
+    expect(spokenSymbolCollisions(compact, session)).toEqual([{ text: "getUserId", candidates }]);
+    expect(normalizeTranscript(spaced, session).abstained).toHaveLength(1);
+    expect(normalizeTranscript(compact, session)).toMatchObject({ text: compact, changes: [], abstained: [] });
+  });
+
+  it("keeps each mention in order with its own spacing and casing in Unicode prose", () => {
+    expect(spokenSymbolCollisions("Đổi “get  user ID”, rồi xem getUserID.".normalize("NFD"), session)).toEqual([
+      { text: "get  user ID", candidates },
+      { text: "getUserID", candidates },
+    ]);
+  });
+
+  it("ignores parts of longer names, paths, and words joined with code punctuation", () => {
+    for (const text of [
+      "đgetUserId", "getUserIDệ", "getUserIdLong", "get_user_ID", "get-user-ID", "get/user/ID", "get.user.ID",
+      "src/getUserId", "/getUserId", "getUserId.ts", "getUserId.𝟙", "getUserId./file", "getUserId/", "a$getUserId", "getUserId$", "_getUserId",
+    ]) {
+      expect(spokenSymbolCollisions(text, session), text).toEqual([]);
+    }
+  });
+
+  it("keeps the distinct written spellings behind the same spoken words separate", () => {
+    const snake = ["get_user_id", "get_user_ID"];
+    const context = buildRecognitionContext({ symbols: [...candidates, ...snake, "_getUserId", "_getUserID"] });
+    expect(spokenSymbolCollisions("get user ID", context)).toEqual([
+      { text: "get user ID", candidates },
+      { text: "get user ID", candidates: snake },
+    ]);
+    expect(spokenSymbolCollisions("getUserId", context)).toEqual([{ text: "getUserId", candidates }]);
+  });
+
+  it("requires distinct code symbols, even when projects, ordinary words or aliases collide", () => {
+    const terms = buildRecognitionContext({
+      repositories: ["MyProject", "myProject"], symbols: ["Update", "update", "getUserId", "getUserId"],
+    });
+    expect(spokenSymbolCollisions("Update my project with get user ID", terms)).toEqual([]);
+    const aliases = recognitionContextSchema.parse({
+      ...session,
+      terms: [
+        ...candidates.map((text) => ({ text, kind: "symbol", weight: 1, aliases: ["read user"] })),
+        ...["GitHub", "Github"].map((text) => ({ text, kind: "glossary", weight: 1 })),
+      ],
+    });
+    expect(spokenSymbolCollisions("read user on GitHub", aliases)).toEqual([]);
+  });
+
+  it("keeps every spelling when the group exceeds the normalization report limit", () => {
+    const names = [...candidates, "GetUserId", "GetUserID", "GETUserID", "GETUSERID", "getuserid", "getUSERId", "getUSERID"];
+    const context = buildRecognitionContext({ symbols: names });
+    expect(spokenSymbolCollisions("getuserid", context)).toEqual([{ text: "getuserid", candidates: names }]);
+    expect(spokenSymbolCollisions("get user ID", context)).toEqual([{ text: "get user ID", candidates: names }]);
   });
 });
 
