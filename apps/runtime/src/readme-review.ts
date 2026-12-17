@@ -3,16 +3,17 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  readmeReviewBindingSchema, readmeReviewResponseSchema, runRecordSchema, taskSummaryCardSchema,
-  isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
-  type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
+  readmeGalleryResponseSchema, readmeReviewBindingSchema, readmeReviewResponseSchema, runRecordSchema, taskSummaryCardSchema,
+  attachmentRefSchema, isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
+  type ReadmeGalleryResponse, type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
-import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId } from "@clarkcant/project-work";
+import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId, planReadmeImages } from "@clarkcant/project-work";
 import { effectsForTask, getProject, getTask, oneRow, parseJson } from "@clarkcant/storage";
 
+import { attachmentRefsForMessage, readAttachmentBytes, resolveAttachmentRefs } from "./attachments.ts";
 import { ownerHostText } from "./host-text.ts";
 import { currentReadmeSource, ownedReadmeSourcePath } from "./readme-images-task.ts";
 import { readmeRequest } from "./readme-images-tool.ts";
@@ -108,6 +109,20 @@ function previousUndo(services: ReviewServices, taskId: string, binding: ReadmeR
   return unavailable;
 }
 
+function readableDraft({ runtime, conductor, projects }: ReviewServices, taskId: string, binding: ReadmeReviewBinding) {
+  const draft = recordedDraft(conductor, runtime.identity.ownerPrincipalId, taskId, binding.conversationId);
+  if (!draft || !isDeepStrictEqual(draft.binding, binding)) return;
+  const decision = decideExecution({
+    policy: readExecutionPolicy(conductor, runtime.identity.ownerPrincipalId),
+    action: { kind: "effect", category: "read", operationDigest: binding.digest },
+    intent: executionIntentOf(draft.task.origin),
+  });
+  if (decision.kind !== "execute") return;
+  const repoPath = ownedReadmeSourcePath({ projects, dataDir: runtime.dataDir }, draft.task, draft.request, "review");
+  if (managedRepositoryId(taskId, repoPath) !== draft.request.repositoryId) return;
+  return { ...draft, repoPath };
+}
+
 /** A fresh, private read each time. Neither patch text nor checkout paths enter the conversation. */
 export async function reviewReadmeDraft(
   services: ReviewServices, taskId: string, binding: ReadmeReviewBinding,
@@ -116,20 +131,7 @@ export async function reviewReadmeDraft(
   const { runtime, conductor, projects } = services;
   const host = { projects, dataDir: runtime.dataDir };
   try {
-    const allowed = () => {
-      const draft = recordedDraft(conductor, runtime.identity.ownerPrincipalId, taskId, binding.conversationId);
-      if (!draft || !isDeepStrictEqual(draft.binding, binding)) return;
-      const decision = decideExecution({
-        policy: readExecutionPolicy(conductor, runtime.identity.ownerPrincipalId),
-        action: { kind: "effect", category: "read", operationDigest: binding.digest },
-        intent: executionIntentOf(draft.task.origin),
-      });
-      if (decision.kind !== "execute") return;
-      const repoPath = ownedReadmeSourcePath(host, draft.task, draft.request, "review");
-      if (managedRepositoryId(taskId, repoPath) !== draft.request.repositoryId) return;
-      return { ...draft, repoPath };
-    };
-    const draft = allowed();
+    const draft = readableDraft(services, taskId, binding);
     if (!draft) return unavailable;
     const pending = previousUndo(services, taskId, binding);
     if (pending && pending.status !== "unavailable") return pending;
@@ -146,7 +148,7 @@ export async function reviewReadmeDraft(
         currentReadmeSource(host, draft.task, request, AbortSignal.timeout(10_000)).then(() => true, () => false),
     ]);
     if (result.status === "unavailable") return unavailable;
-    if (allowed()?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
+    if (readableDraft(services, taskId, binding)?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
     const settled = previousUndo(services, taskId, binding);
     if (settled && settled.status !== "unavailable") return settled;
     if (result.status === "stale") return { status: "stale", digest: binding.digest };
@@ -162,6 +164,49 @@ export async function reviewReadmeDraft(
     });
   } catch {
     // A revoked root, a missing checkout or an unreadable Git result must not reveal local details.
+    return unavailable;
+  }
+}
+
+/** Project only the host's original PNGs. A path in the Markdown is never an instruction to read a file. */
+export async function previewReadmeDraft(
+  services: ReviewServices, taskId: string, binding: ReadmeReviewBinding,
+): Promise<ReadmeGalleryResponse> {
+  const unavailable = { version: 1, status: "unavailable" } as const;
+  const { db, dataDir, identity: { ownerPrincipalId: principalId } } = services.runtime;
+  const { conversationId } = binding;
+  try {
+    const review = await reviewReadmeDraft(services, taskId, binding);
+    if (review.status !== "current" || previousUndo(services, taskId, binding)) return unavailable;
+    const draft = readableDraft(services, taskId, binding);
+    const checkpoint = readReadmeRecovery(db, taskId);
+    if (!draft || !checkpoint || checkpoint.effectId !== draft.effect.effectId) return unavailable;
+
+    const refs = attachmentRefsForMessage({ db, conversationId, messageId: draft.request.messageId });
+    const live = resolveAttachmentRefs({ db, principalId, conversationId, ids: refs.map((ref) => ref.attachmentId) });
+    if (!live.ok || !isDeepStrictEqual(live.refs, refs) || refs.length !== draft.request.count) return unavailable;
+    // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
+    // even if the original repository has since moved to another branch.
+    const sources = [];
+    for (const ref of refs) {
+      if (ref.kind !== "image" || ref.mime !== "image/png" || !attachmentRefSchema.safeParse(ref).success) return unavailable;
+      const blob = readAttachmentBytes(dataDir, ref);
+      if (!blob.ok) return unavailable;
+      sources.push({ filename: ref.filename, digest: ref.sha256, bytes: blob.bytes });
+    }
+    const plan = planReadmeImages(checkpoint.before, sources);
+    const [readme, ...assets] = review.card.files;
+    if (readme?.path !== "README.md" || assets.length !== refs.length) return unavailable;
+    const added = new Set(readme.hunks.flatMap(({ lines }) =>
+      lines.filter((line) => line.kind === "add").map((line) => line.text)));
+    const images = [];
+    for (const [index, { path, alt }] of plan.images.entries()) {
+      if (assets[index]?.path !== path || !added.has(`![${alt}](${path})`)) return unavailable;
+      const { attachmentId, sha256, sizeBytes } = refs[index]!;
+      images.push({ path, alt, attachmentId, sha256, sizeBytes });
+    }
+    return readmeGalleryResponseSchema.parse({ version: 1, status: "current", digest: review.digest, images });
+  } catch {
     return unavailable;
   }
 }

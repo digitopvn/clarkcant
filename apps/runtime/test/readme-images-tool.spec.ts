@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeReviewResponseSchema, readmeUndoResponseSchema, taskRecordSchema,
+  DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeGalleryResponseSchema, readmeReviewResponseSchema,
+  readmeUndoResponseSchema, taskRecordSchema,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
@@ -21,6 +23,7 @@ import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
+import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
@@ -153,7 +156,7 @@ async function reopenDraft() {
   if (!summary?.readmeReview) throw new Error("The task did not issue a review reference");
   const binding = summary.readmeReview;
   expect(blocks.some((block) => block.type === "code-diff-card")).toBe(false);
-  const request = (action: "review" | "undo") => (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
+  const request = (action: "review" | "preview" | "undo") => (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
     method: "POST", path: `/tasks/${task.taskId}/readme-${action}`, query: {}, body: JSON.stringify(body),
     headers: { authorization: `Bearer ${identity.localToken}`, ...headers },
   });
@@ -161,11 +164,74 @@ async function reopenDraft() {
     "SELECT task_id FROM tasks WHERE conversation_id = ? AND task_id <> ?", conversationId, task.taskId,
   ).map(({ task_id }) => taskRecordSchema.parse(getTask(db, task_id)));
   const tree = managedWorktreePath(worktreesDir, task.taskId, atlas.path);
-  return { db, task, binding, atlas, files, dataDir, tree, roots, undoTasks, check: request("review"), undo: request("undo") };
+  return { db, task, binding, atlas, files, dataDir, tree, roots, undoTasks,
+    check: request("review"), preview: request("preview"), undo: request("undo") };
 }
 
+const noGallery = { version: 1, status: "unavailable" };
+
+it("previews only the ordered README gallery from a current owner review after restart", async () => {
+  const { db, task, binding, tree, files, dataDir, preview, undoTasks } = await reopenDraft();
+  const path = `/tasks/${task.taskId}/readme-preview`;
+  expect(isPersonOnlyRoute("POST", path)).toBe(true);
+  for (const surface of ["relay", "cli-api", "mcp"]) {
+    expect(await preview(binding, { "x-clarkcant-surface": surface })).toMatchObject({
+      status: 403, body: { code: "PERSON_ONLY" },
+    });
+  }
+  expect(await preview({ ...binding, path: "README.md" })).toMatchObject({ status: 400, body: { code: "INVALID_SCHEMA" } });
+  for (const altered of [
+    { conversationId: "conv_other" }, { runId: "run_other" }, { taskRevision: binding.taskRevision + 1 },
+    { digest: "sha256:" + "0".repeat(64) },
+  ]) expect((await preview({ ...binding, ...altered })).body).toEqual(noGallery);
+
+  const readme = readFileSync(join(tree, "README.md"), "utf8");
+  const links = [...readme.matchAll(/^!\[([^\]]+)\]\(([^)]+)\)$/gm)];
+  expect(links).toHaveLength(files.length);
+  const images = files.map(({ ref, bytes }, i) => {
+    const [, alt, path] = links[i]!;
+    expect(readFileSync(join(tree, path!))).toEqual(bytes);
+    return { path, alt, attachmentId: ref.attachmentId, sha256: ref.sha256, sizeBytes: bytes.length };
+  });
+  const origin = "http://127.0.0.1";
+  const server = createNodeServer({ services, origin });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const post = (route: string) => fetch(`${origin}:${(server.address() as AddressInfo).port}${route}`, {
+      method: "POST", headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json" },
+      body: JSON.stringify(binding),
+    });
+    const other = await post("/tasks/task_other/readme-preview");
+    expect(other.headers.get("cache-control")).toBe("no-store");
+    expect(await other.json()).toEqual(noGallery);
+    const response = await post(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(readmeGalleryResponseSchema.parse(await response.json())).toEqual({
+      version: 1, status: "current", digest: binding.digest, images,
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  const { ref, bytes } = files[1]!;
+  const added = join(tree, images[1]!.path!);
+  writeFileSync(added, files[0]!.bytes);
+  expect((await preview()).body).toEqual(noGallery);
+  writeFileSync(added, bytes);
+  const blob = join(blobsDir(dataDir), ref.blobRef);
+  writeFileSync(blob, png(230));
+  expect((await preview()).body).toEqual(noGallery);
+  writeFileSync(blob, bytes);
+  db.prepare("UPDATE attachments SET principal_id = 'other' WHERE attachment_id = ?").run(ref.attachmentId);
+  expect((await preview()).body).toEqual(noGallery);
+  expect(effectsForTask(db, task.taskId)).toHaveLength(1);
+  expect(undoTasks()).toEqual([]);
+  expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(readme);
+});
+
 it("reviews the recorded draft after restart and never discloses a replacement edit", async () => {
-  const { db, task, binding, atlas, dataDir, tree, roots, check } = await reopenDraft();
+  const { db, task, binding, atlas, dataDir, tree, roots, check, preview } = await reopenDraft();
   const { ownerPrincipalId: principalId } = services.runtime.identity;
   expect(isPersonOnlyRoute("POST", `/tasks/${task.taskId}/readme-review`)).toBe(true);
   expect((await check(binding, { "x-clarkcant-surface": "relay" })).status).toBe(403);
@@ -187,20 +253,26 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   expect(JSON.stringify(result)).not.toContain("worktrees");
   roots([dataDir]);
   expect((await check()).body).toEqual({ status: "unavailable" });
+  expect((await preview()).body).toEqual(noGallery);
   roots([join(dir, "projects")]);
   for (const decision of ["deny", "execute"] as const) {
     expect(writeRegisteredPreference(services.conductor, {
       principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
       value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "read", decision }] },
     }).ok).toBe(true);
-    if (decision === "deny") expect((await check()).body).toEqual({ status: "unavailable" });
+    if (decision === "deny") {
+      expect((await check()).body).toEqual({ status: "unavailable" });
+      expect((await preview()).body).toEqual(noGallery);
+    }
   }
   git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "next");
   writeFileSync(join(atlas.path, "README.md"), original + "\nWork in progress.\n");
   expect((await check()).body).toMatchObject({ status: "current", baseSha: atlas.head, digest: binding.digest });
+  expect((await preview()).body).toMatchObject({ status: "current", digest: binding.digest });
   writeFileSync(join(atlas.path, "README.md"), original);
   writeFileSync(join(tree, "README.md"), readme + "\nThis edit was never reviewed.\n");
   expect((await check()).body).toEqual({ status: "stale", digest: binding.digest });
+  expect((await preview()).body).toEqual(noGallery);
   expect(effectsForTask(db, task.taskId)).toHaveLength(1);
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
 });
@@ -273,7 +345,7 @@ for (const boundary of ["queued", "running", "verifying"] as const) {
 }
 
 it("allows only a person to undo the reviewed draft once after restart, even with concurrent requests", async () => {
-  const { db, task, binding, atlas, tree, undoTasks, check, undo } = await reopenDraft();
+  const { db, task, binding, atlas, tree, undoTasks, check, preview, undo } = await reopenDraft();
   const { digest, runId, taskRevision } = binding;
   const countLocation = () => messagesSince(db, conversationId, 0).flatMap((message) => message.blocks)
     .filter((block) => block.type === "text" && block.content.includes(tree)).length;
@@ -313,6 +385,7 @@ it("allows only a person to undo the reviewed draft once after restart, even wit
   expect(await dispatcher.drain(60_000)).toBe(true);
   expect((await undo()).body).toEqual({ status: "undone", digest });
   expect((await check()).body).toEqual({ status: "undone", digest });
+  expect((await preview()).body).toEqual(noGallery);
   const tasks = undoTasks();
   expect(tasks).toMatchObject([{
     state: "succeeded", resources: task.resources, origin: { kind: "interactive", turnOrigin: "person",
@@ -336,12 +409,13 @@ it("allows only a person to undo the reviewed draft once after restart, even wit
 });
 
 it("keeps a legacy draft reviewable without offering undo or creating a reversal task", async () => {
-  const { db, task, binding, tree, check, undo, undoTasks } = await reopenDraft();
+  const { db, task, binding, tree, check, preview, undo, undoTasks } = await reopenDraft();
   const applied = readFileSync(join(tree, "README.md"), "utf8");
   expect(db.prepare("DELETE FROM conditional_documents WHERE document_id = ?").run(README_RECOVERY_PREFIX + task.taskId).changes).toBe(1);
   const review = readmeReviewResponseSchema.parse((await check()).body);
   expect(review).toMatchObject({ status: "current", digest: binding.digest });
   expect(review).not.toMatchObject({ undoAvailable: true });
+  expect((await preview()).body).toEqual(noGallery);
   expect((await undo()).body).toEqual({ status: "unavailable" });
   expect(undoTasks()).toEqual([]);
   expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(applied);
@@ -349,7 +423,7 @@ it("keeps a legacy draft reviewable without offering undo or creating a reversal
 
 for (const change of ["attachment", "source HEAD", "local-write policy"]) {
   it(`refuses undo when the ${change} changes while approval is pending`, async () => {
-    const { db, binding, atlas, tree, files, dataDir, check, undo, undoTasks } = await reopenDraft();
+    const { db, binding, atlas, tree, files, dataDir, check, preview, undo, undoTasks } = await reopenDraft();
     const applied = readFileSync(join(tree, "README.md"), "utf8");
     localWrite("ask");
     expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
@@ -358,6 +432,7 @@ for (const change of ["attachment", "source HEAD", "local-write policy"]) {
     expect(tasks).toMatchObject([{ state: "waiting_approval" }]);
     const taskId = tasks[0]!.taskId;
     expect((await check()).body).toEqual({ status: "undoing", digest: binding.digest });
+    expect((await preview()).body).toEqual(noGallery);
     const approval = oneRow<{ approval_id: string; operation_digest: string }>(
       db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId,
     );
@@ -375,6 +450,7 @@ for (const change of ["attachment", "source HEAD", "local-write policy"]) {
     expect(getTask(db, taskId)?.state).toBe("failed");
     expect(effectsForTask(db, taskId)).toEqual([]);
     expect((await undo()).body).toEqual({ status: "unavailable" });
+    expect((await preview()).body).toEqual(noGallery);
     expect(undoTasks()).toHaveLength(1);
     expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(applied);
     expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
