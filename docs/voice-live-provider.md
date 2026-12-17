@@ -49,6 +49,16 @@ The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of t
 
 An attachment receipt measures delivery. Audio arriving at a socket cannot establish what was played or whether the answer was useful. The [pilot](https://github.com/digitopvn/clarkcant/issues/796) still needs human evaluation and separate playback measurements.
 
+## Check a quick reply
+
+The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.
+
+Check that you hear only the answer. Start another question while the previous reading is opening and again while it plays. Check that the previous text remains, the next reply plays, and ending the session leaves no delayed speech. If a reading fails to open or stalls for 30 seconds, the microphone can still take the next question. The text remains available. Clark does not retry through the microphone connection.
+
+A supplied duplex [adapter](../packages/voice-adapters/src/provider.ts) can identify pending microphone or speech output. With a shared connection, Clark defers at most the latest answer until a clear turn boundary, for at most 30 seconds. Late input can suppress ambiguous audio. For a provider with uncorrelated microphone and reply output, supply a separate reader.
+
+A returned audio frame alone cannot establish which words reached the speaker. Record the time to the final text and to the first returned audio separately.
+
 ## Interrupt a spoken question
 
 While Clark reads a question aloud, say “stop” or “dừng” on its own. Check that playback falls silent and the question still waits. Give the actual answer next. The answer should be recorded once. A bare playback command must leave running tasks alone. To test this separately from a named cancellation, keep two tasks running and check both states after interrupting. Record the audio source, device, time to silence and task outcomes. The automated gateway tests do not measure speaker latency.

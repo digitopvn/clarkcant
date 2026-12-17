@@ -235,6 +235,38 @@ describe("sending audio", () => {
 });
 
 describe("state", () => {
+  it.each(["activity", "transcription"])("marks microphone output pending before reporting %s", async (source) => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    const pending: (typeof adapter.pendingOutput)[] = [];
+    adapter.onVoiceActivity(() => pending.push(adapter.pendingOutput));
+    adapter.onTranscript(() => pending.push(adapter.pendingOutput));
+    adapter.sendAudio(new Uint8Array([0, 0]));
+    expect(adapter.pendingOutput).toBeUndefined();
+    if (source === "activity") socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
+    else socket.deliver({ serverContent: { inputTranscription: { text: "first", finished: true } } });
+    expect(pending).toEqual(["microphone"]);
+    expect(adapter.state).toBe("listening");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(adapter.pendingOutput).toBeUndefined();
+  });
+
+  it("keeps microphone output pending across the interrupted reply's completion", async () => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    adapter.speak("previous reply");
+    expect(adapter.pendingOutput).toBe("speech");
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "2s" } });
+    socket.deliver({ serverContent: { interrupted: true, waitingForInput: true, turnComplete: true } });
+    expect(adapter.pendingOutput).toBe("microphone");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(adapter.pendingOutput).toBeUndefined();
+  });
+
   it("signals interrupted playback even when already listening, but lets completed audio drain", async () => {
     const { adapter, socket, connected } = await begin();
     socket.open();
@@ -563,6 +595,28 @@ describe("reading a given text out loud", () => {
     });
     // The reply is text, not a fabricated audio frame: the provider owns the audio.
     expect(socket.sentObjects().some((message) => "realtimeInput" in message)).toBe(false);
+  });
+
+  it("reports a requested turn ending without audio so the next turn cannot inherit playback", async () => {
+    const { adapter, socket } = await ready();
+    const states: VoiceState[] = [];
+    adapter.onStateChange((state) => states.push(state));
+    adapter.speak("read this");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening", "listening"]);
+  });
+
+  it("keeps a new speech request through late completion of an interrupted turn", async () => {
+    const { adapter, socket } = await ready();
+    socket.deliver({ serverContent: { interrupted: true } });
+    const states: VoiceState[] = [];
+    adapter.onStateChange((state) => states.push(state));
+    adapter.speak("read this");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening"]);
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening", "listening"]);
   });
 
   it("says nothing when there is nothing to say", async () => {

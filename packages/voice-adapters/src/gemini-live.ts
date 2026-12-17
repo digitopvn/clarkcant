@@ -159,6 +159,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #muted = false;
   #sequence = 0;
   #interrupted = false;
+  #speechRequested = false;
+  #microphoneTurn = false;
   readonly #utterances = { user: 0, assistant: 0, system: 0 };
   readonly #fragmentCounts = new Map<VoiceRole, number>();
   #audioFramesSent = 0;
@@ -190,6 +192,11 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   /** The state the provider currently reports. */
   get state(): VoiceState {
     return this.#state;
+  }
+
+  get pendingOutput(): "microphone" | "speech" | undefined {
+    if (this.#microphoneTurn) return "microphone";
+    return this.#speechRequested ? "speech" : undefined;
   }
 
   /**
@@ -308,6 +315,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     const socket = this.#socket;
     if (socket === undefined || this.#state === "connecting" || text.trim() === "") return;
     socket.send(JSON.stringify(buildTextMessage(text)));
+    this.#speechRequested = true;
   }
 
   /**
@@ -366,7 +374,15 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      for (const event of parseServerMessage(payload)) {
+      if (this.#socket !== socket) return;
+      const events = parseServerMessage(payload);
+      // The parser emits PCM before transcripts. Even when another socket owns
+      // recognition, classify the whole Live frame before forwarding any PCM.
+      if (events.some((event) => (event.kind === "voiceActivity" && event.activity.kind === "start") ||
+          (event.kind === "transcript" && event.role === "user" && event.text.trim()))) this.#microphoneTurn = true;
+      const interrupted = events.some((event) => event.kind === "interrupted");
+      for (const event of events) {
+        if (interrupted && event.kind === "audio") continue;
         if (this.#socket !== socket) return;
         this.#apply(event);
       }
@@ -436,13 +452,17 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       case "turnComplete": {
         // Completion of the interrupted output says nothing about the person still speaking.
         this.#closeUtterance("assistant");
-        if (!this.#interrupted) this.#closeUtterance("user");
-        this.#interrupted = false;
-        this.#setState("listening");
+        if (this.#interrupted) {
+          this.#interrupted = false;
+          return;
+        }
+        this.#closeUtterance("user");
+        this.#finishOutput();
         return;
       }
       case "interrupted": {
         // Playback can still be draining even if the provider is already listening.
+        this.#speechRequested = false;
         for (const listener of this.#interruptionListeners) listener();
         this.#interrupted = true;
         this.#closeUtterance("assistant");
@@ -450,6 +470,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "waitingForInput": {
+        // The person may continue the same turn. Only turnComplete releases a pending reading.
         if (this.#state !== "speaking") this.#setState("listening");
         return;
       }
@@ -473,8 +494,17 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     }
   }
 
-  #setState(next: VoiceState): void {
-    if (this.#state === next) return;
+  #finishOutput(): void {
+    // A silent microphone turn releases a deferred reply. A silent requested
+    // turn closes playback so the next turn cannot inherit it.
+    const pending = this.pendingOutput !== undefined;
+    this.#microphoneTurn = false;
+    this.#speechRequested = false;
+    this.#setState("listening", pending);
+  }
+
+  #setState(next: VoiceState, repeat = false): void {
+    if (this.#state === next && !repeat) return;
     this.#state = next;
     for (const listener of this.#stateListeners) listener(next);
   }

@@ -49,6 +49,16 @@ Các số đo trong `msFromOpenAttempt` bắt đầu ngay trước khi Playwrigh
 
 Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh đến kết nối chưa cho biết loa phát lúc nào hay câu trả lời có hữu ích hay không. [Đợt thử với người thật](https://github.com/digitopvn/clarkcant/issues/796) vẫn cần đo riêng âm thanh phát ra và đánh giá nội dung.
 
+## Kiểm tra câu trả lời đến sớm
+
+[Cổng giọng nói](../apps/runtime/src/voice-session.ts) mặc định giữ kết nối micro để nhận dạng và dự phòng. Clark không phát âm thanh sinh ra trên kết nối này. Khi có câu trả lời cần đọc, [bộ đọc](../apps/runtime/src/live-reply-reader.ts) mở một kết nối riêng đến mô hình Live đã cấu hình cho đúng đoạn văn bản đó. Bộ đọc không nhận âm thanh micro. Việc mở kết nối cần thêm thời gian và có thể tiêu tốn thêm hạn mức của nhà cung cấp. Hãy thử cả nhận dạng trực tiếp bằng Live và bộ nhận dạng riêng.
+
+Kiểm tra xem bạn có nghe đúng câu trả lời không. Thử hỏi câu mới khi bộ đọc đang kết nối, rồi thử lần nữa khi Clark đang đọc. Nội dung cũ vẫn còn, câu tiếp theo vẫn phát và không có tiếng trễ sau khi đóng phiên. Nếu không mở được bộ đọc hoặc quá trình đọc bị treo 30 giây, bạn vẫn có thể hỏi tiếp bằng micro và xem câu trả lời bằng chữ. Clark không thử phát lại qua kết nối micro.
+
+[Bộ điều hợp](../packages/voice-adapters/src/provider.ts) hai chiều do bên tích hợp cung cấp có thể báo âm thanh đang chờ thuộc lượt micro hay lượt đọc. Khi dùng chung kết nối, Clark chỉ giữ câu mới nhất chờ lượt trước kết thúc, tối đa 30 giây. Nếu tín hiệu đầu vào đến muộn thì Clark có thể bỏ âm thanh chưa rõ nguồn. Hãy dùng bộ đọc riêng nếu nhà cung cấp không xác định được âm thanh thuộc lượt nào.
+
+Chỉ nhận được khung âm thanh chưa đủ để xác nhận loa đã phát đúng lời. Hãy ghi riêng thời điểm có câu trả lời hoàn chỉnh bằng chữ và thời điểm nhận khung âm thanh đầu tiên.
+
 ## Ngắt tiếng khi Clark đang đọc câu hỏi
 
 Trong lúc Clark đọc câu hỏi, chỉ nói “dừng” hoặc “stop”. Kiểm tra âm thanh đã ngắt và câu hỏi vẫn đang chờ. Sau đó trả lời câu hỏi và kiểm tra câu trả lời chỉ được ghi nhận một lần. Lệnh ngắt tiếng phải giữ nguyên các tác vụ đang chạy. Để kiểm tra riêng hành vi này, cho hai tác vụ chạy đồng thời rồi xem lại cả hai trạng thái sau khi ngắt tiếng. Ghi nguồn âm thanh, thiết bị, thời gian đến khi loa im và kết quả từng tác vụ. Kiểm thử tự động tại cổng giọng nói chưa đo độ trễ của loa.
