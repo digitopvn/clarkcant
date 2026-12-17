@@ -209,6 +209,10 @@ Memory & Search là **service dùng chung trong runtime process**, sống qua Pi
 
 Finder là control extension của Main Pi theo sơ đồ. Root mặc định là **thư mục home của user**, vì app hướng đa tác vụ (tài liệu, ảnh, dự án viết, không chỉ code); ignore list hệ thống là bắt buộc và người dùng chỉnh roots/ignore qua chat. Cache là bảng `project_index` per node, làm mới incremental khi mở app và khi user nhắc tới thư mục không có trong cache; không quét ngoài roots, không theo symlink ra ngoài, không descend vào trong một project đã nhận diện, không đọc nội dung file để index (chỉ metadata và markers). Recent-use và alias do user đặt là tín hiệu xếp hạng mạnh hơn tên gần giống.
 
+**Dự án Git cục bộ được gọi đích danh.** Trước khi định tuyến tác vụ chung, [máy chủ](../apps/runtime/src/local-project-turn.ts) xử lý những yêu cầu nhận diện được của chủ máy qua ô soạn tin hoặc giọng nói. Tên hoặc bí danh phải khớp chính xác với một kho Git duy nhất đã lập chỉ mục và vẫn nằm trong phạm vi được phép. Khi tra cứu, Clark chỉ trả về đường dẫn tương đối hoặc hỏi lại. Ngay cả khi người dùng yêu cầu tìm dự án rồi chẩn đoán lỗi, bước này cũng dừng trước khi đọc mã hay khởi chạy tác vụ.
+
+Khi người dùng hẹn giờ sửa tệp, mô hình chỉ có thể [tạo lịch cục bộ](../apps/runtime/src/model-turn.ts) cho đúng kho đó. Máy chủ kiểm tra lại kho mỗi lần thử và chỉ cho tạo một lịch cho mỗi yêu cầu, trừ khi nhận diện được nhiều khoảng chờ được nêu rõ. Chỉ tạo lịch lặp lại khi có yêu cầu rõ ràng. [Mỗi lần chạy](../apps/runtime/src/scheduled-project-scope.ts) vẫn cần quyền đọc và ghi cục bộ. Các kiểm tra này chỉ áp dụng cho những cách diễn đạt đã nhận diện được. Lượt tiếp theo, trường hợp chính thư mục gốc được phép bị thay thế và việc cô lập lệnh trong shell hoặc terminal vẫn cần được xử lý riêng.
+
 Ràng buộc bắt buộc cho lớp này:
 
 - Jev chỉ thấy **state đã sanitize**: intent, và mỗi candidate là một mô tả ngắn có id opaque (không raw rows, không secret, không full transcript). State là object có tên trường, giới hạn kích thước; local-only mode tắt hẳn call ngoài.
