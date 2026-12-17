@@ -1,4 +1,4 @@
-import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
+import { referenceToken, type AppIntentLocale, type MessageRecord } from "@clarkcant/contracts";
 import { FOLDER_RETRY, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
@@ -33,13 +33,20 @@ export function projectCorrection(
   input: Pick<UserMessageInput, "text" | "principal" | "origin" | "surface" | "attachmentRefs" | "referenceBlocks" | "channelAuthority">,
 ) {
   if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
-      (input.surface !== "composer" && input.surface !== "voice") || input.attachmentRefs?.length || input.referenceBlocks?.length ||
+      (input.surface !== "composer" && input.surface !== "voice") || input.attachmentRefs?.length ||
       input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return;
+  const chip = input.referenceBlocks?.[0]?.reference;
+  if (input.referenceBlocks?.length && (input.surface !== "composer" || input.referenceBlocks.length !== 1 ||
+      chip?.kind !== "project" || input.text.trim() !== referenceToken(chip))) return;
   const raw = input.text.trim().normalize();
   if (!raw || raw.length > 512) return;
   const prompt = currentProjectPrompt(projects, conversationId);
   if (!prompt) return;
   const { scope, messageId } = prompt;
+  const start = messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
+  const questionId = scope === FOLDER_RETRY && start >= 0 ? messageId.slice(start + 1) : undefined;
+  const retry = { scope, questionId, messageId };
+  if (chip?.kind === "project") return { ...retry, name: chip.label, projectId: chip.projectId };
   const trimmed = correctionBesideCommandLimit(raw);
   // A folder path may itself contain words such as "find/project".
   const folderPath = scope === FOLDER_RETRY && /[\\/]/u.test(trimmed);
@@ -49,9 +56,7 @@ export function projectCorrection(
   if (!words) return;
   const name = correctionTarget(projects, words);
   if (name === undefined) return;
-  const start = messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
-  const questionId = scope === FOLDER_RETRY && start >= 0 ? messageId.slice(start + 1) : undefined;
-  return { scope, name, questionId, messageId };
+  return { ...retry, name, projectId: undefined };
 }
 
 function correctionTarget(projects: ProjectFinderDeps, words: string) {
@@ -74,14 +79,21 @@ function namedProjects(projects: ProjectFinderDeps, name: string) {
   return listProjects(projects.db, projects.nodeId, -1).filter((project) => matchesProjectName(project, name));
 }
 
-function localCorrectionLocation(projects: ProjectFinderDeps, words: string, scope: typeof RETRY_SCOPES[number]) {
-  const name = words.replace(/^["“']|["”']$/gu, "");
-  if (!name) return;
+function localCorrectionLocation(projects: ProjectFinderDeps, correction: NonNullable<ReturnType<typeof projectCorrection>>) {
+  const { scope, projectId } = correction;
+  const lookup = scope === FOLDER_RETRY ? findProjectById : verifiedLocalCheckout;
   try {
+    // A chosen project must still have its exact label. Never fall back to a namesake or alias.
+    if (projectId !== undefined) {
+      const project = lookup(projects, projectId);
+      return project?.name === correction.name ? relativePaths(projects, project.path) : undefined;
+    }
+    const name = correction.name.replace(/^["“']|["”']$/gu, "");
+    if (!name) return;
     const path = /[\\/]/u.test(name) || scope === FOLDER_RETRY && (name === "." || name === "..");
     const matches = path ? [] : namedProjects(projects, name);
     const id = path ? indexedProjectIdAtLocation(projects, name) : matches.length === 1 ? matches[0]?.projectId : undefined;
-    const project = id && (scope === FOLDER_RETRY ? findProjectById(projects, id) : verifiedLocalCheckout(projects, id));
+    const project = id && lookup(projects, id);
     return project && (path || matchesProjectName(project, name)) ? relativePaths(projects, project.path) : undefined;
   } catch {
     // A checkout can disappear between the directory and metadata checks.
@@ -110,7 +122,7 @@ export function resolveProjectCorrection(
   const correction = projectCorrection(projects, owner, input.conversationId, input);
   if (!correction) return;
   const { scope, name, questionId } = correction;
-  const location = localCorrectionLocation(projects, name, scope);
+  const location = localCorrectionLocation(projects, correction);
   const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
   if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location))) {
