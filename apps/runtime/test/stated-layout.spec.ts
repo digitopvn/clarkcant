@@ -198,6 +198,83 @@ describe("show_view with rows in a layout", () => {
     expect(findBundleForMessage(db, MESSAGE, principal.principalId)?.sections[0]?.rows).toEqual(rows);
   });
 
+  it("stops resolving a stated dataset when its owner is cleared, even though node-scoped datasets are ordinarily readable", async () => {
+    const tool = await showView();
+    await tool.execute({ view, data, props: { layout } });
+    const composition = stored();
+    const { db } = services.runtime;
+    const ref = composition.sections[0]!.dataRefs[0]!;
+    db.prepare("UPDATE datasets SET owner_principal_id = NULL WHERE dataset_id = ?").run(ref);
+    expect(getDatasetForPrincipal(db, ref, principal.principalId)?.document).toEqual(data.locatedPhotos);
+    const live = resolveLiveSections(services.compose, { principalId: principal.principalId, composition, state: {} });
+    expect(live.availability).toEqual({ "table-1": "missing", "trend-1": "missing" });
+    expect(live.sections.every((section) => section.rows === undefined)).toBe(true);
+    expect(buildWidgetSemantic(services.conductor, composition.instanceId)?.freshness).toBe("unknown");
+  });
+
+  it("pins row key order because the first numeric field determines a donut's slices", async () => {
+    const tool = await showView();
+    const columns = ["name", "bytes", "count"];
+    const original = [{ name: "Library", bytes: 426866, count: 1 }];
+    const donut = { ...table, widget: "canvas.donut@1" };
+    await tool.execute({ view, data: { locatedPhotos: { rows: original, columns } }, props: { layout: donut } });
+    const composition = stored();
+    const ref = composition.sections[0]!.dataRefs[0]!;
+    const resolve = () => resolveLiveSections(services.compose, { principalId: principal.principalId, composition, state: {} });
+    expect(resolve().sections[0]?.rows).toEqual(original);
+    const reordered = [{ name: "Library", count: 1, bytes: 426866 }];
+    services.runtime.db.prepare("UPDATE datasets SET document = ? WHERE dataset_id = ?").run(JSON.stringify({ columns, rows: reordered }), ref);
+    expect(resolve().availability).toEqual({ "trend-1": "missing" });
+    expect(resolve().sections[0]?.rows).toBeUndefined();
+  });
+
+  it.each([
+    ["canvas.bar@1", { series: ["count", "bytes"] }, { count: 2 }, "bytes"],
+    ["canvas.bar@1", {}, { bytes: null, count: 2 }, "bytes"],
+    ["canvas.line@1", { series: ["bytes"] }, { bytes: "91546" }, "bytes"],
+    ["canvas.line@1", { unit: "test runs" }, { bytes: 91546, runs: false }, "runs"],
+    ["canvas.line@1", { unit: "lần" }, { bytes: 91546 }, "runs"],
+    ["canvas.donut@1", {}, { bytes: "91546" }, "bytes"],
+    ["canvas.donut@1", { series: ["bytes"] }, { bytes: null }, "bytes"],
+  ] as const)("identifies the invalid row and field for %s with %j over %j", async (widget, props, invalid, field) => {
+    const tool = await showView();
+    const chart = { kind: "widget", widget, props: { datasetRef: "photos", ...props } };
+    const photos = { rows: [{ bytes: 426866, count: 1, runs: 1 }, invalid] };
+    const result = await tool.execute({ view, data: { photos }, props: { layout: chart } });
+    expect(result.text).toContain(`rows[1].${field}`);
+    expect(savedIds()).toEqual([]);
+    expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
+  });
+
+  it("accepts a complete runs series even when the first numeric column has gaps", async () => {
+    const tool = await showView();
+    const line = { ...table, widget: "canvas.line@1", props: { ...table.props, unit: "lần" } };
+    const locatedPhotos = { rows: [{ bytes: 426866, runs: 1 }, { bytes: null, runs: 0 }] };
+    const result = await tool.execute({ view, data: { locatedPhotos }, props: { layout: line } });
+    expect(result.text).toContain("saved data");
+    expect(stored().sections[0]?.props.unit).toBe("lần");
+  });
+
+  it("refuses a non-finite value before saving a directly composed chart", () => {
+    const outcome = composeLayout(services.compose, {
+      conversationId: CONVERSATION, messageId: MESSAGE, principalId: principal.principalId, intent: "",
+      layout: bar,
+      statedDatasets: [{ name: "locatedPhotos", columns: ["bytes"], rows: [{ bytes: Number.POSITIVE_INFINITY }, { bytes: 1 }] }],
+    });
+    expect(outcome).toMatchObject({ ok: false, problems: [expect.stringContaining("rows[0].bytes")] });
+    expect(savedIds()).toEqual([]);
+  });
+
+  it("checks the series a graph can select as well as the chart's own series", async () => {
+    const tool = await showView();
+    const chart = { ...bar, feed: [{ op: "filter-equals", field: "series", key: "metric" }] };
+    const state = { metric: { type: "string", initial: "count" } };
+    const locatedPhotos = { rows: [{ bytes: 426866, count: 1 }, { bytes: 91546, count: null }] };
+    const result = await tool.execute({ view, data: { locatedPhotos }, props: { layout: chart, state } });
+    expect(result.text).toContain("rows[1].count");
+    expect(savedIds()).toEqual([]);
+  });
+
   it.each([
     [{ props: { layout, datasets: data } }, "props.datasets"],
     [{ data, props: { layout, rows } }, "props.rows"],

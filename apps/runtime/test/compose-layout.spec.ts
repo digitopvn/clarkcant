@@ -141,10 +141,8 @@ describe("compiling a proposed layout", () => {
     expect(result.textAlternative).toContain("Chi tiết theo ngày:");
   });
 
-  it("puts the host's data reference over one a model wrote", () => {
-    const result = compile(leaf("canvas.metrics@1", { datasetRef: "inline:someone-else" }));
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.sections[0]?.props.datasetRef).toBe("inline:metrics:week");
+  it.each(["canvas.metrics@1", "canvas.calendar@1"])("refuses an explicit source on %s even without top-level data", (widget) => {
+    expect(problemsOf(leaf(widget, { datasetRef: "inline:someone-else" }))).toContain("props.datasetRef");
   });
 
   it("refuses a tree past the bounds, before reading any of it", () => {

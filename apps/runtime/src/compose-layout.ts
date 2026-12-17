@@ -398,8 +398,8 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
       return undefined;
     }
-    if (!readsRows && name !== undefined && hasStatedData) {
-      problems.push(`${where} (${node.widget}) cannot use stated data. Only table, bar, line and donut leaves accept a dataset name`);
+    if (!readsRows && name !== undefined) {
+      problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
       return undefined;
     }
     const props: Record<string, unknown> = stated === undefined
@@ -503,15 +503,27 @@ function statedLeafProblem(
     return undefined;
   }
   const first = dataset.rows[0] ?? {};
-  const numeric = Object.keys(first).find((key) => typeof first[key] === "number");
+  const numeric = Object.keys(first).find((key) => typeof first[key] === "number") ?? "value";
   const series = Array.isArray(props.series) ? props.series as string[] : [];
-  if (series.length === 0 && numeric === undefined) return "the first row needs a numeric field or name one in props.series";
-  if (node.widget === "canvas.donut@1" && series.length > 0 && (series.length !== 1 || series[0] !== numeric)) {
-    return "a donut uses the first numeric field in the first row";
-  }
   if (node.widget === "canvas.line@1" && series.length > 1) return "a line chart draws one series. Use a bar chart for multiple series";
-  for (const key of series) {
-    if (!dataset.rows.some((row) => typeof row[key] === "number")) return `series "${key}" needs a numeric field in the rows`;
+  const fields = new Set(series);
+  if (fields.size === 0) {
+    // Match defaultLineSeries in the renderer. Bar and donut always default to the first numeric field.
+    const countsRuns = typeof props.unit === "string" && (props.unit.includes("lần") || props.unit.includes("runs"));
+    fields.add(node.widget === "canvas.line@1" && countsRuns && typeof first.runs === "number" ? "runs" : numeric);
+  }
+  // A series feed can select any column with at least one number, even after the first render.
+  if (node.feed?.some((feed) => (feed as Record<string, unknown>).field === "series")) {
+    for (const key of dataset.columns) {
+      if (dataset.rows.some((row) => typeof row[key] === "number")) fields.add(key);
+    }
+  }
+  for (const key of fields) {
+    const index = dataset.rows.findIndex((row) => !Number.isFinite(row[key]));
+    if (index !== -1) return `rows[${String(index)}].${key} must be a finite numeric field for this chart`;
+  }
+  if (node.widget === "canvas.donut@1" && series.length > 0 && (series.length !== 1 || series[0] !== numeric)) {
+    return `a donut uses the first numeric field in rows[0] ("${numeric}")`;
   }
   return undefined;
 }

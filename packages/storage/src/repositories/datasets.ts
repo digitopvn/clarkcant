@@ -155,8 +155,19 @@ export function upsertDataset(
   );
 }
 
+const DATASET_COLUMNS = "dataset_id, origin_node_id, row_count, freshness, updated_at, document";
+
+interface DatasetRow {
+  dataset_id: string;
+  origin_node_id: string;
+  row_count: number;
+  freshness: DatasetView["freshness"];
+  updated_at: string;
+  document: string;
+}
+
 /**
- * Read a dataset for one principal.
+ * Read a dataset for one principal. Use "owned" for references that must remain personal.
  *
  * Node-scoped datasets (owner NULL) are readable by anyone on the node; a dataset derived for one
  * person is readable only by them. The filter lives in the query rather than in a caller check,
@@ -166,15 +177,17 @@ export function getDatasetForPrincipal(
   db: Database,
   datasetId: string,
   principalId: string,
+  scope: "readable" | "owned" = "readable",
 ): DatasetView | undefined {
-  const row = oneRow<{ owner_principal_id: string | null }>(
+  const row = oneRow<DatasetRow>(
     db,
-    "SELECT owner_principal_id FROM datasets WHERE dataset_id = ?",
+    `SELECT ${DATASET_COLUMNS} FROM datasets WHERE dataset_id = ?
+       AND (owner_principal_id = ? OR (? = 'readable' AND owner_principal_id IS NULL))`,
     datasetId,
+    principalId,
+    scope,
   );
-  if (row === undefined) return undefined;
-  if (row.owner_principal_id !== null && row.owner_principal_id !== principalId) return undefined;
-  return getDataset(db, datasetId);
+  return datasetView(row);
 }
 
 /** Datasets this principal owns, newest first. Used to clean up derived views. */
@@ -192,24 +205,16 @@ export function listDatasetsForPrincipal(db: Database, principalId: string, limi
 }
 
 export function getDataset(db: Database, datasetId: string): DatasetView | undefined {
-  const row = oneRow<{
-    dataset_id: string;
-    origin_node_id: string;
-    row_count: number;
-    freshness: string;
-    updated_at: string;
-    document: string;
-  }>(
-    db,
-    "SELECT dataset_id, origin_node_id, row_count, freshness, updated_at, document FROM datasets WHERE dataset_id = ?",
-    datasetId,
-  );
+  return datasetView(oneRow<DatasetRow>(db, `SELECT ${DATASET_COLUMNS} FROM datasets WHERE dataset_id = ?`, datasetId));
+}
+
+function datasetView(row: DatasetRow | undefined): DatasetView | undefined {
   if (!row) return undefined;
   return {
     datasetId: row.dataset_id,
     originNodeId: row.origin_node_id,
     rowCount: Number(row.row_count),
-    freshness: row.freshness as DatasetView["freshness"],
+    freshness: row.freshness,
     updatedAt: row.updated_at,
     document: parseJson<unknown>(row.document, "datasets.document"),
   };

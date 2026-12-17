@@ -36,7 +36,8 @@ export interface StatedLayoutDataset extends StatedDataset {
 }
 
 export function statedRevision({ columns, rows }: StatedDataset): string {
-  return payloadDigest({ columns, rows });
+  // Charts read fields in row order. Preserve that order as arrays because payloadDigest sorts object keys.
+  return payloadDigest({ columns, rows: rows.map((row) => Object.entries(row)) });
 }
 
 /** Resolve each saved id once, only for this reader and only at the revision the composition captured. */
@@ -51,7 +52,7 @@ export function statedLayoutRows(
     rows.set(ref, undefined);
     const source = composition.provenance.sourceRevisions.find((candidate) => candidate.ref === ref);
     if (source === undefined) continue;
-    const saved = getDatasetForPrincipal(db, ref, principalId);
+    const saved = getDatasetForPrincipal(db, ref, principalId, "owned");
     if (saved?.freshness !== "cached") continue;
     const read = readOne("saved", saved.document);
     if (typeof read !== "string" && statedRevision(read) === source.revision) rows.set(ref, read.rows);

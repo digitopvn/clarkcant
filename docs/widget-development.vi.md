@@ -1102,8 +1102,11 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
   đường hoặc vành khuyên cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
   và biểu đồ cột đều có thể dùng `bench` ở ví dụ trên. Biểu đồ cột và đường dùng các trường số trong
-  `props.series`. Biểu đồ vành khuyên dùng trường số đầu tiên. Máy chủ từ chối tên lạ hoặc không được dùng,
-  đồng thời lưu các hàng cùng bố cục. Mẫu dựng sẵn dùng dữ liệu của máy chủ. Bỏ cả `data` lẫn các tham chiếu
+  `props.series`. Biểu đồ vành khuyên dùng trường số đầu tiên của hàng đầu tiên. Mỗi trường dùng để vẽ
+  phải có số hữu hạn ở tất cả các hàng. Nếu người xem có thể chuyển chuỗi dữ liệu, quy tắc này áp dụng cho
+  mọi cột số có thể chọn. Máy chủ chỉ rõ hàng và trường có giá trị sai, từ chối tên tập dữ liệu lạ hoặc không
+  được dùng và lưu các hàng cùng bố cục. Phiên bản đã lưu có tính đến thứ tự các trường để tránh tự đổi chuỗi
+  mặc định. Mẫu dựng sẵn dùng dữ liệu của máy chủ. Bỏ cả `data` lẫn các tham chiếu
   để dùng số liệu hoạt động của máy chủ trong bố cục.
 - Cuộc trò chuyện giữ nguyên các hàng khi tạo giao diện. Bản tương tác cho phép lọc các hàng đã lưu. Nếu
   nguồn biến mất, thay đổi hoặc không còn thuộc về người dùng, vùng tương ứng sẽ báo thiếu dữ liệu.
