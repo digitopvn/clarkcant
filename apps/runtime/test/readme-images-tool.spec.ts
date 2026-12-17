@@ -5,24 +5,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeGalleryResponseSchema, readmeReviewResponseSchema,
+  COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, readmeGalleryResponseSchema, readmeReviewResponseSchema,
   readmeUndoResponseSchema, taskRecordSchema,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, getCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
 import {
-  allRows, appendMessage, createConversation, effectsForTask, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
-  README_RECOVERY_PREFIX,
+  allRows, appendMessage, createConversation, effectsForTask, getProject, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
+  README_RECOVERY_PREFIX, upsertProject,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
+import { stopTurnOnNode } from "../src/application/stop-turn.ts";
+import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
-import { createReadmeImagesTool, ownsReadmeProject } from "../src/readme-images-tool.ts";
+import { createReadmeImagesTool, ownsReadmeProject, readmeTaskId } from "../src/readme-images-tool.ts";
+import { readmeImagesTurn } from "../src/readme-images-turn.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
@@ -86,7 +89,7 @@ function localWrite(decision: "execute" | "ask" | "deny") {
   if (!stored.ok) throw new Error(stored.message);
 }
 
-function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.", leaseTtlMs?: number) {
+function setupHost(decision: "execute" | "ask" | "deny" = "execute", leaseTtlMs?: number) {
   const { conductor, runtime } = services;
   const { db, dataDir, identity: { nodeId, ownerPrincipalId: principalId } } = runtime;
   const projects: ProjectFinderDeps = {
@@ -109,6 +112,16 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
   });
   // The displayed order differs from upload order and filename order.
   files.unshift(files.pop()!);
+  services.projects = projects;
+  services.taskDispatch = dispatcher;
+  const tasks = () => allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks WHERE conversation_id = ?", conversationId);
+  return { atlas, files, tasks, deps, db, principalId, nodeId, dataDir, projects, worktreesDir };
+}
+
+function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm mấy ảnh này vào README của Atlas.", leaseTtlMs?: number) {
+  const host = setupHost(decision, leaseTtlMs);
+  const { files, tasks, db, principalId, nodeId, projects } = host;
+  const { conductor } = services;
   appendMessage(db, {
     conversationId, messageId, authorNodeId: nodeId, authorPrincipalId: principalId, role: "user",
     surface: "voice", origin: "person", delivery: "accepted", createdAt: conductor.now(),
@@ -121,7 +134,6 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
     tasks: conductor, projects, conversationId, principalId, origin: () => "person", userMessageId: () => messageId,
     signal: () => new AbortController().signal, dispatcher: () => dispatcher,
   });
-  const tasks = () => allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks WHERE conversation_id = ?", conversationId);
   const run = async () => {
     const reply = await tool.execute({ project: "Atlas" });
     expect(await dispatcher.drain(60_000)).toBe(true);
@@ -129,7 +141,168 @@ function setup(decision: "execute" | "ask" | "deny" = "execute", text = "Thêm m
     expect(rows, reply.text).toHaveLength(1);
     return taskRecordSchema.parse(getTask(db, rows[0]!.task_id));
   };
-  return { atlas, files, tool, run, tasks, deps, db, principalId, nodeId, dataDir, projects, worktreesDir };
+  return { ...host, tool, run };
+}
+
+const requestDraft = (text: string, attachmentIds: string[], surface = "composer", stream = false) => handleRequest({ services }, {
+  method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+  headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: surface },
+  body: JSON.stringify({ text, attachmentIds }),
+});
+
+for (const surface of ["composer", "stream", "voice"]) {
+  it(`starts a local README draft directly from the accepted ${surface} selection without a model`, async () => {
+    const { files, db, tasks, principalId, nodeId, atlas, worktreesDir } = setupHost();
+    const refs = files.map(({ ref }) => ref);
+    const ids = refs.map((ref) => ref.attachmentId);
+    const text = surface === "voice" ? "Thêm mấy ảnh này vào README của Atlas." : "Add these screenshots to the Atlas README.";
+    if (surface === "stream") setPreference(services.conductor, {
+      principalId, key: "experience.language", scope: "global", value: "en", source: "user",
+    });
+    const receipts: string[][] = [];
+    const chunks: string[] = [];
+    if (surface === "voice") {
+      const spoken = await answerSpokenSentence(services, {
+        conversationId: conversationIdSchema.parse(conversationId), text, at: services.conductor.now(), attachmentRefs: refs,
+        onAttachmentsUsed: (accepted) => receipts.push(accepted), onText: (reply) => chunks.push(reply),
+      });
+      expect(receipts).toEqual([ids]);
+      expect(chunks).toEqual([spoken.reply]);
+      expect(spoken.reply).toContain("bản nháp README cho Atlas với 4 ảnh");
+    } else {
+      const sent = await requestDraft(text, ids, "composer", surface === "stream");
+      if (surface === "stream") await sent.stream?.run((chunk) => chunks.push(chunk));
+      else expect(sent.body).toMatchObject({ resolution: "task-dispatched" });
+    }
+    const [accepted] = messagesSince(db, conversationId, 0);
+    const taskId = readmeTaskId(nodeId, principalId, conversationId, accepted!.messageId);
+    expect(tasks()).toEqual([{ task_id: taskId }]);
+    if (surface === "stream") {
+      expect(chunks.join("")).toContain(taskId);
+      expect(chunks.join("")).toContain("README draft for Atlas with 4 images");
+    }
+    expect(await dispatcher.drain(60_000)).toBe(true);
+    expect(getTask(db, taskId)).toMatchObject({
+      state: "succeeded", origin: { readmeImages: { messageId: accepted!.messageId, projectId: atlas.projectId, count: 4 } },
+    });
+    expect(effectsForTask(db, taskId)).toMatchObject([{ state: "confirmed", submitAttempts: 1 }]);
+    const tree = managedWorktreePath(worktreesDir, taskId, atlas.path);
+    const links = Array.from(readFileSync(join(tree, "README.md"), "utf8").matchAll(/!\[[^\]]+\]\(([^)]+)\)/g), (match) => match[1]!);
+    expect(links.map((path) => readFileSync(join(tree, path)))).toEqual(files.map(({ bytes }) => bytes));
+    expect(git(atlas.path, "status", "--porcelain")).toBe("");
+  });
+}
+
+it("keeps the corrected selection on the same policy and deduplicates host and tool delivery", async () => {
+  const text = "Thêm mấy ảnh vừa rồi vào README của Atlas.";
+  const { files, db, tasks, principalId, tool, atlas } = setup("ask", text);
+  const [accepted] = messagesSince(db, conversationId, 0);
+  const { resolveAccepted } = readmeImagesTurn(services, principalId, text, files.map(({ ref }) => ref));
+  const outcome = await resolveAccepted!(accepted!);
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(getTask(db, outcome.taskId!)?.state).toBe("waiting_approval");
+  expect(await resolveAccepted!(accepted!)).not.toHaveProperty("taskId");
+  expect((await tool.execute({ project: "Atlas" })).text).toContain("No second task");
+  expect(tasks()).toEqual([{ task_id: outcome.taskId }]);
+  expect(effectsForTask(db, outcome.taskId!)).toEqual([]);
+  expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+});
+
+for (const language of ["en", "vi"] as const) {
+  it(`explains how to correct an unrecognized spoken destination in ${language}`, async () => {
+    const { files, tasks, principalId } = setupHost();
+    setPreference(services.conductor, {
+      principalId, key: "experience.language", scope: "global", value: language, source: "user",
+    });
+    const spoken = await answerSpokenSentence(services, {
+      conversationId: conversationIdSchema.parse(conversationId), at: services.conductor.now(),
+      text: language === "en" ? "Add these images to the Atles README." : "Thêm mấy ảnh này vào README của Atles.",
+      attachmentRefs: files.map(({ ref }) => ref),
+    });
+    expect(spoken.reply).toContain(language === "en" ? "those same images" : "mấy ảnh vừa rồi");
+    expect(spoken.reply).not.toMatch(/Atlas/iu);
+    expect(tasks()).toEqual([]);
+  });
+}
+
+it("refuses machine surfaces, ambiguous targets, truncated conditions and stale project access", async () => {
+  const { files, tasks, projects, atlas, db } = setupHost();
+  const ids = files.map(({ ref }) => ref.attachmentId);
+  const text = "Add these images to the Atlas README.";
+  for (const origin of ["mcp", "relay", "cli-api"]) {
+    expect((await requestDraft(text, ids, origin)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  }
+  for (const unsafe of [
+    "Add this image to the Atlas README.",
+    "Add two images to the Atlas README.",
+    "Add these images to the Atlas or Orion README.",
+    "Add these images to the Atlas README only if I agree.",
+    "Add these images to the README of Missing.",
+    text.padEnd(20_000) + "Wait for my approval.",
+  ]) expect((await requestDraft(unsafe, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  const other = repository(projects, "Orion");
+  const originalProject = getProject(db, other.projectId)!;
+  upsertProject(db, { ...originalProject, aliases: ["Atlas"] });
+  expect((await requestDraft(text, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  upsertProject(db, originalProject);
+  projects.roots = () => [other.path];
+  expect((await requestDraft(text, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  expect(tasks()).toEqual([]);
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
+});
+
+it("respects the local read policy before inspecting a checkout on either path", async () => {
+  const { files, tasks, principalId, tool } = setup();
+  for (const decision of ["ask", "deny"]) {
+    const stored = writeRegisteredPreference(services.conductor, {
+      principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "read", decision }] },
+    });
+    expect(stored.ok).toBe(true);
+    const sent = await requestDraft("Add these images to the Atlas README.", files.map(({ ref }) => ref.attachmentId));
+    expect(sent.body).toMatchObject({ resolution: "clarification", taskId: null });
+    expect((await tool.execute({ project: "Atlas" })).text).toContain("permissions do not allow");
+  }
+  expect(tasks()).toEqual([]);
+});
+
+it("rejects a substituted message, a reordered selection or a non-owner before Git inspection", async () => {
+  const text = "Add these images to the Atlas README.";
+  const { db, files, principalId, tasks } = setup("execute", text);
+  const [accepted] = messagesSince(db, conversationId, 0);
+  const refs = files.map(({ ref }) => ref);
+  for (const route of [
+    readmeImagesTurn(services, principalId, "Add these images to the Orion README.", refs),
+    readmeImagesTurn(services, principalId, text, refs.slice().reverse()),
+    readmeImagesTurn(services, "prin_other", text, refs),
+  ]) expect(await route.resolveAccepted!(accepted!)).not.toHaveProperty("taskId");
+  expect(tasks()).toEqual([]);
+});
+
+for (const change of ["stop", "emergency stop", "revoked folder", "revoked file", "new alias"]) {
+  it(`prevents a queued draft after ${change} during Git inspection`, async () => {
+    const { files, projects, tasks, principalId, db, nodeId } = setupHost();
+    const other = repository(projects, "Orion");
+    const pending = answerSpokenSentence(services, {
+      conversationId: conversationIdSchema.parse(conversationId), text: "Add these images to the Atlas README.",
+      at: services.conductor.now(), attachmentRefs: files.map(({ ref }) => ref),
+    });
+    if (change === "stop") expect(stopTurnOnNode(services, { conversationId, source: "voice" })).toEqual({ stopped: true });
+    if (change === "emergency stop") await performEmergencyStop({
+      db, ownerPrincipalId: principalId, nodeId, newId: services.conductor.newId, taskDispatch: dispatcher,
+    });
+    if (change === "revoked folder") projects.roots = () => [other.path];
+    if (change === "revoked file") db.prepare("DELETE FROM attachments WHERE attachment_id = ?").run(files[0]!.ref.attachmentId);
+    if (change === "new alias") upsertProject(db, { ...getProject(db, other.projectId)!, aliases: ["Atlas"] });
+    const { reply } = await pending;
+    expect(tasks()).toEqual([]);
+    if (change.endsWith("stop")) {
+      expect(reply).toContain("Đã dừng");
+      expect(listAuditEvents(db, principalId).filter((event) => event.kind === "stop")).toMatchObject([
+        { outcome: "stopped", summary: expect.stringContaining("1 thao tác trong cuộc trò chuyện") },
+      ]);
+    }
+  });
 }
 
 async function reopenDraft() {
@@ -545,7 +718,7 @@ it("refuses an unnamed or different indexed project before creating a task", asy
   const other = repository(projects, "Orion");
   // Naming the file in the request does not select a repository of the same name.
   repository(projects, "README");
-  for (const input of [{}, { project: "Orion" }, { project: "README" }]) {
+  for (const input of [{}, { project: "Orion" }, { project: "README" }, { project: "Atlas", command: "git push" }]) {
     expect((await tool.execute(input)).text).toContain("No draft started");
   }
   expect(tasks()).toEqual([]);

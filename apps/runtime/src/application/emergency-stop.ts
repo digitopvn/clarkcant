@@ -97,7 +97,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
       principalId: deps.ownerPrincipalId,
       nodeId: deps.nodeId,
       kind: "stop",
-      summary: `${shutdown ? "tắt node" : "dừng khẩn cấp"}: ${commands} lệnh, ${turns} lượt, ${background} việc nền, ${jobs} package job, ${tasks} worker task, ${terminals} terminal, ${services} service${actions > 0 ? `, ${String(actions)} thao tác widget` : ""}`,
+      summary: `${shutdown ? "tắt node" : "dừng khẩn cấp"}: ${commands} lệnh, ${turns} lượt, ${background} việc nền, ${jobs} package job, ${tasks} worker task, ${terminals} terminal, ${services} service${actions > 0 ? `, ${String(actions)} thao tác trong cuộc trò chuyện` : ""}`,
       outcome: "stopped",
       at: nowInstant(),
     });

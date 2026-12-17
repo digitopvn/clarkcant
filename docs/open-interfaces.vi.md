@@ -247,6 +247,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   trường tùy chọn [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) trên tác vụ `interactive`.
   Phiên bản 1 gắn tin nhắn và dự án với kho mã, nhánh, HEAD, mã băm của lựa chọn và số ảnh. Các tham chiếu đến
   tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
+  Khi chủ máy yêu cầu trực tiếp, chẳng hạn “Thêm mấy ảnh này vào README của Atlas”, Clark dùng
+  [tin nhắn đã nhận](../apps/runtime/src/readme-images-turn.ts) trước khi định tuyến đến mô hình ở cả hai
+  API gửi tin nhắn và khi dùng giọng nói. Clark kiểm tra quyền đọc rồi xác minh lại ảnh đã chọn, kho Git
+  và dự án đích trước khi xếp hàng tạo bản nháp trong bản sao riêng. Tác vụ vẫn cần quyền ghi cục bộ.
+  Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Thông báo xếp hàng chỉ xác nhận
+  Clark đã tiếp nhận tác vụ.
 - Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
   [thẻ kết quả](../packages/contracts/src/surfaces.ts) của host có trường `websitePreview` nếu có một ảnh hoặc
   `websiteShots` nếu có hai ảnh đã xác minh. Đọc hai phần tử `{ slot, preview }` theo thứ tự trong mảng.
