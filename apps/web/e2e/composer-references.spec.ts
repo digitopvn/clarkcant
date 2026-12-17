@@ -227,6 +227,32 @@ function demoGit(...args: string[]) {
   }).trim();
 }
 
+// Chromium keeps recording while Git checks the branch. The fixture treats each second of
+// PCM16 at 16 kHz as another utterance, which would interrupt the lookup.
+async function limitMicrophoneToOneUtterance(page: Page) {
+  let remaining = 32_000;
+  const userFinals: unknown[] = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${NODE_PORT}/voice`, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((frame) => {
+      if (typeof frame === "string") return server.send(frame);
+      if (remaining === 0) return;
+      const audio = frame.subarray(0, remaining);
+      remaining -= audio.byteLength;
+      server.send(audio);
+    });
+    server.onMessage((frame) => {
+      socket.send(frame);
+      if (typeof frame !== "string") return;
+      const message = JSON.parse(frame) as Record<string, unknown>;
+      if (message["type"] === "transcript" && message["role"] === "user" && message["final"] === true) {
+        userFinals.push(message["text"]);
+      }
+    });
+  });
+  return userFinals;
+}
+
 test("the project microphone checks the corrected branch and keeps the unsent draft through a spelling choice", async ({ page, request }) => {
   const created: string[] = [];
   try {
@@ -246,6 +272,7 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
     const revision = demoGit("rev-parse", "dev");
     demoGit("checkout", "-q", "main");
 
+    const userFinals = await limitMicrophoneToOneUtterance(page);
     await openApp(page);
     // No earlier conversation supplied either spelling.
     await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
@@ -270,6 +297,7 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
     await expect(card).toContainText("demo-app trên nhánh dev", { timeout: 20_000 });
     await page.locator("[data-voice-end]").click();
     await expect(composer(page)).toBeFocused();
+    expect(userFinals).toEqual([words]);
     await expect(composer(page)).toHaveValue(draft);
 
     const spoken = page.locator('.cc-row[data-role="user"]').filter({ hasText: words });
