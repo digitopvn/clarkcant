@@ -768,26 +768,28 @@ function bindLookupQuestion(block: Record<string, unknown>): Record<string, unkn
   return { ...block, questionId: PROJECT_LOOKUP_QUESTION + id };
 }
 
-// A provider can ask before it calls the finder, or a command can ask during its own lookup.
-// Apply the final restriction to every card in the reply before the host records it.
-function lookupReply(segments: ModelSegment[], language: "en" | "vi"): ModelSegment[] {
-  const refused = language === "en"
-    ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
-    : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
-  return segments.map((segment, index) => {
-    if (segment.kind === "host-card") {
-      return segment.block.type === "form-card"
-        ? { kind: "text", text: refused }
-        : { kind: "host-card", block: bindLookupQuestion(segment.block) };
-    }
-    // The tool receipt immediately follows its card. Don't claim a withdrawn form was delivered.
-    const previous = segments[index - 1];
-    if (previous?.kind === "host-card" && previous.block.type === "form-card" &&
-        segment.kind === "block" && segment.block.type === "tool-activity" && segment.block.name === "ask_user") {
-      return { kind: "block", block: { ...segment.block, status: "failed", result: refused } };
-    }
-    return segment;
-  });
+// A provider can ask before calling the finder. A form cannot be offered until the final
+// lookup restriction is known, so its live receipt and the saved receipt settle together.
+function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean, emit: Turn["onEvent"]): void {
+  const { segments, projectLookups } = turn;
+  const restricted = projectLookups.lookupOnly || projectLookups.unresolved > 0;
+  for (const [index, segment] of segments.entries()) {
+    if (segment.kind !== "host-card") continue;
+    if (restricted) segment.block = bindLookupQuestion(segment.block);
+    if (segment.block.type !== "form-card") continue;
+
+    const receipt = segments[index + 1];
+    const refused = !replied || turn.stopped
+      ? language === "en" ? "The form was not sent." : "Biểu mẫu chưa được gửi."
+      : !restricted ? undefined : language === "en"
+        ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
+        : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+    if (refused) segments[index] = { kind: "text", text: refused };
+    if (receipt?.kind !== "block" || receipt.block.type !== "tool-activity" || receipt.block.name !== "ask_user") continue;
+    const { toolCallId, result } = receipt.block;
+    if (refused) segments[index + 1] = { kind: "block", block: { ...receipt.block, status: "failed", result: refused } };
+    emit?.({ type: "tool-end", toolCallId, status: refused ? "failed" : "done", result: refused ?? result ?? "" });
+  }
 }
 
 /**
@@ -880,7 +882,9 @@ function withActivity(
         // A participant's call beyond the conversation is decided before it runs: only what the owner opened runs.
         const held = channelHold(turn, tool.name, label, params, rowLanguage(), gate);
         const answer = held ?? (await tool.execute(params));
-        turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+        if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
+          turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+        }
         // A card the host built during the call goes in before the call's own receipt: it is the thing the
         // user has to act on, and the receipt is the record that it was asked.
         const appendCard = (block: Record<string, unknown>) => {
@@ -2897,13 +2901,13 @@ export async function createModelTurn(options: {
         turn.lastLatencyMs = Date.now() - startedAt;
         turn.recentTexts.push(input.text.slice(0, 2_000));
         if (turn.recentTexts.length > SESSION_POLICY_LIMITS.recentTexts) turn.recentTexts.shift();
+        settleQuestionCards(turn, language(), replied, input.onEvent);
       }
 
       // Trailing prose after the last view, and reasoning that never got closed by a later block.
       flushText(turn);
       flushReasoning(turn);
-      const segments = projectLookups.lookupOnly || projectLookups.unresolved > 0
-        ? lookupReply(turn.segments, language()) : [...turn.segments];
+      const segments = [...turn.segments];
       const elapsedMs = Date.now() - startedAt;
       const text = segments
         .filter((segment): segment is Extract<ModelSegment, { kind: "text" }> => segment.kind === "text")

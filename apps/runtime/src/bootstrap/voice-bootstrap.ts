@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
-import { type VoiceCapabilities, describeAppIntent, voicePromptFor } from "@clarkcant/contracts";
-import { handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
+import { type VoiceCapabilities, describeAppIntent, redactSecrets, voicePromptFor } from "@clarkcant/contracts";
+import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
 import { credentialNames, readCredential } from "@clarkcant/storage";
 import {
   GeminiTranscribeLiveAdapter,
@@ -39,7 +39,8 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { cancelQuestion, pendingForConversation, SYMBOL_QUESTION } from "../interactions.ts";
+import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "../interactions.ts";
+import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
@@ -59,6 +60,7 @@ import {
   type VoiceAnswerResult,
   type VoiceFrameSink,
   type VoiceGatewayOptions,
+  type VoiceQuestionResult,
   attachVoiceGateway,
 } from "../voice-session.ts";
 import { FOCUSED_WIDGET_NOTE, focusedWidgetActionsContext } from "../widget-perform-tool.ts";
@@ -210,18 +212,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      */
     pendingFor: (voiceConversationId) => {
       const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId)).at(-1);
-      if (question === undefined) return undefined;
-      return {
-        kind: "question",
-        questionId: question.questionId,
-        questionType: question.questionType,
-        prompt: question.prompt,
-        options: question.options.map((option) => ({ id: option.id, label: option.label })),
-        allowOther: question.allowOther,
-        // Derived from the options that are actually offered, the same way the card derives it, so what is heard
-        // cannot drift from what is on screen.
-        voicePrompt: voicePromptFor(question),
-      };
+      return question && voiceQuestion(question);
     },
     /**
      * What a spoken sentence means to the application.
@@ -312,7 +303,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
 export async function answerSpokenQuestion(
   services: NodeServices,
   { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
-): Promise<{ ok: boolean; message: string }> {
+): Promise<VoiceQuestionResult> {
   if (cancel && questionId.startsWith(SYMBOL_QUESTION)) {
     const deps = interactionDepsFor(services, conversationId);
     const ok = cancelQuestion(deps, questionId);
@@ -338,9 +329,41 @@ export async function answerSpokenQuestion(
     commandLimit,
     at: new Date().toISOString() as never,
   });
-  return result.ok
-    ? { ok: true, message: questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." }
-    : { ok: false, message: result.message };
+  if (!result.ok) return { ok: false, message: result.message };
+  if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
+  return { ok: true, message: questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." };
+}
+
+type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
+
+/** Keep the real labels for matching. A lookup speaks only the visible choices, including after a reconnect. */
+function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voicePrompt?: string }): VoiceQuestion {
+  const { questionId, prompt, questionType, allowOther, options } = card;
+  return {
+    kind: "question", questionId, prompt, questionType, allowOther,
+    options: options.map(({ id, label }) => ({ id, label })),
+    voicePrompt: questionId.startsWith(PROJECT_LOOKUP_QUESTION)
+      ? redactSecrets(redactLocalPaths(voicePromptFor({ prompt, questionType, options })))
+      : voicePromptFor(card),
+  };
+}
+
+/** Read only the owner's reply or a scoped choice. Tool results and provider diagnostics stay off the voice channel. */
+function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQuestionResult {
+  const lookup = { recordedMessages: outcome.messages.length };
+  if (outcome.stopped) return { ok: true, message: "", lookup };
+  const blocks = outcome.messages.flatMap((message) => message.role === "assistant" ? message.blocks : []);
+  const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
+    block.questionId.startsWith(PROJECT_LOOKUP_QUESTION));
+  if (next?.type === "question-card") {
+    const question = voiceQuestion(next);
+    return { ok: true, message: question.voicePrompt, lookup: { ...lookup, question } };
+  }
+  const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
+  const retry = english
+    ? "I saved your answer but couldn't finish the lookup. Please repeat the request with the exact project name in an approved folder."
+    : "Mình đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+  return { ok: true, message: reply ? redactSecrets(redactLocalPaths(reply)) : retry, lookup };
 }
 
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
@@ -451,15 +474,7 @@ export async function answerSpokenSentence(
       break;
     }
     if (block.type === "question-card" && block.status === "waiting") {
-      pending = {
-        kind: "question",
-        questionId: block.questionId,
-        questionType: block.questionType,
-        prompt: block.prompt,
-        options: block.options.map((option) => ({ id: option.id, label: option.label })),
-        allowOther: block.allowOther,
-        voicePrompt: block.voicePrompt,
-      };
+      pending = voiceQuestion(block);
       break;
     }
   }

@@ -123,7 +123,7 @@ it("keeps HTTP and spoken clarifications inside the approved index after a miss,
   const reissued = askQuestionAgain({ ...interactions(), now: () => instantSchema.parse("2099-01-01T00:00:00.000Z") }, second.questionId);
   if (!reissued.ok) throw new Error(reissued.message);
   const spoken = { conversationId, questionId: reissued.questionId, optionIds: ["option-1"], commandLimit: { forbidden: true } };
-  expect((await answerSpokenQuestion(services, spoken)).ok).toBe(true);
+  expect(await answerSpokenQuestion(services, spoken)).toMatchObject({ ok: true, message: "Found it." });
   expect((await answerSpokenQuestion(services, spoken)).ok).toBe(false);
   expect(scans).toBe(0);
   expect(transcript()).not.toContain("outside-marker.txt");

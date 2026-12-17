@@ -1595,7 +1595,7 @@ export function createAskUserTool(
         }
         const shown = fitHead(title, FORM_TITLE_MAX);
         return {
-          text: `Đã gửi một biểu mẫu để hỏi người dùng: “${shown}”. Câu trả lời sẽ đến ở lượt kế tiếp — kết thúc lượt này.`,
+          text: `Đã chuẩn bị biểu mẫu “${shown}”. Hãy kết thúc lượt này để hệ thống kiểm tra và hiển thị nếu được phép.`,
           hostCard: { type: "form-card", owner: "host", formId: newId("form"), title: shown, fields },
         };
       }

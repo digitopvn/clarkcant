@@ -579,6 +579,8 @@ export type ConductorEmit = ModelTurnEvent;
 export interface ConductorOutcome {
   /** Messages the host appended, in timeline order. */
   messages: MessageRecord[];
+  /** A stopped model's partial reply stays in the timeline but must not start new playback. */
+  stopped?: true;
   /** Set when a durable task was created rather than answered immediately. */
   taskId: string | undefined;
   /** How the utterance was resolved, for tests and for the UI's honest labelling. */
@@ -1112,7 +1114,7 @@ async function runModelTurn(
     { at: input.at, messageId },
   );
 
-  return { messages: [message], taskId: undefined, resolution: "model" };
+  return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
 }
 
 /**

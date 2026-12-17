@@ -48,6 +48,7 @@ import {
   getActionBinding,
   getInstance,
   handleUserMessage,
+  type ConductorOutcome,
   type UserMessageInput,
   settleApprovedInvokeJob,
   invocationPreflight,
@@ -732,7 +733,7 @@ export async function answerQuestionForNode(
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
   },
-): Promise<{ ok: true; note: string } | { ok: false; code: string; message: string }> {
+): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
@@ -752,18 +753,20 @@ export async function answerQuestionForNode(
    * the transcript already says what happened, and saying it twice is what made a reader complain about a receipt
    * printed twice.
    */
-  await handleUserMessage(services.conductor, {
+  const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
+  const outcome = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
-    ...(input.questionId.startsWith(PROJECT_LOOKUP_QUESTION)
+    ...(lookup
       ? { projectLookupOnly: true as const }
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
   });
-  return { ok: true, note: answered.note };
+  // Only the live session needs the result. Reading the latest message could pick up a different turn.
+  return { ok: true, note: answered.note, ...(lookup && input.viaVoice && input.commandLimit ? { lookup: outcome } : {}) };
 }
 
 /**
