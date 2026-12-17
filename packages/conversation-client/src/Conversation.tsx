@@ -334,11 +334,14 @@ export function Conversation({
     }
   };
 
+  const soleReference = references.live.length === 1 && !chips.length ? references.live[0]?.ref : undefined;
   const {
     voiceOpen,
     voiceOpening,
     setVoiceOpen,
     selectedFiles,
+    selectedProject,
+    openVoiceWithProject,
     websiteReview,
     websiteEdit,
     openVoiceWithFiles,
@@ -348,6 +351,7 @@ export function Conversation({
   } = useVoiceSession({
     client,
     conversationId,
+    project: soleReference?.kind === "project" && !busy && !actionRunning ? soleReference : undefined,
     watchNewStart,
     websiteReviews,
     onConversationCreated: (id) => {
@@ -715,6 +719,8 @@ export function Conversation({
           }}
           onOpenVoice={() => void openVoice()}
           onOpenVoiceWithFiles={openVoiceWithFiles}
+          onOpenVoiceWithProject={openVoiceWithProject}
+          voiceOpening={voiceOpening || voiceOpen}
           modelAlias={modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}
@@ -857,6 +863,7 @@ export function Conversation({
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
+          {...(selectedProject && { selectedProject })}
           {...(websiteReview && { websiteReview })}
           {...(websiteEdit && { websiteEdit })}
           {...(selectedFiles === undefined ? {} : {
@@ -871,7 +878,7 @@ export function Conversation({
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
             if (desktop.collapsed && focusComposer) desktop.ask({ type: "expand" });
-            if (focusComposer || selectedFiles !== undefined) composerInput.current?.focus();
+            if (focusComposer || selectedFiles || selectedProject) composerInput.current?.focus();
           }}
         />
       )}

@@ -1,11 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { inspectSymbolLocations, managedRepositoryId } from "../src/index.ts";
+import { discoverSymbolLocations, inspectSymbolLocations, managedRepositoryId, snapshotSymbolBranches } from "../src/index.ts";
 
 const { it, settled } = trackedTests(60_000);
 const spellings = ["getUserId", "getUserID"];
@@ -32,6 +33,14 @@ function inspect(overrides: Partial<Parameters<typeof inspectSymbolLocations>[0]
   return inspectSymbolLocations({ root, projectId, spellings, signal: new AbortController().signal, ...overrides });
 }
 
+function discover(overrides: Partial<Parameters<typeof discoverSymbolLocations>[0]> = {}) {
+  return discoverSymbolLocations({ root, projectId, branch: "main", folded: "getuserid", signal: new AbortController().signal, ...overrides });
+}
+
+function snapshot(signal = new AbortController().signal) {
+  return snapshotSymbolBranches({ root, projectId, signal });
+}
+
 beforeEach(() => {
   fixture = mkdtempSync(join(tmpdir(), "clarkcant-symbols-"));
   root = join(fixture, "project");
@@ -46,6 +55,120 @@ afterEach(async () => {
   await settled();
   vi.unstubAllEnvs();
   await removeTestDirectory(fixture);
+});
+
+describe("local branch snapshot", () => {
+  it("pins direct, unambiguous branch tips without checking out a branch or following later moves", async () => {
+    const dev = git("rev-parse", "HEAD");
+    git("branch", "feature/dev");
+    writeFileSync(join(root, "src/user.ts"), "getUserID();\n");
+    const main = commit();
+    git("branch", "tagged");
+    git("tag", "tagged");
+    git("branch", "not+spoken");
+    git("symbolic-ref", "refs/heads/alias", "refs/heads/main");
+    git("update-ref", "refs/remotes/origin/remote", main);
+    vi.stubEnv("GIT_DIR", join(fixture, "missing"));
+    const index = readFileSync(join(root, ".git/index"));
+    const first = await snapshot();
+    expect(first).toEqual({
+      repositoryId: managedRepositoryId(projectId, root), heads: new Map([["feature/dev", dev], ["main", main]]),
+    });
+    expect(readFileSync(join(root, ".git/index"))).toEqual(index);
+    expect(git("branch", "--show-current")).toBe("main");
+    git("branch", "-f", "feature/dev", main);
+    expect((await snapshot())?.heads.get("feature/dev")).toBe(main);
+    expect(first?.heads.get("feature/dev")).toBe(dev);
+  });
+
+  it("refuses an incomplete snapshot when the local branch limit is exceeded", async () => {
+    const head = git("rev-parse", "HEAD");
+    const input = Array.from({ length: 512 }, (_, n) => "create refs/heads/topic/" + n + " " + head + "\n").join("");
+    execFileSync("git", ["update-ref", "--stdin"], { cwd: root, input, env });
+    expect(await snapshot()).toBeUndefined();
+  });
+
+  it("drops a cancelled observation before or during metadata checks", async () => {
+    expect(await snapshot(AbortSignal.abort())).toBeUndefined();
+    const controller = new AbortController();
+    const observation = snapshot(controller.signal);
+    controller.abort();
+    expect(await observation).toBeUndefined();
+  });
+});
+
+describe("discovering project spellings", () => {
+  it("finds unmentioned spellings on the selected branch and keeps an exact lookup restricted to its input", async () => {
+    git("switch", "-qc", "dev");
+    writeFileSync(join(root, "src/api.ts"), "getUserID(); getUserID(); GetUserId(); // source stays local\n");
+    writeFileSync(join(root, "src/other.ts"), "getUserID2 myGetUserId $GETUSERID GETUSERID_ ĐgetUSERid get_user_id\n");
+    writeFileSync(join(root, "src/credentials.ts"), "GETUSERID();\n");
+    const head = commit();
+    git("switch", "-q", "main");
+    const expected = {
+      repositoryId: managedRepositoryId(projectId, root), branch: "dev", head,
+      matches: [
+        { symbol: "getUserID", path: "src/api.ts" }, { symbol: "GetUserId", path: "src/api.ts" },
+        { symbol: "getUserId", path: "src/user.ts" },
+      ],
+    };
+    expect(await discover({ branch: "dev", expectedHead: head })).toEqual(expected);
+    expect(await inspect({ branch: "dev", expectedHead: head })).toEqual({
+      ...expected, matches: [expected.matches[0], expected.matches[2]],
+    });
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(await discover()).toBeUndefined();
+  });
+
+  it("stops both lookups before reading source when the selected branch has moved", async () => {
+    const expectedHead = git("rev-parse", "HEAD");
+    writeFileSync(join(root, "src/api.ts"), "getUserID();\n");
+    const head = commit();
+    const children: ChildProcess[] = [];
+    const spawned = channel("child_process");
+    const track = (event: unknown) => {
+      if (event && typeof event === "object" && "process" in event && event.process instanceof ChildProcess) children.push(event.process);
+    };
+    spawned.subscribe(track);
+    try {
+      expect(await discover({ expectedHead })).toBeUndefined();
+      expect(await inspect({ expectedHead })).toBeUndefined();
+    } finally {
+      spawned.unsubscribe(track);
+    }
+    const args = children.filter((child) => child.spawnargs.includes(root)).flatMap((child) => child.spawnargs);
+    expect(args).toContain("for-each-ref");
+    for (const command of ["ls-tree", "grep", "cat-file"]) expect(args).not.toContain(command);
+    expect((await discover({ expectedHead: head }))?.matches).toHaveLength(2);
+    writeFileSync(join(root, "src/api.ts"), "getUserId();\n");
+    expect(await discover({ expectedHead: head })).toBeUndefined();
+  });
+
+  it("only matches whole ASCII variants and rejects a ninth spelling or any credential-shaped casing", async () => {
+    const folded = "asia" + "x".repeat(16);
+    writeFileSync(join(root, "src/names.ts"), [
+      "k2_ K2_ K2_ k2_ä $K2_",
+      "abcd Abcd aBcd abCd abcD ABcd AbCd AbcD aBCd",
+      folded + " Asia" + "x".repeat(16) + " " + folded.toUpperCase(),
+    ].join("\n"));
+    commit();
+    expect((await discover({ folded: "k2_" }))?.matches).toEqual([
+      { symbol: "k2_", path: "src/names.ts" }, { symbol: "K2_", path: "src/names.ts" },
+    ]);
+    expect(await discover({ folded: "abcd" })).toBeUndefined();
+    expect(await discover({ folded })).toBeUndefined();
+  });
+
+  it("requires a compact lowercase identifier, an explicit branch and distinct spellings across the project", async () => {
+    for (const folded of ["", "ab", "getUserId", "get user id", "get.user.id", "2load", "$read", "đọc", "_".repeat(81), "key_abcdefgh"]) {
+      expect(await discover({ folded })).toBeUndefined();
+    }
+    writeFileSync(join(root, "src/repeat.ts"), "getUserId(); getUserId(); unrelated(); UNRELATED();\n");
+    commit();
+    expect(await discover()).toBeUndefined();
+    expect(await discover({ branch: "", folded: "unrelated" })).toBeUndefined();
+    expect(await discover({ signal: AbortSignal.abort(), folded: "unrelated" })).toBeUndefined();
+  });
 });
 
 describe("project symbol locations", () => {
@@ -119,9 +242,11 @@ describe("project symbol locations", () => {
   it("rejects repository metadata that redirects the checkout or borrows an external object store", async () => {
     git("config", "core.worktree", "../src");
     expect(await inspect()).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
     git("config", "--unset", "core.worktree");
     writeFileSync(join(root, ".git/objects/info/alternates"), "../../other/objects\n");
     expect(await inspect()).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
   });
 
   it("rejects a loose object directory redirected beyond the approved repository", async () => {
@@ -140,6 +265,7 @@ describe("project symbol locations", () => {
     renameSync(refs, borrowed);
     symlinkSync(borrowed, refs, process.platform === "win32" ? "junction" : "dir");
     expect(await inspect({ branch: "topic/dev" })).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
   });
 
   it("checks metadata inside packs before reading a packed commit", async () => {

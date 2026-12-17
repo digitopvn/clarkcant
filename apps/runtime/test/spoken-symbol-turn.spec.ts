@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -6,9 +7,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
+import { conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, MACHINE_SURFACE_HEADER } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
-import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
+import { allRows, createConversation, listProjects, messagesSince } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -23,6 +24,7 @@ import { answerQuestionForNode, interactionDepsFor } from "../src/routes/convers
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
+import { prepareVoiceProject } from "../src/voice-project.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
 const { it, settled } = trackedTests(30_000);
@@ -161,6 +163,151 @@ it("cancels the local Git inspection on Stop before offering any names", async (
   const pending = ask();
   expect(cancelActionRuns(conversationId)).toBe(1);
   expect((await pending).pendingInteraction).toBeUndefined();
+  noWork();
+});
+
+const selectedEdit = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
+
+function projectSelection() {
+  const [project] = listProjects(services.runtime.db, services.runtime.identity.nodeId, -1);
+  return { version: 1 as const, conversationId, projectId: project!.projectId, label: "Atlas", revision: randomUUID() };
+}
+
+for (const scenario of ["select", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
+  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
+  it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
+    const selection = projectSelection();
+    const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
+      : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
+      : scenario === "plain command" ? "Open settings." : selectedEdit;
+    const words = [text, "chọn số hai", "Open settings."];
+    const server = createServer();
+    let time = Date.now();
+    let connects = 0;
+    let selectedId: string | undefined;
+    let appCommands = 0;
+    const turns: string[] = [];
+    if (scenario === "pending") await question();
+    const gateway = attachVoiceGateway({
+      services, server, credential: () => "fixture", now: () => instantSchema.parse(new Date(time).toISOString()),
+      createAdapter: () => { connects++; return new FixtureLiveAdapter({ words: () => words.shift() }); },
+      recognitionContext: async ({ projectId }) => {
+        selectedId = projectId;
+        return buildRecognitionContext({ symbols: [] });
+      },
+      resolveAppIntent: () => { appCommands++; return { kind: "none" }; },
+      pendingFor: (id) => {
+        const pending = pendingForConversation(interactionDepsFor(services, id)).at(-1);
+        return pending && { ...pending, voicePrompt: pending.prompt };
+      },
+      answer: async (input) => {
+        turns.push(input.text);
+        return answerSpokenSentence(services, input);
+      },
+      answerQuestion: (input) => answerSpokenQuestion(services, input),
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const ws = new WebSocket("ws://127.0.0.1:" + (server.address() as AddressInfo).port + "/voice",
+      { headers: scenario === "machine" ? { [MACHINE_SURFACE_HEADER]: "mcp" } : {} });
+    const frames: Record<string, unknown>[] = [];
+    const frame = (type: string) => frames.find((row) => row["type"] === type);
+    const speak = () => { for (let i = 0; i < 10; i++) ws.send(Buffer.alloc(3200)); };
+    // The Git reader has a ten-second I/O deadline. Wait for its actual protocol response.
+    const response = { timeout: 10_000 };
+    const denied = async () => {
+      await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_PROJECT_UNAVAILABLE");
+      expect(turns).toEqual([]);
+    };
+    try {
+      ws.on("message", (bytes, binary) => { if (!binary) frames.push(JSON.parse(bytes.toString())); });
+      await once(ws, "open");
+      ws.send(JSON.stringify({ type: "auth", token: services.runtime.identity.localToken, conversationId,
+        projectSelection: { ...selection, ...(scenario === "wrong label" && { label: "Other" }),
+          ...(scenario === "unknown version" && { version: 2 }) },
+        ...(scenario === "mixed" && { websiteReview: {} }),
+      }));
+      if (["machine", "wrong label", "mixed", "unknown version", "pending"].includes(scenario)) {
+        await denied();
+        expect(connects).toBe(0);
+        return;
+      }
+      await expect.poll(() => frame("ready")?.["projectSelectionVersion"], response).toBe(1);
+      expect(selectedId).toBe(selection.projectId);
+      if (scenario === "moved branch") {
+        git("checkout", "-q", "dev");
+        git("commit", "--allow-empty", "-m", "same paths, another commit");
+        git("checkout", "-q", "main");
+      }
+      speak();
+      await expect.poll(() => frame("check-voice-project")).toMatchObject({ revision: selection.revision });
+      if (scenario === "expired") time += 120_000;
+      if (scenario === "changed conversation") await ask("Fix getUserId in project Atlas on branch main.");
+      if (scenario === "revoked") services.projects.roots = () => [];
+      ws.send(JSON.stringify({ ...frame("check-voice-project"), type: "voice-project-current",
+        revision: scenario === "wrong revision" ? randomUUID() : selection.revision, current: scenario !== "stale" }));
+      if (["expired", "stale", "wrong revision", "changed conversation"].includes(scenario)) {
+        await denied();
+        return;
+      }
+      await expect.poll(() => frames.some((row) => row["role"] === "assistant" && row["final"]), response).toBe(true);
+      const questions = () => pendingForConversation(interactionDepsFor(services, conversationId));
+      if (scenario === "select" || scenario === "homophone" || scenario === "moved before answer") {
+        expect(questions()[0]?.prompt).toContain("Atlas");
+        expect(questions()[0]?.prompt).toContain("dev");
+        const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
+        expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
+        expect(stored.blocks[1]).toEqual({ type: "reference", note: git("rev-parse", "dev"), reference: {
+          kind: "project", projectId: selection.projectId, label: "Atlas",
+        } });
+        expect(JSON.stringify(stored)).not.toContain(selection.revision);
+        if (scenario === "moved before answer") {
+          git("branch", "-f", "dev", "main");
+          speak();
+          await expect.poll(() => questions().length, response).toBe(0);
+          expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0))).not.toContain('"decision":"answered"');
+          expect(turns).toEqual([text]);
+          return;
+        }
+        speak();
+        await expect.poll(() => questions().length, response).toBe(0);
+        expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0).at(-1))).toContain("legacy.ts");
+        speak();
+        await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_PROJECT_UNAVAILABLE");
+      } else {
+        expect(questions()).toHaveLength(0);
+        expect(JSON.stringify(frames)).not.toContain("legacy.ts");
+        expect(JSON.stringify(frames)).toContain("mở lại Tra tên mã bằng giọng nói");
+      }
+      expect(turns).toEqual([text]);
+    } finally {
+      ws.terminate();
+      await gateway.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      expect(appCommands).toBe(0);
+      noWork();
+    }
+  });
+}
+
+it("declines additional locations even when the selected project is named first", async () => {
+  const selection = projectSelection();
+  const other = join(dir, "projects", "Borealis");
+  mkdirSync(other);
+  writeFileSync(join(other, "package.json"), "{}");
+  expect(indexDirectoryPath(services.projects, other).ok).toBe(true);
+  const voiceProject = await prepareVoiceProject(services, selection, new AbortController().signal);
+  if (!voiceProject) throw new Error("Expected an approved project");
+  for (const text of [
+    "Fix getUserId within Borealis on branch dev.",
+    "Fix getUserId in project Atlas in Borealis on branch dev.",
+    "Ở Borealis sửa get user ID trên nhánh dev.",
+    "Sửa get user ID trong dự án khác trên nhánh dev.",
+    "Fix get user ID for the Borealis repository on branch dev.",
+  ]) {
+    const result = await answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+    expect(result.pendingInteraction).toBeUndefined();
+    expect(result.reply).not.toContain("legacy.ts");
+  }
   noWork();
 });
 

@@ -8,6 +8,27 @@ import { CATALOGS } from "../src/i18n/messages.ts";
 import { VoiceOverlay, VoiceReviewOutcome, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
 
+it.each(["en", "vi"] as const)("shows the selected project and describes one read-only lookup in %s", (locale) => {
+  const selection = {
+    version: 1, conversationId: "conv_code", projectId: "proj_first", label: "Atlas", revision: crypto.randomUUID(),
+  } as const;
+  const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+    value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+    children: createElement(VoiceOverlay, {
+      client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+      conversationId: selection.conversationId,
+      selectedProject: { selection, current: () => true },
+      onClose: () => undefined,
+    }),
+  }));
+  const id = /aria-describedby="([^"]+)"/u.exec(markup)?.[1];
+  expect(markup).toContain(`<bdi id="${id}" data-voice-project="true" title="@Atlas">@Atlas</bdi>`);
+  expect(markup).toContain(CATALOGS[locale]["voice.projectHint"]);
+  expect(markup).not.toContain(selection.projectId);
+  expect(markup).not.toContain(selection.revision);
+  expect(markup).not.toContain("data-voice-attachments");
+});
+
 it("keeps the visible screenshot in view when only an edit can be undone", () => {
   const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
     client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),

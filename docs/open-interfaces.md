@@ -195,6 +195,17 @@ The origin stays with the work it started:
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
   on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
   playback from the duration of the audio it sent.
+- To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
+  in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
+  `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require
+  `projectSelectionVersion: 1` in `ready` before capturing audio. The host checks local authority and read
+  permission and pins local Git branch tips. A pause alone cannot complete the request.
+  On `check-voice-project`, echo `requestId` and `revision` in `voice-project-current` with `current: true` only
+  for the first check of the same live selection. Otherwise return false. A changed conversation, expired
+  selection (two minutes), missing reply or mismatched revision invalidates the lookup. Handle
+  `VOICE_PROJECT_UNAVAILABLE` without opening a regular microphone. Only the spelling question can be
+  answered in that session. The accepted message contains the spoken text and a project reference with the pinned commit in its `note` when resolved. Draft
+  text and the list of branch tips stay local to their respective owners.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more

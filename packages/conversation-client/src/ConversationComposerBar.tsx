@@ -36,6 +36,8 @@ export interface ConversationComposerBarProps {
   /** Stops the reply being written. While a reply is being written, Send becomes Stop in the same place. */
   onStop: () => void;
   onOpenVoice: () => void;
+  voiceOpening?: boolean;
+  onOpenVoiceWithProject?: (() => void) | undefined;
   onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
   modelNote: string;
@@ -196,6 +198,8 @@ export function ConversationComposerBar({
   onSubmit,
   onStop,
   onOpenVoice,
+  voiceOpening = false,
+  onOpenVoiceWithProject,
   onOpenVoiceWithFiles,
   modelAlias,
   modelNote,
@@ -250,22 +254,35 @@ export function ConversationComposerBar({
         // sending. Removing a chip also takes its token out of the draft, so the two never disagree.
         <ul className="cc-tray" data-reference-chips="true" aria-label={t("composer.references.chips")}>
           {references.live.map((entry) => (
-            <li
-              key={entry.key}
-              className="cc-tray-chip"
-              data-reference-chip={entry.ref.label}
-              data-reference-kind={entry.ref.kind}
-            >
-              <span className="cc-chip-name">{referenceToken(entry.ref)}</span>
-              <button
-                type="button"
-                className="cc-chip-remove"
-                aria-label={t("composer.references.remove").replace("{label}", referenceToken(entry.ref))}
-                data-reference-remove={entry.ref.label}
-                onClick={() => references.remove(entry.key)}
+            <li key={entry.key} className="cc-reference-row">
+              <span
+                className="cc-tray-chip"
+                data-reference-chip={entry.ref.label}
+                data-reference-kind={entry.ref.kind}
               >
-                ×
-              </button>
+                <span className="cc-chip-name">{referenceToken(entry.ref)}</span>
+                <button
+                  type="button"
+                  className="cc-chip-remove"
+                  aria-label={t("composer.references.remove").replace("{label}", referenceToken(entry.ref))}
+                  data-reference-remove={entry.ref.label}
+                  onClick={() => references.remove(entry.key)}
+                >
+                  ×
+                </button>
+              </span>
+              {onOpenVoiceWithProject && entry.ref.kind === "project" && references.live.length === 1 && !chips.length && (
+                <button
+                  type="button"
+                  className="cc-action"
+                  data-voice-project-open="true"
+                  aria-description={referenceToken(entry.ref)}
+                  disabled={busy || voiceOpening}
+                  onClick={onOpenVoiceWithProject}
+                >
+                  {t("composer.references.voiceProject")}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -395,6 +412,7 @@ export function ConversationComposerBar({
             aria-label={t("composer.voice")}
             title={t("composer.voice")}
             data-voice-open="true"
+            disabled={voiceOpening}
             onClick={onOpenVoice}
           >
             <LineIcon name="microphone">

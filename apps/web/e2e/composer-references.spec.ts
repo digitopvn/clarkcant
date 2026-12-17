@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
@@ -210,6 +212,84 @@ test("Escape closes the picker and leaves the draft as it was", async ({ page })
   await composer(page).fill("");
   await page.keyboard.type("gửi an@example.com");
   await expect(picker(page)).toHaveCount(0);
+});
+
+/** Keep the approved fixture on main. Only dev has both spellings of the spoken name. */
+function demoGit(...args: string[]) {
+  return execFileSync("git", args, {
+    cwd: DEMO, windowsHide: true, encoding: "utf8",
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_EMAIL: "test@example.invalid",
+    },
+  }).trim();
+}
+
+test("the project microphone checks the corrected branch and keeps the unsent draft through a spelling choice", async ({ page, request }) => {
+  const created: string[] = [];
+  try {
+    // This node already indexed demo-app. Add only temporary directories, never replace an existing checkout.
+    for (const path of [join(DEMO, ".git"), join(DEMO, "names")]) {
+      mkdirSync(path);
+      created.push(path);
+    }
+    demoGit("init", "--initial-branch=main");
+    writeFileSync(join(DEMO, "names", "account.ts"), "export function getUserId() { return 1; }\n");
+    demoGit("add", ".");
+    demoGit("commit", "-m", "initial");
+    demoGit("checkout", "-qb", "dev");
+    writeFileSync(join(DEMO, "names", "legacy.ts"), "export const getUserID = () => 2;\n");
+    demoGit("add", "names/legacy.ts");
+    demoGit("commit", "-m", "include older spelling");
+    const revision = demoGit("rev-parse", "dev");
+    demoGit("checkout", "-q", "main");
+
+    await openApp(page);
+    // No earlier conversation supplied either spelling.
+    await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
+
+    const projectMic = page.locator("[data-voice-project-open]");
+    await composer(page).fill("Bản nháp cho @demo");
+    await expect(option(page, "demo-app")).toHaveAttribute("data-reference-kind", "project");
+    await expect(projectMic).toHaveCount(0);
+    await option(page, "demo-app").click();
+    const draft = "Bản nháp cho @demo-app ";
+    await expect(composer(page)).toHaveValue(draft);
+    await expect(projectMic).toHaveAccessibleDescription("@demo-app");
+    await expect(page.locator('button[data-voice-open="true"]')).toBeVisible();
+
+    const words = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
+    const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, { headers: authorized(), data: { words } });
+    expect(scripted.status()).toBe(200);
+    await projectMic.click();
+    await expect(page.locator("[data-voice-project]")).toHaveText("@demo-app");
+    await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+    const card = page.locator('[data-host-card="question"]');
+    await expect(card).toContainText("demo-app trên nhánh dev", { timeout: 20_000 });
+    await page.locator("[data-voice-end]").click();
+    await expect(composer(page)).toBeFocused();
+    await expect(composer(page)).toHaveValue(draft);
+
+    const spoken = page.locator('.cc-row[data-role="user"]').filter({ hasText: words });
+    await expect(spoken.locator('[data-reference-block="demo-app"]')).toContainText("@demo-app");
+    await expect(card.locator("[data-question-option]")).toHaveText(["1. getUserId names/account.ts", "2. getUserID names/legacy.ts"]);
+    const response = page.waitForResponse((reply) => reply.request().method() === "POST" && reply.url().endsWith("/answer"));
+    await card.getByRole("button", { name: "2. getUserID names/legacy.ts", exact: true }).click();
+    await expect(card).toHaveAttribute("data-question-outcome", "answered");
+    await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText(
+      `getUserID · names/legacy.ts · demo-app · dev (${revision.slice(0, 12)})`,
+    );
+    expect(await (await response).json()).toMatchObject({ timeline: { metadata: { taskCount: 0 } } });
+    await expect(composer(page)).toHaveValue(draft);
+    await expect(page.locator('[data-reference-chip="demo-app"]')).toBeVisible();
+    expect(demoGit("branch", "--show-current")).toBe("main");
+    expect(demoGit("status", "--porcelain")).toBe("");
+    expect(demoGit("rev-parse", "dev")).toBe(revision);
+  } finally {
+    await Promise.all(created.map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
+  }
 });
 
 test("the pointer chooses a row and opens a folder, and removing a chip takes its token out", async ({ page }) => {

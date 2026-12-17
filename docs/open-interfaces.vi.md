@@ -199,6 +199,17 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nhà cung cấp có thể chuyển sang nghe khi loa vẫn đang phát. Chỉ số đếm khớp mới báo cho máy biết hàng đợi đã hết.
   Biên nhận này không thể trả lời câu hỏi đang chờ hay dừng tác vụ. Với trang cũ, máy ước tính thời gian phát dựa trên
   độ dài âm thanh đã gửi.
+- Để tra tên mã trong một dự án đã chọn, gửi [`projectSelection`](../packages/contracts/src/composer-references.ts)
+  trong frame xác thực `/voice` trên máy với `version: 1`, cùng `conversationId`, `projectId`, `label` chính xác
+  trong chỉ mục và `revision` là UUID mới cho lần chọn này. Không gửi kèm lựa chọn tệp hoặc trang web. Chỉ
+  thu âm khi `ready` có `projectSelectionVersion: 1`. Máy kiểm tra quyền quản lý hội thoại, quyền đọc và ghi
+  nhận commit đầu mỗi nhánh Git cục bộ. Khoảng lặng chưa đủ để kết thúc yêu cầu.
+  Khi nhận `check-voice-project`, gửi lại `requestId` và `revision` trong `voice-project-current`. Chỉ đặt
+  `current: true` ở lần kiểm tra đầu tiên nếu lựa chọn vẫn còn nguyên. Trường hợp khác trả về false. Hội
+  thoại thay đổi, lựa chọn hết hạn sau hai phút, thiếu phản hồi hoặc sai phiên bản đều làm lần tra cứu mất
+  hiệu lực. Khi nhận `VOICE_PROJECT_UNAVAILABLE`, không tự mở mic thông thường. Phiên này chỉ cho trả lời
+  câu hỏi chọn cách viết. Tin nhắn đã nhận chứa lời nói và tham chiếu dự án kèm mã commit đã xác định trong trường `note`. Bản nháp ở lại trên thiết bị
+  soạn tin và danh sách commit ở lại trên máy giữ kho Git.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
   hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.

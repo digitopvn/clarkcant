@@ -27,6 +27,8 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
+  VOICE_PROJECT_SELECTION_VERSION,
+  voiceProjectSelectionSchema,
   websiteEditBindingSchema,
   websiteReviewIntent,
   websiteReviewSchema,
@@ -64,6 +66,7 @@ import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
+import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { SYMBOL_QUESTION } from "./interactions.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
@@ -196,6 +199,7 @@ export interface VoiceGatewayOptions {
     commandLimit?: { forbidden: boolean };
     websiteReview?: WebsiteReview;
     symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
+    voiceProject?: VoiceProject;
     symbolSignal?: AbortSignal;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
@@ -344,7 +348,7 @@ export interface VoiceGatewayOptions {
    * Absent: no normalisation, the transcript is dispatched as heard. Present: every utterance, from either source,
    * is normalised against it before it is read as a command, an answer or a message.
    */
-  recognitionContext?: (input: { conversationId: ConversationId | undefined }) => Promise<RecognitionContext>;
+  recognitionContext?: (input: { conversationId: ConversationId | undefined; projectId?: string }) => Promise<RecognitionContext>;
   /** Recognize one completed utterance again when a technical span in it was unsure or ambiguous. Recognizer path only. */
   utteranceRetry?: UtteranceRetry;
   /**
@@ -625,6 +629,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const holder = `${request.socket.remoteAddress ?? "unknown"}#${sessionId}`;
 
     let authenticated = false;
+    let projectMode = false;
+    let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
     let conversationId: ConversationId | undefined;
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
@@ -851,6 +857,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       ws.close(closeCode, code);
     };
 
+    const rejectProject = () => {
+      if (closing) return;
+      checkingSymbol?.abort();
+      deny("VOICE_PROJECT_UNAVAILABLE", locale() === "en"
+        ? "I couldn't verify this project lookup. Your draft is unchanged. Select the project again to retry."
+        : "Chưa xác minh được lần tra tên này. Bản nháp vẫn còn. Hãy chọn lại dự án để thử lại.");
+    };
+
     // Capture the conversation before audio starts. Another client can also open a question
     // or approval without sending a message while this socket is waiting for the page.
     const unchangedConversation = (id: ConversationId): (() => boolean) => {
@@ -873,11 +887,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const reviewCurrent = () => currentSession() && !muted && sentence === 1 && review?.current();
     // A repeated check cannot double as a receipt. A missing or malformed receipt leaves the outcome unknown.
     const reviewExchange = (request:
+      | { type: "check-voice-project"; requestId: string; revision: string }
       | { type: "freeze-website-review" | "freeze-website-edit"; requestId: string }
       | { type: "apply-website-edit"; requestId: string; revision: string; edit: WebsiteShotEdit },
     ): Promise<boolean | undefined> => new Promise((resolve) => {
-      const type = request.type === "freeze-website-review" ? "website-review-current"
+      const type = request.type === "check-voice-project" ? "voice-project-current"
+        : request.type === "freeze-website-review" ? "website-review-current"
         : request.type === "freeze-website-edit" ? "website-edit-current" : "website-edit-result";
+      const binding = request.type === "check-voice-project" ? { revision: request.revision } : {};
       const flag = type === "website-edit-result" ? "applied" : "current";
       const deadline = performance.now() + REVIEW_TIMEOUT_MS;
       const settle = (reply?: Record<string, unknown>) => {
@@ -885,7 +902,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         reviewReply = undefined;
         const value = reply?.[flag];
         resolve(typeof value === "boolean" && performance.now() < deadline &&
-          isDeepStrictEqual(reply, { type, requestId: request.requestId, [flag]: value }) ? value : undefined);
+          isDeepStrictEqual(reply, { type, requestId: request.requestId, ...binding, [flag]: value }) ? value : undefined);
       };
       const timer = setTimeout(settle, REVIEW_TIMEOUT_MS);
       reviewReply = { type, settle };
@@ -999,7 +1016,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       settle = setTimeout(() => {
         settle = undefined;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
+        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
@@ -1081,6 +1098,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
+      if (projectMode && utterance.settledBy === "session-end") return rejectProject();
       if (picks && utterance.settledBy === "session-end") return discardPicks();
       if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
@@ -1114,6 +1132,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const recognizerLost = (): void => {
       const lost = recognizer;
       if (lost === undefined) return;
+      if (projectMode) return rejectProject();
       forgetReview();
       if (picks) return discardPicks();
       recognizer = undefined;
@@ -1148,6 +1167,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         settle = undefined;
       }
       // Ending before an agreed subset cancels the whole request, including unbound transcript fragments.
+      // Local project lookups already stored accepted turns. Never persist an unbound fragment.
+      if (projectMode) return answeredMessages;
       if (conversationId === undefined || pickContextCurrent) return 0;
       if (liveText.trim() !== "") keepUnanswered(liveText.trim());
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
@@ -1287,7 +1308,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
       if (checkingSymbol) {
         checkingSymbol.abort();
-        const stopped = locale() === "en"
+        const stopped = projectMode ? voiceProjectRetry(locale() === "en") : locale() === "en"
           ? "Stopped checking the name. Repeat the request to start again."
           : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
         send({ type: "transcript", role: "assistant", text: stopped, final: true });
@@ -1308,6 +1329,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const pending = waiting ?? options.pendingFor?.(askIn);
       const reviewIntent = websiteReviewIntent(text);
       const editIntent = websiteShotEditIntent(text);
+      // This microphone can only check the chip once and answer the resulting spelling card.
+      // It never becomes a general-purpose microphone, even after a split transcript or a click.
+      const opening = projectOpening;
+      if (projectMode) {
+        projectOpening = undefined;
+        if (reviewIntent || editIntent || waitingWidget || waitingIntent || (opening
+          ? pending || !opening.current()
+          : waiting?.kind !== "question" || !waiting.questionId.startsWith(SYMBOL_QUESTION) || !options.answerQuestion)) {
+          return rejectProject();
+        }
+      }
       if ((!reviewIntent && !editIntent) || reviewIntent === "clarify" || editIntent === "clarify" ||
         pending || waitingWidget || waitingIntent) forgetReview();
       // Preview edits stay on this page. Even an unavailable edit cannot answer a question,
@@ -1495,7 +1527,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (reviewIntent && pickContextCurrent) return discardPicks();
       const symbolCollisions = vocabulary && !pickContextCurrent && !reviewIntent && isSymbolEdit(text)
         ? spokenSymbolCollisions(text, vocabulary) : [];
-      const resolveIntent = pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
+      const resolveIntent = projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1524,7 +1556,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (!pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
+      if (!projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1579,12 +1611,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
-      const check = symbolCollisions.length && !reserved ? new AbortController() : undefined;
+      const check = opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
       checkingSymbol = check;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
           if (selectionFailed) return;
+          if (opening && (!opening.current() || !await reviewExchange({
+            type: "check-voice-project", requestId: randomUUID(), revision: opening.revision,
+          }) || !opening.current() || check?.signal.aborted || !currentSession())) return rejectProject();
           // A review request without a current pair goes to the host's clarification path. An echo
           // can invalidate the original binding, never supply a replacement.
           let websiteReview: WebsiteReview | undefined;
@@ -1625,6 +1660,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           const result = await answer({
             conversationId: askIn,
             ...(check ? { symbolCollisions, symbolSignal: check.signal } : {}),
+            ...(opening ? { voiceProject: opening.pinned } : {}),
             text,
             at,
             commandLimit,
@@ -1705,6 +1741,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       finishing = true;
       closing = true;
       cancelRecognizerStart?.();
+      if (projectMode) checkingSymbol?.abort();
       forgetReview();
       picks?.cancel();
       selectionLifetime.abort();
@@ -1780,6 +1817,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       if (control?.["type"] === "mute") {
+        if (projectMode && control["muted"] === true && (projectOpening || checkingSymbol)) return rejectProject();
         if (picks && control["muted"] === true) return discardPicks();
         // Mute is applied at the adapter as well as at the client's track. Two layers on purpose:
         // a mute that depends on one is a mute that fails silently when that one is broken.
@@ -1878,7 +1916,26 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
       }
 
-      const canReview = options.answer !== undefined && !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
+      projectMode = message["projectSelection"] !== undefined;
+      if (projectMode) {
+        const selected = voiceProjectSelectionSchema.safeParse(message["projectSelection"]).data;
+        if (!conversationId || !selected || selected.conversationId !== conversationId || selection ||
+            !options.answer || machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]) ||
+            message["websiteReview"] !== undefined || message["websiteEdit"] !== undefined) return rejectProject();
+        const unchanged = unchangedConversation(conversationId);
+        const expires = Date.parse(now()) + 120_000;
+        const current = () => Date.parse(now()) < expires && !muted && unchanged();
+        if (!current()) return rejectProject();
+        // Reserve the single voice slot before asynchronous Git reads. No provider sees audio yet.
+        authenticated = true;
+        active = { sessionId, holder };
+        const pinned = await prepareVoiceProject(options.services, selected, selectionLifetime.signal).catch(() => undefined);
+        if (!currentSession()) return;
+        if (!pinned || !current()) return rejectProject();
+        projectOpening = { revision: selected.revision, pinned, current };
+      }
+
+      const canReview = !projectMode && options.answer !== undefined && !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
       const reviewOffered = canReview && message["websiteReview"] !== undefined;
       // A valid offer negotiates the protocol even when a pending question needs the microphone.
       // Only a current conversation can keep a target for the first utterance.
@@ -1933,6 +1990,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!gatewayReady && (state === "failed" || state === "ended")) return failStartup();
         if (state === "failed" || state === "reconnecting" || state === "ended") {
           forgetReview();
+          if (projectMode) return rejectProject();
           if (picks) return discardPicks();
         }
         if (reader) {
@@ -2033,7 +2091,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const contextReady =
         buildContext === undefined
           ? Promise.resolve()
-          : buildContext({ conversationId }).then(
+          : buildContext({ conversationId, ...(projectOpening && { projectId: projectOpening.pinned.reference.projectId }) }).then(
               (context) => {
                 if (currentSession()) recognitionContext = context;
               },
@@ -2070,6 +2128,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               cancelRecognizerStart?.();
             }
             if (recognizer === candidate && state === "reconnecting") {
+              if (projectMode) return rejectProject();
               forgetReview();
               if (picks) return discardPicks();
             }
@@ -2116,12 +2175,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       };
       watchInput(adapter);
       if (recognizer) watchInput(recognizer);
+      if (projectMode && !projectOpening?.current()) return rejectProject();
       if (review?.editRevision && !review.current()) forgetReview();
       gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
+        ...(projectMode ? { projectSelectionVersion: VOICE_PROJECT_SELECTION_VERSION } : {}),
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
         ...(reviewOffered ? { websiteReviewVersion: 1 } : {}),
         ...(editOffered ? { websiteEditVersion: 1 } : {}),

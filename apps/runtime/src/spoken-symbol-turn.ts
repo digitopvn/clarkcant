@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import type { QuestionOption, TurnOrigin } from "@clarkcant/contracts";
-import { decideExecution, readExecutionPolicy, type UserMessageInput } from "@clarkcant/core";
-import { inspectSymbolLocations } from "@clarkcant/project-work";
+import type { UserMessageInput } from "@clarkcant/core";
+import { discoverSymbolLocations, inspectSymbolLocations } from "@clarkcant/project-work";
 import { latestMessages, messageById } from "@clarkcant/storage";
 import type { spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { actionRunning, beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversation, SYMBOL_QUESTION, type InteractionDeps } from "./interactions.ts";
-import { namedTimerProject } from "./scheduled-project-scope.ts";
+import { namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { mayReadSymbols, selectedProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import type { NodeServices } from "./services.ts";
 
 type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
@@ -21,18 +22,26 @@ function requestedBranch(text: string) {
   const words = text.normalize().trim().replace(/[.!?]$/u, "");
   const ending = /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
   if (!ending || /(?:^|\s)(?:branch|nhánh|trên|on|not|never|đừng|không|or|hay|hoặc)(?=\s|[,.:!?]|$)/iu.test(words.slice(0, ending.index))) return;
-  return ending[1];
+  return { branch: ending[1]!, request: words.slice(0, ending.index).trim() };
 }
 
-function mayRead(services: Host, messageId: string) {
-  return decideExecution({
-    policy: readExecutionPolicy(services.conductor, services.runtime.identity.ownerPrincipalId),
-    action: { kind: "effect", category: "read", operationDigest: "sha256:spoken-symbol:" + messageId },
-    intent: { kind: "interactive", origin: "person" },
-  }).kind === "execute";
+// With a chip, accept only the edit and a single spoken identifier. Location clauses could
+// contradict the selection. Do not delete them and then search the project that was left over.
+function selectedIdentifier(request: string) {
+  // The Vietnamese imperative “giao” can be transcribed as its homophone “dao”. This prefix
+  // is only skipped for local lookup. Never rewrite the transcript or infer an agent assignment.
+  const direct = request.replace(/^(?:please|hãy)\s+/iu, "")
+    .replace(/^(?:giao|dao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
+  const match = /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct);
+  const name = match?.[1];
+  if (!name || !/^[a-z_][a-z0-9_]*(?:\s+[a-z0-9_]+){0,7}$/iu.test(name) ||
+      /(?:^|\s)(?:project|repository|repo|in|inside|within|from|for|under|at|of|trong|cua|tai|and|then|va|roi)(?:\s|$)/iu.test(name)) return;
+  return name.toLowerCase().replace(/\s+/gu, "");
 }
 
-async function inspect(services: Host, conversationId: string, messageId: string, spellings: string[], cancelled?: AbortSignal) {
+async function inspect(
+  services: Host, conversationId: string, messageId: string, spellings: string[], cancelled?: AbortSignal, pinned?: VoiceProject,
+) {
   const { runtime: { db, identity: { ownerPrincipalId } }, projects } = services;
   const invocationId = SYMBOL_QUESTION + messageId;
   const control = beginActionRun({ invocationId, conversationId });
@@ -42,24 +51,36 @@ async function inspect(services: Host, conversationId: string, messageId: string
     if (signal.aborted) return;
     const message = messageById(db, conversationId, messageId);
     const first = message?.blocks[0];
-    if (message?.surface !== "voice" ||
-        message.blocks.length !== 1 || first?.type !== "text" || !mayRead(services, messageId)) return;
-    const branch = requestedBranch(first.content);
-    if (!branch) return;
-    const resolve = () => namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
+    if (message?.surface !== "voice" || first?.type !== "text" || !mayReadSymbols(services, messageId)) return;
+    const second = message.blocks[1];
+    const reference = second?.type === "reference" && second.reference.kind === "project" ? second.reference : undefined;
+    if (message.blocks.length !== (reference ? 2 : 1) ||
+        (pinned && !isDeepStrictEqual(pinned.reference, reference))) return;
+    const requested = requestedBranch(first.content);
+    if (!requested) return;
+    const { branch, request } = requested;
+    const folded = reference && selectedIdentifier(request);
+    const expectedHead = second?.type === "reference" ? second.note : undefined;
+    if (reference && (!folded || !expectedHead || (pinned && pinned.heads.get(branch) !== expectedHead))) return;
+    const resolve = () => {
+      if (!reference) return namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
+      if (!ownerProjectRequest(projects, conversationId, ownerPrincipalId, messageId)) return;
+      return selectedProject(services, reference);
+    };
     const target = resolve();
-    if (!target) return;
-    const observed = await inspectSymbolLocations({
-      projectId: target.projectId, root: target.path, branch, spellings, signal,
-    });
+    if (!target || (pinned && target.repositoryId !== pinned.repositoryId)) return;
+    const input = { projectId: target.projectId, root: target.path, branch, signal };
+    const observed = folded && expectedHead
+      ? await discoverSymbolLocations({ ...input, folded, expectedHead })
+      : await inspectSymbolLocations({ ...input, spellings });
     if (!observed || observed.repositoryId !== target.repositoryId || observed.branch !== branch || signal.aborted ||
-        !mayRead(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
+        (reference && expectedHead !== observed.head) || !mayReadSymbols(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
         !isDeepStrictEqual(latestMessages(db, conversationId, 40).findLast((row) => row.role === "user"), message)) return;
     const { matches, head } = observed;
     if (matches.length > 8 || spellings.some((name) => !matches.some((match) => match.symbol === name))) return;
     // A receipt is bound to the complete set shown, including order and the exact source revision.
     const digest = createHash("sha256").update(JSON.stringify([
-      conversationId, messageId, first.content, target.projectId, observed,
+      conversationId, messageId, first.content, target.projectId, observed, ...(reference ? [reference] : []),
     ])).digest("base64url");
     const options: QuestionOption[] = matches.map(({ symbol, path }, index) => ({
       id: digest + "_" + index, label: (index + 1) + ". " + symbol, description: path,
@@ -78,28 +99,36 @@ export function isSymbolEdit(text: string) {
 
 export function spokenSymbolTurn(
   services: Host, text: string, collisions: ReturnType<typeof spokenSymbolCollisions> | undefined, signal?: AbortSignal,
-): Pick<UserMessageInput, "resolveAccepted"> {
-  if (!collisions?.length || !isSymbolEdit(text)) return {};
-  return { async resolveAccepted(message) {
-    const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
-    const unclear = { text: en
-      ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
-      : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
-    if (collisions.length !== 1 || message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
-    const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates, signal);
-    if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
-    if (!found) return unclear;
-    const { name, branch, options } = found;
-    const prompt = en
-      ? `Which occurrence in ${name} on branch ${branch}? Choose a number. No work has started.`
-      : `Bạn muốn chọn tên nào trong ${name} trên nhánh ${branch}? Hãy chọn theo số. Chưa chạy tác vụ.`;
-    const spoken = prompt + " " + options.map((o) => o.label + ", " + o.description).join(". ");
-    const built = buildQuestionCard(services.conductor, {
-      question: prompt, kind: "single-choice", options, voicePrompt: spoken.length <= 500 ? spoken : prompt,
-    });
-    if (!built.ok) return unclear;
-    return { text: prompt, question: { ...built.card, questionId: SYMBOL_QUESTION + message.messageId } };
-  } };
+  voiceProject?: VoiceProject,
+): Pick<UserMessageInput, "resolveAccepted" | "referenceBlocks"> {
+  if (!voiceProject && (!collisions?.length || !isSymbolEdit(text))) return {};
+  const requested = voiceProject && requestedBranch(text);
+  const note = requested && selectedIdentifier(requested.request) ? voiceProject?.heads.get(requested.branch) : undefined;
+  return {
+    ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference, ...(note && { note }) }] } : {}),
+    async resolveAccepted(message) {
+      const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
+      const unclear = { text: voiceProject ? voiceProjectRetry(en) : en
+        ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
+        : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
+      if (!isSymbolEdit(text) || (voiceProject ? !note : collisions?.length !== 1) ||
+          message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
+      const spellings = voiceProject ? [] : collisions![0]!.candidates;
+      const found = await inspect(services, message.conversationId, message.messageId, spellings, signal, voiceProject);
+      if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
+      if (!found) return unclear;
+      const { name, branch, options } = found;
+      const prompt = en
+        ? `Which occurrence in ${name} on branch ${branch}? Choose a number. No work has started.`
+        : `Bạn muốn chọn tên nào trong ${name} trên nhánh ${branch}? Hãy chọn theo số. Chưa chạy tác vụ.`;
+      const spoken = prompt + " " + options.map((o) => o.label + ", " + o.description).join(". ");
+      const built = buildQuestionCard(services.conductor, {
+        question: prompt, kind: "single-choice", options, voicePrompt: spoken.length <= 500 ? spoken : prompt,
+      });
+      if (!built.ok) return unclear;
+      return { text: prompt, question: { ...built.card, questionId: SYMBOL_QUESTION + message.messageId } };
+    },
+  };
 }
 
 /** The voice transcript can show paths locally. The remote reader only needs the differing letters. */
@@ -156,7 +185,8 @@ export async function answerSymbolQuestion(
   const spellings = [...new Set(question.options.map((option) => option.label.replace(/^\d\. /u, "")))];
   const current = await inspect(services, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length), spellings, input.symbolSignal);
   if (input.symbolSignal?.aborted || !current || !isDeepStrictEqual(current.options, question.options)) {
-    const message = en
+    const original = messageById(services.runtime.db, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length));
+    const message = original?.blocks[1]?.type === "reference" ? voiceProjectRetry(en) : en
       ? "I couldn't recheck the same project, permissions and revision. Repeat the request. No work started."
       : "Chưa xác minh lại được dự án, quyền đọc và phiên bản mã. Hãy nói lại yêu cầu. Chưa chạy tác vụ.";
     cancelQuestion(deps, questionId, message);

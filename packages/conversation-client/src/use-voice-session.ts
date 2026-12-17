@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
+
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
 import { desktopBridge } from "./desktop-compact.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { VoiceProject } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /** How often the conversation is re-read while a spoken turn runs, at most. */
 const VOICE_REFRESH_INTERVAL_MS = 400;
+type ProjectReference = Extract<ComposerReference, { kind: "project" }>;
 
 export interface VoiceSessionState {
   /**
@@ -21,6 +25,8 @@ export interface VoiceSessionState {
   voiceOpening: boolean;
   setVoiceOpen: (open: boolean) => void;
   selectedFiles: VoiceAttachments | undefined;
+  selectedProject: VoiceProject | undefined;
+  openVoiceWithProject: () => void;
   websiteReview: WebsiteReviewSelection | undefined;
   websiteEdit: WebsiteEditSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
@@ -54,6 +60,7 @@ export interface VoiceSessionState {
 export interface VoiceSessionDeps {
   client: GatewayClient;
   conversationId: string | undefined;
+  project: ProjectReference | undefined;
   websiteReviews?: WebsiteReviews;
   onConversationCreated: (conversationId: string) => void;
   watchNewStart: () => () => boolean;
@@ -70,6 +77,7 @@ export interface VoiceSessionDeps {
 export function useVoiceSession({
   client,
   conversationId,
+  project,
   websiteReviews,
   onConversationCreated,
   watchNewStart,
@@ -82,13 +90,16 @@ export function useVoiceSession({
     client: GatewayClient;
     conversationId: string;
     files?: VoiceAttachments;
+    project?: VoiceProject & { reference: ProjectReference };
     websiteReview?: WebsiteReviewSelection;
     websiteEdit?: WebsiteEditSelection;
   }>();
   // Home clears the visible conversation while ordinary voice finishes its read-back.
-  // A file grant ends immediately on leaving the conversation that owns the files.
+  // A selection ends immediately on leaving its conversation or losing the original chip.
   const voiceOpen = voice?.client === client &&
-    (voice.conversationId === conversationId || (voice.files === undefined && conversationId === undefined));
+    (voice.conversationId === conversationId || (!voice.files && !voice.project && conversationId === undefined)) &&
+    (!voice.project || voice.project.reference === project);
+  const activeProject = useRef<string | undefined>(undefined);
   const setVoiceOpen = useCallback((open: boolean) => {
     if (!open) setVoice(undefined);
     else if (conversationId !== undefined) {
@@ -104,8 +115,11 @@ export function useVoiceSession({
     // A ready chip was already stored in this conversation, including one made for the first upload.
     if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Retire the revision in the same commit that hides the overlay, before the next socket event.
+    activeProject.current = voiceOpen ? voice?.project?.selection.revision : undefined;
     if (voice !== undefined && !voiceOpen) setVoice(undefined);
+    return () => { activeProject.current = undefined; };
   }, [voice, voiceOpen]);
   const [compactSurface] = useState(
     () => desktopBridge() === undefined && new URLSearchParams(window.location.search).get("cc-compact") === "1",
@@ -129,25 +143,42 @@ export function useVoiceSession({
 
   const [creating, setCreating] = useState<Promise<string | undefined>>();
   // A host switch remounts the conversation. The old request must never write through to the new one.
-  const emptyClient = useRef<GatewayClient | undefined>(undefined);
+  const emptyStart = useRef<{ client: GatewayClient } | undefined>(undefined);
   useLayoutEffect(() => {
-    emptyClient.current = conversationId === undefined ? client : undefined;
-    return () => { emptyClient.current = undefined; };
-  }, [client, conversationId]);
+    // Identity changes even if a deleted token is typed back before createConversation returns.
+    emptyStart.current = conversationId === undefined ? { client } : undefined;
+    return () => { emptyStart.current = undefined; };
+  }, [client, conversationId, project]);
 
-  const openVoice = useCallback(async (): Promise<string | undefined> => {
+  const openVoice = useCallback(async (reference?: ProjectReference): Promise<string | undefined> => {
+    if (creating !== undefined) return creating;
+    const revision = reference && crypto.randomUUID();
+    const openAt = (target: string): void => {
+      if (reference && revision) {
+        const { projectId, label } = reference;
+        setVoice({
+          client, conversationId: target,
+          project: {
+            reference,
+            selection: { version: VOICE_PROJECT_SELECTION_VERSION, conversationId: target, projectId, label, revision },
+            current: () => activeProject.current === revision,
+          },
+        });
+      } else if (conversationId !== undefined) setVoiceOpen(true);
+      else setVoice({ client, conversationId: target });
+    };
     if (conversationId !== undefined) {
-      setVoiceOpen(true);
+      openAt(conversationId);
       return undefined;
     }
-    if (creating !== undefined) return creating;
     const sameStart = watchNewStart();
-    const stillHere = () => emptyClient.current === client && sameStart();
+    const start = emptyStart.current;
+    const stillHere = () => emptyStart.current?.client === client && sameStart() && (!reference || emptyStart.current === start);
     const pending = client.createConversation("Conversation")
       .then(({ conversationId: target }) => {
         if (!stillHere()) return t("voice.openFailedGeneric");
         onConversationCreated(target);
-        setVoice({ client, conversationId: target });
+        openAt(target);
         return undefined;
       })
       .catch((cause: unknown) => {
@@ -171,6 +202,10 @@ export function useVoiceSession({
 
   return {
     voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files,
+    selectedProject: voice?.project,
+    openVoiceWithProject: () => {
+      if (project && !voiceOpen && !creating) void openVoice(project);
+    },
     websiteReview: voice?.websiteReview, websiteEdit: voice?.websiteEdit,
     openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
   };
