@@ -10,7 +10,9 @@ import {
   type TaskServiceDeps,
 } from "@clarkcant/core";
 import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository } from "@clarkcant/signal-sources";
-import { getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, setIntentRunState } from "@clarkcant/storage";
+import {
+  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
+} from "@clarkcant/storage";
 
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText } from "./host-text.ts";
@@ -155,6 +157,8 @@ export function startAutomationService(
     newId: services.conductor.newId,
   };
   const delegation = { db: deps.db, identity: services.runtime.identity, now, newId: services.conductor.newId };
+  const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+  let wakeup: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let kicked = false;
   let polling = false;
@@ -359,12 +363,25 @@ export function startAutomationService(
       });
   };
 
-  const tick = (): void => {
+  // A wakeup only asks the normal durable path to check again. It never owns a slot or polls an external source.
+  const runLocal = (): void => {
     if (stopped) return;
-    kicked = false;
-    poll();
+    clearTimeout(wakeup);
+    wakeup = undefined;
     try {
-      fireDueTimers(deps);
+      // Use the same cutoff for both reads. A slot that comes due during the scan needs an immediate follow-up,
+      // while a slot the scan could not advance must wait for periodic recovery instead of spinning.
+      const cutoff = now();
+      fireDueTimers({ ...deps, now: () => cutoff });
+      const next = nextTimerFireAfter(deps.db, cutoff, intervalMs);
+      if (next !== undefined) {
+        const due = Date.parse(next);
+        const delay = due - Date.parse(now());
+        if (due > Date.parse(cutoff) && delay < intervalMs) {
+          wakeup = setTimeout(runLocal, Math.max(1, delay));
+          wakeup.unref();
+        }
+      }
       const matched = matchDueSignals(deps);
       for (const dead of matched.dead) {
         const words = ownerHostText(services.runtime).automation;
@@ -387,7 +404,14 @@ export function startAutomationService(
     }
   };
 
-  const timer = setInterval(tick, options.intervalMs ?? DEFAULT_INTERVAL_MS);
+  const tick = (): void => {
+    if (stopped) return;
+    kicked = false;
+    poll();
+    runLocal();
+  };
+
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
 
   const service: AutomationService = {
@@ -400,6 +424,7 @@ export function startAutomationService(
     stop() {
       stopped = true;
       clearInterval(timer);
+      clearTimeout(wakeup);
     },
   };
   return service;
