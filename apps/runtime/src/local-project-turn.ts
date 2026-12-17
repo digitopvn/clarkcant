@@ -132,9 +132,10 @@ export function resolveProjectCorrection(
   const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
   if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location, correction.projectId))) {
+    const label = location === "." && correction.projectId !== undefined ? name : location;
     return { ...receipt, text: locale === "vi"
-      ? `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.`
-      : `Verified “${location}” in the approved folder. No work started.` };
+      ? `Đã xác minh “${label}” trong thư mục được phép. Chưa chạy tác vụ.`
+      : `Verified “${label}” in the approved folder. No work started.` };
   }
   const messageId = scope === FOLDER_RETRY ? folderRetryId(projects, questionId) : projects.newId(scope);
   return { ...receipt, messageId, text: locale === "vi"

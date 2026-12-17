@@ -567,6 +567,18 @@ async function submitChip(project: ReturnType<typeof projectChip>, stream: boole
   } else expect([200, 202]).toContain(response.status);
 }
 
+it("names the verified project when the selected checkout is itself the approved root", async () => {
+  const path = join(approved, "Pine");
+  initCheckout(path);
+  services.projects.roots = () => [path];
+  const chip = projectChip(path);
+  await request("Find the local Git project OldPine.", "composer");
+  await submitChip(chip, true);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+    type: "text", content: expect.stringContaining("“Pine”"),
+  });
+});
+
 for (const stream of [false, true]) {
   const route = stream ? "stream" : "POST";
   it("uses only the selected project chip after a Git miss on " + route, async () => {
