@@ -16,6 +16,7 @@ import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText } from "./host-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
+import type { ScheduledWait } from "./scheduled-project.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -30,7 +31,7 @@ import type { NodeServices } from "./services.ts";
  * task says it started, and its own result is reported there by the dispatcher when it settles, the same as any task.
  */
 
-export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery">;
+export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch">;
 
 export interface AutomationService {
   /** Run a tick soon, rather than waiting for the interval: after a signal arrives or an automation changes. */
@@ -207,11 +208,20 @@ export function startAutomationService(
       }
     }
 
+    const localWait = services.taskDispatch?.scheduledProjectWait;
+    let wait: ScheduledWait | undefined;
     let prepared: ReturnType<typeof prepareIntentRun>;
     try {
       const trigger = triggerBrief(signal);
       prepared = prepareIntentRun(deps, run, {
         sourceRef: because,
+        ...(localWait && signal?.source.kind === "timer" && !action?.executor &&
+            action?.resources.some((resource) => resource.kind === "repository") ? {
+          localTimerAttempt: (task) => {
+            wait = localWait(task);
+            return !wait && services.conductor.runTask !== undefined;
+          },
+        } : {}),
         // The executor rebuilds this from the signal's fields itself; it is told what started it, not handed text.
         ...(trigger === undefined || action?.executor !== undefined ? {} : { trigger }),
         ...(action?.executor === undefined || intent === undefined
@@ -274,7 +284,8 @@ export function startAutomationService(
         if (!prepared.newlyParked) return;
         // Only a run parked just now is told, and that is always one waiting for a capability: worded here, in the owner's
         // language, rather than the task's own record of it.
-        const text = words.parked(prepared.intent.summary, because, words.waitingForCapability(prepared.capabilityRef), prepared.taskId);
+        const why = wait ? words.scheduledWait[wait] : words.waitingForCapability(prepared.capabilityRef);
+        const text = words.parked(prepared.intent.summary, because, why, prepared.taskId);
         say(prepared.intent.conversationId, text);
         tryRecordNodeNotice(services, {
           sourceKind: "automation",
@@ -289,7 +300,7 @@ export function startAutomationService(
           dedupKey: `automation:${run.runId}:waiting`,
           at: now(),
         });
-        setIntentRunState(deps.db, run.runId, "pending", now(), prepared.reason);
+        setIntentRunState(deps.db, run.runId, "pending", now(), wait ? why : prepared.reason);
         return;
       }
       case "dispatch": {

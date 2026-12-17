@@ -391,7 +391,13 @@ function taskOrigin(intent: PersistentIntent, run: IntentRun, action: Extract<In
 export function prepareIntentRun(
   deps: TaskServiceDeps,
   run: IntentRun,
-  context: { sourceRef?: string; trigger?: string; onAcknowledged?: (task: TaskRecord) => void } = {},
+  context: {
+    sourceRef?: string;
+    trigger?: string;
+    onAcknowledged?: (task: TaskRecord) => void;
+    /** The host can admit an attempt for this local timer only. This never changes registry readiness. */
+    localTimerAttempt?: (task: TaskRecord) => boolean;
+  } = {},
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
   if (intent === undefined) return { kind: "skipped", run, reason: "the automation no longer exists" };
@@ -421,11 +427,14 @@ export function prepareIntentRun(
 
   const capabilityRef = automationCapabilityFor(action);
   // The peer that runs it, or a usable capability here: a peer's capabilities are that peer's to resolve.
-  const choose = (): { executionNodeId: string } | undefined =>
-    action.executor === undefined ? chooseCapability(deps, capabilityRef) : { executionNodeId: action.executor };
+  const localAttempt = intent.schedule && action.executor === undefined ? context.localTimerAttempt : undefined;
+  const choose = (candidate: TaskRecord): { executionNodeId: string } | undefined => {
+    if (localAttempt) return localAttempt(candidate) ? { executionNodeId: deps.nodeId } : undefined;
+    return action.executor === undefined ? chooseCapability(deps, capabilityRef) : { executionNodeId: action.executor };
+  };
   // Parked on a capability that has since become usable — a worker that finished loading after the node started, most
   // often — goes back to be resolved again, rather than waiting for something that already happened.
-  if (task.state === "waiting_capability" && choose() !== undefined) {
+  if (task.state === "waiting_capability" && choose(task) !== undefined) {
     const ready = applyTaskEvent(deps, task.taskId, "capability.ready");
     if (ready.ok) task = ready.task;
   }
@@ -436,7 +445,7 @@ export function prepareIntentRun(
   }
 
   if (task.state === "resolving") {
-    const chosen = choose();
+    const chosen = choose(task);
     if (chosen === undefined) {
       const parked = advanceResolving(deps, task.taskId, { kind: "needs-capability", capabilityRef });
       return {
@@ -454,6 +463,11 @@ export function prepareIntentRun(
   }
 
   if (task.state === "dispatched" && task.executionNodeId !== undefined) {
+    // A crash may have left a dispatched task without the acknowledgement that consumes this run.
+    if (localAttempt && (task.executionNodeId !== deps.nodeId || !localAttempt(task))) {
+      return { kind: "parked", run, intent, taskId: task.taskId, capabilityRef,
+        reason: "waiting for the scheduled task's local runner", newlyParked: !run.reason };
+    }
     // Acknowledged the way the conductor does, and the run marked started in the same write: from here the task is the
     // dispatcher's, and a node that stops before handing it over finds a running task the boot calls uncertain, never
     // a pending run that would start it a second time.
@@ -521,6 +535,7 @@ export function settleIntentRun(
  * ------------------------------------------------------------------ */
 
 export interface AutomationInput {
+  localProjectRequest?: PersistentIntent["localProjectRequest"];
   summary: string;
   /** The topic to answer. Absent for a timer, which answers its own. */
   topic?: string;
@@ -576,6 +591,7 @@ export function createAutomation(
     when: { topic: input.schedule === undefined ? input.topic : TIMER_TOPIC },
     match: input.match ?? [],
     do: input.do,
+    ...(input.localProjectRequest ? { localProjectRequest: input.localProjectRequest } : {}),
     ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
     state: "active",
     allowSelfTriggered: input.allowSelfTriggered ?? false,
@@ -597,6 +613,7 @@ export function createAutomation(
 }
 
 export interface AutomationChange {
+  localProjectRequest?: PersistentIntent["localProjectRequest"];
   state?: "active" | "paused" | "removed";
   summary?: string;
   topic?: string;
@@ -646,9 +663,11 @@ export function updateAutomation(
       nextFireAt = first.at;
     }
   }
-  const { nextFireAt: _previous, schedule: _schedule, ...rest } = existing;
+  // A changed instruction cannot inherit the previous turn's authority.
+  const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: _request, ...rest } = existing;
   const candidate: PersistentIntent = {
     ...rest,
+    ...(change.localProjectRequest ? { localProjectRequest: change.localProjectRequest } : {}),
     ...(change.summary === undefined ? {} : { summary: change.summary }),
     when: { topic: schedule !== undefined ? TIMER_TOPIC : (change.topic ?? existing.when.topic) },
     ...(change.match === undefined ? {} : { match: change.match }),

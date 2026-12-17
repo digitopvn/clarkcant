@@ -8,6 +8,7 @@ import type {
   MatchCondition,
   PersistentIntent,
   TaskResource,
+  TurnOrigin,
 } from "@clarkcant/contracts";
 import { DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES } from "@clarkcant/contracts";
 import {
@@ -47,6 +48,7 @@ import { polledGithubRepositories } from "./github-polling.ts";
 import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities } from "./peer-capabilities.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
+import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 
 /**
@@ -62,6 +64,8 @@ import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
  */
 
 export interface AutomationToolDeps {
+  origin?: () => TurnOrigin | undefined;
+  userMessageId?: () => string | undefined;
   db: Database;
   nodeId: string;
   principalId: string;
@@ -405,6 +409,14 @@ const FOLDERS_SCHEMA = {
   },
 };
 
+function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
+  if (!schedule || action.kind !== "task" || action.executor || !action.resources.some((r) => r.kind === "repository")) return;
+  const messageId = deps.userMessageId?.();
+  if (!messageId || !deps.origin || (deps.origin() ?? "person") !== "person" ||
+      deps.principalId !== deps.ownerPrincipalId || !ownerProjectRequest(deps, deps.conversationId, deps.principalId, messageId)) return;
+  return { version: 1 as const, messageId };
+}
+
 export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[] {
   const serviceDeps = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.newId };
   const owner = deps.ownerPrincipalId ?? deps.principalId;
@@ -554,7 +566,9 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (handed !== undefined && !handed.ok) return { text: handed.text };
         const remembered = rememberSelfLogins(deps, params.githubSelfLogins);
         if (!remembered.ok) return { text: remembered.text };
+        const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);
         const created = createAutomation(serviceDeps, {
+          ...(localProjectRequest && { localProjectRequest }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,
@@ -650,6 +664,16 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           else return { text: action.kind === "task" ? "a task automation is edited with goal" : "a reminder is edited with message" };
         }
         if (Object.keys(change).length === 0) return { text: "Nothing to change: pass change, summary, match, goal or message." };
+
+        if (current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
+          const request = current.conversationId === deps.conversationId &&
+            projectRequest(deps, current.schedule, change.do ?? current.do);
+          if (!request) return { text: "Change this scheduled project from its original conversation as the local owner." };
+          change.localProjectRequest = request;
+        }
+        if (current?.localProjectRequest && change.state === "paused" && !change.do && !change.match) {
+          change.localProjectRequest = current.localProjectRequest;
+        }
 
         // A task another node runs goes under its own grant: paused or removed, that grant is withdrawn on both nodes;
         // resumed, a new one is written, with the same limits, since a withdrawn grant is never live again.

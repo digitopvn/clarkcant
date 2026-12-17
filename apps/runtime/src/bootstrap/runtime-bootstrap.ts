@@ -347,6 +347,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       // A task that changes a repository works in a worktree kept here, never in the person's own tree.
       worktreesDir: () => join(deps.services.runtime.dataDir, "worktrees"),
       websiteProjects: deps.services.projects,
+      scheduledProjects: deps.services.projects,
       readmeImages: { dataDir: deps.services.runtime.dataDir, projects: deps.services.projects },
       // The same command path the conversation uses, so a worker's command is decided and recorded the same way.
       commandDeps: () => wiring.command.deps,
@@ -617,6 +618,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         // A task asked for while the pack was still loading has been waiting on it; it goes ahead now, once. This runs
         // after the entry point's recovery, which is synchronous after wiring, so a resumed task is never the one
         // recovery calls uncertain.
+        deps.services.automation?.kick();
         const resumed = resumeTasksWaitingOnCapability(deps.services);
         if (resumed.length > 0) {
           process.stderr.write(`resumed ${String(resumed.length)} task(s) that were waiting on the pack\n`);

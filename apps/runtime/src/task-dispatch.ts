@@ -10,6 +10,7 @@ import type {
   Instant,
   Principal,
   TaskId,
+  TaskRecord,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
@@ -42,6 +43,7 @@ import {
 } from "@clarkcant/core";
 import {
   CONTROLLED_CODE_TASK,
+  READ_FILE_QUESTION,
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
@@ -59,7 +61,8 @@ import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
-import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
+import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
+import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
@@ -192,6 +195,8 @@ export interface WorkerModelLaunch {
  */
 export interface WorkerModelSource {
   available(): boolean;
+  /** Check local configuration only, without routing, prompting or claiming provider authentication. */
+  configuredForAttempt?(launch?: WorkerModelLaunch): boolean;
   /**
    * `work.dataClass` is how sensitive the task's own request reads: routing prefers a model allowed to receive it, and
    * never refuses the work for it.
@@ -209,6 +214,7 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
+  scheduledProjects?: ProjectFinderDeps;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -332,6 +338,8 @@ type RootPlan =
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
+  /** Evaluate a local scheduled project before consuming its pending run. */
+  scheduledProjectWait?: (task: TaskRecord) => ScheduledWait | undefined;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -772,6 +780,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    const scheduled = isScheduledProject(deps, task);
+    const changedSchedule = { code: "worker-failed", detail: "Check the timer, model, project access and execution policy." } as const;
+    if (scheduled && (job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
+        scheduledProjectWait(deps, task, "started"))) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
+
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
     const undo = task.origin?.kind === "interactive" ? task.origin.readmeUndo : undefined;
     const hostDraft = gallery || undo;
@@ -960,12 +977,20 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
-    const draftOwner = hostDraft && deps.ownerPrincipalId?.();
-    const grant = draftOwner && admission ? {
-      task, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
+    const writeOwner = (hostDraft || scheduled) && deps.ownerPrincipalId?.();
+    const grant = writeOwner && admission ? {
+      task, principalId: writeOwner, leaseId, epoch: lease.lease.epoch,
       deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       signal: stopped, granted: admission === "granted",
     } : undefined;
+    const stillAuthorized = () => !scheduled || Boolean(launch && grant &&
+      !scheduledProjectWait(deps, task, "started", launch) &&
+      hasDraftGrant(grant, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`));
+    if (!stillAuthorized()) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
     const draftAdmission = grant && gallery ? { ...grant, request: gallery } : undefined;
     const draftGit = async (args: readonly string[], cwd: string) => {
       if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
@@ -984,6 +1009,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         return;
       }
     }
+    const checkout = scheduled && plan.repositories[0]
+      ? await scheduledCheckout(plan.repositories[0], stopped, stillAuthorized).catch(() => undefined)
+      : undefined;
+    if (scheduled && !checkout) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
@@ -992,7 +1025,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
           : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
-              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : {}) });
+              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
@@ -1041,7 +1074,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1155,6 +1188,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
+      if (!stillAuthorized()) {
+        await refuse(job, changedSchedule);
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1167,7 +1204,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // A browser task reads and writes no project: its worker is given the browser and nothing on this disk.
           projectRoots: browsing ? [] : read,
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
-          allowedCapabilityRefs: [...workerCapabilitiesFor(job.capabilityRef)],
+          // The timer's read and local-write permissions do not grant a command channel.
+          allowedCapabilityRefs: scheduled
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(context === undefined ? {} : { contextItems: context.items }),
@@ -1461,6 +1500,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
 
   return {
+    ...(deps.scheduledProjects ? {
+      scheduledProjectWait: (task: TaskRecord) => scheduledProjectWait(deps, task, "pending"),
+    } : {}),
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.
       if (!deps.conductor.db.isOpen) return false;
