@@ -272,6 +272,16 @@ export function dueTimerIntents(db: Database, now: Instant): PersistentIntent[] 
   ).map(intentFromRow);
 }
 
+/** The next active slot beyond the last due-timer scan, read from the (state, next_fire_at) index. */
+export function nextTimerFireAfter(db: Database, after: Instant): Instant | undefined {
+  return oneRow<{ next_fire_at: Instant }>(
+    db,
+    `SELECT next_fire_at FROM persistent_intents
+     WHERE state = 'active' AND next_fire_at > ? ORDER BY next_fire_at LIMIT 1`,
+    after,
+  )?.next_fire_at;
+}
+
 interface RunRow {
   run_id: string;
   intent_id: string;
