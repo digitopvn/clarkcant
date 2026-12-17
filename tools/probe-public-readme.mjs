@@ -20,7 +20,7 @@ import { taskDispatchReports } from "../apps/runtime/src/task-reporting.ts";
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "../packages/contracts/src/index.ts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "../packages/core/src/index.ts";
 import { inspectionGit, managedWorktreePath } from "../packs/project-work/src/index.ts";
-import { createConversation, effectsForTask, getTask, messagesSince } from "../packages/storage/src/index.ts";
+import { createConversation, effectsForTask, getTask, messagesSince, nextMessageSequence } from "../packages/storage/src/index.ts";
 
 const [repository, optIn, ...extra] = process.argv.slice(2);
 assert(/^[\w-]+\/[\w-][\w.-]*$/u.test(repository ?? "") && optIn === "--capture-and-undo" && !extra.length,
@@ -100,29 +100,46 @@ try {
   console.log("Public screenshots:", evidence);
   const tasks = () => db.prepare("SELECT task_id FROM tasks").all().map(({ task_id }) => getTask(db, task_id));
   const attachments = () => db.prepare("SELECT count(*) AS n FROM attachments").get().n;
-  async function send(text) {
+  async function send(text, phase, kind, timeout) {
     await page.locator("[data-composer]").fill(text);
+    const after = nextMessageSequence(db, id) - 1;
     await page.locator("[data-send]").click();
+    const deadline = globalThis.performance.now() + timeout;
+    // A refusal can be plain text. Only a successful task can supply a review control.
+    let task;
+    await expect.poll(() => {
+      const turn = messagesSince(db, id, after);
+      const index = turn.findIndex(({ role }) => role === "user");
+      if (index < 0) return false;
+      task = tasks().find(({ origin }) => origin?.[kind]?.messageId === turn[index].messageId);
+      if (task) return !services.taskDispatch.reportPending(task.taskId);
+      return turn.slice(index + 1).some(({ role }) => role === "assistant");
+    }, { timeout, message: phase + " timed out waiting for a report." }).toBe(true);
+    assert(task, phase + " received a reply without a matching task.");
+    assert.equal(task.state, "succeeded", phase + " task ended in state " + task.state + ".");
+    const card = messagesSince(db, id, after).flatMap(({ blocks }) => blocks)
+      .find((block) => block.type === "task-summary-card" && block.taskId === task.taskId);
+    return { task, card, remaining: Math.max(1, deadline - globalThis.performance.now()) };
   }
-  const completed = new Set();
   const pixels = new Map();
   async function capture(text, count) {
     const start = globalThis.performance.now();
-    await send(text);
+    const phase = count === 1 ? "Public capture" : "Website retake";
+    const { task: current, card, remaining } = await send(text, phase, "websiteCapture", 95_000);
+    const site = current.origin.websiteCapture;
+    if (card?.websitePreview) {
+      assert.fail(site.guidePath ? "Only the homepage was verified. No separate guide image was verified."
+        : "Only the homepage was verified. No eligible guide link was found.");
+    }
+    assert.equal(card?.websiteShots?.length, 2, phase + " did not report two screenshots.");
     const trigger = page.locator("[data-website-preview]");
-    await expect(trigger).toHaveCount(count, { timeout: 95_000 });
+    await expect(trigger).toHaveCount(count, { timeout: remaining });
     await trigger.last().click();
     const shots = page.locator(".cc-website-shots").last().locator("[data-website-preview-image]");
     await expect(shots).toHaveCount(2);
-    const task = tasks();
-    assert.equal(task.length, count);
-    const [current] = task.filter(({ taskId }) => !completed.has(taskId));
-    assert.equal(current.state, "succeeded");
-    const site = current.origin.websiteCapture;
+    assert.equal(tasks().length, count);
     assert.equal(site.repository, repository);
     assert.equal(site.head, head);
-    const card = messagesSince(db, id, 0).flatMap(({ blocks }) => blocks)
-      .find((block) => block.type === "task-summary-card" && block.taskId === current.taskId);
     const row = db.prepare("SELECT document FROM runs WHERE task_id = ? AND run_id = ?").get(current.taskId, card.cardId);
     const { evidence } = JSON.parse(row.document);
     assert.deepEqual(evidence.map(({ ref }) => ref), count === 1 ? [site.origin, site.origin + site.guidePath] : [site.origin]);
@@ -131,7 +148,6 @@ try {
       changed.map(({ preview }) => ({ digest: preview.digest, verdict: "verified" })));
     const images = await checkedImages(shots, card.websiteShots.map(({ preview }) => preview.digest));
     const elapsed = Math.round(globalThis.performance.now() - start);
-    completed.add(current.taskId);
     assert.equal(attachments(), 0);
     await clean(checkout);
     console.log("Capture", count, elapsed, "ms", images);
@@ -180,13 +196,14 @@ try {
   assert.equal(tasks().length, 2);
   await clean(checkout);
   const start = globalThis.performance.now();
-  await send("Add these screenshots to the " + project + " README.");
+  const { task: draft, card, remaining } = await send(
+    "Add these screenshots to the " + project + " README.", "README draft", "readmeImages", 90_000,
+  );
+  assert(card?.readmeReview, "README draft did not report a review.");
   const review = page.locator("[data-readme-review]");
-  await review.waitFor({ timeout: 90_000 });
+  await review.waitFor({ timeout: remaining });
   const draftMs = Math.round(globalThis.performance.now() - start);
   assert.equal(tasks().length, 3);
-  const draft = tasks().find((task) => task.origin?.readmeImages);
-  assert.equal(draft?.state, "succeeded");
   assert.equal(draft.origin.readmeImages.count, 2);
   assert.deepEqual(effectsForTask(db, draft.taskId).map(({ state, submitAttempts }) => [state, submitAttempts]), [["confirmed", 1]]);
   const tree = managedWorktreePath(worktreesDir, draft.taskId, checkout);
