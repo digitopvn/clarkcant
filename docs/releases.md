@@ -134,7 +134,7 @@ the merge gate (`.github/required-checks.json`) is unchanged.
   - the job summary;
   - the `release-plan` artifact (`plan.json`, `notes.md`).
 - **quality gate** runs only when the plan releases something. It stamps the planned version and history into its
-  checkout, then runs `pnpm run verify`.
+  checkout, checks the [Chromium process sandbox](../tools/ci-chromium-sandbox.sh) on the hosted Linux runner, then runs `pnpm run verify`.
 
 No job has write permission, an environment or a secret, and none creates a tag or a release.
 
