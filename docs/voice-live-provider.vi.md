@@ -112,6 +112,12 @@ Chỉ nhận được khung âm thanh chưa đủ để xác nhận loa đã ph�
 
 Trong lúc Clark đọc câu hỏi, chỉ nói “dừng” hoặc “stop”. Kiểm tra âm thanh đã ngắt và câu hỏi vẫn đang chờ. Sau đó trả lời câu hỏi và kiểm tra câu trả lời chỉ được ghi nhận một lần. Lệnh ngắt tiếng phải giữ nguyên các tác vụ đang chạy. Để kiểm tra riêng hành vi này, cho hai tác vụ chạy đồng thời rồi xem lại cả hai trạng thái sau khi ngắt tiếng. Ghi nguồn âm thanh, thiết bị, thời gian đến khi loa im và kết quả từng tác vụ. Kiểm thử tự động tại cổng giọng nói chưa đo độ trễ của loa.
 
+## Kiểm tra nút Kết thúc khi Clark đang nói
+
+Trong lúc Clark đọc một câu trả lời dài, hãy tắt micro. Kiểm tra âm thanh đầu vào ngừng truyền và truyền lại khi bật micro. Trong lúc Clark vẫn nói, nhấn **Kết thúc**. Máy phải ngừng thu âm và dừng phát cả phần lời đang chờ ngay tại chỗ, kể cả khi máy chủ phản hồi chậm. Kiểm tra âm thanh đến muộn không phát ra, số tin nhắn đã ghi vẫn được trả về khi còn kết nối và phiên mới vẫn phát được tiếng.
+
+Khi ngắt lời, đo riêng thời gian từ lúc bắt đầu nói đến khi nhận tín hiệu ngắt và từ tín hiệu đó đến khi máy ngừng phát. Với **Kết thúc**, tính từ lúc nhấn nút. Sự kiện âm thanh của trình duyệt cho biết lúc ứng dụng ngừng xếp hàng hoặc phát các mẫu âm thanh. Để đo lúc loa thực sự im, hãy dùng loa vật lý và một bản ghi âm riêng.
+
 ## Hỏi về tệp đã chọn
 
 Giữ cấu hình mic ở trên và đổi tệp WAV. Hãy nói “Hãy đọc tệp đính kèm và trả lời chính xác mã kiểm tra trong đó.” Đổi bộ lọc thành `--grep "spoken file question"`. Bài kiểm thử tải lên tệp văn bản chứa mã ngẫu nhiên mới, phát câu hỏi qua mic, chờ xác nhận đã lưu rồi kiểm tra mã trong câu trả lời trước và sau khi tải lại trang. Nhà cung cấp mô hình nhận nội dung tệp. Bản ghi âm không có đáp án. Chạy riêng từng bài kiểm thử mic với bản ghi phù hợp.
