@@ -213,6 +213,8 @@ Following the diagram, the Finder is a control extension of Main Pi. The default
 
 For a scheduled edit, the model can only [create a local timer](../apps/runtime/src/model-turn.ts) for that checkout. The host rechecks the binding on each attempt and limits creation to one timer per request unless it recognizes multiple explicit delays. Recurrence requires an explicit request. [Each run](../apps/runtime/src/scheduled-project-scope.ts) still needs read and local-write authority. These checks cover recognized wording only. Follow-up turns, replacement of an approved root itself and isolation of general shell or terminal commands remain separate concerns.
 
+When the model calls [find_project](../apps/runtime/src/project-finder.ts), the host limits subsequent tools to approved project lookups, clarification and stopping work while the lookup is pending. Only one live exact match with no other candidates clears that lookup. A miss, an incomplete refresh, a recent suggestion or an ambiguous result keeps the restriction through retries and model fallback for this message. A separate message can request a wider search. This does not stop tools that started before the lookup or isolate a shell.
+
 Mandatory constraints for this layer:
 
 - Jev sees only **sanitized state**: the intent, and each candidate as a short description with an opaque id (no raw rows, no secrets, no full transcript). The state is an object with named fields and a size limit; local-only mode turns off external calls entirely.

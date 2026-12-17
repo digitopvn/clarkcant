@@ -959,10 +959,9 @@ export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () 
     name: "find_project",
     label: "Tìm thư mục project",
     description:
-      "Find a project or folder on this machine by name, alias or topic. Returns names and paths " +
-      "relative to the home directory. Use it when the user names a project without giving a path. " +
-      "Pass refresh: true when you can see a folder on disk that this tool does not know yet — that rebuilds " +
-      "the index from the machine's folders first, and a full scan takes a while.",
+      "Find a project or folder by name, alias or topic within approved roots. Paths are relative to a root. " +
+      "Use it when the user names a project without giving a path. Pass refresh: true to rescan approved roots. " +
+      "If the result asks for clarification, ask the person for the approved directory and wait for a new message.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -973,7 +972,7 @@ export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () 
         refresh: {
           type: "boolean",
           description:
-            "Rebuild the index from the machine before searching, when you can see something this tool does not know.",
+            "Rebuild the index from approved folders before searching.",
         },
       },
     },
@@ -988,20 +987,14 @@ export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () 
           ? params.kind
           : undefined;
 
-      /*
-       * A rebuild on request.
-       *
-       * The index is built at startup, so anything created since then — a clone, most often — is invisible to
-       * this tool until the node restarts. The model is the one that can see the disk, through search_files, so
-       * the model is the one that should be able to say "look again". Opt-in, because a scan of every drive is
-       * slow enough that doing it on every lookup would be worse than a stale index.
-       */
+      // A checkout created since startup may need a fresh scan of the approved roots.
       let rebuilt: string | undefined;
       if (params.refresh === true) {
         const outcome = await refreshProjectIndex(deps, {});
-        rebuilt =
-          `Rebuilt the index: ${outcome.scanned} scanned, ${outcome.kept} already known, ${outcome.removed} gone` +
-          (outcome.truncated || outcome.stoppedEarly ? " — the scan stopped early, so it is still partial" : "");
+        rebuilt = `Rebuilt the index: ${outcome.scanned} scanned, ${outcome.kept} already known, ${outcome.removed} gone`;
+        if (outcome.truncated || outcome.stoppedEarly) {
+          return { text: rebuilt + " — the scan stopped early. Ask for the approved directory path." };
+        }
       }
       const prefix = rebuilt === undefined ? "" : `${rebuilt}\n`;
 

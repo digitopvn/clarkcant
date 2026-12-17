@@ -115,6 +115,44 @@ describe("a turn the provider refused", () => {
 });
 
 describe("falling back when the chosen model refuses", () => {
+  it("holds the fallback during a project lookup and ignores a late match from the previous message", async () => {
+    let begin!: () => () => void;
+    let earlier!: () => void;
+    const answers: string[] = [];
+    class LookupRefusal extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string): Promise<void> {
+        if (this.prompted.length === 0) {
+          earlier = begin();
+        } else {
+          if (this.prompted.length === 2) {
+            begin();
+            earlier();
+          }
+          answers.push(await this.callTool(sessionId, "search_files", { query: "example" }));
+        }
+        await super.prompt(sessionId, text);
+      }
+    }
+    const adapter = new LookupRefusal({ script: ["OK", "OK", "OK"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: ({ beginProjectLookup }) => {
+        begin = beginProjectLookup;
+        return [{
+          name: "search_files", label: "Search", description: "Search", parameters: { type: "object", properties: {} },
+          execute: async () => ({ text: "search started" }),
+        }];
+      },
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, text: "Check my project" };
+    const result = await turn!.answer({ ...input, messageId: "m1" });
+    expect(result.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    await turn!.answer({ ...input, messageId: "m2" });
+    await turn!.answer({ ...input, messageId: "m3", text: "Search all drives for example" });
+    expect(answers).toEqual([expect.stringContaining("lookup is unresolved"), expect.stringContaining("lookup is unresolved"), "search started"]);
+  });
+
   it("keeps a command restriction from an accepted steer through a provider retry", async () => {
     class SteeredRefusal extends RefusingAdapter {
       override async prompt(sessionId: string, text: string): Promise<void> {

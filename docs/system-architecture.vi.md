@@ -213,6 +213,8 @@ Finder là control extension của Main Pi theo sơ đồ. Root mặc định l�
 
 Khi người dùng hẹn giờ sửa tệp, mô hình chỉ có thể [tạo lịch cục bộ](../apps/runtime/src/model-turn.ts) cho đúng kho đó. Máy chủ kiểm tra lại kho mỗi lần thử và chỉ cho tạo một lịch cho mỗi yêu cầu, trừ khi nhận diện được nhiều khoảng chờ được nêu rõ. Chỉ tạo lịch lặp lại khi có yêu cầu rõ ràng. [Mỗi lần chạy](../apps/runtime/src/scheduled-project-scope.ts) vẫn cần quyền đọc và ghi cục bộ. Các kiểm tra này chỉ áp dụng cho những cách diễn đạt đã nhận diện được. Lượt tiếp theo, trường hợp chính thư mục gốc được phép bị thay thế và việc cô lập lệnh trong shell hoặc terminal vẫn cần được xử lý riêng.
 
+Khi mô hình gọi [find_project](../apps/runtime/src/project-finder.ts), trong lúc chờ kết quả, máy chủ chỉ cho phép tra cứu tiếp trong phạm vi được duyệt, hỏi làm rõ hoặc dừng tác vụ. Chỉ một kết quả khớp chính xác, còn hợp lệ và không có ứng viên khác mới gỡ hạn chế của lần tra cứu đó. Nếu không tìm thấy, quét dở, chỉ có gợi ý dùng gần đây hoặc có nhiều lựa chọn, giới hạn vẫn áp dụng khi thử lại hay đổi mô hình trong cùng tin nhắn. Người dùng có thể yêu cầu tìm rộng hơn bằng tin nhắn mới. Cơ chế này không dừng công cụ đã chạy trước khi tra cứu và không cô lập shell.
+
 Ràng buộc bắt buộc cho lớp này:
 
 - Jev chỉ thấy **state đã sanitize**: intent, và mỗi candidate là một mô tả ngắn có id opaque (không raw rows, không secret, không full transcript). State là object có tên trường, giới hạn kích thước; local-only mode tắt hẳn call ngoài.
