@@ -213,34 +213,40 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   }
 
   async connect(input: { sessionId: string; tokenProvider: () => Promise<string> }): Promise<void> {
-    if (this.#socket !== undefined) {
+    if (this.#socket !== undefined || this.#pendingReady !== undefined) {
       throw new Error("this adapter is already connected; create a new one for a new session");
     }
 
     this.#sessionId = input.sessionId;
-    this.#setState("connecting");
-
-    const credential = await input.tokenProvider();
-    if (credential === "") {
-      this.#setState("failed");
-      throw new Error("no credential was provided for the live session");
-    }
-
-    const ready = new Promise<void>((resolve, reject) => {
-      this.#pendingReady = { resolve, reject };
+    // Disconnect must settle connect even when the credential provider never responds.
+    return new Promise<void>((resolve, reject) => {
+      const pending = { resolve, reject };
+      this.#pendingReady = pending;
+      this.#setState("connecting");
+      void this.#open(input.tokenProvider).catch((cause) => {
+        if (this.#pendingReady !== pending) return;
+        this.#rejectPending(cause);
+        this.#setState("failed");
+      });
     });
+  }
+
+  async #open(tokenProvider: () => Promise<string>): Promise<void> {
+    const pending = this.#pendingReady;
+    if (pending === undefined) return;
+    const credential = await tokenProvider();
+    if (this.#pendingReady !== pending) return;
+    if (credential === "") throw new Error("no credential was provided for the live session");
 
     const socket = this.#createSocket(`${this.#endpoint}?key=${encodeURIComponent(credential)}`);
     this.#socket = socket;
     this.#wireSocket(socket);
-
-    await ready;
   }
 
   async disconnect(): Promise<void> {
     const socket = this.#socket;
     this.#socket = undefined;
-    this.#pendingReady = undefined;
+    this.#rejectPending(new Error("the live session was disconnected before setup completed"));
     if (socket !== undefined) {
       socket.close();
     }
@@ -345,6 +351,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
 
   #wireSocket(socket: LiveSocket): void {
     socket.onOpen(() => {
+      if (this.#socket !== socket) return;
       // The setup message must be the first thing on the socket, so it is sent here rather than
       // from `connect` after an await that could let something else slip in first.
       socket.send(
@@ -359,42 +366,51 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      for (const event of parseServerMessage(payload)) this.#apply(event);
+      for (const event of parseServerMessage(payload)) {
+        if (this.#socket !== socket) return;
+        this.#apply(event);
+      }
     });
 
     socket.onError((message) => {
-      this.#setState("failed");
+      if (this.#socket !== socket) return;
       this.#rejectPending(new Error(`live voice transport failed: ${message}`));
+      this.#setState("failed");
     });
 
     socket.onClose((info) => {
+      if (this.#socket !== socket) return;
       this.#socket = undefined;
       if (this.#state !== "ended" && this.#state !== "failed") {
         // An unexpected close is a failure, not an ending. Reporting it as "ended" would make a
         // dropped connection look like a session the user finished.
-        this.#setState("failed");
         this.#rejectPending(
           new Error(`live voice socket closed unexpectedly (${info.code}${info.reason === "" ? "" : `: ${info.reason}`})`),
         );
+        this.#setState("failed");
       }
     });
   }
 
   #rejectPending(cause: Error): void {
     const pending = this.#pendingReady;
-    this.#pendingReady = undefined;
     // Only meaningful while `connect` is still awaiting; after setup there is nothing pending to
     // fail, and the state listeners report the failure instead.
-    pending?.reject(cause);
+    if (pending === undefined) return;
+    this.#pendingReady = undefined;
+    pending.reject(cause);
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
   }
 
   #apply(event: LiveEvent): void {
     switch (event.kind) {
       case "ready": {
-        this.#setState("listening");
         const pending = this.#pendingReady;
         this.#pendingReady = undefined;
         pending?.resolve();
+        this.#setState("listening");
         return;
       }
       case "voiceActivity": {
@@ -438,6 +454,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "providerError": {
+        this.#rejectPending(new Error("the live voice provider refused setup"));
         this.#setState("failed");
         return;
       }

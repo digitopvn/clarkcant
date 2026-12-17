@@ -293,7 +293,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   }
 
   async start(input: { sessionId: string; tokenProvider: () => Promise<string>; context?: RecognitionContext }): Promise<void> {
-    if (this.#tokenProvider !== undefined) {
+    if (this.#tokenProvider !== undefined || this.#stopped) {
       throw new Error("this recognizer is already started; create a new one for a new session");
     }
     this.#sessionId = input.sessionId;
@@ -304,6 +304,8 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#tokenProvider = undefined;
+    this.#context = undefined;
     const socket = this.#socket;
     this.#socket = undefined;
     this.#clearSetupTimer();
@@ -314,9 +316,9 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     // stopped waiting gets its connection closed.
     const pending = this.#pendingReady;
     this.#pendingReady = undefined;
+    pending?.reject(new Error("the recognizer was stopped before it was listening"));
     socket?.close();
     if (this.#state !== "failed") this.#setState("ended");
-    pending?.reject(new Error("the recognizer was stopped before it was listening"));
   }
 
   sendAudio(frame: Uint8Array): void {
@@ -370,19 +372,20 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   async #open(): Promise<void> {
     const tokenProvider = this.#tokenProvider;
     if (tokenProvider === undefined) throw new Error("the recognizer was never started");
-    this.#setState(this.#reopens > 0 ? "reconnecting" : "connecting");
+    return new Promise<void>((resolve, reject) => {
+      this.#pendingReady = { resolve, reject };
+      this.#setState(this.#reopens > 0 ? "reconnecting" : "connecting");
+      if (this.#stopped) return;
+      void this.#connect(tokenProvider).catch((cause) => this.#rejectPending(cause));
+    });
+  }
 
+  async #connect(tokenProvider: () => Promise<string>): Promise<void> {
     const credential = await tokenProvider();
-    if (credential === "") {
-      this.#setState("failed");
-      throw new Error("no credential was provided for the transcription session");
-    }
-    if (this.#stopped) throw new Error("the recognizer was stopped before it was listening");
+    if (this.#stopped) return;
+    if (credential === "") throw new Error("no credential was provided for the transcription session");
     const vocabulary = transcribeVocabulary(this.#context);
     this.#readyAtMs = undefined;
-    const ready = new Promise<void>((resolve, reject) => {
-      this.#pendingReady = { resolve, reject };
-    });
     const socket = this.#createSocket(`${this.#endpoint}?key=${encodeURIComponent(credential)}`);
     this.#socket = socket;
     // A provider that accepts the connection and never completes setup must not hold the session open: past the
@@ -391,18 +394,19 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#setupTimer = setTimeout(() => {
       this.#setupTimer = undefined;
       if (this.#socket !== socket || this.#readyAtMs !== undefined) return;
-      this.#socket = undefined;
-      socket.close();
       this.#rejectPending(new Error(`transcription setup did not complete within ${this.#setupTimeoutMs} ms`));
     }, this.#setupTimeoutMs);
 
     socket.onOpen(() => {
+      if (this.#socket !== socket) return;
       socket.send(JSON.stringify(buildTranscribeSetupMessage({ model: this.model, vocabulary })));
       this.#contextApplied = vocabulary.length > 0;
     });
     socket.onMessage((payload) => {
-      if (this.#socket !== socket) return;
-      for (const event of parseTranscribeMessage(payload)) this.#apply(event);
+      for (const event of parseTranscribeMessage(payload)) {
+        if (this.#socket !== socket) return;
+        this.#apply(event);
+      }
     });
     socket.onError((message) => {
       if (this.#socket !== socket) return;
@@ -413,8 +417,6 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       this.#socket = undefined;
       this.#closed(info);
     });
-
-    await ready;
   }
 
   /**
@@ -444,6 +446,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#reopens += 1;
     this.#carry = this.#interim;
     this.#open().catch(() => {
+      if (this.#stopped) return;
       this.#backlog = [];
       this.#backlogBytes = 0;
       this.#setState("failed");
@@ -510,8 +513,12 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     const pending = this.#pendingReady;
     this.#pendingReady = undefined;
     if (pending === undefined) return;
-    this.#setState("failed");
     pending.reject(cause);
+    this.#clearSetupTimer();
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
+    this.#setState("failed");
   }
 
   #apply(event: TranscribeEvent): void {

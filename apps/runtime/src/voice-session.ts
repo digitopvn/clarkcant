@@ -639,6 +639,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * any revision of one already taken, which is what keeps a late or repeated final from becoming a second message.
      */
     let recognizer: SpeechRecognitionAdapter | undefined;
+    let recognizerReady: Promise<void> | undefined;
+    let cancelRecognizerStart: (() => void) | undefined;
     let recognitionQueue: Promise<void> = Promise.resolve();
     const settledUtterances = new Set<string>();
     /** The newest interim hypothesis not yet final, kept so a session that closes mid-sentence does not lose it. */
@@ -650,6 +652,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let recognitionContext: RecognitionContext | undefined;
     /** Set when the session starts closing, so a final the recognizer flushes on the way out is not dispatched. */
     let closing = false;
+    const currentSession = () => !closing && active?.sessionId === sessionId && ws.readyState === ws.OPEN;
 
     /*
      * Whether the agent has asked for something to be said, and has not finished saying it.
@@ -1508,11 +1511,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
+    let finishing = false;
     const finish = async (): Promise<void> => {
+      if (finishing) return;
+      finishing = true;
       closing = true;
+      cancelRecognizerStart?.();
       forgetReview();
       picks?.cancel();
       selectionLifetime.abort();
+      const disconnecting = adapter?.disconnect().catch(() => undefined);
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
       await recognitionQueue;
@@ -1520,18 +1528,23 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Only the socket that owns the slot may release it. A refused second socket closes too,
       // and clearing the slot unconditionally here would end a session that is still running —
       // which is how this was found.
-      if (active?.sessionId === sessionId) active = undefined;
+      if (active?.sessionId === sessionId) {
+        active = undefined;
+        if (options.voiceLiveUtterance) delete options.voiceLiveUtterance.sendUserText;
+      }
       const stopping = recognizer;
       recognizer = undefined;
       utteranceAudio?.clear();
       await Promise.all([
-        adapter?.disconnect().catch(() => undefined),
+        disconnecting,
+        recognizerReady,
         stopping?.stop().catch(() => undefined),
       ]);
       send({ type: "ended", recordedMessages });
     };
 
     ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (closing || ws.readyState !== ws.OPEN) return;
       if (!authenticated) {
         if (isBinary) {
           // Audio before authentication never reaches the provider.
@@ -1542,7 +1555,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
-      if (closing) return;
       if (isBinary) {
         const frame = new Uint8Array(data as Buffer);
         if (picks && (muted || !picks.audio(frame.byteLength))) return discardPicks();
@@ -1690,6 +1702,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       authenticated = true;
       active = { sessionId, holder };
       adapter = createAdapter();
+      let gatewayReady = false;
+      const failStartup = (): void => {
+        if (!currentSession()) return;
+        void finish();
+        // A transport failure can include the credential-bearing URL.
+        deny("VOICE_CONNECT_FAILED", "the live voice session could not be opened", {}, CLOSE_TRY_LATER);
+      };
 
       // Wire up live-provider test utterance injection if the service is available.
       //
@@ -1703,6 +1722,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // takes once transcription is done, and puts the real agent model in charge of the decision.
       if (options.voiceLiveUtterance !== undefined) {
         options.voiceLiveUtterance.sendUserText = (text: string) => {
+          if (!currentSession()) return;
           forgetReview();
           liveText += text;
           askLive(now());
@@ -1710,6 +1730,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       adapter.onStateChange((state) => {
+        if (!currentSession()) return;
+        // Live can connect and then stop while the recognizer is still opening. The page
+        // starts microphone capture on ready and ignores provider states before that.
+        if (!gatewayReady && (state === "failed" || state === "ended")) return failStartup();
         if (state === "failed" || state === "reconnecting" || state === "ended") {
           forgetReview();
           if (picks) return discardPicks();
@@ -1718,7 +1742,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (state !== "speaking") awaitingSpeech = false;
         send({ type: "state", state });
       });
+      if (!currentSession()) return;
       adapter.onPlaybackInterrupted?.(() => {
+        if (!currentSession()) return;
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
         // A provider may already be listening while the browser still has queued audio.
         if (!playing()) return;
@@ -1738,7 +1764,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
       });
       adapter.onTranscript((fragment) => {
-        if (closing) return;
+        if (!currentSession()) return;
         if (fragment.role === "user" && recognizer !== undefined) {
           // The dedicated recognizer is the source of the person's words. The live reading of the same audio is
           // kept only as the fallback for the utterance in progress, should the recognizer fail in the middle of it.
@@ -1781,7 +1807,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           ? Promise.resolve()
           : buildContext({ conversationId }).then(
               (context) => {
-                recognitionContext = context;
+                if (currentSession()) recognitionContext = context;
               },
               () => undefined,
             );
@@ -1793,64 +1819,62 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const startRecognizer = async (): Promise<void> => {
         const create = options.createRecognizer;
         if (create === undefined) return;
-        const candidate = create();
-        candidate.onUtterance(onRecognized);
-        candidate.onStateChange((state) => {
-          if (recognizer === candidate && state === "reconnecting") {
-            forgetReview();
-            if (picks) return discardPicks();
-          }
-          if (state === "failed" && recognizer === candidate) recognizerLost();
-        });
+        let candidate: SpeechRecognitionAdapter | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // One deadline covers both the vocabulary and the connection. Ending the session releases
+        // either wait, even when a provider cannot settle its own start until stop is called.
+        const interrupted = new Promise<never>((_, reject) => {
+          cancelRecognizerStart = () => reject(new Error("the session ended"));
+          timer = setTimeout(() => reject(new Error("the recognizer did not open in time")), options.recognizerStartTimeoutMs ?? DEFAULT_RECOGNIZER_START_TIMEOUT_MS);
+        });
         try {
-          await contextReady;
+          await Promise.race([contextReady, interrupted]);
+          if (!currentSession()) return;
+          candidate = create();
+          let unavailable = false;
+          candidate.onUtterance(onRecognized);
+          candidate.onStateChange((state) => {
+            if (!currentSession()) return;
+            if (state === "failed" || state === "ended") {
+              if (recognizer === candidate) return recognizerLost();
+              // A terminal callback can race the continuation of a successful start.
+              unavailable = true;
+              cancelRecognizerStart?.();
+            }
+            if (recognizer === candidate && state === "reconnecting") {
+              forgetReview();
+              if (picks) return discardPicks();
+            }
+          });
+          if (unavailable) return;
           const context = recognitionContext;
-          const starting = candidate.start({ sessionId, tokenProvider: async () => credential, ...(context === undefined ? {} : { context }) });
-          // Abandoned on a timeout, which stops the candidate: its later rejection is expected.
-          starting.catch(() => undefined);
-          // The session's `ready` waits for this, so a recognizer that never finishes opening must not hold the
-          // session closed: past the bound it is a recognizer that could not open, and the live transcription is used.
           await Promise.race([
-            starting,
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new Error("the recognizer did not open in time")), options.recognizerStartTimeoutMs ?? DEFAULT_RECOGNIZER_START_TIMEOUT_MS);
-            }),
+            candidate.start({ sessionId, tokenProvider: async () => credential, ...(context === undefined ? {} : { context }) }),
+            interrupted,
           ]);
-          if (closing) {
-            await candidate.stop();
-            return;
-          }
+          if (!currentSession() || unavailable) return;
           candidate.setMuted(muted);
           recognizer = candidate;
         } catch {
-          await candidate.stop().catch(() => undefined);
+          if (!currentSession()) return;
           // Named without the provider's message: a transport error can carry the request it failed on.
           process.stderr.write("voice: the dedicated recognizer could not open, so this session uses the live session's transcription\n");
         } finally {
+          cancelRecognizerStart = undefined;
           if (timer !== undefined) clearTimeout(timer);
+          if (candidate !== undefined && candidate !== recognizer) await candidate.stop().catch(() => undefined);
         }
       };
-      const recognizerReady = startRecognizer();
+      recognizerReady = startRecognizer();
 
       try {
         // The adapter asks for the credential rather than being handed one at construction, so
         // the window in which it exists is the length of this call.
-        await adapter.connect({ sessionId, tokenProvider: async () => credential });
-        await recognizerReady;
-      } catch (cause) {
-        closing = true;
-        void recognizerReady.then(() => recognizer?.stop().catch(() => undefined));
-        authenticated = false;
-        active = undefined;
-        deny(
-          "VOICE_CONNECT_FAILED",
-          cause instanceof Error ? cause.message : "the live voice session could not be opened",
-          {},
-          CLOSE_TRY_LATER,
-        );
-        return;
+        await Promise.all([adapter.connect({ sessionId, tokenProvider: async () => credential }), recognizerReady]);
+      } catch {
+        return failStartup();
       }
+      if (!currentSession()) return;
 
       if (picks) {
         const input = recognizer ?? adapter;
@@ -1859,7 +1883,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (picks && !closing && !picks.activity(event)) discardPicks();
         });
       }
-      send({
+      gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
         sessionId,

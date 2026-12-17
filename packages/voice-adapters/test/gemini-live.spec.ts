@@ -135,6 +135,26 @@ describe("the setup message", () => {
 });
 
 describe("the credential", () => {
+  it("disconnects while the credential is pending and never opens a socket with the late result", async () => {
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const sockets: FakeSocket[] = [];
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    const connected = adapter.connect({ sessionId: "voice-1", tokenProvider: () => credential });
+    await adapter.disconnect();
+    await expect(connected).rejects.toThrow(/disconnect/);
+    supply(CREDENTIAL);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sockets).toHaveLength(0);
+    expect(adapter.state).toBe("ended");
+  });
+
   it("travels in the socket URL and in no message body", async () => {
     const { adapter, socket, connected, url } = await begin();
     socket.open();
@@ -297,6 +317,36 @@ describe("state", () => {
     await adapter.disconnect();
     expect(adapter.state).toBe("ended");
     expect(socket.closed).toBe(true);
+  });
+
+  it("rejects a pending setup on disconnect and ignores late events from that socket", async () => {
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    const states: VoiceState[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    adapter.onStateChange((state) => states.push(state));
+    await adapter.disconnect();
+    await expect(connected).rejects.toThrow(/disconnect/);
+    expect(socket.closed).toBe(true);
+
+    socket.open();
+    socket.deliver({ setupComplete: {}, serverContent: { inputTranscription: { text: "too late" } } });
+    socket.fail("late error");
+    socket.drop();
+    expect(socket.sent).toEqual([]);
+    expect(states).toEqual(["connecting", "ended"]);
+    expect(fragments).toEqual([]);
+  });
+
+  it("rejects a provider refusal during setup without passing through the provider message", async () => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ error: { message: CREDENTIAL } });
+    await expect(connected).rejects.toThrow(/setup/);
+    await expect(connected).rejects.not.toThrow(CREDENTIAL);
+    expect(socket.closed).toBe(true);
+    socket.deliver({ setupComplete: {} });
+    expect(adapter.state).toBe("failed");
   });
 });
 
