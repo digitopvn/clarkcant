@@ -555,6 +555,30 @@ for (const [text, pair] of [
   });
 }
 
+it("names one distinct eligible backup guide before approval and never accepts a model-supplied replacement", async () => {
+  const origin = "https://" + "team-".repeat(10) + "docs.multix.invalid";
+  const paths = ["/guide/intro", "/guide/intro", "/guide/delete-account", "/guide/tools/", "/guide/other"];
+  index("Multix", "first", true, "# Multix\n\n" + paths.map((path) => "[Guide](" + origin + path + ")").join("\n\n"));
+  policy("media-capture", "ask");
+  const id = message("Take some screenshots of the Multix website.");
+  const taskId = requested(id)!;
+  const tool = createWebsiteCaptureTool(inputs(id), async () => origin);
+  expect((await tool.execute({ project: "Multix", alternateGuidePath: "/guide/other" })).text).toContain("Chưa bắt đầu");
+  await tool.execute({ project: "Multix" });
+  expect(await dispatcher.drain(20_000)).toBe(true);
+  const task = taskRecordSchema.parse(getTask(projects.db, taskId));
+  expect(task.state).toBe("waiting_approval");
+  expect(task.goal).toContain(origin + "/guide/intro");
+  expect(task.goal).toContain(origin + "/guide/tools/");
+  expect(task.goal).not.toMatch(/delete-account|other/);
+  const approval = oneRow<{ operation_description: string }>(projects.db,
+    "SELECT operation_description FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId);
+  expect(approval?.operation_description).toBe(task.goal);
+  expect(task.parkedReason?.length).toBeLessThanOrEqual(500);
+  expect(task.origin).toMatchObject({ websiteCapture: { guidePath: "/guide/intro", alternateGuidePath: "/guide/tools/" } });
+  expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+});
+
 for (const change of ["access", "capture", "project"] as const) {
   it(`refuses the parked capture if ${change} changes before approval`, async () => {
     index("Multix", "first", true);

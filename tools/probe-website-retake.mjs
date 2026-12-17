@@ -99,7 +99,10 @@ try {
   const initial = await pair(initialId);
   const [home, guide] = initial.card.websiteShots;
   assert.deepEqual([home.slot, guide.slot], ["overview", "section"]);
-  assert.deepEqual(initial.evidence.map(({ ref }) => ref), [site.origin, site.origin + site.guidePath]);
+  assert(site.guidePath);
+  const path = [site.guidePath, site.alternateGuidePath].find((entry) => entry && site.origin + entry === initial.evidence[1]?.ref);
+  assert(path, "The guide must be a document named before approval.");
+  assert.deepEqual(initial.evidence.map(({ ref }) => ref), [site.origin, site.origin + path]);
 
   function reviewFor(card, shots) {
     return websiteReviewSchema.parse({
@@ -164,6 +167,9 @@ try {
   const turn = await retake(initial.card, swapped);
   assert.equal(turn.body.resolution, "task-dispatched");
   const result = await pair(turn.body.taskId);
+  const selected = getTask(db, turn.body.taskId).origin.websiteCapture;
+  assert.equal(selected.guidePath, path);
+  assert.equal(selected.alternateGuidePath, undefined);
   const [kept, fresh] = result.card.websiteShots;
   assert.deepEqual(kept, guide);
   assert(result.bytes[0].equals(initial.bytes[1]), "The guide bytes changed.");

@@ -1053,17 +1053,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             scheduled ? (locale === "vi"
               ? `Đọc kho Git ${plan.repositories[0]} và sửa tệp trong một bản làm việc riêng cho lượt hẹn này.\n${task.goal}`
               : `Read the Git repository ${plan.repositories[0]} and edit files in a separate checkout for this occurrence.\n${task.goal}`) :
-            website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake) :
+            website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake, website.alternateGuidePath) :
             hostDraft || edit ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
+          const approvalText = hostText(locale).approvals.needsApproval(effectDescription);
           // The task's short status is bounded. The host inbox carries the full repository and goal.
           const parkedReason = scheduled
             ? locale === "vi" ? "Mở hộp thư để duyệt việc đọc và sửa kho Git cho lượt hẹn này."
               : "Open the inbox to review reading and editing the Git repository for this occurrence."
             : edit ? locale === "vi" ? "Mở hộp thư để duyệt bản sửa riêng cho tệp đã chọn."
               : "Open the inbox to review the proposed edit to the selected file in a separate checkout."
-            : hostText(locale).approvals.needsApproval(effectDescription);
+            : website && approvalText.length > 500
+              ? locale === "vi" ? "Mở hộp thư để kiểm tra địa chỉ và duyệt yêu cầu chụp trang web."
+                : "Open the inbox to check the addresses and approve the website capture."
+            : approvalText;
           // Park first, and only request the approval - and tell the conversation - if the park itself
           // lands. A task that is no longer `running` when this gate reaches it (stopped, or parked by some
           // other path in the meantime) must not gain an approval nobody can ever decide for real: an

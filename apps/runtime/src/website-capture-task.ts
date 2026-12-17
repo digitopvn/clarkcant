@@ -26,7 +26,7 @@ export const PUBLIC_HOMEPAGE: Omit<CapabilityDescriptor, "executionNodeId" | "re
 
 type Card = ReturnType<typeof taskSummaryCardSchema.parse>;
 type Frame = { pointer: NonNullable<Card["websitePreview"]>; artifact: BrowserCaptureArtifact };
-type Preview = { card: Card; request: CaptureRequest; frames: Frame[]; granted: boolean };
+type Preview = { card: Card; request: CaptureRequest; frames: Frame[]; granted: boolean; capturedGuidePath?: string };
 
 // Keep bounded, volatile pixels separate from both the attachment store and durable evidence.
 const previews = new WeakMap<Database, Map<string, Preview>>();
@@ -58,8 +58,9 @@ function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principa
   const matches = origin?.kind === "interactive" && !origin.sites && !origin.readmeImages && !origin.readmeUndo &&
     !task.resources?.length && task.homeNodeId === deps.nodeId && task.executionNodeId === deps.nodeId &&
     origin.turnOrigin === "person" && origin.principalId === principalId && isDeepStrictEqual(origin.websiteCapture, request) &&
-    (["vi", "en"] as const).some((locale) => task.goal === websiteCaptureGoal(request.name, request.origin, locale, request.guidePath, request.retake));
-  if (!matches) return;
+    (["vi", "en"] as const).some((locale) => task.goal === websiteCaptureGoal(request.name, request.origin, locale, request.guidePath, request.retake, request.alternateGuidePath));
+  if (!matches || (request.alternateGuidePath && (!request.guidePath || request.retake ||
+    request.guidePath === request.alternateGuidePath))) return;
   const { messageId, name, retake, guidePath } = request;
   if (retake) {
     return guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
@@ -133,7 +134,7 @@ export function websiteReviewSource(
   deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, review: WebsiteReview,
 ) {
   const source = previews.get(deps.db)?.get(review.taskId);
-  if (!source?.card.websiteShots || source.card.cardId !== review.cardId || !source.request.guidePath) return;
+  if (!source?.card.websiteShots || source.card.cardId !== review.cardId || !source.capturedGuidePath) return;
   for (const { slot, digest } of review.shots) {
     const pointer = source.card.websiteShots.find((shot) => shot.slot === slot)?.preview;
     if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== digest ||
@@ -192,7 +193,7 @@ export async function runWebsiteCapture(input: {
     const original = source.request;
     return original.name === request.name && original.projectId === projectId && original.repository === repository &&
       original.branch === branch && original.head === head && original.readmeDigest === readmeDigest &&
-      original.origin === origin && original.guidePath === guidePath;
+      original.origin === origin && source.capturedGuidePath === guidePath;
   };
   const activeRequest = () => {
     const live = getTask(deps.db, taskId);
@@ -243,6 +244,7 @@ export async function runWebsiteCapture(input: {
   if (!result.ok || !isDeepStrictEqual(result.site, target) || !active() || result.frame.bytes.length > limit) return failed;
   const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
   const shots = [fresh];
+  let capturedGuidePath = source?.capturedGuidePath;
   if (retake && source && guidePath) {
     const other = retake.review.shots[retake.index === 0 ? 1 : 0];
     const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
@@ -256,21 +258,30 @@ export async function runWebsiteCapture(input: {
     const guide = { ...expected, guidePath };
     if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
   } else if (request.guidePath) {
-    const guide = { ...expected, guidePath: request.guidePath };
-    const second = await captureProjectGuide(host(guide), request.name, signal, taskId, guide.guidePath);
-    if (!active()) return failed;
-    // A missing layout can leave a useful homepage. A changed target or lost grant invalidates the whole review.
-    if (!second.ok) {
-      if (second.reason !== "layout" && second.reason !== "unavailable") return failed;
-    } else {
+    for (const path of [request.guidePath, request.alternateGuidePath]) {
+      if (!path) break;
+      if (!active()) return failed;
+      const guide = { ...expected, guidePath: path };
+      const second = await captureProjectGuide(host(guide), request.name, signal, taskId, path);
+      if (!active()) return failed;
+      // Only the two documents named before approval may be tried. A changed project or lost grant
+      // invalidates the review, even when we already have pixels for the homepage.
+      if (!second.ok) {
+        if (second.reason !== "layout" && second.reason !== "unavailable") return failed;
+        continue;
+      }
       if (!isDeepStrictEqual(second.site, guide)) return failed;
-      if (result.frame.bytes.length + second.frame.bytes.length <= limit) {
-        const { inspectCaptures } = await import("@clarkcant/browser-playwright");
-        const [first, next] = await inspectCaptures([result.frame, second.frame], signal);
-        if (!active()) return failed;
-        if (first?.ok && next?.ok) shots.push({ ref: origin + guide.guidePath, frame: second.frame, slot: "section" });
+      if (result.frame.bytes.length + second.frame.bytes.length > limit) continue;
+      const { inspectCaptures } = await import("@clarkcant/browser-playwright");
+      const [first, next] = await inspectCaptures([result.frame, second.frame], signal);
+      if (!active()) return failed;
+      if (first?.ok && next?.ok && first.sourceDigest === result.frame.digest && next.sourceDigest === second.frame.digest) {
+        shots.push({ ref: origin + path, frame: second.frame, slot: "section" });
+        capturedGuidePath = path;
+        break;
       }
     }
+    const guide = { ...expected, guidePath: capturedGuidePath ?? request.guidePath };
     // Navigation can fail before the guide's own final check. Even a partial result must still
     // describe the approved checkout and public origin after all browser and pixel work.
     if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
@@ -286,7 +297,10 @@ export async function runWebsiteCapture(input: {
   const outcome = "index" in asked
     ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
     : asked;
-  const summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
+  let summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
+  if (capturedGuidePath && capturedGuidePath !== guidePath) summary += vi
+    ? " Không xác minh được ảnh hướng dẫn đầu tiên nên đã dùng hướng dẫn thứ hai."
+    : " The first guide could not be verified, so the preview uses the second guide.";
   const observed = retake ? [fresh] : shots;
   const card = taskSummaryCardSchema.parse({
     type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",
@@ -303,6 +317,6 @@ export async function runWebsiteCapture(input: {
       kind: "screenshot", ref, digest: frame.digest, verdict: "verified", summary, observedAt: endedAt,
     })),
   });
-  retain(deps.db, { card, request, frames, granted });
+  retain(deps.db, { card, request, frames, granted, ...(capturedGuidePath && { capturedGuidePath }) });
   return { kind: "screenshot" as const, verified: true, summary };
 }

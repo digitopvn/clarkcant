@@ -93,16 +93,18 @@ const restrictedTopics = new Set([
 
 // Compare the literal destination before URL normalization can discard a port or traversal.
 // Only a short topic slug in a guide directory is eligible, never an arbitrary route.
-async function documentedGuide(markdown: string, origin: string) {
+async function documentedGuides(markdown: string, origin: string) {
+  const paths = new Set<string>();
   const { readmeLinks } = await import("@clarkcant/browser-playwright");
   for (const link of readmeLinks(markdown)) {
     if (link.slice(0, origin.length).toLowerCase() !== origin) continue;
     const path = link.slice(origin.length);
     const topic = /^\/(?:docs\/)?guides?\/([a-z]{2,16}(?:-[a-z]{2,16}){0,4})\/?$/.exec(path)?.[1];
     if (!topic || topic.split("-").some((word) => restrictedTopics.has(word))) continue;
-    return path;
+    paths.add(path);
+    if (paths.size === 2) break;
   }
-  return;
+  return [...paths];
 }
 
 function target(projects: ProjectFinderDeps, name: string) {
@@ -120,7 +122,7 @@ function target(projects: ProjectFinderDeps, name: string) {
 type WebsiteLookupHost = Pick<WebsiteCaptureHost, "projects" | "lookupPublicWebsite">;
 
 /** Capture and approval use the same local checks, including a fresh snapshot after the network request. */
-async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide: boolean) {
+async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, guide: boolean | string) {
   signal.throwIfAborted();
   const project = target(host.projects, name);
   if (!project) return { ok: false, reason: "project" } as const;
@@ -144,7 +146,10 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
   const origin = publicHomepage(await host.lookupPublicWebsite(repository, signal) ?? "");
   signal.throwIfAborted();
   if (!origin) return { ok: false, reason: "metadata" } as const;
-  const guidePath = includeGuide ? await documentedGuide(source.text, origin) : undefined;
+  const paths = guide ? await documentedGuides(source.text, origin) : [];
+  // A grant names one exact page per attempt. A retake may address the second documented page.
+  if (typeof guide === "string" && !paths.includes(guide)) return { ok: false, reason: "metadata" } as const;
+  const guidePath = typeof guide === "string" ? guide : paths[0];
   const current = async () => {
     const live = await snapshot();
     return live?.repositoryId === source.repositoryId && live.head === source.head &&
@@ -157,16 +162,19 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
     ...(guidePath ? { guidePath } : {}),
     readmeDigest: digestSchema.parse("sha256:" + createHash("sha256").update(source.text).digest("hex")),
   });
-  return { ok: true, site, current } as const;
+  return { ok: true, site, current, alternateGuidePath: paths[1] } as const;
 }
 
 /** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
 export async function resolveProjectHomepage(
   host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide = false,
-): Promise<Readonly<Website> | undefined> {
+): Promise<Readonly<Website & { alternateGuidePath?: string }> | undefined> {
   try {
     const result = await discover(host, name, taskId, signal, includeGuide);
-    return result.ok ? result.site : undefined;
+    if (!result.ok) return;
+    return result.alternateGuidePath
+      ? Object.freeze({ ...result.site, alternateGuidePath: result.alternateGuidePath })
+      : result.site;
   } catch {
     return;
   }
@@ -176,8 +184,15 @@ export async function resolveProjectHomepage(
 export async function stillCurrentWebsite(
   host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, expected: Readonly<Website>,
 ): Promise<boolean> {
-  const current = await resolveProjectHomepage(host, name, taskId, signal, expected.guidePath !== undefined);
-  return isDeepStrictEqual(current, expected);
+  if ("alternateGuidePath" in expected) {
+    return isDeepStrictEqual(await resolveProjectHomepage(host, name, taskId, signal, true), expected);
+  }
+  try {
+    const current = await discover(host, name, taskId, signal, expected.guidePath ?? false);
+    return current.ok && isDeepStrictEqual(current.site, expected);
+  } catch {
+    return false;
+  }
 }
 
 /** Public overview only. Return bytes for local review, with no persistence or model transfer. */
@@ -205,7 +220,7 @@ async function captureProjectDocument(
   try {
     const { projects } = host;
     const id = taskId ?? projects.newId("task");
-    const result = await discover(host, name, id, stop, document.purpose === "section");
+    const result = await discover(host, name, id, stop, document.purpose === "section" ? document.guidePath : false);
     if (!result.ok) return result;
     const { site, current } = result;
     const { origin } = site;

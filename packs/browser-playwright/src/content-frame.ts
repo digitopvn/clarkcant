@@ -101,7 +101,7 @@ function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined,
   return;
 }
 
-function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | undefined {
+function section(regions: BrowserCaptureRegion[], main: Bounds, view: Bounds, controls: Bounds[]): Rectangle | undefined {
   const articles = regions.filter(({ role, bounds }) => role === "article" && overlaps(main, bounds));
   const [article] = articles;
   if (articles.length > 1 || (article && !contains(main, article.bounds))) return;
@@ -109,14 +109,22 @@ function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | und
   const parts = regions.filter((part) => !sidebar(part) && part.role !== "main" && part.role !== "article" &&
     overlaps(column, part.bounds));
   const [title, next] = parts.filter(({ role }) => role === "heading");
-  if (!title || !next || next.clipped || !contains(column, next.bounds) || bottom(title.bounds) > next.bounds.y) return;
+  if (!title || title.clipped || !contains(column, title.bounds)) return;
+  // A guide may introduce a large illustration before its next heading comes into view.
+  // End above the illustration, never including any of its clipped pixels.
+  const boundary = next ?? parts.find(({ role, bounds, clipped }) => role === "img" && clipped &&
+    bottom(bounds) === bottom(view) && bounds.width >= column.width / 2 && bounds.x <= midpoint(column.x, right(column)) &&
+    right(bounds) > midpoint(column.x, right(column)));
+  if (!boundary || (next && next.clipped) || !contains(column, boundary.bounds) ||
+    bottom(title.bounds) > boundary.bounds.y) return;
 
-  const body = parts.filter(({ bounds }) => bounds.y < next.bounds.y);
+  const body = parts.filter(({ bounds }) => bounds.y < boundary.bounds.y);
   if (!body.some(({ role, bounds }) => role === "paragraph" && bounds.y >= bottom(title.bounds))) return;
-  if (body.some(({ clipped, bounds }) => clipped || !contains(column, bounds) || bottom(bounds) > next.bounds.y)) return;
+  if (body.some(({ clipped, bounds }) => clipped || !contains(column, bounds) || bottom(bounds) > boundary.bounds.y)) return;
   const end = Math.max(...body.map(({ bounds }) => bottom(bounds)));
   const { x, y, width } = column;
-  const frame = { x, y, width, height: midpoint(end, next.bounds.y) - y };
+  const frame = { x, y, width, height: midpoint(end, boundary.bounds.y) - y };
+  if (!next && cutsControl(frame, controls)) return;
   if (regions.some((part) => sidebar(part) && overlaps(frame, part.bounds))) return;
   return { kind: "rectangle", space: "viewport-css", ...frame };
 }
@@ -156,7 +164,7 @@ export function contentFrame(observed: ObserveResult, purpose: "overview" | "sec
   }
   if (purpose === "chart" && main) return chart(regions, main.bounds, controls);
   if (purpose !== "section" || !main) return;
-  const frame = section(regions, main.bounds);
+  const frame = section(regions, main.bounds, view, controls);
   if (withoutSidebar && frame && cutsControl(frame, controls)) return;
   return frame;
 }
