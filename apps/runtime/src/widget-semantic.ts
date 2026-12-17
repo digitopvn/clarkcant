@@ -61,6 +61,7 @@ import {
 } from "@clarkcant/storage";
 
 import { readMapTilePolicy } from "./map-tiles.ts";
+import { statedLayoutRows } from "./stated-data.ts";
 
 /**
  * What a widget a person changed means now, built from what this node holds (#195).
@@ -115,6 +116,7 @@ export function buildWidgetSemantic(
     const graph = graphSemanticState(composition.graph, body.graph);
     const period = typeof body.period === "string" ? body.period : composition.initialState.period;
     const selectedDate = typeof body.selectedDate === "string" ? body.selectedDate : composition.initialState.selectedDate;
+    const saved = statedLayoutRows(deps.db, instance.ownerPrincipalId, composition);
     return normalizeSemanticDoc({
       instanceId,
       definitionId,
@@ -123,6 +125,7 @@ export function buildWidgetSemantic(
       summary: `${composition.templateId} view of ${String(composition.sections.length)} part(s)`,
       // The graph's own keys win over the view's: they are what the model declared for this surface.
       values: { period, ...(selectedDate === undefined ? {} : { selectedDate }), ...(graph?.values ?? {}) },
+      freshness: saved.size === 0 ? "live" : [...saved.values()].includes(undefined) ? "unknown" : "cached",
       availableActions,
     });
   }

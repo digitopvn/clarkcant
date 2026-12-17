@@ -1,5 +1,5 @@
-import { type Instant, MAX_CHART_POINTS } from "@clarkcant/contracts";
-import { type Database, upsertDataset } from "@clarkcant/storage";
+import { type Instant, type SurfaceCompositionSpec, MAX_CHART_POINTS } from "@clarkcant/contracts";
+import { type Database, getDatasetForPrincipal, payloadDigest, upsertDataset } from "@clarkcant/storage";
 
 /**
  * Rows a model states for a view, kept as a dataset the person owns.
@@ -30,6 +30,36 @@ export interface StatedDataset {
   rows: Record<string, StatedCell>[];
 }
 
+/** Only the host assigns an id. The short name is local to the proposal and is never used for a lookup in storage. */
+export interface StatedLayoutDataset extends StatedDataset {
+  datasetId: string;
+}
+
+export function statedRevision({ columns, rows }: StatedDataset): string {
+  // Charts read fields in row order. Preserve that order as arrays because payloadDigest sorts object keys.
+  return payloadDigest({ columns, rows: rows.map((row) => Object.entries(row)) });
+}
+
+/** Resolve each saved id once, only for this reader and only at the revision the composition captured. */
+export function statedLayoutRows(
+  db: Database,
+  principalId: string,
+  composition: SurfaceCompositionSpec,
+): Map<string, StatedDataset["rows"] | undefined> {
+  const rows = new Map<string, StatedDataset["rows"] | undefined>();
+  for (const ref of new Set(composition.sections.flatMap((section) => section.dataRefs))) {
+    if (!ref.startsWith("stated_")) continue;
+    rows.set(ref, undefined);
+    const source = composition.provenance.sourceRevisions.find((candidate) => candidate.ref === ref);
+    if (source === undefined) continue;
+    const saved = getDatasetForPrincipal(db, ref, principalId, "owned");
+    if (saved?.freshness !== "cached") continue;
+    const read = readOne("saved", saved.document);
+    if (typeof read !== "string" && statedRevision(read) === source.revision) rows.set(ref, read.rows);
+  }
+  return rows;
+}
+
 /** What the node is asked to keep: one stated dataset, for the person whose turn stated it. */
 export interface StatedDatasetInput {
   principalId: string;
@@ -43,7 +73,7 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
   type: "object",
   description:
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
-    `as a dataset; put the same name in props.datasetRef to draw it, in a chart, a table or a calendar shown on its own. Up to ` +
+    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
     `a value is text, a number, true/false or null. Numbers must be JSON numbers, never text like "12%".`,
   maxProperties: MAX_STATED_DATASETS,
@@ -117,6 +147,7 @@ function readOne(name: string, value: unknown): StatedDataset | string {
     if (!Array.isArray(declared) || declared.some((column) => typeof column !== "string")) {
       return `data.${name}.columns must be a list of field names`;
     }
+    if (declared.length > MAX_STATED_COLUMNS) return `data.${name}.columns has more than ${String(MAX_STATED_COLUMNS)} fields`;
     const missing = (declared as string[]).filter((column) => !seen.includes(column));
     if (missing.length > 0) return `data.${name}.columns names ${missing.join(", ")}, which no row has`;
     // The declared order first, then any field the rows have that the list left out: nothing a row holds is hidden.

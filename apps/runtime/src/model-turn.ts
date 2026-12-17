@@ -77,7 +77,7 @@ import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbid
 import { wordsBesideReferences } from "./composer-references.ts";
 import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
-import { type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, readStatedData } from "./stated-data.ts";
+import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, readStatedData } from "./stated-data.ts";
 import { type ContextReader, type ContextSource, readContextTool } from "./context-bundle.ts";
 import {
   type InstructionTouch,
@@ -147,6 +147,8 @@ export interface ViewDescriptor {
 
 export interface ViewRequest {
   props: Record<string, unknown>;
+  /** Validated rows for this layout only. Kept with the composition after all its leaves have been checked. */
+  statedDatasets?: readonly StatedDataset[];
   caption: string;
   at: Instant;
   principal: Principal;
@@ -1036,7 +1038,7 @@ export const SHOW_VIEW_GUIDELINES: readonly string[] = [
     "numbers compared across items or over time, canvas.table@1 for items compared on several attributes, a diagram for " +
     "a flow or an architecture, a timeline for dated events. Call it once per view when an answer needs several. Keep " +
     "the written reply to the takeaway; do not repeat every number the view shows.",
-  "Pass the numbers you gathered in show_view's data and name them in props.datasetRef. Never invent or round values " +
+  "Pass gathered numbers in show_view's top-level data. Name them in props.datasetRef on the view or each table or chart leaf in a layout. Never invent or round values " +
     "to fill a chart, and say where the numbers come from in the caption or the reply.",
   "Prefer show_view over place_widget or develop_widget for charts, tables and diagrams. Write a widget package only " +
     "when no view can show what is needed.",
@@ -1836,19 +1838,19 @@ export async function createModelTurn(options: {
           typeof params.props === "object" && params.props !== null
             ? (params.props as Record<string, unknown>)
             : {};
-        if (stated.datasets.length > 0 && given.layout !== undefined) {
-          // A composed layout's leaves draw the host's own rows, so stated rows there would be silently ignored.
+        const overview = requested === "canvas.overview@1";
+        if (stated.datasets.length > 0 && given.layout !== undefined && !overview) {
           return {
-            text: `The view "${requested}" was not shown: stated data draws only in a view shown on its own, not in a composed layout. Show each chart or table with its own show_view call.`,
+            text: `The view "${requested}" was not shown: use this view on its own, not in a composed layout. To arrange several views use canvas.overview@1 with props.layout.`,
           };
         }
-        // Kept before the view is built, because the build reads the rows by reference; a view that is then refused leaves
-        // only a dataset nothing points at, which is the person's own data and harmless.
-        let kept: Map<string, string>;
+        // Standalone views read by stored id during build. A layout resolves names only against this
+        // call, then captures its datasets and presentation together in the same transaction.
+        const kept = new Map<string, string>();
         try {
-          kept = new Map(
-            stated.datasets.map((dataset) => [dataset.name, keepDataset?.({ principalId: principal.principalId, dataset }) ?? dataset.name]),
-          );
+          if (!overview && keepDataset !== undefined) {
+            for (const dataset of stated.datasets) kept.set(dataset.name, keepDataset({ principalId: principal.principalId, dataset }));
+          }
         } catch (cause) {
           return {
             text: `The view "${requested}" was not shown: the rows could not be kept: ${cause instanceof Error ? cause.message : String(cause)}.`,
@@ -1859,6 +1861,7 @@ export async function createModelTurn(options: {
         try {
           const block = await descriptor.build({
             props,
+            ...(overview && stated.datasets.length > 0 ? { statedDatasets: stated.datasets } : {}),
             caption,
             at: new Date().toISOString() as Instant,
             principal,
@@ -1878,7 +1881,7 @@ export async function createModelTurn(options: {
         return {
           text:
             descriptor.shownText ??
-            (kept.size > 0
+            (stated.datasets.length > 0
               ? `Shown: ${requested}, drawn from the rows you passed, labelled as saved data rather than live.`
               : `Shown: ${requested}. It is labelled as what you stated, not as live data.`),
         };

@@ -371,6 +371,9 @@ test.describe("a map linked to survey costs", () => {
     }
 
     const history = await surveyHistory(page, "bố cục bản đồ ảnh");
+    const savedRows = (view: Locator) => view.locator("[data-slot=table][data-availability=cached] tbody tr");
+    await expect(savedRows(history)).toHaveText([/Vé tàu.*350\.000 ₫/u, /Thuê xe.*250\.000 ₫/u]);
+
     // This carousel has exactly one stored import. Next can select it again after the map clears it.
     const carousel = history.locator(".cc-carousel");
     const next = carousel.getByRole("button", { name: "Ảnh sau" });
@@ -397,11 +400,13 @@ test.describe("a map linked to survey costs", () => {
     await expect(live.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
     await expect(costs(live)).toHaveText([/Thuê xe/u]);
     await expect(chosen).toHaveAccessibleName("Khảo sát Đà Nẵng");
+    await expect(savedRows(live)).toHaveText([/Thuê xe.*250\.000 ₫/u]);
     const clear = posted();
     await viewport.press("Escape");
     expect((await clear).status()).toBe(200);
     await expect(chosen).toHaveCount(0);
     await expect(costs(live)).toHaveCount(2);
+    await expect(savedRows(live)).toHaveCount(2);
     const back = posted();
     await live.locator("[data-map-select='hanoi']").tap();
     expect((await back).status()).toBe(200);
@@ -409,6 +414,7 @@ test.describe("a map linked to survey costs", () => {
 
     await page.reload();
     await expect(chosen).toHaveAccessibleName("Khảo sát Hà Nội", { timeout: 30_000 });
+    await expect(savedRows(live)).toHaveText([/Vé tàu.*350\.000 ₫/u]);
     await expect(costs(live)).toHaveText([/Vé tàu/u]);
     await expect(live.getByRole("list", { name: "Chưa có tọa độ" })).toContainText("In tài liệu");
     await expect(live.locator("[data-map-shape]")).toHaveCount(2);

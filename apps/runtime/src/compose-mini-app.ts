@@ -44,6 +44,7 @@ import {
 } from "./mini-app-candidates.ts";
 import { hostText } from "./host-text.ts";
 import { type MiniAppDataDeps, type PublishedMiniAppData, publishMiniAppData } from "./mini-app-data.ts";
+import { type StatedLayoutDataset, statedRevision } from "./stated-data.ts";
 import {
   type JevBudget,
   type JevDeps,
@@ -572,6 +573,7 @@ export interface PersistRequest {
   templateId: string;
   templateVersion: string;
   sections: CompiledSection[];
+  statedDatasets?: readonly StatedLayoutDataset[];
   /** Present for a composed tree; its leaves name `sections` by id. */
   layout?: LayoutNode;
   /** Present for a composed tree whose leaves write or read state; each leaf with an event rule gets a binding. */
@@ -621,7 +623,7 @@ export function persistComposition(
       ...(request.selector.margin === undefined ? {} : { margin: request.selector.margin }),
       ...(request.selector.reason === undefined ? {} : { fallbackReason: request.selector.reason }),
     },
-    sourceRevisions,
+    sourceRevisions: sourceRevisionsOf(request),
   };
   const initialState = { period: request.period, timezone: request.timezone };
 
@@ -685,6 +687,7 @@ export function persistComposition(
     initialState,
     provenance,
     textAlternative: request.textAlternative,
+    ...(request.statedDatasets === undefined ? {} : { statedDatasets: request.statedDatasets }),
     dataRefs: request.sections.flatMap((section) => section.dataRefs),
     bindings,
   } satisfies Parameters<typeof captureCompositeSurface>[1]);
@@ -709,10 +712,21 @@ export function persistComposition(
     ...(request.selector.reason === undefined ? {} : { selectorReason: request.selector.reason }),
   };
 }
-const sourceRevisions: CompositionSourceRevision[] = [
-  { ref: "tasks", revision: "node-local" },
-  { ref: "calendar_events", revision: "node-local" },
-];
+
+function sourceRevisionsOf(request: PersistRequest): CompositionSourceRevision[] {
+  const sources: CompositionSourceRevision[] = [];
+  const hostSlots = new Set(request.sections
+    .filter((section) => section.dataRefs.some((ref) => ref.startsWith("inline:")))
+    .map((section) => section.slot));
+  if (hostSlots.has("metrics") || hostSlots.has("trend") || hostSlots.has("table")) {
+    sources.push({ ref: "tasks", revision: "node-local" });
+  }
+  if (hostSlots.has("calendar")) sources.push({ ref: "calendar_events", revision: "node-local" });
+  for (const dataset of request.statedDatasets ?? []) {
+    sources.push({ ref: dataset.datasetId, revision: statedRevision(dataset) });
+  }
+  return sources;
+}
 
 function titleForTemplate(templateId: string, locale: AppIntentLocale): string {
   const say = hostText(locale).miniApp.templateTitle;

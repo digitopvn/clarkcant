@@ -1097,8 +1097,16 @@ benchmark comparison it was asked for), `show_view` takes them in `data`, under 
   or null; a number written as text (`"12%"`) stays text. `columns` may list fields in display order; one no row has is
   refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
   nothing is built.
-- Rows passed with a composed layout (`props.layout`) are refused and nothing is kept: its leaves draw the host's own
-  data, so the rows would not be drawn. Each chart or table over stated rows is shown with its own `show_view` call.
+- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line and donut
+  leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
+  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`. A donut uses
+  the first numeric field in the first row. Every plotted field must contain a finite number in every row.
+  When a control lets the reader switch series, that rule covers all numeric columns it can select. The host
+  identifies the row and field of an invalid value. It refuses unknown or unused dataset names and saves the
+  rows and layout together. The saved revision includes field order so the default series cannot silently change.
+  Built-in templates use host data. Omit both `data` and the references to use host activity in a layout.
+- The conversation keeps the captured rows. The interactive view can filter the saved rows. If the source
+  disappears, changes or no longer belongs to this person, its section reports missing data.
 - The model is told, as a guideline beside the tool, to show a structured answer as a view in the same turn without
   being asked (a chart for compared numbers, a table for several attributes, a diagram for a flow), to pass the numbers
   it gathered rather than invent them, to say where they come from, and to prefer a view over writing a widget package.

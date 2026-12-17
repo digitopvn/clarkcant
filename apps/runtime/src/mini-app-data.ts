@@ -37,6 +37,7 @@ import {
 
 import { ALLOWED_IMAGE_TYPES, detectImageFormat, writeBlob } from "./blobs.ts";
 import { hostText } from "./host-text.ts";
+import { statedLayoutRows } from "./stated-data.ts";
 
 /**
  * Local data for composed surfaces.
@@ -732,7 +733,7 @@ export interface LiveSectionResolution {
 }
 
 /** How a region resolved for a live read. Mirrors what the client draws. */
-export type RegionAvailabilityKind = "live" | "missing" | "denied";
+export type RegionAvailabilityKind = "live" | "cached" | "missing" | "denied";
 
 /**
  * Resolve the rows a live composed surface shows right now.
@@ -765,8 +766,9 @@ export function resolveLiveSections(
     ...(input.locale === undefined ? {} : { locale: input.locale }),
   });
   const availability: Record<string, RegionAvailabilityKind> = {};
+  const saved = statedLayoutRows(deps.db, input.principalId, input.composition);
   const sections: CompiledSection[] = input.composition.sections.map((section) => {
-    const { rows, state: availabilityState } = rowsForSlot(section, published, deps, input.principalId);
+    const { rows, state: availabilityState } = rowsForSlot(section, published, deps, input.principalId, saved);
     availability[section.sectionId] = availabilityState;
     return {
       ...section,
@@ -782,18 +784,28 @@ function rowsForSlot(
   published: PublishedMiniAppData,
   deps: MiniAppDataDeps,
   principalId: Principal["principalId"],
+  saved: ReadonlyMap<string, Record<string, unknown>[] | undefined>,
 ): { rows: Record<string, unknown>[] | undefined; state: RegionAvailabilityKind } {
   switch (section.slot) {
     case "metrics":
       return { rows: published.metrics.rows, state: published.metrics.rows.length === 0 ? "missing" : "live" };
     case "trend":
-    case "table":
+    case "table": {
+      const ref = section.props.datasetRef;
+      if (typeof ref !== "string" || section.dataRefs.length !== 1 || section.dataRefs[0] !== ref) {
+        return { rows: undefined, state: "missing" };
+      }
+      if (ref !== `inline:${section.slot}:week` && ref !== `inline:${section.slot}:month`) {
+        const rows = saved.get(ref);
+        return { rows, state: rows === undefined ? "missing" : "cached" };
+      }
       return {
         rows: published.metrics.trendRows,
         state: published.metrics.trendRows.every((row) => Number(row.completed ?? 0) + Number(row.created ?? 0) === 0)
           ? "missing"
           : "live",
       };
+    }
     case "calendar":
       return { rows: published.calendarRows, state: published.calendarRows.length === 0 ? "missing" : "live" };
     case "image": {

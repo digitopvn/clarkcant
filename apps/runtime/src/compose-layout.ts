@@ -20,6 +20,7 @@ import {
   clipWithMarker,
   describeLayout,
   mapText,
+  normalizeTableColumns,
   readMap,
   readStatusCard,
   readTimeline,
@@ -46,6 +47,7 @@ import {
 } from "./compose-mini-app.ts";
 import { hostText } from "./host-text.ts";
 import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
+import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
 
 /**
  * Composing a surface from a layout tree a model proposed.
@@ -311,6 +313,8 @@ export interface CompileLayoutInput {
   proposal: unknown;
   registry: CatalogRegistry;
   rowsBySlot: Partial<Record<CompositionSlot, Record<string, unknown>[]>>;
+  /** Only the names validated in this request, with the opaque ids the host reserved for them. */
+  statedDatasets?: ReadonlyMap<string, StatedLayoutDataset>;
   initialState: CompileInput["initialState"];
   imageRef?: { imageId: string; altText: string };
   /** The person's imported pictures, newest first, for a gallery or carousel leaf. */
@@ -386,12 +390,37 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       if (pictures === undefined) return undefined;
     }
     const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
-    const props = leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures });
+    const readsRows = slot === "table" || slot === "trend";
+    const name = node.props.datasetRef;
+    const stated = typeof name === "string" ? input.statedDatasets?.get(name) : undefined;
+    const hasStatedData = (input.statedDatasets?.size ?? 0) > 0;
+    if (readsRows && (name !== undefined || hasStatedData) && stated === undefined) {
+      problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
+      return undefined;
+    }
+    if (!readsRows && name !== undefined) {
+      problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
+      return undefined;
+    }
+    const props: Record<string, unknown> = stated === undefined
+      ? leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures })
+      : {
+          ...(slot === "table" ? { columns: stated.columns } : {}),
+          ...requested,
+          datasetRef: stated.datasetId,
+        };
     // Held to the whole schema — ranges, enums and item shapes — the same check every stored instance passes.
     const validation = validateProps(entry.definition, props);
     if (!validation.ok) {
       problems.push(`${where} (${entry.definition.id}) has props that do not fit its schema: ${validation.problems.join(", ")}`);
       return undefined;
+    }
+    if (stated !== undefined) {
+      const problem = statedLeafProblem(node, stated, props);
+      if (problem !== undefined) {
+        problems.push(`${where} (${node.widget}) with data.${stated.name}: ${problem}`);
+        return undefined;
+      }
     }
     const meaning = primitivePropsProblems(entry.definition.id, props);
     if (meaning.length > 0) {
@@ -409,7 +438,7 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
     const sectionId = `${slot}-${String(count)}`;
     for (const rule of node.on ?? []) on.push({ ...(rule as Record<string, unknown>), sectionId });
     for (const entry of node.feed ?? []) feed.push({ ...(entry as Record<string, unknown>), sectionId });
-    const rows = pictures ?? input.rowsBySlot[slot];
+    const rows = stated?.rows ?? pictures ?? input.rowsBySlot[slot];
     sections.push({
       sectionId,
       slot,
@@ -417,13 +446,21 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       props,
       dataRefs: props.datasetRef === undefined ? [] : [String(props.datasetRef)],
       ...(rows === undefined ? {} : { rows }),
-      textAlternative: sectionText(entry.definition, slot, props, rows, input.locale),
+      textAlternative: stated === undefined
+        ? sectionText(entry.definition, slot, props, rows, input.locale)
+        : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length),
     });
     return { kind: "widget", sectionId, ...(node.label === undefined ? {} : { label: node.label }) };
   };
 
   const layout = place(proposal, "layout");
   if (layout === undefined || problems.length > 0) return { ok: false, problems };
+  for (const dataset of input.statedDatasets?.values() ?? []) {
+    if (!sections.some((section) => section.dataRefs.includes(dataset.datasetId))) {
+      problems.push(`data.${dataset.name} is unused. Name it in a table or chart leaf's props.datasetRef or remove it`);
+    }
+  }
+  if (problems.length > 0) return { ok: false, problems };
   if (sections.length === 0) return { ok: false, problems: ["the layout places no widget"] };
   if (sections.length > MAX_COMPOSITION_SECTIONS) {
     return { ok: false, problems: [`the layout places ${String(sections.length)} widgets; at most ${String(MAX_COMPOSITION_SECTIONS)} are allowed`] };
@@ -444,6 +481,51 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
     textAlternative: clipWithMarker(describeLayout(layout, (sectionId) => textOf.get(sectionId) ?? ""), SNAPSHOT_TEXT_LIMIT),
     ...(graph.graph === undefined ? {} : { graph: graph.graph }),
   };
+}
+
+/** Refuse a missing field before a chart can fall back to a different numeric column. */
+function statedLeafProblem(
+  node: Extract<ProposedLayoutNode, { kind: "widget" }>,
+  dataset: StatedDataset,
+  props: Record<string, unknown>,
+): string | undefined {
+  if (node.widget === "canvas.table@1") {
+    const columns = normalizeTableColumns(props.columns, dataset.rows);
+    if (columns.length === 0) return "the table has no columns to show";
+    const missing = columns.find(({ key }) => !dataset.columns.includes(key));
+    if (missing !== undefined) return `column "${missing.key}" is missing from the rows`;
+    for (const feed of node.feed ?? []) {
+      const { op, field } = feed as Record<string, unknown>;
+      if (op === "filter-equals" && typeof field === "string" && !dataset.columns.includes(field)) {
+        return `filter field "${field}" is missing from the rows`;
+      }
+    }
+    return undefined;
+  }
+  const first = dataset.rows[0] ?? {};
+  const numeric = Object.keys(first).find((key) => typeof first[key] === "number") ?? "value";
+  const series = Array.isArray(props.series) ? props.series as string[] : [];
+  if (node.widget === "canvas.line@1" && series.length > 1) return "a line chart draws one series. Use a bar chart for multiple series";
+  const fields = new Set(series);
+  if (fields.size === 0) {
+    // Match defaultLineSeries in the renderer. Bar and donut always default to the first numeric field.
+    const countsRuns = typeof props.unit === "string" && (props.unit.includes("lần") || props.unit.includes("runs"));
+    fields.add(node.widget === "canvas.line@1" && countsRuns && typeof first.runs === "number" ? "runs" : numeric);
+  }
+  // A series feed can select any column with at least one number, even after the first render.
+  if (node.feed?.some((feed) => (feed as Record<string, unknown>).field === "series")) {
+    for (const key of dataset.columns) {
+      if (dataset.rows.some((row) => typeof row[key] === "number")) fields.add(key);
+    }
+  }
+  for (const key of fields) {
+    const index = dataset.rows.findIndex((row) => !Number.isFinite(row[key]));
+    if (index !== -1) return `rows[${String(index)}].${key} must be a finite numeric field for this chart`;
+  }
+  if (node.widget === "canvas.donut@1" && series.length > 0 && (series.length !== 1 || series[0] !== numeric)) {
+    return `a donut uses the first numeric field in rows[0] ("${numeric}")`;
+  }
+  return undefined;
 }
 
 /**
@@ -534,6 +616,7 @@ function slotFor(definitionId: string, family: string, wired: boolean, where: st
 
 export interface ComposeLayoutInput extends ComposeInput {
   layout: unknown;
+  statedDatasets?: readonly StatedDataset[];
   title?: string;
   /** The surface state the model declared, unread until the graph is checked. */
   state?: unknown;
@@ -558,11 +641,15 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
   const period = input.period ?? "week";
   const locale = composeLocale(deps, input.principalId);
   const published = publishMiniAppData(dataDepsOf(deps), { principalId: input.principalId, period, timezone, locale });
+  const statedDatasets = new Map(
+    input.statedDatasets?.map((dataset) => [dataset.name, { ...dataset, datasetId: deps.newId("stated") }]),
+  );
 
   const compiled = compileLayout({
     proposal: input.layout,
     registry: deps.registry,
     rowsBySlot: rowsBySlotOf(published),
+    statedDatasets,
     initialState: { period, timezone },
     ...(published.imageRefs[0] === undefined ? {} : { imageRef: published.imageRefs[0] }),
     pictureRefs: published.pictureRefs,
@@ -577,6 +664,7 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     templateId: LAYOUT_TEMPLATE_ID,
     templateVersion: LAYOUT_TEMPLATE_VERSION,
     sections: compiled.sections,
+    statedDatasets: [...statedDatasets.values()],
     layout: compiled.layout,
     ...(compiled.graph === undefined ? {} : { graph: compiled.graph }),
     period,

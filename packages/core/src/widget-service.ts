@@ -92,6 +92,7 @@ import {
   asJsonValue,
   insertPresentationBundle,
   findCompositionByInstance,
+  getDataset,
   getDatasetForPrincipal,
   getLocalImage,
   insertSurfaceComposition,
@@ -100,6 +101,7 @@ import {
   payloadDigest,
   toJson,
   transaction,
+  upsertDataset,
 } from "@clarkcant/storage";
 
 import { decideExecution } from "./execution-policy.ts";
@@ -555,6 +557,12 @@ export interface CompositeCaptureInput {
   templateId: string;
   templateVersion: string;
   sections: readonly CompiledSection[];
+  /** New saved datasets for this capture. Ids come from the host and ownership comes from the capture. */
+  statedDatasets?: readonly {
+    datasetId: string;
+    columns: readonly string[];
+    rows: readonly Record<string, string | number | boolean | null>[];
+  }[];
   /** How the sections are arranged, when a tree rather than a template's slots does it. Makes the spec version 2. */
   layout?: LayoutNode;
   /** The state the surface holds and how its leaves write and read it. Only beside a layout. */
@@ -769,6 +777,19 @@ export function captureCompositeSurface(
   const storedBundle: StoredPresentationBundle = { ...bundle, byteSize: bundleCheck.byteSize };
 
   transaction(deps.db, () => {
+    for (const { datasetId, columns, rows } of input.statedDatasets ?? []) {
+      // A capture may create data, never replace another view's rows or transfer their ownership.
+      if (getDataset(deps.db, datasetId) !== undefined) throw new Error("a new composition dataset id is already in use");
+      upsertDataset(deps.db, {
+        datasetId,
+        ownerPrincipalId: input.principalId,
+        originNodeId: deps.nodeId,
+        rowCount: rows.length,
+        freshness: "cached",
+        updatedAt: at,
+        document: { columns, rows },
+      });
+    }
     deps.db
       .prepare(
         `INSERT INTO widget_instances
