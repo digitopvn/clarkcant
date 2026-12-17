@@ -121,8 +121,20 @@ function section(regions: BrowserCaptureRegion[], main: Bounds): Rectangle | und
   return { kind: "rectangle", space: "viewport-css", ...frame };
 }
 
+function chart(regions: BrowserCaptureRegion[], main: Bounds, controls: Bounds[]): Rectangle | undefined {
+  const [image, other] = regions.filter((part) => part.role === "img" && part.chart === true);
+  if (!image || other || image.clipped || !contains(main, image.bounds)) return;
+  const frame = image.bounds;
+  if (controls.some((box) => overlaps(frame, box))) return;
+  for (const part of regions) {
+    if (part === image || !overlaps(frame, part.bounds)) continue;
+    if (!["main", "article", "figure"].includes(part.role) || !contains(part.bounds, frame)) return;
+  }
+  return { kind: "rectangle", space: "viewport-css", ...frame };
+}
+
 /** Suggest a crop for this observation only. The driver still checks the capture grant and layout revision. */
-export function contentFrame(observed: ObserveResult, purpose: "overview" | "section", withoutSidebar = false): Rectangle | undefined {
+export function contentFrame(observed: ObserveResult, purpose: "overview" | "section" | "chart", withoutSidebar = false): Rectangle | undefined {
   const { captureRegions, observation: { viewport } } = observed;
   // At the driver's sample limit another heading, sidebar or even another main could have been omitted.
   if (!Array.isArray(captureRegions) || captureRegions.length >= 128) return;
@@ -142,6 +154,7 @@ export function contentFrame(observed: ObserveResult, purpose: "overview" | "sec
   if (purpose === "overview") {
     return withoutSidebar ? introduction(regions, main?.bounds, controls) : overview(regions, main?.bounds, view, controls);
   }
+  if (purpose === "chart" && main) return chart(regions, main.bounds, controls);
   if (purpose !== "section" || !main) return;
   const frame = section(regions, main.bounds);
   if (withoutSidebar && frame && cutsControl(frame, controls)) return;

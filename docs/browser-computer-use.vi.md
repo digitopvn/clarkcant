@@ -158,6 +158,8 @@ Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem tr�
 
 Để thay một ảnh, chỉ mở một bản xem trước và chờ cả hai ảnh tải xong. Chọn **Chụp lại** bên cạnh ảnh hoặc gõ “Chụp lại hình thứ hai, bỏ thanh bên.” Số thứ tự tính theo vị trí trên màn hình. Nếu bạn đổi chỗ hai ảnh ban đầu, ảnh thứ hai là ảnh trang chủ. Nếu dùng giọng nói, hãy bật mic khi đang xem cặp ảnh và nói yêu cầu này ngay ở lượt đầu tiên. Trong lúc nói, hãy giữ cặp ảnh trên màn hình và giữ nguyên thứ tự.
 
+Để chỉ chụp biểu đồ, hãy nói “Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.” Trong phần nội dung chính của trang công khai đã chọn, Clark tìm một ảnh tĩnh hoặc hình SVG nội tuyến hiện đầy đủ, có nhãn chứa “chart” hoặc “biểu đồ”. Nhãn do trang cung cấp nên bạn cần kiểm tra lại ảnh trước khi đính kèm. Nếu không tìm thấy, có nhiều biểu đồ hoặc hình bị che, Clark giữ nguyên cặp ảnh ban đầu. Yêu cầu này không mở được dashboard riêng tư.
+
 Clark chỉ mở lại trang công khai tương ứng với ảnh đã chọn. Nếu bạn yêu cầu bỏ thanh bên nhưng Clark không thể [chọn vùng chụp](../packs/browser-playwright/src/content-frame.ts) phù hợp, Clark giữ nguyên cặp ảnh. Nếu thành công, hãy xem cặp ảnh mới trong báo cáo tác vụ. Ảnh còn lại, thứ tự và hạn xem không đổi. Nếu mất phản hồi, hãy kiểm tra báo cáo. Gửi lại yêu cầu cho cùng cặp ảnh sẽ không tạo thêm tác vụ chụp lại.
 
 Khi bạn chọn **Đính kèm cả 2 ảnh** hoặc **Đính kèm vào tin nhắn tiếp theo**, Clark đọc và kiểm tra lại từng ảnh PNG đã chọn rồi lưu vào kho tệp đính kèm trên máy chạy Clark theo thứ tự hiển thị. Mô hình chỉ xem được ảnh khi bạn gửi tin nhắn kèm ảnh. Để tạo bản nháp README, hãy gửi một yêu cầu riêng kèm ảnh đã xem, chẳng hạn “Thêm các ảnh chụp màn hình này vào README của Atlas.”

@@ -804,6 +804,15 @@ describe("a spoken website screenshot retake", () => {
     return { adapter, client, requests, ready, freezes, freeze, answered, deps: context.deps };
   }
 
+  it("binds a request for only the chart to the exact displayed pair", async () => {
+    const { adapter, client, requests, freeze, answered } = await openReview();
+    const text = "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.";
+    sayFor(adapter, text);
+    client.send(await freeze());
+    await answered(1);
+    expect(requests).toEqual([{ text, websiteReview: REVIEW }]);
+  });
+
   it("waits through a pause, confirms the displayed order once and ignores a replay", async () => {
     const { adapter, client, ready, requests, freezes, freeze, answered } = await openReview();
     expect(ready).toMatchObject({ control: { websiteReviewVersion: 1 } });

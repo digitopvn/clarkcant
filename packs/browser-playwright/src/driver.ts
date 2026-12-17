@@ -599,7 +599,7 @@ export class BrowserDriver {
     const generation = this.#captureGeneration;
     // Bracket reference collection so a concurrent layout change never becomes the baseline for an earlier view.
     // A page too large to verify can still be observed for ordinary DOM actions.
-    const measure = () => this.#session && readLayout(this.#session).catch(() => undefined);
+    const measure = () => this.#session && readLayout(this.#session, this.#profile.publicDocument !== undefined).catch(() => undefined);
     const before = await measure();
     check();
     // Protected captures need only viewport geometry. Never collect labels or stamp input references there.

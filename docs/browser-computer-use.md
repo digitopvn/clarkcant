@@ -158,6 +158,8 @@ Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. C
 
 To replace one image, keep just one preview open and wait for both images to load. Choose **Retake** beside the image or type “Retake the second screenshot without the sidebar.” The number follows the order shown. If you swap the initial pair, the second image is the homepage. For voice, turn on the mic with the pair in view and make this your first request. Keep the pair visible and unchanged while speaking.
 
+For a chart, say “Retake screenshot 2, only the chart, without the sidebar.” Clark looks on the selected public page for one fully visible static image or inline SVG labeled “chart” or “biểu đồ” in the main content. The label is a hint from the page. Check that the preview shows the intended chart before attaching it. If the chart is missing, ambiguous or obstructed, Clark keeps the original pair. This request cannot open a private dashboard.
+
 Clark revisits only the selected public page. If you asked to omit the sidebar and Clark cannot [frame the content](../packs/browser-playwright/src/content-frame.ts) that way, the pair stays unchanged. On success, review the new pair in the task report. The other image, order and expiry stay the same. If you lose the reply, check the report. Repeating the request on the same pair cannot start a second retake task.
 
 Choose **Attach both screenshots** or **Attach to next message**. Clark reads and verifies each selected PNG again before saving the files to the node’s attachment store in the order shown. The model can see the images only when you send a message with them. For a README draft, send a separate request with the reviewed images attached, such as “Add these screenshots to the Atlas README.”

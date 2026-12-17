@@ -203,6 +203,27 @@ it("captures the first complete article section in CSS pixels between adjacent s
   expect(contentFrame((await open("/overlap")).observed, "section")).toBeUndefined();
 });
 
+it("requires a single complete chart in main, with no controls or other content over it", async () => {
+  const { observed, regions } = await open("/split");
+  const image = regions.find((part) => part.role === "img")!;
+  const main = regions.find((part) => part.role === "main")!;
+  const chart = { ...image, chart: true as const };
+  const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "chart", true);
+  expect(frame(regions)).toBeUndefined();
+  expect(frame([main, chart])).toEqual({ kind: "rectangle", space: "viewport-css", ...image.bounds });
+  expect(frame([chart])).toBeUndefined();
+  expect(frame([main, main, chart])).toBeUndefined();
+  expect(frame([main, chart, chart])).toBeUndefined();
+  expect(frame([main, { ...chart, clipped: true }])).toBeUndefined();
+  expect(frame([main, { ...chart, role: "figure" }])).toBeUndefined();
+  const corner = { ...image.bounds, width: 1, height: 1 };
+  expect(frame([{ ...main, bounds: corner }, chart])).toBeUndefined();
+  for (const role of ["navigation", "complementary", "heading", "paragraph", "figure", "article", "img"] as const) {
+    expect(frame([main, chart, { role, bounds: corner, clipped: false }])).toBeUndefined();
+  }
+  expect(contentFrame({ ...observed, captureRegions: [main, chart], captureControls: [corner] }, "chart")).toBeUndefined();
+});
+
 it("refuses missing, ambiguous, and incomplete sections without skipping to another heading", async () => {
   const { observed, regions } = await open("/guide");
   const frame = (captureRegions: BrowserCaptureRegion[]) => contentFrame({ ...observed, captureRegions }, "section");

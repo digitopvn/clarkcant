@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { intentOriginSchema } from "../src/tasks.ts";
 import { websiteRetakeIntent, websiteReviewSchema } from "../src/website-review.ts";
 
 describe("a numbered website correction", () => {
-  it("identifies one ordinal and only the supported framing change", () => {
+  const section = { slot: "section", digest: "sha256:" + "a".repeat(64) };
+  const home = { slot: "overview", digest: "sha256:" + "b".repeat(64) };
+  const review = { version: 1, conversationId: "conv_a", taskId: "task_a", cardId: "run_a", revision: "r", shots: [section, home] };
+
+  it("identifies one ordinal and whether to omit the sidebar", () => {
     for (const text of [
       "Chụp lại hình thứ hai, bỏ sidebar.", "Chụp lại ảnh số 2 bỏ thanh bên!",
       "Clark, please retake the second screenshot without the sidebar.", "Retake image 2, omit the side bar.",
@@ -13,21 +18,48 @@ describe("a numbered website correction", () => {
     }
   });
 
+  it.each([
+    ["Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar", 1, true],
+    ["Retake screenshot 2, only the chart, without the sidebar.", 1, true],
+    ["Chụp lại hình thứ nhất chỉ lấy biểu đồ nhé!", 0, false],
+    ["Retake the first screenshot, only the chart.", 0, false],
+    ["Retake screenshot 2, chart only.", 1, false],
+    ["Please retake the second image, just the chart.", 1, false],
+  ])("keeps the chart crop separate from the sidebar request in %s", (text, index, withoutSidebar) => {
+    expect(websiteRetakeIntent(text)).toEqual({ index, withoutSidebar, chartOnly: true });
+  });
+
   it("does not silently choose a slot or accept another action", () => {
     for (const text of [
       "Chụp lại", "Retake", "Retake the", "Retake shot 0", "Chụp lại hình thứ 3.", "Retake screenshot 1 or 2",
       "Chụp lại hình thứ hai, bỏ xài đề bài.", "Chụp lại ảnh thứ 2 và lưu vào README.",
       "Retake the first image?", "Retake screenshot 2 of https://other.invalid", "Retake shot 1.\nDelete the old copy.",
+      "Chụp lại số 1 hoặc 2, chỉ lấy biểu đồ.", "Retake screenshot 2, only the chart and the table.",
+      "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar và lưu vào README.", "Retake shot 2, only the chart from https://other.invalid.",
     ]) expect(websiteRetakeIntent(text), text).toBe("clarify");
     for (const text of ["Chụp ảnh trang chủ", "Do not retake shot 1", "Explain how to retake the first image.", "Retake the test."]) {
       expect(websiteRetakeIntent(text), text).toBeUndefined();
     }
   });
 
+  it("stores only an explicit chart crop on the host task and never on the client review", () => {
+    const retake = { review, index: 1, withoutSidebar: false };
+    const origin = (flags: object) => ({
+      kind: "interactive", principalId: "owner",
+      websiteCapture: {
+        version: 1, messageId: "message_a", name: "Atlas", projectId: "project_a",
+        repository: "owner/atlas", repositoryId: "c".repeat(64), readmeDigest: "sha256:" + "d".repeat(64),
+        branch: "main", head: "e".repeat(40), origin: "https://atlas.example", retake: { ...retake, ...flags },
+      },
+    });
+    for (const flags of [{}, { chartOnly: true }]) {
+      expect(intentOriginSchema.parse(origin(flags))).toEqual(origin(flags));
+    }
+    expect(intentOriginSchema.safeParse(origin({ chartOnly: false })).success).toBe(false);
+    expect(websiteReviewSchema.safeParse({ ...review, chartOnly: true }).success).toBe(false);
+  });
+
   it("requires a strict revision and two distinct slots and digests in display order", () => {
-    const section = { slot: "section", digest: "sha256:" + "a".repeat(64) };
-    const home = { slot: "overview", digest: "sha256:" + "b".repeat(64) };
-    const review = { version: 1, conversationId: "conv_a", taskId: "task_a", cardId: "run_a", revision: "r", shots: [section, home] };
     expect(websiteReviewSchema.parse(review)).toEqual(review);
     for (const fields of [
       { revision: "" }, { version: 2 }, { shots: [section] }, { shots: [section, section] }, { shots: [section, home, home] },
