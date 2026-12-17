@@ -133,6 +133,21 @@ describe("a named local project request that reaches the model", () => {
     execute: async () => ({ text: name }),
   });
 
+  it("keeps a folder answer restricted on a provider retry even when its words suggest a wider search", async () => {
+    const adapter = new RefusingAdapter({ script: ["Which folder?"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: () => ["find_project", ...recovery, "search_files", ...otherTools].map(tool),
+    });
+    const reply = await turn!.answer({
+      ...message, messageId: "m1", text: "Search every drive for Pine", projectLookupOnly: true,
+    });
+    expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(adapter.activeToolNames("fake-session-2")).toEqual(["find_project", ...recovery]);
+    expect(adapter.allPrompts()[0]).toContain("Use find_project");
+  });
+
   it.each(["voice", "chat"] as const)("blocks a first scan and a scan after a match, even on a %s provider retry", async (channel) => {
     const root = mkdtempSync(join(tmpdir(), "clark-dispatch-"));
     const services = bootNodeServices({ dataDir: join(root, "node"), label: "named lookup" });

@@ -115,7 +115,9 @@ import {
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
 import { resolveComposerReferences } from "../composer-references.ts";
-import { type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, SYMBOL_QUESTION } from "../interactions.ts";
+import {
+  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION,
+} from "../interactions.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -744,7 +746,8 @@ export async function answerQuestionForNode(
   /*
    * What the person sees, and what the model gets.
    *
-   * The visible message states the answer; the note carries the same sentence plus the instruction to carry on.
+   * The visible message states the answer. Ordinary questions add an instruction to carry on.
+   * A verified lookup card instead passes the host restriction independently of the answer's words.
    * The note travels to the model rather than into the transcript, for the same reason the command receipt does:
    * the transcript already says what happened, and saying it twice is what made a reader complain about a receipt
    * printed twice.
@@ -754,7 +757,9 @@ export async function answerQuestionForNode(
     principal: input.principal as never,
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
-    note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.`,
+    ...(input.questionId.startsWith(PROJECT_LOOKUP_QUESTION)
+      ? { projectLookupOnly: true as const }
+      : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
   });

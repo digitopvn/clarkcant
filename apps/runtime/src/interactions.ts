@@ -60,6 +60,8 @@ export const SECRET_REQUEST_MESSAGE =
   "This question appears to request a secret. Use request_secret instead.";
 
 export const SYMBOL_QUESTION = "q_symbol_";
+/** The stored host card carries the restriction across restarts and "Ask again". */
+export const PROJECT_LOOKUP_QUESTION = "lookup_";
 
 export interface InteractionDeps {
   conversationId: string;
@@ -89,10 +91,11 @@ export type CreateQuestionResult =
  * is a promise that answering it means something. A question that asks for a secret is refused with the name
  * of the tool that can actually do that job.
  */
-export function createQuestion(deps: InteractionDeps, raw: unknown): CreateQuestionResult {
+export function createQuestion(deps: InteractionDeps, raw: unknown, scope?: "project-lookup"): CreateQuestionResult {
   const built = buildQuestionCard(deps, raw);
   if (!built.ok) return built;
   const { card } = built;
+  if (scope === "project-lookup") card.questionId = PROJECT_LOOKUP_QUESTION + card.questionId;
   const interaction: QuestionInteraction = {
     kind: "question",
     interactionId: deps.newId("intr"),
@@ -437,7 +440,7 @@ export function askQuestionAgain(deps: InteractionDeps, questionId: string): Ask
           })),
         }),
     ...(previous.allowOther ? { allowOther: true } : {}),
-  });
+  }, questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "project-lookup" : undefined);
   if (!created.ok) return created;
   const at = deps.now();
   deps.append({

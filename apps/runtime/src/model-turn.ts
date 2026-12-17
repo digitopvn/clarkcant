@@ -65,6 +65,7 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
+import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
@@ -761,6 +762,34 @@ const PROJECT_LOOKUP_NOTE =
   "Use find_project to locate the named project in approved folders. Ask for clarification if needed. " +
   "Even after a match, do not search files, run commands or delegate.";
 
+function bindLookupQuestion(block: Record<string, unknown>): Record<string, unknown> {
+  const id = block.questionId;
+  if (block.type !== "question-card" || typeof id !== "string" || id.startsWith(PROJECT_LOOKUP_QUESTION)) return block;
+  return { ...block, questionId: PROJECT_LOOKUP_QUESTION + id };
+}
+
+// A provider can ask before it calls the finder, or a command can ask during its own lookup.
+// Apply the final restriction to every card in the reply before the host records it.
+function lookupReply(segments: ModelSegment[], language: "en" | "vi"): ModelSegment[] {
+  const refused = language === "en"
+    ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
+    : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+  return segments.map((segment, index) => {
+    if (segment.kind === "host-card") {
+      return segment.block.type === "form-card"
+        ? { kind: "text", text: refused }
+        : { kind: "host-card", block: bindLookupQuestion(segment.block) };
+    }
+    // The tool receipt immediately follows its card. Don't claim a withdrawn form was delivered.
+    const previous = segments[index - 1];
+    if (previous?.kind === "host-card" && previous.block.type === "form-card" &&
+        segment.kind === "block" && segment.block.type === "tool-activity" && segment.block.name === "ask_user") {
+      return { kind: "block", block: { ...segment.block, status: "failed", result: refused } };
+    }
+    return segment;
+  });
+}
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -797,9 +826,16 @@ function withActivity(
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
       const { lookupOnly, unresolved } = turn.projectLookups;
-      if ((lookupOnly || unresolved > 0) && !PROJECT_LOOKUP_TOOLS.has(tool.name)) {
-        return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
-          "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+      const restrictedLookup = lookupOnly || unresolved > 0;
+      if (restrictedLookup) {
+        // A form is submitted as an unrelated message and has no question id to carry the scope.
+        if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
+          return { text: "Use ask_user_question to clarify the approved folder. Do not request a form." };
+        }
+        if (!PROJECT_LOOKUP_TOOLS.has(tool.name)) {
+          return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
+            "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+        }
       }
       if (turn.projectTimer) {
         const { name, current } = turn.projectTimer;
@@ -847,12 +883,12 @@ function withActivity(
         turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
         // A card the host built during the call goes in before the call's own receipt: it is the thing the
         // user has to act on, and the receipt is the record that it was asked.
-        if (answer.hostCard !== undefined) {
-          turn.segments.push({ kind: "host-card", block: answer.hostCard });
-        }
-        for (const block of answer.hostBlocks ?? []) {
-          turn.segments.push({ kind: "host-card", block });
-        }
+        const appendCard = (block: Record<string, unknown>) => {
+          // A concurrent exact match can clear the pending check before this reply settles.
+          turn.segments.push({ kind: "host-card", block: restrictedLookup ? bindLookupQuestion(block) : block });
+        };
+        if (answer.hostCard !== undefined) appendCard(answer.hostCard);
+        for (const block of answer.hostBlocks ?? []) appendCard(block);
         turn.segments.push({ kind: "block", block: record("done", answer.text) });
         // A participant's turn is never handed the owner's project instructions, which is what `afterCall` adds.
         const extra = held !== undefined || turn.channelAuthority?.standing === "participant" ? "" : (afterCall?.(tool.name, params) ?? "");
@@ -2462,7 +2498,7 @@ export async function createModelTurn(options: {
      * or failed project lookup must also keep its own dispatch limits.
      */
     const steerable =
-      projectLookups.unresolved === 0 &&
+      !projectLookups.lookupOnly && projectLookups.unresolved === 0 &&
       !input.projectTimer && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
@@ -2866,7 +2902,8 @@ export async function createModelTurn(options: {
       // Trailing prose after the last view, and reasoning that never got closed by a later block.
       flushText(turn);
       flushReasoning(turn);
-      const segments = [...turn.segments];
+      const segments = projectLookups.lookupOnly || projectLookups.unresolved > 0
+        ? lookupReply(turn.segments, language()) : [...turn.segments];
       const elapsedMs = Date.now() - startedAt;
       const text = segments
         .filter((segment): segment is Extract<ModelSegment, { kind: "text" }> => segment.kind === "text")
@@ -3214,7 +3251,7 @@ export async function createModelTurn(options: {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
         commandLimit.forbidden ||= forbidsCommands(input.text);
-        const projectLookups = { unresolved: 0, lookupOnly: false };
+        const projectLookups = { unresolved: 0, lookupOnly: input.projectLookupOnly === true };
         for (;;) {
           let reply: ModelTurnReply;
           try {

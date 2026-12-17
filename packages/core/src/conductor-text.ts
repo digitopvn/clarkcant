@@ -15,6 +15,7 @@ import type { AppIntentLocale } from "@clarkcant/contracts";
 export interface ConductorText {
   /** A turn that has no model to answer with and no capability to run. */
   noModel: { text: string; title: string; detail: string };
+  projectLookupUnavailable: string;
   /** The sentence a dispatched task is announced with. */
   runningOn: (executionNodeId: string) => string;
   /** The host card every scripted sample carries. */
@@ -49,6 +50,7 @@ export interface ConductorText {
 }
 
 const VI: ConductorText = {
+  projectLookupUnavailable: "Mình đã ghi câu trả lời nhưng chưa có mô hình để tiếp tục tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.",
   noModel: {
     text: "Tui chưa trả lời được: máy này chưa có model nào để tui dùng.",
     title: "Chưa có model để trả lời",
@@ -92,6 +94,7 @@ const VI: ConductorText = {
 };
 
 const EN: ConductorText = {
+  projectLookupUnavailable: "I saved your answer, but no model is available to continue the lookup. Please repeat the request with the exact project name in an approved folder.",
   noModel: {
     text: "I can't answer yet: this machine has no model for me to use.",
     title: "No model to answer with",
