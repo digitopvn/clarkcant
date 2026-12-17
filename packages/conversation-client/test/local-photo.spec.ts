@@ -1,7 +1,8 @@
-import { crc32 } from "node:zlib";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { editedPhotoName, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
+import { editedPhotoName, exportPhoto, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
+import { decodePhotoPng } from "../src/local-photo-png.ts";
 
 const neutral = { brightness: 0, contrast: 0 };
 
@@ -75,7 +76,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const still = (bytes: Uint8Array) => new Blob([new Uint8Array(bytes)], { type: "image/png" });
 const read = (blob: Blob) => readLocalPhoto(blob, new AbortController().signal);
 
-describe("validating a still PNG before browser decoding", () => {
+describe("validating a still PNG before decoding", () => {
   it("rejects mismatched types, oversized files and excessive dimensions", async () => {
     await expect(read(new Blob([png], { type: "image/jpeg" }))).rejects.toThrow("type or size");
     await expect(read(still(new Uint8Array(8 * 1024 * 1024 + 1)))).rejects.toThrow("type or size");
@@ -100,7 +101,7 @@ describe("validating a still PNG before browser decoding", () => {
   });
 
   it("refuses invalid color depth, missing palettes and nonstandard compression or interlacing", async () => {
-    for (const [offset, value] of [[24, 4], [25, 3], [26, 1], [27, 1], [28, 2]] as const) {
+    for (const [offset, value] of [[24, 4], [24, 16], [25, 3], [26, 1], [27, 1], [28, 1], [28, 2]] as const) {
       const bytes = Buffer.from(png);
       bytes[offset] = value;
       bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
@@ -121,6 +122,100 @@ describe("validating a still PNG before browser decoding", () => {
   it("stops an in-flight read before handing pixels to the browser", async () => {
     const controller = new AbortController();
     const pending = readLocalPhoto(still(png), controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+// Construct and inspect real scanlines with Node's independent zlib implementation.
+// A canvas readback on either side could erase the very RGB bytes under test.
+function chunk(kind: string, data: Uint8Array) {
+  const bytes = Buffer.alloc(data.length + 12);
+  bytes.writeUInt32BE(data.length);
+  bytes.write(kind, 4);
+  bytes.set(data, 8);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+  return bytes;
+}
+
+function makePng(width: number, height: number, color: number, rows: number[] | Uint8Array, extra: Buffer[] = []) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header.set([8, color], 8);
+  const compressed = deflateSync(Buffer.from(rows));
+  return new Uint8Array(Buffer.concat([
+    png.subarray(0, 8), chunk("IHDR", header), ...extra, chunk("IDAT", compressed.subarray(0, 2)),
+    chunk("IDAT", compressed.subarray(2)), png.subarray(-12),
+  ])).buffer;
+}
+
+const decode = (buffer: ArrayBuffer) => decodePhotoPng(buffer, new AbortController().signal);
+
+describe("straight-alpha PNG editing", () => {
+  it("preserves hidden RGB and nearly transparent colors in the actual exported scanline", async () => {
+    const original = [64, 128, 192, 1, 72, 123, 222, 0, 13, 203, 222, 123, 40, 30, 245, 255];
+    const image = await decode(makePng(4, 1, 6, [0, ...original], [
+      chunk("sRGB", Uint8Array.of(0)), chunk("gAMA", Uint8Array.of(0, 0, 177, 143)),
+    ]));
+    expect([...image.data]).toEqual(original);
+    const adjusted = photoPixels(image, { brightness: 20, contrast: 0, region: { x: 2, y: 0, width: 2, height: 1 } });
+    const copy = await exportPhoto({ ...adjusted, colorSpace: "srgb" });
+    expect(copy.type).toBe("image/png");
+    const bytes = Buffer.from(await copy.arrayBuffer());
+    expect(bytes.subarray(0, 8)).toEqual(png.subarray(0, 8));
+    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes[24], bytes[25]]).toEqual([4, 1, 8, 6]);
+    const parts: Buffer[] = [];
+    for (let start = 8; start < bytes.length;) {
+      const end = start + 8 + bytes.readUInt32BE(start);
+      expect(crc32(bytes.subarray(start + 4, end))).toBe(bytes.readUInt32BE(end));
+      if (bytes.toString("ascii", start + 4, start + 8) === "IDAT") parts.push(bytes.subarray(start + 8, end));
+      start = end + 4;
+    }
+    expect([...inflateSync(Buffer.concat(parts))]).toEqual([
+      0, 64, 128, 192, 1, 72, 123, 222, 0, 64, 254, 255, 123, 91, 81, 255, 255,
+    ]);
+    expect([...image.data]).toEqual(original);
+    expect(await decode(await copy.arrayBuffer())).toEqual(adjusted);
+  });
+
+  it("reverses all five filters, including modulo wrap and the Paeth corner predictor", async () => {
+    const image = await decode(makePng(3, 5, 0, [
+      0, 20, 100, 50, 1, 30, 196, 90, 2, 10, 50, 200, 3, 110, 40, 216, 4, 5, 50, 110,
+    ]));
+    const gray = [20, 100, 50, 30, 226, 60, 40, 20, 4, 130, 115, 19, 135, 165, 225];
+    expect([...image.data]).toEqual(gray.flatMap((v) => [v, v, v, 255]));
+  });
+
+  it("expands grayscale, RGB and indexed transparency without discarding color", async () => {
+    const grayAlpha = await decode(makePng(1, 1, 4, [0, 99, 1]));
+    expect([...grayAlpha.data]).toEqual([99, 99, 99, 1]);
+    const gray = await decode(makePng(1, 1, 0, [0, 99], [chunk("tRNS", Uint8Array.of(0, 99))]));
+    expect([...gray.data]).toEqual([99, 99, 99, 0]);
+    const rgb = await decode(makePng(2, 1, 2, [1, 64, 80, 96, 1, 2, 3], [
+      chunk("tRNS", Uint8Array.of(0, 64, 0, 80, 0, 96)),
+    ]));
+    expect([...rgb.data]).toEqual([64, 80, 96, 0, 65, 82, 99, 255]);
+    const palette = [chunk("PLTE", Uint8Array.of(8, 10, 12, 14, 16, 18)), chunk("tRNS", Uint8Array.of(0))];
+    const indexed = await decode(makePng(2, 1, 3, [0, 0, 1], palette));
+    expect([...indexed.data]).toEqual([8, 10, 12, 0, 14, 16, 18, 255]);
+    await expect(decode(makePng(1, 1, 3, [0, 2], palette))).rejects.toThrow("still PNG");
+  });
+
+  it("refuses unsupported profiles, orientation and alpha encodings", async () => {
+    for (const kind of ["iCCP", "eXIf", "cICP", "gAMA", "cHRM", "tRNS"]) {
+      await expect(decode(makePng(1, 1, 6, [0, 1, 2, 3, 4], [
+        chunk(kind, Uint8Array.of(0, 1, 0, 0)),
+      ]))).rejects.toThrow("still PNG");
+    }
+  });
+
+  it("bounds inflation to the declared rows and refuses truncated data or unknown filters", async () => {
+    for (const rows of [new Uint8Array(1024 * 1024), [0, 1, 2, 3], [5, 1, 2, 3, 4]]) {
+      await expect(decode(makePng(1, 1, 6, rows))).rejects.toThrow("still PNG");
+    }
+    const controller = new AbortController();
+    const pending = decodePhotoPng(makePng(1, 1, 6, [0, 1, 2, 3, 4]), controller.signal);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });

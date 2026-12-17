@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
 
-import { desktopDialogLabels } from "./artifact-messages.ts";
+import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
 import { saveForPerson } from "./download.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
@@ -129,17 +129,21 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
   };
 
   const save = async () => {
+    if (saving) return;
     setSaving(true);
     setNotice("");
     try {
       const png = await exportPhoto(adjustPhoto(source, edit));
       if (!mounted.current) return;
       const result = await saveForPerson(png, editedPhotoName(chip.filename), {
-        mimeType: "image/png", labels: desktopDialogLabels(t),
+        mimeType: "image/png", labels: desktopDialogLabels(t), createOnly: true,
       });
       if (mounted.current) setNotice(fillMessage(t(`photo.${result.outcome}`), { name: result.name }));
-    } catch {
-      if (mounted.current) setNotice(t("photo.saveFailed"));
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error instanceof DesktopFileError && error.errorCode === "EEXIST") setNotice(t("photo.exists"));
+      else if (error instanceof DesktopFileError && error.code === "CREATE_ONLY_UNSUPPORTED") setNotice(t("photo.upgrade"));
+      else setNotice(t("photo.saveFailed"));
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -190,64 +194,66 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
           </button>
         </div>
       </div>
-      <fieldset className="cc-photo-tools" disabled={saving}>
-        {(["brightness", "contrast"] as const).map((field) => (
-          <label key={field}>
-            <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
-            <input
-              type="range" min={-100} max={100} value={edit[field]} aria-label={t(`photo.${field}`)}
-              {...(field === "brightness" ? { "data-photo-brightness": true } : { "data-photo-contrast": true })}
-              onPointerDown={() => { slide.current = history; }}
-              onLostPointerCapture={() => { slide.current = undefined; }}
-              onPointerUp={() => { slide.current = undefined; }}
-              onBlur={() => { slide.current = undefined; }}
-              onChange={(event) => change({ ...edit, [field]: event.target.valueAsNumber }, slide.current)}
-            />
-          </label>
-        ))}
-        <div className="cc-photo-meta">
-          <strong>{t("photo.area")}</strong>
-          <button type="button" className="cc-action" data-photo-full onClick={() => choose(full)}>{t("photo.full")}</button>
-        </div>
-        <div className="cc-photo-area">
-          {(["x", "y", "width", "height"] as const).map((field) => {
-            const min = field === "x" || field === "y" ? 0 : 1;
-            const max = { x: width - 1, y: height - 1, width: width - box.x, height: height - box.y }[field];
-            return (
-              <label key={field}>
-                {t(`photo.${field}`)}
-                <input
-                  type="number" data-photo-region={field} min={min} max={max} key={box[field]}
-                  defaultValue={box[field]}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
-                  }}
-                  onBlur={(event) => {
-                    const value = event.target.valueAsNumber;
-                    if (!Number.isInteger(value) || value < min || value > max || value === box[field]) {
-                      event.target.value = String(box[field]);
-                      return;
-                    }
-                    const next = { ...box, [field]: value };
-                    next.width = Math.min(next.width, width - next.x);
-                    next.height = Math.min(next.height, height - next.y);
-                    choose(next);
-                  }}
-                />
-              </label>
-            );
-          })}
-        </div>
-        <p>{t("photo.drag")}</p>
-        <div className="cc-photo-actions">
-          <button type="button" className="cc-action" data-photo-undo disabled={!history.current} onClick={() => go(-1)}>{t("photo.undo")}</button>
-          <button type="button" className="cc-action" data-photo-redo disabled={history.current + 1 === history.edits.length} onClick={() => go(1)}>{t("photo.redo")}</button>
-        </div>
-        <button type="button" data-photo-export className="cc-action" data-emphasis="primary" onClick={() => void save()}>
+      <div className="cc-photo-tools">
+        <fieldset className="cc-photo-tools" disabled={saving}>
+          {(["brightness", "contrast"] as const).map((field) => (
+            <label key={field}>
+              <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
+              <input
+                type="range" min={-100} max={100} value={edit[field]} aria-label={t(`photo.${field}`)}
+                {...(field === "brightness" ? { "data-photo-brightness": true } : { "data-photo-contrast": true })}
+                onPointerDown={() => { slide.current = history; }}
+                onLostPointerCapture={() => { slide.current = undefined; }}
+                onPointerUp={() => { slide.current = undefined; }}
+                onBlur={() => { slide.current = undefined; }}
+                onChange={(event) => change({ ...edit, [field]: event.target.valueAsNumber }, slide.current)}
+              />
+            </label>
+          ))}
+          <div className="cc-photo-meta">
+            <strong>{t("photo.area")}</strong>
+            <button type="button" className="cc-action" data-photo-full onClick={() => choose(full)}>{t("photo.full")}</button>
+          </div>
+          <div className="cc-photo-area">
+            {(["x", "y", "width", "height"] as const).map((field) => {
+              const min = field === "x" || field === "y" ? 0 : 1;
+              const max = { x: width - 1, y: height - 1, width: width - box.x, height: height - box.y }[field];
+              return (
+                <label key={field}>
+                  {t(`photo.${field}`)}
+                  <input
+                    type="number" data-photo-region={field} min={min} max={max} key={box[field]}
+                    defaultValue={box[field]}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+                    }}
+                    onBlur={(event) => {
+                      const value = event.target.valueAsNumber;
+                      if (!Number.isInteger(value) || value < min || value > max || value === box[field]) {
+                        event.target.value = String(box[field]);
+                        return;
+                      }
+                      const next = { ...box, [field]: value };
+                      next.width = Math.min(next.width, width - next.x);
+                      next.height = Math.min(next.height, height - next.y);
+                      choose(next);
+                    }}
+                  />
+                </label>
+              );
+            })}
+          </div>
+          <p>{t("photo.drag")}</p>
+          <div className="cc-photo-actions">
+            <button type="button" className="cc-action" data-photo-undo disabled={!history.current} onClick={() => go(-1)}>{t("photo.undo")}</button>
+            <button type="button" className="cc-action" data-photo-redo disabled={history.current + 1 === history.edits.length} onClick={() => go(1)}>{t("photo.redo")}</button>
+          </div>
+        </fieldset>
+        <button type="button" data-photo-export className="cc-action" data-emphasis="primary" aria-disabled={saving} aria-busy={saving} onClick={() => void save()}>
           {t(saving ? "photo.saving" : "photo.save")}
         </button>
         {notice && <p role="status">{notice}</p>}
-      </fieldset>
+      </div>
       <p className="cc-photo-note">{t("photo.boundary")}</p>
     </div>
   );

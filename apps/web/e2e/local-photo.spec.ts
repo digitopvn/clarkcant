@@ -128,7 +128,24 @@ test("a typed photo edit compares and exports a full-size region adjustment whil
   await editor.locator("[data-photo-undo]").click();
   await expect.poll(() => pixels(page)).toEqual(adjusted);
 
-  const [copy] = await Promise.all([page.waitForEvent("download"), editor.locator("[data-photo-export]").click()]);
+  // Observe the real encoder while it runs, even when it completes between Playwright commands.
+  const save = editor.locator("[data-photo-export]");
+  await save.focus();
+  const focusDuringExport = await save.evaluateHandle((button) => ({
+    observed: new Promise<boolean>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (button.getAttribute("aria-busy") !== "true") return;
+        observer.disconnect();
+        const retained = document.activeElement === button;
+        const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+        button.dispatchEvent(tab);
+        resolve(retained && tab.defaultPrevented && document.activeElement === button.closest("[role=dialog]")?.querySelector("header button"));
+      });
+      observer.observe(button, { attributes: true, attributeFilter: ["aria-busy"] });
+    }),
+  }));
+  const [copy] = await Promise.all([page.waitForEvent("download"), save.press("Enter")]);
+  expect(await focusDuringExport.evaluate(({ observed }) => observed)).toBe(true);
   expect(copy.suggestedFilename()).toBe("scene-edited.png");
   const bytes = readFileSync(await copy.path());
   expect(bytes.subarray(0, 8)).toEqual(source.buffer.subarray(0, 8));

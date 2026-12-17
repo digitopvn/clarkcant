@@ -216,8 +216,11 @@ The origin stays with the work it started:
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
-  the edited copy, attach it separately. The local editor accepts static PNGs up to 8 MiB, 8,192 pixels
-  per side and 16,777,216 pixels total. It calls no image provider.
+  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
+  with sRGB or no color profile, without EXIF or an embedded ICC profile.
+  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total. The editor calls no image provider.
+  Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
+  bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more

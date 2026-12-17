@@ -579,7 +579,7 @@ async function saveFileIn(window, review, bytes, replacePath) {
     target = outcome.filePath;
   }
   try {
-    await writeFileWhole(target, bytes);
+    await writeFileWhole(target, bytes, { createOnly: review.createOnly });
   } catch (cause) {
     return fileRefusal("WRITE_FAILED", cause);
   }
@@ -821,6 +821,7 @@ function registerHandlers() {
     contextIsolation: true,
     nodeIntegration: false,
     sandboxed: true,
+    supportsCreateOnlySave: true,
     keepRunningOnWindowClose,
     // Read off the window, so a renderer that reloaded learns what the window is rather than assuming the default:
     // the chrome's pin toggle assumed "not pinned" after a reload, and pressing it pinned a window that already was.
@@ -1974,6 +1975,20 @@ async function runSmokeTest() {
         savedBytes: readFileSync(savedPath, "utf8"),
         pickedBytes: readFileSync(pickedPath, "utf8"),
       };
+
+      step = "save a new copy through the shell and refuse a second copy at the same name";
+      const copyPath = join(scratch, "copy.txt");
+      dialog.showSaveDialog = async (parent) => ({ canceled: parent !== detachShell, filePath: copyPath });
+      const saveCopy = (contentBase64) => detachShell.webContents.executeJavaScript(
+        `window.clarkcant.saveFile(${JSON.stringify({ suggestedName: "copy.txt", mimeType: "text/plain", contentBase64, createOnly: true })})`,
+      );
+      const copy = await saveCopy("aGVsbG8=");
+      const collision = await saveCopy("Ynll");
+      checks.push([
+        "the shell saves a copy only under a new name",
+        observed.status?.supportsCreateOnlySave === true && copy?.saved === true && copy.name === "copy.txt" &&
+          collision?.refused === "WRITE_FAILED" && collision.errorCode === "EEXIST" && readFileSync(copyPath, "utf8") === "hello",
+      ]);
     } finally {
       dialog.showOpenDialog = realDialogs.open;
       dialog.showSaveDialog = realDialogs.save;
