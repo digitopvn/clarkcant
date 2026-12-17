@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, mkdtemp, open, readFile, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromium, expect } from "@playwright/test";
 
+import { attachNodeVoice } from "../apps/runtime/src/bootstrap/voice-bootstrap.ts";
 import { indexDirectoryPath } from "../apps/runtime/src/project-finder.ts";
 import { lookupPublicWebsite } from "../apps/runtime/src/project-website.ts";
 import { createNodeServer } from "../apps/runtime/src/server.ts";
@@ -22,10 +23,34 @@ import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "../p
 import { inspectionGit, managedWorktreePath } from "../packs/project-work/src/index.ts";
 import { createConversation, effectsForTask, getTask, messagesSince, nextMessageSequence } from "../packages/storage/src/index.ts";
 
-const [repository, optIn, ...extra] = process.argv.slice(2);
-assert(/^[\w-]+\/[\w-][\w.-]*$/u.test(repository ?? "") && optIn === "--capture-and-undo" && !extra.length,
-  "Use node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo");
-const project = repository.split("/")[1];
+const [repository, optIn, mode, name, ...files] = process.argv.slice(2);
+const spoken = mode === "--voice";
+assert(/^[\w-]+\/[\w-][\w.-]*$/u.test(repository ?? "") && optIn === "--capture-and-undo" &&
+  (mode === undefined || (spoken && files.length === 3 && /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,63}$/u.test(name) && name === name.trim())),
+  "Use node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo [--voice <project> <capture.wav> <retake.wav> <draft.wav>]");
+const project = spoken ? name : repository.split("/")[1];
+const voiceKey = spoken && process.env.GEMINI_API_KEY?.trim();
+if (spoken) {
+  assert(process.env.CC_LIVE_PROVIDER_TEST === "1" && voiceKey, "Voice requires CC_LIVE_PROVIDER_TEST=1 and GEMINI_API_KEY.");
+  // Pass the credential only to the node, never to Chromium or the public checkout.
+  delete process.env.GEMINI_API_KEY;
+}
+const clips = [];
+for (const file of files) {
+  const path = await realpath(file);
+  const info = await lstat(path);
+  assert(info.isFile() && info.size <= 16 * 1024 * 1024 && !path.includes("%") && /\.wav$/iu.test(path),
+    "Use a local WAV file of at most 16 MiB without % in its path.");
+  const handle = await open(path, "r");
+  try {
+    const header = Buffer.alloc(12);
+    await handle.read(header);
+    assert(header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8) === "WAVE", "Invalid WAV header.");
+  } finally {
+    await handle.close();
+  }
+  clips.push(path);
+}
 assert(await lookupPublicWebsite(repository, globalThis.AbortSignal.timeout(15_000)), "Check gh access and the public homepage.");
 const root = fileURLToPath(new URL("../apps/web/", import.meta.url));
 const vite = createRequire(join(root, "package.json")).resolve("vite");
@@ -39,7 +64,7 @@ const origin = "http://127.0.0.1:36815";
 const app = "http://127.0.0.1:34815";
 const git = (path, ...args) => inspectionGit(args, path, globalThis.AbortSignal.timeout(15_000));
 const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
-let services, server, web, browser;
+let services, server, web, browser, voice;
 try {
   // gh has verified public metadata. Fetch only that public checkout without host Git settings.
   execFileSync("git", [
@@ -70,7 +95,8 @@ try {
   const principalId = runtime.identity.ownerPrincipalId;
   assert.equal(conductor.respondWithModel, undefined);
   projects.roots = () => [checkout];
-  assert(indexDirectoryPath(projects, checkout).ok);
+  const indexed = indexDirectoryPath(projects, checkout);
+  assert(indexed.ok);
   const policy = writeRegisteredPreference(conductor, {
     principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
     value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision: "execute" }] },
@@ -84,26 +110,60 @@ try {
   const id = newId("conv");
   createConversation(db, { conversationId: id, homeNodeId: nodeId, at: now() });
   server = createNodeServer({ services, origin });
+  if (spoken) {
+    voice = attachNodeVoice({
+      server, services, fixtureVoice: undefined,
+      env: { GEMINI_API_KEY: voiceKey, CC_VOICE_RECOGNIZER: "gemini-transcribe" },
+    });
+  }
   await new Promise((resolve, reject) => server.once("error", reject).listen(36815, "127.0.0.1", resolve));
   web = await preview({ root, preview: { host: "127.0.0.1", port: 34815, strictPort: true }, logLevel: "error" });
-  browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 930 }, reducedMotion: "reduce" });
-  await page.addInitScript(({ token, id, app }) => {
-    if (globalThis.location.origin !== app || globalThis !== globalThis.top) return;
-    const { localStorage, sessionStorage } = globalThis;
-    localStorage.setItem("cc_onboarded", "1");
-    sessionStorage.setItem("cc_token", token);
-    sessionStorage.setItem("cc_conversation", id);
-  }, { token: runtime.identity.localToken, id, app });
-  await page.goto(app + "/?gateway=" + encodeURIComponent(origin));
+  // Chromium takes one microphone file per process. Reopen the same conversation for each new clip.
+  let page;
+  async function openConversation(index) {
+    const clip = clips[index];
+    await browser?.close();
+    browser = await chromium.launch(clip ? { args: [
+      "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+      "--use-file-for-fake-audio-capture=" + clip + "%noloop",
+    ] } : {});
+    page = await browser.newPage({
+      viewport: { width: 1280, height: 930 }, reducedMotion: "reduce", permissions: clip ? ["microphone"] : [],
+    });
+    await page.addInitScript(({ token, id, app }) => {
+      if (globalThis.location.origin !== app || globalThis !== globalThis.top) return;
+      const { localStorage, sessionStorage } = globalThis;
+      localStorage.setItem("cc_onboarded", "1");
+      sessionStorage.setItem("cc_token", token);
+      sessionStorage.setItem("cc_conversation", id);
+    }, { token: runtime.identity.localToken, id, app });
+    await page.goto(app + "/?gateway=" + encodeURIComponent(origin));
+    if (index > 0) {
+      await page.locator("[data-website-preview]").last().click({ timeout: 15_000 });
+      const images = page.locator("[data-website-preview-image]");
+      await expect(images).toHaveCount(2);
+      await expect.poll(() => images.evaluateAll((items) => items.every((image) => image.naturalWidth > 0))).toBe(true);
+    }
+  }
+  await openConversation(0);
   const evidence = await mkdtemp(join(temp, "cc-public-evidence-"));
+  console.log(spoken ? "Voice input, three separate microphone sessions" : "Typed input");
   console.log("Public screenshots:", evidence);
   const tasks = () => db.prepare("SELECT task_id FROM tasks").all().map(({ task_id }) => getTask(db, task_id));
   const attachments = () => db.prepare("SELECT count(*) AS n FROM attachments").get().n;
-  async function send(text, phase, kind, timeout) {
-    await page.locator("[data-composer]").fill(text);
+  async function send(text, phase, kind, timeout, expectedAttachments = []) {
     const after = nextMessageSequence(db, id) - 1;
-    await page.locator("[data-send]").click();
+    if (spoken) {
+      const withImages = expectedAttachments.length > 0;
+      if (withImages) await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(2);
+      await page.locator(withImages ? "[data-voice-attachments-open]" : '[data-voice-open="true"]').click({ timeout: 10_000 });
+      await expect.poll(() => messagesSince(db, id, after).some(({ role }) => role === "assistant"),
+        { timeout: 35_000, message: phase + " did not receive a spoken response." }).toBe(true);
+      await page.locator('[data-voice-end="true"]').click({ timeout: 5_000 });
+    } else {
+      await page.locator("[data-composer]").fill(text);
+      await page.locator("[data-send]").click();
+    }
     const deadline = globalThis.performance.now() + timeout;
     // A refusal can be plain text. Only a successful task can supply a review control.
     let task;
@@ -115,6 +175,11 @@ try {
       if (task) return !services.taskDispatch.reportPending(task.taskId);
       return turn.slice(index + 1).some(({ role }) => role === "assistant");
     }, { timeout, message: phase + " timed out waiting for a report." }).toBe(true);
+    const requests = messagesSince(db, id, after).filter(({ role }) => role === "user");
+    assert.equal(requests.length, 1, phase + " expected a single utterance or message.");
+    if (spoken) assert.equal(requests[0].surface, "voice");
+    const refs = requests[0].blocks.filter(({ type }) => type === "attachment").map(({ attachment }) => attachment.sha256);
+    assert.deepEqual(refs, expectedAttachments);
     assert(task, phase + " received a reply without a matching task.");
     assert.equal(task.state, "succeeded", phase + " task ended in state " + task.state + ".");
     const card = messagesSince(db, id, after).flatMap(({ blocks }) => blocks)
@@ -138,6 +203,7 @@ try {
     const shots = page.locator(".cc-website-shots").last().locator("[data-website-preview-image]");
     await expect(shots).toHaveCount(2);
     assert.equal(tasks().length, count);
+    assert.equal(site.projectId, indexed.projectId);
     assert.equal(site.repository, repository);
     assert.equal(site.head, head);
     const row = db.prepare("SELECT document FROM runs WHERE task_id = ? AND run_id = ?").get(current.taskId, card.cardId);
@@ -182,6 +248,7 @@ try {
 
   const [home, guide] = await capture("Take some screenshots of the " + project + " website.", 1);
   assert.deepEqual([home.slot, guide.slot], ["overview", "section"]);
+  if (spoken) await openConversation(1);
   await page.locator("[data-website-swap]").click();
   await expect(page.locator("[data-website-shot]").first()).toHaveAttribute("data-website-shot", guide.slot);
   const [kept, fresh] = await capture("Retake the second screenshot without the sidebar.", 2);
@@ -191,13 +258,14 @@ try {
   assert.notEqual(fresh.preview.digest, home.preview.digest);
   assert.notEqual(pixels.get(fresh.preview.digest).digest, pixels.get(home.preview.digest).digest);
   const expected = [kept.preview.digest, fresh.preview.digest];
+  if (spoken) await openConversation(2);
   await page.locator("[data-website-attach]").last().click();
   await expect(page.locator("[data-website-status]").last()).toHaveAttribute("data-website-status", "draft", { timeout: 15_000 });
   assert.equal(tasks().length, 2);
   await clean(checkout);
   const start = globalThis.performance.now();
   const { task: draft, card, remaining } = await send(
-    "Add these screenshots to the " + project + " README.", "README draft", "readmeImages", 90_000,
+    "Add these screenshots to the " + project + " README.", "README draft", "readmeImages", 90_000, expected,
   );
   assert(card?.readmeReview, "README draft did not report a review.");
   const review = page.locator("[data-readme-review]");
@@ -205,6 +273,8 @@ try {
   const draftMs = Math.round(globalThis.performance.now() - start);
   assert.equal(tasks().length, 3);
   assert.equal(draft.origin.readmeImages.count, 2);
+  assert.equal(draft.origin.readmeImages.projectId, indexed.projectId);
+  assert.equal(draft.origin.readmeImages.head, head);
   assert.deepEqual(effectsForTask(db, draft.taskId).map(({ state, submitAttempts }) => [state, submitAttempts]), [["confirmed", 1]]);
   const tree = managedWorktreePath(worktreesDir, draft.taskId, checkout);
   const diff = await git(tree, "diff", "--", "README.md");
@@ -256,6 +326,7 @@ try {
 } finally {
   try {
     await browser?.close();
+    await voice?.close();
     await web?.close();
     if (server?.listening) {
       server.closeAllConnections();

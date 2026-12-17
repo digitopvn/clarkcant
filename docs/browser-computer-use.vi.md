@@ -211,6 +211,16 @@ node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
 
 Cờ này cho phép sao chép kho công khai vào thư mục tạm, quan sát, chụp ảnh, đính kèm, tạo bản nháp cục bộ và hoàn tác trong lần thử này. Nút tạm tắt Jev và cho phép ghi cục bộ trong môi trường kiểm tra riêng. Lệnh dùng ô soạn tin trên web để yêu cầu hai ảnh, đổi chỗ, chụp lại ảnh thứ hai không có thanh bên, đính kèm cả hai rồi gửi yêu cầu sửa README riêng. Lệnh đối chiếu mã băm của tệp trong bản nháp với ảnh chụp và kiểm tra ảnh hiển thị ở chiều rộng 1280 và 390 pixel, kể cả sau khi tải lại. Sau khi hoàn tác, lệnh kiểm tra lại cả hai thư mục Git và từng byte của README gốc. Kho sao chép và nút tạm được xóa. Lệnh in đường dẫn tới thư mục tạm chứa hai ảnh chụp phần xem trước công khai. Hãy mở ảnh để kiểm tra bố cục và độ rõ của chữ. Bước này chưa kiểm tra mô hình trò chuyện, giọng nói hay dashboard sau đăng nhập.
 
+Để thử cùng quy trình bằng giọng nói, dùng tài khoản Gemini hiện có. Đặt `CC_LIVE_PROVIDER_TEST=1` và cung cấp riêng `GEMINI_API_KEY` qua biến môi trường. Phép thử gửi âm thanh đến Gemini Live và Gemini Transcribe Live, có thể phát sinh phí. Chỉ dùng bản ghi được phép sử dụng cho mục đích này. Giữ thông tin đăng nhập, dữ liệu cá nhân và dashboard riêng tư ngoài bản ghi và kho thử.
+
+```sh
+node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo --voice <project> <capture.wav> <retake.wav> <draft.wav>
+```
+
+Tham số dự án đặt tên cho thư mục sao chép tạm. Dùng cùng một tên ngắn trong cả hai câu có nhắc đến dự án. Thu ba tệp WAV dạng PCM riêng biệt, mỗi tệp một câu, chừa khoảng một giây im lặng ở đầu và vài giây ở cuối. Dùng đường dẫn cục bộ không chứa `%`, mỗi tệp tối đa 16 MiB. Ví dụ với thư mục tên Cedar, nói “Chụp vài ảnh trang web của dự án Cedar”, “Chụp lại hình thứ hai, bỏ thanh bên” và “Thêm mấy ảnh này vào README của Cedar”.
+
+Chromium dùng một bản ghi mỗi phiên, mở lại cùng cuộc trò chuyện giữa các lần thu. Phép thử đổi thứ tự hai ảnh trước khi chụp lại, sau đó đính kèm rõ ràng hai ảnh đã duyệt rồi mở mic dành cho tệp đính kèm. Cần có ba tin nhắn thoại được tiếp nhận và đúng một bản nháp đã xác nhận ghi, đúng dự án, phiên bản Git và thứ tự ảnh. Phép thử báo lỗi khi Clark từ chối. Thời gian đo gồm cả nhận dạng. Các bản ghi kiểm tra đường đi qua trình duyệt và nhà cung cấp. Cần đo riêng phần cứng mic, hội thoại liên tục và độ chính xác trên người nói thật.
+
 ## 6. Computer Use trên macOS
 
 App phải dẫn user cấp Accessibility và capture-related permissions qua OS-supported flow. Không dùng computer tool tự bấm cấp quyền. Signing/update có thể ảnh hưởng TCC, phải test binary đúng distribution, không chỉ CLI trong terminal dev [R15–R16].
