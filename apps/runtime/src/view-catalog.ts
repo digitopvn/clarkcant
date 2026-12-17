@@ -299,7 +299,7 @@ export function buildViewCatalog(
         `(at most ${String(MAX_GRAPH_KEYS)} keys) and give leaves "on" and "feed" lists. "on" entries are {"event":"...","steps":[...]}: ` +
         `canvas.search@1 emits query.change {query}, canvas.choice@1 choice.change {value}, canvas.input@1 input.change {value}, ` +
         `canvas.list@1 selection.change {selected}, canvas.table@1 row.select {rowIds}, canvas.calendar@1 date.select {date}, canvas.timeline@1 timeline.select {selectedId}, canvas.tree@1 tree.select {selectedId} and tree.toggle {nodeId, expanded}, canvas.diagram@1 diagram.select {selectedId}, ` +
-        `canvas.map@1 map.select {selectedId} (feature id or "" when cleared). Use select-field to keep selectedId in a string key initialized to "". ` +
+        `canvas.map@1 map.select {selectedId} (feature id or "" when cleared). Use select-field to keep selectedId in a string key initialized to "". When mapping ids to labels, include fallback "" to clear. ` +
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +

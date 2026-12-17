@@ -321,9 +321,26 @@ describe("applying an event", () => {
     expect(result.values.query).toBe("Hà Nội");
     expect(graphFeedState(graph, result.values, map)).toEqual({ selectedId: "ha-noi" });
     for (const query of ["Đà Nẵng", "Other", "", "unknown", ["Hà Nội"]]) {
-      expect(graphFeedState(graph, { query }, map)).toEqual({});
+      expect(graphFeedState(graph, { query }, map)).toEqual({ selectedId: "" });
     }
-    expect(graphFeedState(graph, {}, map)).toEqual({});
+    expect(graphFeedState(graph, {}, map)).toEqual({ selectedId: "" });
+  });
+
+  it("requires a mapped selection to handle every point and clearing the map", () => {
+    const point = { id: "pier", label: "Pier", geometry: { type: "Point", coordinates: [101, 20] } };
+    const section = { sectionId: "map-1", definitionId: "canvas.map@1", props: { features: [point] } };
+    const problems = (map: Record<string, string>, fallback?: string) => checkCompositionGraph({
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: section.sectionId, event: "map.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedId", map, fallback }],
+      }],
+      feed: [],
+    }, [section]);
+    expect(problems({ pier: "Pier" }).join()).toContain("clear");
+    expect(problems({ "": "" }).join()).toContain("feature");
+    expect(problems({ pier: "Pier", "": "" })).toEqual([]);
+    expect(problems({ pier: "Pier" }, "")).toEqual([]);
   });
 
   it("accepts a diagram's selected node and refuses a field the event does not carry", () => {

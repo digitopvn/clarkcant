@@ -1,0 +1,120 @@
+{
+  "view": "canvas.overview@1",
+  "props": {
+    "title": "Khảo sát chi phí theo địa điểm",
+    "state": {
+      "place": {
+        "type": "string",
+        "initial": ""
+      }
+    },
+    "layout": {
+      "kind": "stack",
+      "children": [
+        {
+          "kind": "row",
+          "children": [
+            {
+              "kind": "widget",
+              "widget": "canvas.map@1",
+              "label": "Bản đồ địa điểm",
+              "props": {
+                "title": "Địa điểm — chọn để lọc chi phí, bỏ chọn để xem tất cả",
+                "features": [
+                  {
+                    "id": "ha-noi",
+                    "label": "Hà Nội",
+                    "description": "Vé tàu · 350.000 ₫",
+                    "geometry": {
+                      "type": "Point",
+                      "coordinates": [
+                        105.8542,
+                        21.0285
+                      ]
+                    }
+                  },
+                  {
+                    "id": "da-nang",
+                    "label": "Đà Nẵng",
+                    "description": "Thuê xe · 250.000 ₫",
+                    "geometry": {
+                      "type": "Point",
+                      "coordinates": [
+                        108.2022,
+                        16.0544
+                      ]
+                    }
+                  }
+                ]
+              },
+              "on": [
+                {
+                  "event": "map.select",
+                  "steps": [
+                    {
+                      "op": "map-field",
+                      "key": "place",
+                      "field": "selectedId",
+                      "map": {
+                        "ha-noi": "Hà Nội",
+                        "da-nang": "Đà Nẵng"
+                      },
+                      "fallback": ""
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "widget",
+              "widget": "canvas.list@1",
+              "label": "Chi phí theo địa điểm",
+              "props": {
+                "title": "Chi phí theo địa điểm",
+                "items": [
+                  {
+                    "id": "ve-tau",
+                    "title": "Vé tàu",
+                    "subtitle": "350.000 ₫",
+                    "meta": "Hà Nội"
+                  },
+                  {
+                    "id": "thue-xe",
+                    "title": "Thuê xe",
+                    "subtitle": "250.000 ₫",
+                    "meta": "Đà Nẵng"
+                  }
+                ],
+                "emptyText": "Chọn một địa điểm trên bản đồ để xem chi phí tương ứng."
+              },
+              "feed": [
+                {
+                  "op": "filter-equals",
+                  "field": "meta",
+                  "key": "place"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "widget",
+          "widget": "canvas.list@1",
+          "label": "Chi phí chưa có tọa độ (luôn hiển thị)",
+          "props": {
+            "title": "Chi phí chưa có tọa độ (luôn hiển thị)",
+            "items": [
+              {
+                "id": "in-tai-lieu",
+                "title": "In tài liệu",
+                "subtitle": "70.000 ₫",
+                "meta": "Chưa có tọa độ"
+              }
+            ],
+            "selection": "none"
+          }
+        }
+      ]
+    }
+  }
+}

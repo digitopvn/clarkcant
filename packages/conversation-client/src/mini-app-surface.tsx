@@ -110,6 +110,8 @@ export interface SurfaceIntent {
 export interface MiniAppSurfaceProps {
   view: CompositeSurfaceView;
   title?: string | undefined;
+  /** Last local graph event covered by a completed live read, including any refused writes. */
+  graphReadThrough?: number;
   /** Every leaf interaction reports here. The container performs no effect itself. */
   onIntent?: ((intent: SurfaceIntent) => void) | undefined;
   /** Resolves an imported image reference to a fetchable URL. */
@@ -208,7 +210,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
    * charts it feeds answer without a round trip; the node's values replace the page's whenever the node reports new ones.
    */
   const graph = useMemo(() => surfaceGraph(view), [view.graph, view.sections]);
-  const storedKey = JSON.stringify(view.graphState ?? null);
+  // A refusal can leave every value unchanged. The read after that attempt still replaces the optimistic graph,
+  // without remounting the controls or losing local state such as a map's camera.
+  const storedKey = JSON.stringify([props.graphReadThrough, view.graphState]);
   const [local, setLocal] = useSurfaceViewState<{ storedKey: string; values: GraphValues } | undefined>("graph", undefined);
   const values: GraphValues =
     graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);

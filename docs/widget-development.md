@@ -760,6 +760,7 @@ counts into a number. The graph is data the host owns and checks, built from thr
 | `canvas.table@1` | `row.select` | `rowIds` |
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
+| `canvas.map@1` | `map.select` | `selectedId` |
 
 ```json
 {
@@ -1668,7 +1669,8 @@ a string key initially set to `""`, and feed that key to `filter-equals` on the 
 IDs as the list values. Escape on the focused map clears the filter. Keep items with unknown locations visible in
 a separate list without this feed. The host checks a live selection against the source map's features before
 updating the graph. History and unwired selections stay local. Reopening a live surface restores the point from
-its ID. With `map-field`, a label can identify the point only if it is unique, nonempty and distinct from the fallback.
+its ID. With `map-field`, map every feature ID and the empty ID for clearing, or supply a fallback such as
+`"fallback": ""`. A label can identify the point only if it is unique, nonempty and distinct from the fallback.
 
 The map region is focusable and works by keyboard:
 

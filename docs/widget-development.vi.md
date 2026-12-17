@@ -765,6 +765,7 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 | `canvas.table@1` | `row.select` | `rowIds` |
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
+| `canvas.map@1` | `map.select` | `selectedId` |
 
 ```json
 {
@@ -1666,7 +1667,8 @@ với `filter-equals` trên trường `meta` của danh sách. Giá trị trong 
 đang ở vùng bản đồ để bỏ lọc. Giữ các mục chưa rõ vị trí trong danh sách riêng không gắn bộ lọc này.
 Trước khi cập nhật đồ thị, máy chủ kiểm tra mã đã chọn có thuộc bản đồ phát sự kiện hay không. Trong lịch sử
 hoặc khi chưa nối sự kiện, lựa chọn chỉ có hiệu lực tại chỗ. Mở lại giao diện đang hoạt động sẽ khôi phục điểm
-theo mã. Với `map-field`, chỉ có thể xác định điểm khi nhãn là duy nhất, khác rỗng và khác giá trị dự phòng.
+theo mã. Khi dùng `map-field`, hãy ánh xạ tất cả các mã và cả chuỗi rỗng để bỏ chọn, hoặc đặt giá trị dự phòng
+như `"fallback": ""`. Chỉ có thể xác định điểm khi nhãn là duy nhất, khác rỗng và khác giá trị dự phòng.
 
 Vùng bản đồ nhận focus và dùng được bằng bàn phím:
 

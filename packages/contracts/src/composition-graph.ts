@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { readMap } from "./map-view.ts";
+
 /**
  * The state and event graph of a composed surface.
  *
@@ -215,7 +217,7 @@ function fieldFits(fieldType: EventFieldType, keyType: GraphStateType): boolean 
  */
 export function checkCompositionGraph(
   graph: unknown,
-  sections: readonly { sectionId: string; definitionId: string }[],
+  sections: readonly { sectionId: string; definitionId: string; props?: Record<string, unknown> }[],
 ): string[] {
   const parsed = compositionGraphSchema.safeParse(graph);
   if (!parsed.success) {
@@ -297,6 +299,13 @@ export function checkCompositionGraph(
           for (const [from, to] of Object.entries(step.map)) {
             const problem = graphValueProblem(keyType, to);
             if (problem !== undefined) problems.push(`${at} maps "${from}" to a value "${step.key}" cannot hold: ${problem}`);
+          }
+          if (rule.event === "map.select" && step.fallback === undefined) {
+            if (!Object.hasOwn(step.map, "")) problems.push(`${at} must map the empty id to clear the map or provide a fallback`);
+            const map = readMap(sections.find((section) => section.sectionId === rule.sectionId)?.props);
+            if (map?.features.some(({ id }) => !Object.hasOwn(step.map, id))) {
+              problems.push(`${at} must map every feature id or provide a fallback`);
+            }
           }
           if (step.fallback !== undefined) {
             const problem = graphValueProblem(keyType, step.fallback);
@@ -525,6 +534,8 @@ export function graphFeedState(
       const mapped = rule.steps.find((candidate) => candidate.op === "map-field" && candidate.field === echo);
       if (mapped?.op !== "map-field") continue;
       const value = values[mapped.key];
+      // A sibling can clear this key. Explicitly clear the old local pin along with the linked filter.
+      state[echo] = "";
       if (!filters(value) || value === mapped.fallback) continue;
       const matches = Object.keys(mapped.map).filter((id) => mapped.map[id] === value);
       if (matches.length === 1) state[echo] = matches[0];
