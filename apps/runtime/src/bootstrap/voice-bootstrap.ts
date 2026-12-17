@@ -53,7 +53,7 @@ import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
-import { workCancellationTurn } from "../work-cancellation.ts";
+import { spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -316,6 +316,10 @@ export async function answerSpokenQuestion(
       ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
       : en ? "This question is closed." : "Câu hỏi đã đóng." };
   }
+  if (workChoice && text !== undefined && optionIds === undefined && confirmed === undefined) {
+    optionIds = spokenWorkOption(conversationId, questionId, text);
+    text = undefined;
+  }
   const result = await answerQuestionForNode(services, {
     conversationId,
     questionId,
@@ -340,7 +344,7 @@ export async function answerSpokenQuestion(
 
 type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
 
-/** Match jobs by number only. A reconnect has only the stored prompt, so never derive speech from job titles. */
+/** Use the stored prompt on reconnect. Never send job titles to the reader. */
 export function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voicePrompt?: string }): VoiceQuestion {
   const { questionId, prompt, questionType, allowOther, options } = card;
   const workChoice = questionId.startsWith(WORK_QUESTION);

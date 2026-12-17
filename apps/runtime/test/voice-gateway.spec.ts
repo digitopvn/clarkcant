@@ -421,16 +421,25 @@ describe("one spoken turn with selected files", () => {
 
   describe("choosing a job to cancel", () => {
     let previous: ReturnType<typeof nodeWork>;
+    let finishReport: () => Promise<void>;
+    function startJob(title: string) {
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => { finish = resolve; });
+      const accepted = nodeWork().submitBackground({
+        conversationId: CONVERSATION, title, requestText: title,
+        run(signal) {
+          signal.addEventListener("abort", finish, { once: true });
+          return done;
+        },
+      });
+      expect(accepted).toMatchObject({ accepted: true, state: "running" });
+      return () => { finish(); return done; };
+    }
     beforeEach(() => {
       previous = nodeWork();
       configureNodeWork(createWorkSupervisor());
-      for (const title of ["Private report", "Private calendar"]) {
-        const accepted = nodeWork().submitBackground({
-          conversationId: CONVERSATION, title, requestText: title,
-          run: (signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
-        });
-        expect(accepted).toMatchObject({ accepted: true, state: "running" });
-      }
+      finishReport = startJob("Private report");
+      startJob("Private calendar");
     });
     afterEach(async () => {
       await nodeWork().drain(1_000);
@@ -439,6 +448,42 @@ describe("one spoken turn with selected files", () => {
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
     });
+
+    it.each(["during speech", "behind an earlier reply"])(
+      "refuses a named cancellation when a job with the same title replaces it %s", async (timing) => {
+        const dispatched: string[] = [];
+        const answer = gatewayOptions.answer!;
+        gatewayOptions.answer = (input) => { dispatched.push(input.text); return answer(input); };
+        const { client, questions } = await openLookup("initial");
+        const { requests, release } = delayReply();
+        const command = "Cancel Private report.";
+        const queued = timing === "behind an earlier reply";
+        try {
+          if (queued) {
+            sayFor(adapter, "Explain recursion.");
+            await expect.poll(() => requests).toEqual(["Explain recursion."]);
+            sayFor(adapter, command);
+            await client.waitFor((msg) => !msg.binary && msg.control["text"] === command && msg.control["final"] === true,
+              "queued named cancellation");
+          } else adapter.activity({ kind: "start", sample: 0 });
+          await finishReport();
+          expect(nodeWork().list()).toMatchObject([{ title: "Private calendar" }]);
+          startJob("Private report");
+          const running = nodeWork().list();
+          if (!queued) sayFor(adapter, command);
+          release();
+          await expect.poll(() => adapter.spoken.length).toBe(queued ? 2 : 1);
+          expect(dispatched).toEqual(queued ? ["Explain recursion."] : []);
+          expect(adapter.spoken.at(-1)).toMatch(/Danh sách việc đã thay đổi|The job list changed/u);
+          expect(nodeWork().list()).toEqual(running);
+          expect(pendingForConversation(questions)).toEqual([]);
+        } finally {
+          release();
+          client.ws.close();
+          await client.closed;
+        }
+      },
+    );
 
     it("waits for a final number, keeps titles private and says the actual outcome once", async () => {
       gatewayOptions.utteranceSettleMs = 5;
@@ -466,6 +511,23 @@ describe("one spoken turn with selected files", () => {
       expect(card.options[0]!.label).toContain(nodeWork().list()[0]!.title);
       expect(pendingForConversation(questions)).toEqual([]);
       expect(adapter.spoken.slice(5)).toEqual(["Đã yêu cầu dừng. Đang chờ việc kết thúc."]);
+      expect(adapter.spoken.join(" ")).not.toContain("Private");
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("accepts a unique spoken job title without reading private titles aloud", async () => {
+      const { client, questions } = await openLookup("initial");
+      sayFor(adapter, "Hủy việc đó đi.");
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(adapter.spoken[0]).toMatch(/1, việc nền, \d{2}:\d{2}:\d{2}\. 2, việc nền/u);
+      sayFor(adapter, "Name Private.");
+      await expect.poll(() => adapter.spoken.length).toBe(2);
+      expect(nodeWork().list()).toHaveLength(2);
+      expect(pendingForConversation(questions)).toHaveLength(1);
+      sayFor(adapter, "Name Private report.");
+      await expect.poll(() => nodeWork().list()).toHaveLength(1);
+      expect(nodeWork().list()[0]?.title).toBe("Private calendar");
       expect(adapter.spoken.join(" ")).not.toContain("Private");
       client.ws.close();
       await client.closed;

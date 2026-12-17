@@ -30,6 +30,21 @@ function optionId(questionId: string, work: WorkView): string {
     .digest("base64url");
 }
 
+// Job titles can contain private text and command arguments. The reader only needs
+// the number, work kind, order and time. The owner can also dismiss the question.
+function workPrompt(jobs: WorkView[], en: boolean): string {
+  const names = en
+    ? { background: "background job", command: "command", task: "task", job: "package job", terminal: "terminal" }
+    : { background: "việc nền", command: "lệnh", task: "tác vụ", job: "việc của gói", terminal: "terminal" };
+  const time = new Intl.DateTimeFormat(en ? "en-GB" : "vi-VN", { timeStyle: "medium", hourCycle: "h23" });
+  const choices = jobs.map((job, index) => {
+    const waiting = job.state === "queued" ? en ? "queued " : "đang chờ, " : "";
+    return String(index + 1) + ", " + waiting + names[job.kind] + ", " + time.format(new Date(job.startedAt));
+  });
+  return (en ? "Which job should I cancel? Newest first. " : "Bạn muốn hủy việc nào? Theo thứ tự từ mới đến cũ. ")
+    + choices.join(". ") + (en ? ". Say a number, name followed by the exact title, or skip." : ". Hãy nói số, nói “tên” kèm tên đầy đủ, hoặc bỏ qua.");
+}
+
 export function workCancellationTurn(services: Host, text: string): Pick<UserMessageInput, "resolveAccepted"> {
   if (!asksWhichWork(text)) return {};
   return { resolveAccepted(message) {
@@ -43,9 +58,7 @@ export function workCancellationTurn(services: Host, text: string): Pick<UserMes
       : "Hãy nêu tên chính xác của việc cần hủy. Chưa gửi yêu cầu dừng." };
     if (jobs.length > 8) return unclear;
     const questionId = WORK_QUESTION + message.messageId;
-    const prompt = en
-      ? "Which job should I cancel? Choose a number from the list, or say skip. No stop was requested."
-      : "Bạn muốn hủy việc nào? Hãy chọn số trong danh sách hoặc nói bỏ qua. Chưa gửi yêu cầu dừng.";
+    const prompt = workPrompt(jobs, en);
     const titles = jobs.map((job) => fitHead(redactSecrets(redactLocalPaths(job.title))
       .replace(/\s+/gu, " ").trim(), 197));
     if (titles.some((title) => !title) || new Set(titles).size !== titles.length) return unclear;
@@ -58,6 +71,15 @@ export function workCancellationTurn(services: Host, text: string): Pick<UserMes
     if (!built.ok) return unclear;
     return { text: prompt, question: { ...built.card, questionId } };
   } };
+}
+
+/** Only a complete, unique title on the original card can identify a job without a screen. */
+export function spokenWorkOption(conversationId: string, questionId: string, text: string): string[] {
+  const spoken = /^(?:name|tên)\s+(.+)$/iu.exec(text.trim().normalize())?.[1];
+  if (!spoken) return [];
+  const matches = cancellableWork(conversationId).filter(({ title }) =>
+    title.normalize() === spoken || title.normalize() === spoken.replace(/[.!?]$/u, ""));
+  return matches.length === 1 ? [optionId(questionId, matches[0]!)] : [];
 }
 
 /** A selection is consumed before signalling the process, so competing answers cannot both take effect. */

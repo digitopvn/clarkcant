@@ -6,6 +6,19 @@ export function cancellableWork(conversationId: string) {
   return nodeWork().list({ conversationId }).filter((work) => work.kind !== "terminal");
 }
 
+const STOP_REQUEST = /^(?:(?:please|hãy|vui lòng)\s+)?(?:stop|cancel|abort|terminate|dừng|hủy|huỷ|ngừng)\s+(.+)$/iu;
+
+export function isWorkStopRequest(text: string): boolean {
+  return STOP_REQUEST.test(text.trim().normalize());
+}
+
+/** Capture only the live identities at speech onset, before recognition and the answer queue. */
+export function workRevision(conversationId: string | undefined): string {
+  return JSON.stringify(conversationId ? cancellableWork(conversationId).map(
+    ({ kind, workId, startedAt }) => [kind, workId, startedAt],
+  ) : []);
+}
+
 /**
  * A tool call can identify a job, but cannot choose it. Bind an explicit name or a single
  * project-independent work reference before the turn waits, then check the same live run
@@ -17,7 +30,7 @@ export function workStopTarget(
 ) {
   if (input.origin !== "person") return;
   const words = input.text.trim().normalize().replace(/[.!?]+$/u, "").trim();
-  const request = /^(?:(?:please|hãy|vui lòng)\s+)?(?:stop|cancel|abort|terminate|dừng|hủy|huỷ|ngừng)\s+(.+)$/iu.exec(words);
+  const request = STOP_REQUEST.exec(words);
   if (!request) return;
   const subject = request[1]!.replace(/,? (?:please|giúp tôi|giúp mình|đi|nhé)$/iu, "").trim();
   const jobs = cancellableWork(input.conversationId);
