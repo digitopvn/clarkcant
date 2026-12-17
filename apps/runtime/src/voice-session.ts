@@ -737,7 +737,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // but let the final transcript decide whether to send a playback interruption.
       if (source === "words" && speech === "requested") {
         void reader?.stop();
-        speech = "suppressed";
+        // The disconnected reader will never report another listening boundary.
+        speech = reader ? undefined : "suppressed";
         return;
       }
       if (typeof activeSpeech() !== "object" && speech !== "requested") return;
@@ -746,10 +747,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): Onset => {
+      const wasPlaying = playing();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: playing() || interrupted ? replyNumber : null };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1541,12 +1543,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           }
           answeredMessages += result.recordedMessages;
           const reply = result.reply.trim();
-          if (reply === "") return;
-          // Shown as the assistant's words before it is spoken, so the transcript matches what is
-          // heard even if playback never happens. The final text is the stored one, which is the one
-          // that counts when a stream stops early.
-          send({ type: "transcript", role: "assistant", text: reply, final: true });
-          say(reply);
+          // Preserve the stored text even when playback fails. A prompt takes
+          // priority over the summary, including when there is no summary.
+          if (reply) send({ type: "transcript", role: "assistant", text: reply, final: true });
 
           // A proposed command waits for a person. Asked here, in the same turn that produced it, because the
           // card is otherwise a click the voice mode cannot offer.
@@ -1561,7 +1560,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 : proposed.voicePrompt;
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
-          }
+          } else if (reply) say(reply);
         })
         .catch((cause: unknown) => {
           if (reserved !== undefined && !accepted) {

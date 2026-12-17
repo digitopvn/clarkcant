@@ -414,6 +414,50 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     expect(next.live.state).toBe("ended");
   });
 
+  it.each(["Summary only", ""])("submits the host approval prompt directly with summary %j", async (reply) => {
+    const input = liveWithSocket();
+    const output = liveWithSocket();
+    const client = await open({
+      createReader: () => output.live,
+      answer: async () => ({
+        reply, recordedMessages: 1,
+        pendingInteraction: { kind: "approval", approvalId: "appr_9", digest: "sha256:abc123", description: "git clone" },
+      }),
+    }, input.live);
+    input.socket.deliver({ serverContent: { inputTranscription: { text: "clone", finished: true } } });
+    const prompt = await client.waitFor((m) => String(m["text"]).includes("git clone"), "the host prompt");
+    await until(() => output.live.pendingOutput === "speech");
+    expect(client.received.some((m) => m["text"] === "Summary only")).toBe(!!reply);
+    expect(output.socket.sent.filter((f) => f.includes('"clientContent"'))).toEqual([expect.stringContaining(String(prompt["text"]))]);
+    client.send({ type: "end" });
+    await client.waitFor((m) => m["type"] === "ended", "end");
+  });
+
+  it("does not attribute a later stop to a reader cancelled before its first frame", async () => {
+    const input = liveWithSocket();
+    const output = liveWithSocket();
+    const recognizer = new FakeRecognizer();
+    const asked: string[] = [];
+    const client = await open({
+      createRecognizer: () => recognizer, createReader: () => output.live,
+      answer: async ({ text }) => {
+        asked.push(text);
+        return text === "first" ? { reply: "first reply", recordedMessages: 0 } : undefined;
+      },
+    }, input.live);
+    recognizer.emit("voice-1:s0", "first", true);
+    await until(() => output.live.pendingOutput === "speech");
+    recognizer.emit("voice-1:s1", "a silent action", true);
+    await until(() => asked.length === 2);
+    expect(output.live.state).toBe("ended");
+    recognizer.emit("voice-1:s2", "stop", true);
+    recognizer.emit("voice-1:s3", "last", true);
+    await until(() => asked.includes("last"));
+    expect(asked).toEqual(["first", "a silent action", "stop", "last"]);
+    client.send({ type: "end" });
+    await client.waitFor((m) => m["type"] === "ended", "end");
+  });
+
   it("closes a connecting reader on end before any text can be submitted", async () => {
     const input = liveWithSocket();
     const socket = new TranscribeSocket();
