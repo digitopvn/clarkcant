@@ -1,5 +1,5 @@
 import { websiteReviewSchema, type WebsiteReview } from "@clarkcant/contracts";
-import type { WebsiteShot } from "./website-preview-shots.ts";
+import type { WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
 
 export interface WebsiteReviewSelection {
   review: WebsiteReview;
@@ -21,11 +21,41 @@ function visible(list: HTMLElement): boolean {
     Math.max(bounds.top, viewport.top, top) < Math.min(bounds.bottom, viewport.bottom, top + (screen?.height ?? window.innerHeight));
 }
 
-/** One conversation's open previews. An incomplete review can make a number ambiguous but cannot supply a target. */
+export function websiteReviewKey(taskId: string, cardId: string, shots: readonly WebsiteShot[]): string {
+  return JSON.stringify([taskId, cardId, shots]);
+}
+
+/** One conversation's edits survive virtualization. Only visible, verified previews can supply a target. */
 export function createWebsiteReviews(conversationId: string | undefined) {
+  const saved = new Map<string, {
+    expires: number;
+    slots: WebsiteShot["slot"][][];
+    submitted: WebsiteSubmission | undefined;
+  }>();
   const open = new Map<HTMLElement, { expires: number; review: WebsiteReview | undefined }>();
   let generation = 0;
   function invalidate(): void { generation += 1; }
+
+  function save(taskId: string, cardId: string, history: readonly WebsiteShot[][], submitted?: WebsiteSubmission) {
+    const now = Date.now();
+    for (const [key, entry] of saved) if (entry.expires <= now) saved.delete(key);
+    const original = history[0]!;
+    const expires = Date.parse(original[0]!.preview.expiresAt);
+    if (expires <= now || original.some(({ preview }) => preview.conversationId !== conversationId)) return;
+    const key = websiteReviewKey(taskId, cardId, original);
+    if (!submitted && history.length === 1) saved.delete(key);
+    else saved.set(key, { expires, slots: history.map((selection) => selection.map(({ slot }) => slot)), submitted });
+  }
+
+  function resume(taskId: string, cardId: string, shots: readonly WebsiteShot[]) {
+    const entry = saved.get(websiteReviewKey(taskId, cardId, shots));
+    if (!entry || entry.expires <= Date.now()) return;
+    // Rebuild from the new card, leaving every image read and retake revision to the mounted view.
+    return {
+      history: entry.slots.map((slots) => slots.map((slot) => shots.find((shot) => shot.slot === slot)!)),
+      submitted: entry.submitted,
+    };
+  }
 
   function register(list: HTMLElement, taskId: string, cardId: string, shots: readonly WebsiteShot[], ready: boolean) {
     const expires = Date.parse(shots[0]!.preview.expiresAt);
@@ -66,7 +96,7 @@ export function createWebsiteReviews(conversationId: string | undefined) {
     const captured = generation;
     return review && { review, current: () => generation === captured && soleReview() === review };
   }
-  return { register, capture };
+  return { save, resume, register, capture };
 }
 
 export type WebsiteReviews = ReturnType<typeof createWebsiteReviews>;

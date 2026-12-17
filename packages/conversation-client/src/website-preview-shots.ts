@@ -20,6 +20,8 @@ const FILENAMES = {
   section: "website-guide.png",
 };
 export type WebsiteShot = { slot: keyof typeof FILENAMES; preview: WebsitePreviewBinding };
+/** Only the composer keeps the files alive. Each position can recognize its chip, never retrieve the file. */
+export type WebsiteSubmission = readonly WeakSet<Blob>[];
 
 export function validWebsiteSelection(shots: readonly WebsiteShot[]): boolean {
   const [first, second] = shots;
@@ -44,6 +46,7 @@ export function editWebsiteShots(
 export async function attachWebsiteShots(
   taskId: string, shots: readonly WebsiteShot[], current: () => WebsitePreviewActions, signal: AbortSignal,
   onReadFailure?: (shot: WebsiteShot) => void,
+  onSubmit?: (submitted: WebsiteSubmission) => void,
 ): Promise<File[] | undefined> {
   if (!validWebsiteSelection(shots)) throw new GatewayError(410, "PREVIEW_UNAVAILABLE", "Invalid screenshot selection");
   const owner = () => {
@@ -68,18 +71,22 @@ export async function attachWebsiteShots(
   }
   const composer = owner();
   if (composer.chips.length + shots.length > ATTACHMENT_LIMITS.maxPerMessage) return;
+  // A transcript row can unmount while the composer is still storing the batch.
+  onSubmit?.(files.map((file) => new WeakSet<Blob>([file])));
   await composer.addFiles(files);
   return files;
 }
 
 /** A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. */
-export function websiteAttachmentState(chips: WebsitePreviewActions["chips"], file: File): "attaching" | "draft" | "declined" {
-  const chip = chips.find((entry) => entry.localImage === file);
+export function websiteAttachmentState(
+  chips: WebsitePreviewActions["chips"], file: File | WeakSet<Blob>,
+): "attaching" | "draft" | "declined" {
+  const chip = chips.find(({ localImage }) => localImage && (file instanceof WeakSet ? file.has(localImage) : localImage === file));
   if (chip?.state === "checking") return "attaching";
   return chip?.state === "ready" && chip.attachmentId ? "draft" : "declined";
 }
 
-export function websiteShotReceipt(chips: WebsitePreviewActions["chips"], files: readonly File[]) {
+export function websiteShotReceipt(chips: WebsitePreviewActions["chips"], files: readonly File[] | WebsiteSubmission) {
   const states = files.map((file) => websiteAttachmentState(chips, file));
   if (states.includes("attaching")) return "attaching";
   if (!states.includes("draft")) return "declined";

@@ -9,8 +9,9 @@ import { useObjectUrls } from "./use-object-urls.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import {
   attachWebsiteShots, editWebsiteShots, validWebsiteSelection, websiteAttachmentState, websiteShotReceipt,
-  type WebsitePreviewActions, type WebsiteShot,
+  type WebsitePreviewActions, type WebsiteShot, type WebsiteSubmission,
 } from "./website-preview-shots.ts";
+import { websiteReviewKey } from "./website-reviews.ts";
 
 export { websiteAttachmentState, type WebsitePreviewActions };
 
@@ -31,7 +32,7 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   if (!validWebsiteSelection(shots) || shots.some(({ preview }) => preview.conversationId !== actions.conversationId)) return null;
   return (
     <ScreenshotReview
-      key={JSON.stringify([card.cardId, card.taskId, shots])}
+      key={websiteReviewKey(card.taskId, card.cardId, shots)}
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}
@@ -73,12 +74,15 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
 }): ReactElement {
   const expires = Date.parse(shots[0]!.preview.expiresAt);
   const pair = shots.length === 2;
-  const [history, setHistory] = useState<readonly WebsiteShot[][]>([shots]);
+  const { reviews } = actions;
+  const [{ history, submitted }, setReview] = useState<{
+    history: readonly WebsiteShot[][];
+    submitted: WebsiteSubmission | undefined;
+  }>(() => reviews?.resume(taskId, cardId, shots) ?? { history: [shots], submitted: undefined });
   const selected = history.at(-1)!;
   const both = selected.length === 2;
   const [reads, setReads] = useState<Partial<Record<WebsiteShot["slot"], ReadState>>>({});
   const [stage, setStage] = useState<State | "open">(() => expires <= Date.now() ? "expired" : "closed");
-  const [submitted, setSubmitted] = useState<File[]>();
   const receipt = submitted && websiteShotReceipt(actions.chips, submitted);
   const attaching = useRef<AbortController | undefined>(undefined);
   const current = useRef(actions);
@@ -89,20 +93,19 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   useLayoutEffect(() => {
     if (stage === "attaching" && receipt && receipt !== "attaching") {
       if (receipt !== "declined" && document.activeElement === attachButton.current) toggle.current?.focus();
-      setStage(receipt);
+      setStage(receipt === "declined" ? "declined" : "closed");
     }
-    if (stage === "draft" && receipt === "partial") setStage("partial");
     if (receipt === "declined") {
-      setSubmitted(undefined);
-      if (stage === "draft" || stage === "partial") setStage("closed");
+      reviews?.save(taskId, cardId, history);
+      setReview({ history, submitted: undefined });
     }
-  }, [stage, receipt]);
+  }, [stage, receipt, reviews, taskId, cardId, history]);
   useLayoutEffect(() => { current.current = actions; }, [actions]);
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
       attaching.current?.abort();
       setStage("expired");
-      setSubmitted(undefined);
+      setReview((previous) => ({ ...previous, submitted: undefined }));
     }, Math.max(0, expires - Date.now()));
     return () => {
       clearTimeout(timer);
@@ -114,8 +117,9 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const ready = selected.every(({ slot }) => reads[slot] === "ready");
   const inDraft = receipt === "draft" || receipt === "partial";
   const reviewState = pending ? "loading" : !ready ? "blocked" : inDraft ? receipt : "ready";
-  const state: State = stage === "open" ? reviewState : stage;
-  const open = stage === "open" || state === "attaching" || state === "declined" || state === "full";
+  const closedState = receipt && receipt !== "declined" ? receipt : "closed";
+  const state: State = stage === "open" ? reviewState : stage === "closed" ? closedState : stage;
+  const open = stage === "open" || stage === "attaching" || stage === "declined" || stage === "full";
   const busy = state === "attaching";
   const canAttach = open && ready && !inDraft && !busy;
   const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
@@ -124,7 +128,6 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const list = useRef<HTMLOListElement>(null);
   const single = useRef<HTMLDivElement>(null);
   const unregister = useRef<(() => void) | undefined>(undefined);
-  const { reviews } = actions;
   useLayoutEffect(() => {
     const element = list.current ?? single.current;
     if (!open || !element || !reviews) return;
@@ -148,7 +151,9 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
       });
       undo.current?.focus();
     }
-    setHistory((previous) => editWebsiteShots(previous, change));
+    const next = editWebsiteShots(history, change);
+    reviews?.save(taskId, cardId, next);
+    setReview({ history: next, submitted: undefined });
     setStage("open");
   }
 
@@ -166,9 +171,15 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     setStage("attaching");
     let rejected: WebsiteShot | undefined;
     try {
-      const files = await attachWebsiteShots(taskId, selected, () => current.current, controller.signal, (shot) => { rejected = shot; });
+      let submission: WebsiteSubmission | undefined;
+      const files = await attachWebsiteShots(taskId, selected, () => current.current, controller.signal,
+        (shot) => { rejected = shot; },
+        (tracked) => {
+          submission = tracked;
+          reviews?.save(taskId, cardId, history, tracked);
+        });
       if (controller.signal.aborted) return;
-      if (files) setSubmitted(files);
+      if (files) setReview({ history, submitted: submission });
       else setStage("full");
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -223,7 +234,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
               if (busy) return;
               unregister.current?.();
               setReads({});
-              setStage(open ? inDraft ? receipt : "closed" : "open");
+              setStage(open ? "closed" : "open");
             }}
           >
             {open ? t("blocks.website.hide") : t(both ? "blocks.website.review" : "blocks.website.open")}
