@@ -273,7 +273,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
   để xem cả hai ảnh. Ảnh PNG còn lại, thứ tự hiển thị và hạn xem ban đầu đều được giữ nguyên.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
-  trong `task-summary-card.readmeReview`. Cả [hai API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
+  trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
   `digest`). Trường `digest` là mã băm của bản diff Git đã xác minh. Nếu gửi thêm trường như đường dẫn, bạn sẽ nhận
   `400 INVALID_SCHEMA`. Yêu cầu qua MCP, WebSocket relay hoặc `clarkcant api` bị từ chối với mã `403 PERSON_ONLY`.
@@ -282,12 +282,22 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   có thời điểm kiểm tra, các dòng README đã đổi và đường dẫn ảnh PNG theo thứ tự. Hãy kiểm tra lại sau khi sửa.
   Nếu bản diff đã đổi, kết quả là `stale`. Nếu tham chiếu không khớp, thiếu quyền hoặc cấu trúc không được hỗ trợ,
   kết quả là `unavailable`.
+- Để xem trước ảnh vừa thêm, gửi nguyên tham chiếu đến `POST /tasks/{taskId}/readme-preview`.
+  [Phản hồi](../packages/contracts/src/surfaces.ts) dùng `version: 1` và `Cache-Control: no-store`.
+  Chỉ `status: "current"` trả về mã băm `digest` của bản diff và danh sách `images` theo thứ tự. Mỗi mục có
+  `path`, `alt`, `attachmentId`, `sha256` và `sizeBytes`. Chỉ tải nội dung tệp đính kèm qua API có xác thực.
+  Không mở đường dẫn hay chạy HTML của dự án. Đối chiếu thứ tự đường dẫn với bản diff, kiểm tra dung lượng
+  và SHA-256 của từng PNG rồi lấy lại danh sách. Chỉ hiển thị khi hai phản hồi khớp nhau. Ảnh phản ánh thời
+  điểm đã ghi trên thẻ. Hãy kiểm tra lại sau khi sửa ở nơi khác. Bỏ ảnh khi đóng, ẩn trang, kiểm tra lại
+  hoặc hoàn tác. Bản nháp đã đổi, mất quyền đọc, thiếu bản gốc để đối chiếu hoặc ảnh không còn khả dụng
+  đều cho `status: "unavailable"`. Khi không xác minh được ảnh, bỏ bản so sánh cũ và kiểm tra lại. Nếu chỉ
+  thiếu ảnh, vẫn có thể xem phần thay đổi vừa được xác minh.
 - Chỉ hiển thị nút hoàn tác khi nhận `current` kèm `undoAvailable: true`. Có thể vẫn xem được bản nháp khi nhánh
   hoặc README gốc đã thay đổi. Sau khi dự án trở về trạng thái ban đầu, hãy kiểm tra lại trước khi hoàn tác.
   Gửi nguyên tham chiếu trên đến
   `POST /tasks/{taskId}/readme-undo`. Host kiểm tra lại bản nháp và áp dụng chính sách `local-write` hiện hành cho
   một tác vụ riêng. Xem thay đổi không cấp quyền phê duyệt, tạo commit hay gộp mã.
-  Cả hai API đều có thể trả về `undoing` khi tác vụ đang chạy hoặc chờ duyệt. Chỉ `undone` mới xác nhận host
+  API xem thay đổi và API hoàn tác đều có thể trả về `undoing` khi tác vụ đang chạy hoặc chờ duyệt. Chỉ `undone` mới xác nhận host
   đã khôi phục README và xóa các ảnh PNG vừa thêm trong bản sao riêng. Hãy đối chiếu mã băm trong phản hồi
   với tham chiếu. Chỉ `unavailable` không kèm mã băm.
 - Mỗi bản nháp chỉ có một tác vụ hoàn tác. Gửi lại yêu cầu sẽ không chạy lại tác vụ, kể cả khi tác vụ thất bại.

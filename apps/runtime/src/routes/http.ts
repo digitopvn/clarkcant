@@ -46,6 +46,8 @@ export interface GatewayRequest {
 export interface GatewayResponse {
   status: number;
   body: unknown;
+  /** A private JSON snapshot that must be obtained afresh on each request. */
+  cache?: "no-store";
   /**
    * A body written over time rather than returned at once.
    *

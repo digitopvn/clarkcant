@@ -73,6 +73,9 @@ export const CARDS_CSS = `
 .cc-website-shots li { display: flex; flex-direction: column; gap: var(--cc-space-xs); min-width: 0; }
 .cc-website-shots .cc-card-actions { justify-content: space-between; }
 .cc-website-shots .cc-card-preview img { max-height: 240px; }
+.cc-readme-preview { width: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.cc-readme-preview li + li { margin-top: var(--cc-space-md); }
+.cc-readme-preview img { display: block; width: 100%; height: auto; }
 .cc-fields { display: grid; grid-template-columns: max-content 1fr; gap: var(--cc-space-xs) var(--cc-space-md); margin: 0; }
 .cc-fields dt { color: var(--cc-text-muted); }
 .cc-fields dd { margin: 0; }

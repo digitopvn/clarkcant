@@ -98,6 +98,7 @@ import {
   readNodeViewList,
   readmeReviewBindingSchema,
   readmeReviewResponseSchema,
+  readmeGalleryResponseSchema,
   readmeUndoResponseSchema,
   websiteReviewSchema,
   websiteRetakeIntent,
@@ -110,7 +111,7 @@ import {
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
-import { verifiedWebsitePng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -1210,7 +1211,7 @@ export class GatewayClient {
     method: string,
     path: string,
     body?: unknown,
-    init: { keepalive?: true; signal?: AbortSignal; headers?: Record<string, string>; composer?: true } = {},
+    init: { keepalive?: true; signal?: AbortSignal; headers?: Record<string, string>; composer?: true; cache?: "no-store"; redirect?: "error" } = {},
   ): Promise<T> {
     const { headers: extraHeaders, composer, ...fetchInit } = init;
     const response = await this.#fetch(`${this.#baseUrl}${path}`, {
@@ -2159,6 +2160,38 @@ export class GatewayClient {
     return answer;
   }
 
+  /** Resolve the exact reviewed gallery, then check the draft again after the last PNG arrives. */
+  async previewReadme(taskId: string, binding: ReadmeReviewBinding, signal: AbortSignal) {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/readme-preview`;
+    const read = async () => {
+      const result = readmeGalleryResponseSchema.parse(await this.#call("POST", path, recorded, {
+        cache: "no-store", redirect: "error", signal,
+      }));
+      return result.status === "current" && result.digest === recorded.digest ? result : undefined;
+    };
+    const snapshot = await read();
+    if (!snapshot) return;
+    const images = [];
+    for (const image of snapshot.images) {
+      signal.throwIfAborted();
+      const response = await this.#fetch(`${this.#baseUrl}/attachments/${encodeURIComponent(image.attachmentId)}/content`, {
+        headers: { authorization: `Bearer ${this.#token}` }, cache: "no-store", redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return;
+      }
+      const blob = await verifiedPreviewPng(response, { sizeBytes: image.sizeBytes, digest: image.sha256 }).catch(() => undefined);
+      if (!blob) return;
+      images.push({ path: image.path, alt: image.alt, blob });
+    }
+    if (JSON.stringify(await read()) !== JSON.stringify(snapshot)) return;
+    signal.throwIfAborted();
+    return { digest: snapshot.digest, images };
+  }
+
   /** Ask the host to undo only the edit recorded on the original task. */
   async undoReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeUndoResponse> {
     const recorded = readmeReviewBindingSchema.parse(binding);
@@ -2556,7 +2589,7 @@ export class GatewayClient {
       await response.body?.cancel();
       throw new GatewayError(response.status, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
     }
-    const png = await verifiedWebsitePng(response, recorded);
+    const png = await verifiedPreviewPng(response, recorded);
     deadline.throwIfAborted();
     if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
     return png;
