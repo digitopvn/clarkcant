@@ -112,10 +112,18 @@ export function useDesktopWindow() {
 
 /** The standalone strip used before the conversation mounts, including during onboarding. */
 export function DesktopChrome(): ReactElement {
-  return <DesktopControls windowState={useDesktopWindow()} />;
+  const windowState = useDesktopWindow();
+  const shrink = useRef<HTMLButtonElement>(null);
+  const wasCollapsed = useRef(false);
+  useEffect(() => {
+    if (wasCollapsed.current && !windowState.collapsed) shrink.current?.focus();
+    wasCollapsed.current = windowState.collapsed;
+  }, [windowState.collapsed]);
+  return <DesktopControls windowState={windowState} shrinkRef={shrink} />;
 }
 
-export function DesktopControls({ windowState, orbProfile, voiceOpen }: {
+export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef }: {
+  shrinkRef?: React.Ref<HTMLButtonElement>;
   windowState: ReturnType<typeof useDesktopWindow>;
   orbProfile?: ResolvedOrbProfile | undefined;
   voiceOpen?: boolean;
@@ -177,6 +185,7 @@ export function DesktopControls({ windowState, orbProfile, voiceOpen }: {
         <button
           type="button"
           className="cc-desktop-button"
+          ref={shrinkRef}
           data-desktop-compact="true"
           aria-label={t(showOrb ? "shell.desktop.orbAria" : "shell.desktop.compactAria")}
           title={t(showOrb ? "shell.desktop.orbTitle" : "shell.desktop.compactTitle")}

@@ -130,6 +130,24 @@ test("an older shell keeps its chrome but gets no minimize or full screen button
   expect(await windowCalls(page)).toEqual([["setCompactMode", { type: "enter-compact" }], ["setCompactMode", { type: "expand" }]]);
 });
 
+for (const screen of ["welcome", "disconnected"] as const) {
+  test(`the Orb restores keyboard focus on the ${screen} screen`, async ({ page }) => {
+    await installBridge(page, "current");
+    if (screen === "welcome") await page.addInitScript(() => localStorage.removeItem("cc_onboarded"));
+    await page.goto("/");
+    const content = page.locator(screen === "welcome" ? "[data-onboarding-start]" : "[data-needs-token]");
+    await expect(content).toBeVisible();
+    const shrink = page.locator("[data-desktop-compact]");
+    await shrink.press("Enter");
+    const restore = page.locator("[data-desktop-expand]");
+    await expect(restore).toBeFocused();
+    await expect(content).toBeHidden();
+    await restore.press("Space");
+    await expect(content).toBeVisible();
+    await expect(shrink).toBeFocused();
+  });
+}
+
 test("the silent Orb restores the same draft and uploaded file without asking for a microphone", async ({ page }) => {
   let voiceSockets = 0;
   page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });
