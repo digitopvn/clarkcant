@@ -497,6 +497,21 @@ describe("the model turn applies the plan through the adapter", () => {
 
   it("keeps lookup, reminder and general search authority separate", () => {
     expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
+    expect(localProjectRequest("Fix the bug in the Aurora project.")).toBe("lookup");
+    expect(localProjectRequest("Fix the bug in the North-East-Regional-Analytics-SDK-v2 project.")).toBe("lookup");
+    expect(localProjectRequest("Update the Aurora project label on this canvas.")).toBeUndefined();
+    expect(localProjectRequest("Write a new project proposal.")).toBeUndefined();
+    expect(localProjectRequest("Update the notes for the project manager.")).toBeUndefined();
+    expect(localProjectRequest("Update the title on my project board.")).toBeUndefined();
+    expect(localProjectRequest("Edit main.ts inside the Open Sky repo, then run tests.")).toBe("lookup");
+    expect(localProjectRequest('Sửa lỗi trong “Đông Á” project.')).toBe("lookup");
+    expect(localProjectRequest("Fix the addition test in an unindexed repository.")).toBe("lookup");
+    expect(localProjectRequest("Update the Aurora repository tomorrow.")).toBe("lookup");
+    expect(localProjectRequest("In 1 hour, edit the Aurora repo and run tests.")).toBe("timer");
+    expect(localProjectRequest("Remove screenshot.png from the README.")).toBeUndefined();
+    expect(localProjectRequest("Write a project update for my manager.")).toBeUndefined();
+    expect(localProjectRequest("Update the project title on this canvas.")).toBeUndefined();
+    expect(localProjectRequest("Fix the bug in the Aurora repo on GitHub.")).toBeUndefined();
     expect(localProjectRequest("Find the GitHub repository for React.")).toBeUndefined();
     expect(localProjectRequest("Draft a project update for the team.")).toBeUndefined();
     expect(localProjectRequest("Change the project title on this canvas.")).toBeUndefined();

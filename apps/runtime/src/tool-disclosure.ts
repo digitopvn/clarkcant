@@ -196,7 +196,11 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const atTime = / (?:at|luc|vao) \d+(?: \d+)?(?: am| pm)? /u.test(line);
   const local = / (?:local|locally|on (?:this|my) (?:computer|machine|pc)|tren may|cuc bo) /u.test(line);
   if (!local && / (?:github|gitlab|bitbucket|on the web|tren mang) /u.test(line)) return;
-  const targeted = local || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
+  // Keep “in the Atlas project” on the same path as “in project Atlas”, including
+  // unknown names. Only projectTarget can bind an indexed name to an accepted turn.
+  const suffix = edit && / (?:project|repo|repository) (?=$|(?:and|then|or|on|in|under|with|at|for|to|after|today|tomorrow|locally|va|roi|hoac|tren|sau|luc|vao) )/u.exec(line);
+  const namedEdit = suffix && / (?:in|inside|of|under|trong|cua|tai|fix|edit|change|update|replace|modify|patch|sua|cap nhat) (?:the |my )?(?!(?:a|the|my|this|that) )[\p{L}\p{N}]+ /u.test(line.slice(0, suffix.index + 1));
+  const targeted = local || namedEdit || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);

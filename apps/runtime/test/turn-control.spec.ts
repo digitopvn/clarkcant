@@ -157,6 +157,7 @@ describe("what is running while a message arrives", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(turn!.running()).toEqual([CONVERSATION]);
+    expect(await turn!.steer(CONVERSATION, "Fix the bug in the Atlas project.")).toBe(false);
     expect(await turn!.steer(CONVERSATION, "nhớ kiểm tra cả phần thanh toán")).toBe(true);
     expect(adapter.steered).toHaveLength(1);
     expect(adapter.steered[0]?.text).toContain("thanh toán");

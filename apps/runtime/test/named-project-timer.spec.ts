@@ -124,6 +124,28 @@ for (const surface of ["voice", "composer"] as const) it(`keeps a local project 
   expect((await ask("Search all drives on this computer for README.md", surface)).resolution).not.toBe("clarification");
 });
 
+for (const surface of ["voice", "composer"] as const) it(`verifies the checkout when its name precedes the project word on ${surface}`, async () => {
+  const longName = "North-East-Regional-Analytics-SDK-v2";
+  indexRepository(join(dir, "projects", longName));
+  const long = await ask(`Fix the bug in the ${longName} project.`, surface);
+  expect(long.taskId).toBeUndefined();
+  expect(JSON.stringify(long.messages)).toContain(longName);
+  for (const text of ["Fix the bug in the Atlas project.", "Edit README.md in the Atlas repository.", "Update the Atlas repo."]) {
+    const result = await ask(text, surface);
+    expect(result.resolution, text).toBe("clarification");
+    expect(result.taskId).toBeUndefined();
+    expect(JSON.stringify(result.messages)).toContain("Atlas");
+  }
+  approveRoot(join(dir, "other"));
+  for (const text of ["Fix the bug in the Atlas project.", "Edit README.md in the Unknown repo.", "Fix the Atlas or Unknown project."]) {
+    const result = await ask(text, surface);
+    expect(result.resolution, text).toBe("clarification");
+    expect(result.taskId).toBeUndefined();
+    expect(JSON.stringify(result.messages)).not.toContain("Atlas");
+  }
+  expect(services.runtime.db.prepare("SELECT count(*) AS n FROM tasks").get()).toMatchObject({ n: 0 });
+});
+
 for (const [surface, text] of [
   ["voice", "Một phút nữa, sửa lỗi trong kho Git Atlas trên máy này."],
   ["composer", "In 1 minute fix the addition bug in the local Git project Atlas."],
