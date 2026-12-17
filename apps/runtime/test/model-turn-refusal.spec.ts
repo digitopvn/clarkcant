@@ -1,9 +1,18 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { type ConversationId, type DataClass, type Principal, ContractViolation } from "@clarkcant/contracts";
-import { FakePiAdapter, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle } from "@clarkcant/pi-adapter";
+import { type ModelTurnEvent } from "@clarkcant/core";
+import { FakePiAdapter, type ToolDefinition, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle } from "@clarkcant/pi-adapter";
 
 import { createModelTurn } from "../src/model-turn.ts";
+import { createSearchFilesTool } from "../src/node-tools.ts";
+import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
+import { bootNodeServices } from "../src/services.ts";
+import { planToolDisclosure } from "../src/tool-disclosure.ts";
 
 /**
  * A turn the provider refused, told the way a person can act on — and answered on another model when one is usable.
@@ -111,6 +120,110 @@ describe("a turn the provider refused", () => {
 
     expect(message).toContain("anthropic/claude-opus-5-5 không trả lời được tin nhắn này");
     expect(message).toContain("Tin nhắn của bạn đã được lưu");
+  });
+});
+
+describe("a named local project request that reaches the model", () => {
+  const message = { conversationId: CONVERSATION, principal: PRINCIPAL };
+  const recovery = ["ask_user", "ask_user_question", "stop_work"];
+  const otherTools = ["run_command", "terminal_open", "terminal_run", "terminal_read", "start_browser_task",
+    "invoke_capability", "create_automation", "capture_project_homepage", "read_attachment", "another_tool"];
+  const tool = (name: string): ToolDefinition => ({
+    name, label: name, description: name, parameters: { type: "object", properties: {} },
+    execute: async () => ({ text: name }),
+  });
+
+  it.each(["voice", "chat"] as const)("blocks a first scan and a scan after a match, even on a %s provider retry", async (channel) => {
+    const root = mkdtempSync(join(tmpdir(), "clark-dispatch-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "named lookup" });
+    try {
+      const approved = join(root, "approved");
+      const other = join(root, "other");
+      mkdirSync(join(approved, "Atlas"), { recursive: true });
+      mkdirSync(other);
+      writeFileSync(join(approved, "Atlas", "package.json"), "{}");
+      writeFileSync(join(other, "outside-canary.txt"), "outside");
+      const projects = { ...services.projects, roots: () => [approved] };
+      expect(indexDirectoryPath(projects, join(approved, "Atlas")).ok).toBe(true);
+      const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
+      class WideAdapter extends RefusingAdapter {
+        override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
+      }
+      const adapter = new WideAdapter({ script: [
+        { callTools: [search, { name: "find_project", params: { query: "Atlas" } }, search,
+          ...[...otherTools, ...recovery].map((name) => ({ name, params: {} }))], reply: "Found Atlas" },
+        { callTool: search },
+      ] });
+      adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+      let scans = 0;
+      const started: string[] = [];
+      const results: string[] = [];
+      const onEvent = (event: ModelTurnEvent) => {
+        if (event.type === "tool-start") started.push(event.name);
+        if (event.type === "tool-end") results.push(event.result);
+      };
+      const turn = await createModelTurn({
+        env: BOOT, cwd: approved, model: () => CHOSEN, adapter,
+        extraTools: ({ beginProjectLookup }) => [
+          createFindProjectTool(projects, beginProjectLookup),
+          createSearchFilesTool(() => { scans++; return [approved, other]; }),
+          ...[...otherTools, ...recovery].map(tool),
+        ],
+      });
+      const text = channel === "voice" ? "Tìm dự án Atlas trên máy" : "Locate the Atlas project";
+      const reply = await turn!.answer({ ...message, channel, text, messageId: "m1", onEvent });
+      expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
+      expect(adapter.allPrompts()[0]).toContain("Use find_project");
+      expect(scans).toBe(0);
+      expect(started).toEqual(["find_project", ...recovery]);
+      expect(results[0]).toContain("1 match(es)");
+      expect(results.join(" ")).not.toContain("outside-canary.txt");
+      await turn!.answer({ ...message, channel, text: "Search all drives for outside-canary", messageId: "m2", onEvent });
+      expect(scans).toBe(1);
+      expect(results.at(-1)).toContain("outside-canary.txt");
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["all", "progressive"] as const)("offers only lookup and recovery until a separate search with disclosure %s", async (mode) => {
+    const adapter = new FakePiAdapter({ script: ["OK", "Found Atlas", "Done"] });
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), adapter,
+      extraTools: () => ["find_project", ...recovery, "search_files", ...otherTools].map(tool),
+      toolDisclosure: async (input) => planToolDisclosure({ mode, ...input }),
+    });
+    const offered = () => adapter.activeToolNames("fake-session-1");
+    await turn!.answer({ ...message, text: "Run git status", messageId: "m1" });
+    expect(offered()).toContain("run_command");
+    const hold = adapter.holdAfterLastCheck("fake-session-1");
+    const lookup = turn!.answer({ ...message, text: "Fix the bug in the Atlas project", messageId: "m2" });
+    await hold.reached;
+    const during = offered();
+    const next = turn!.answer({ ...message, text: "Search all files for example", messageId: "m3" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    hold.release();
+    const [, reply] = await Promise.all([lookup, next]);
+    expect(during).toEqual(["find_project", ...recovery]);
+    expect(reply.steered).not.toBe(true);
+    expect(offered()).toEqual(expect.arrayContaining(["search_files", "run_command"]));
+  });
+
+  it("keeps named projects on the existing website, attachment and timer paths", async () => {
+    const adapter = new FakePiAdapter({ script: ["OK", "OK", "OK"] });
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), adapter,
+      extraTools: () => ["find_project", ...recovery, "search_files", ...otherTools].map(tool),
+    });
+    const offered = () => adapter.activeToolNames("fake-session-1");
+    await turn!.answer({ ...message, text: "Capture the website of the local Atlas project and update README", messageId: "m1" });
+    expect(offered()).toEqual(["stop_work", "capture_project_homepage"]);
+    await turn!.answer({ ...message, text: "Find the Atlas project in this attachment", attached: true, messageId: "m2" });
+    expect(offered()).toContain("read_attachment");
+    await turn!.answer({ ...message, text: "In one minute fix the bug in the Atlas project", messageId: "m3",
+      projectTimer: { name: "Atlas", current: () => true } });
+    expect(offered()).toEqual(["create_automation"]);
   });
 });
 
