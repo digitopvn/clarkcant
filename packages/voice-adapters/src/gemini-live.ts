@@ -373,11 +373,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      const events = parseServerMessage(payload);
-      for (const event of events) {
+      for (const event of parseServerMessage(payload)) {
         if (this.#socket !== socket) return;
-        // A boundary can synchronously start the next request. Close this frame just once.
-        if (event.kind === "waitingForInput" && events.some((item) => item.kind === "turnComplete")) continue;
         this.#apply(event);
       }
     });
@@ -466,7 +463,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "waitingForInput": {
-        if (!this.#interrupted && this.#state !== "speaking") this.#finishOutput();
+        // The person may continue the same turn. Only turnComplete releases a pending reading.
+        if (this.#state !== "speaking") this.#setState("listening");
         return;
       }
       case "providerError": {

@@ -366,11 +366,13 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
       socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "1s" } });
       await client.waitFor((control) => control["text"] === "ok 1", "the fast answer");
       if (boundary === "audio") audio("AQI=");
+      if (boundary === "waiting") {
+        socket.deliver({ serverContent: { waitingForInput: true } });
+        expect(turns()).toEqual([]);
+        audio("AQI=");
+      }
       const earlyTurns = turns();
-      socket.deliver({ serverContent: {
-        waitingForInput: boundary === "waiting" || boundary === "both",
-        turnComplete: boundary !== "waiting",
-      } });
+      socket.deliver({ serverContent: { waitingForInput: boundary === "both", turnComplete: true } });
       expect(turns()).toEqual([expect.stringContaining("ok 1")]);
       audio("AwQ=");
       socket.deliver({ serverContent: { turnComplete: true } });
@@ -534,6 +536,22 @@ describe("a session with a dedicated recognizer", () => {
     expect(client.userLines().filter((line) => line.text === "sửa lỗi stay closer trong use effect")).toEqual([]);
   });
 
+  it("keeps a later voice onset separate from an earlier interim still awaiting its final", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    recognizer.emit("voice-1:s0", "begin", false);
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    recognizer.emit("voice-1:s0", "begin", true);
+    await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
+    expect(live.spoken).toEqual([]);
+    recognizer.emit("voice-1:s1", "continue", true);
+    await client.waitFor((control) => control["text"] === "ok 2", "the new answer");
+    expect(agent.asked).toEqual(["begin", "continue"]);
+    expect(live.spoken).toEqual(["ok 2"]);
+  });
+
   it("remembers dedicated activity arriving while the previous final awaits dispatch", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
@@ -601,6 +619,7 @@ describe("a session with a dedicated recognizer", () => {
 
     await client.waitFor((control) => control["type"] === "transcript" && control["text"] === "ok 2", "the second answer");
     expect(agent.asked).toEqual(["câu thứ nhất", "câu thứ hai"]);
+    expect(live.spoken).toEqual(["ok 2"]);
   });
 
   it("routes the canonical text through the app-intent path exactly as a live transcript", async () => {

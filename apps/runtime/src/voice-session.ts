@@ -667,12 +667,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let providerState: VoiceState = "idle";
-    let speech: { deferred: string; expiresAt: number } | "requested" | "playing" | undefined;
+    let speech: { deferred: string; expiresAt: number } | "requested" | "playing" | "suppressed" | undefined;
     const activeSpeech = () => typeof speech === "object" && performance.now() >= speech.expiresAt ? undefined : speech;
     // Detection can precede any words, and a final can wait in the recognition queue.
     // Neither a provider state change nor a late answer ends the new input.
     let inputEpoch = 0;
-    let finalEpoch = 0;
+    let lastActivity = 0;
+    let dispatchedEpoch = 0;
+    type Onset = { epoch: number; reply: number | null };
     let replyNumber = 0;
     let outputFrames = 0;
     let reportsPlayback = false;
@@ -688,10 +690,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
       }
     };
-    const speakerFor = (turn: number, epoch = finalEpoch) => (text: string): void => {
+    const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
       const busy = providerState === "speaking" || adapter?.outputPending;
-      if (epoch !== inputEpoch || (busy && turn !== sentence)) return;
+      // Completed requests can still be read in order on an idle provider. Never borrow
+      // permission from an utterance still being recognised or from a fresh voice onset.
+      const ordered = !busy && turn < sentence && dispatchedEpoch === inputEpoch && epoch >= lastActivity;
+      if (!ordered && (epoch !== inputEpoch || turn !== sentence)) return;
       replyNumber += 1;
       interruptedAt = undefined;
       // Sending text into an active turn interrupts it. Keep only the latest reply,
@@ -709,29 +714,33 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
     const noteInput = (source: "activity" | "words"): void => {
       inputEpoch++;
-      // Activity can interrupt a submitted request before its first frame. Once
-      // audio is playing, keep the provider's barge-in and spoken Stop paths.
-      if (typeof activeSpeech() !== "object" && !(source === "activity" && speech === "requested")) return;
+      if (source === "activity") lastActivity = inputEpoch;
+      // A partial "stop" might still name a task. Withhold unstarted audio immediately,
+      // but let the final transcript decide whether to send a playback interruption.
+      if (source === "words" && speech === "requested") {
+        speech = "suppressed";
+        return;
+      }
+      if (typeof activeSpeech() !== "object" && speech !== "requested") return;
       interruptedAt = performance.now();
       interruptPlayback();
     };
     // null means the first words arrived in silence. Only undefined lacks an observation.
-    const playbackAtOnset = (): number | null => {
+    const playbackAtOnset = (): Onset => {
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return playing() || interrupted ? replyNumber : null;
+      return { epoch: inputEpoch, reply: playing() || interrupted ? replyNumber : null };
     };
-    const silencePlayback = (raw: string, onset: number | null = playbackAtOnset()): boolean => {
-      finalEpoch = inputEpoch;
+    const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
       if (onset === null || !bareStop(raw)) return false;
       // A late final still refers to the original speech, even after drain or a subsequent reply.
       if (onset === replyNumber && playing()) interruptPlayback();
       return true;
     };
-    let livePlayback: number | null | undefined;
-    let interimPlayback: { id: string; reply: number | null } | undefined;
+    let livePlayback: Onset | undefined;
+    let interimPlayback: { id: string; onset: Onset } | undefined;
     let liveText = "";
     let userText = "";
     const keepUnanswered = (text: string): void => {
@@ -906,7 +915,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly = false): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
         if (!playbackOnly) keepUnanswered(text);
@@ -915,9 +924,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
+      dispatchedEpoch = epoch;
       if (sentence !== 1 || playbackOnly) forgetReview();
       if (playbackOnly) previousImages = undefined;
-      else ask(text, at);
+      else ask(text, at, epoch);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -937,11 +947,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
-      const playbackOnly = silencePlayback(heard, livePlayback);
+      const onset = livePlayback ?? playbackAtOnset();
+      const playbackOnly = silencePlayback(heard, onset.reply);
       livePlayback = undefined;
       freezePicks();
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch);
       }).catch(dispatchFailed);
     };
 
@@ -966,14 +977,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.text.trim()) hearReview(utterance.utteranceId);
       if (!utterance.isFinal) {
         if (utterance.text.trim() && interimPlayback?.id !== utterance.utteranceId) {
-          interimPlayback = { id: utterance.utteranceId, reply: playbackAtOnset() };
+          interimPlayback = { id: utterance.utteranceId, onset: playbackAtOnset() };
         }
         pendingInterim = utterance.text;
         if (utterance.text.trim() !== "") send({ type: "transcript", role: "user", text: utterance.text, final: false });
         return;
       }
       markSettled(utterance.utteranceId);
-      const onset = interimPlayback?.id === utterance.utteranceId ? interimPlayback.reply : undefined;
+      const interim = interimPlayback?.id === utterance.utteranceId ? interimPlayback.onset : undefined;
       if (interimPlayback?.id === utterance.utteranceId) interimPlayback = undefined;
       pendingInterim = "";
       liveShadow.delivered(utterance.text);
@@ -983,7 +994,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (picks && utterance.settledBy === "session-end") return discardPicks();
       if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
-      const playbackOnly = silencePlayback(utterance.text, onset);
+      const onset = interim ?? playbackAtOnset();
+      const playbackOnly = silencePlayback(utterance.text, onset.reply);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -1000,7 +1012,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             }
           }
           if (utterance.settledBy === "session-end" && websiteRetakeIntent(text)) return;
-          dispatchSentence(text, utterance.at, playbackOnly);
+          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch);
         })
         .catch(dispatchFailed);
     };
@@ -1022,7 +1034,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       pendingInterim = "";
       if (inProgress !== "") {
         liveText = inProgress;
-        livePlayback = interimPlayback === undefined ? playbackAtOnset() : interimPlayback.reply;
+        livePlayback = interimPlayback?.onset ?? playbackAtOnset();
         armSettle();
       }
       interimPlayback = undefined;
@@ -1109,8 +1121,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * One place, shared by the sentence that needs no confirmation and the one that does, so a confirmed action cannot
      * end up on a different route than an unconfirmed one.
      */
-    const runWidgetAction = (action: VoiceWidgetAction): void => {
-      const say = speakerFor(sentence);
+    const runWidgetAction = (action: VoiceWidgetAction, say: (text: string) => void): void => {
       const run = options.widgetAction;
       const runIn = conversationId;
       if (run === undefined || runIn === undefined) return;
@@ -1151,9 +1162,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (text: string, at: Instant): void => {
+    const ask = (text: string, at: Instant, epoch: number): void => {
       const turn = sentence;
-      const say = speakerFor(turn);
+      const say = speakerFor(turn, epoch);
       const previous = previousImages;
       previousImages = undefined;
       const askIn = conversationId;
@@ -1287,7 +1298,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(said);
           return;
         }
-        runWidgetAction(pendingWidget);
+        runWidgetAction(pendingWidget, say);
         return;
       }
 
@@ -1389,7 +1400,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             say(question);
             return;
           }
-          runWidgetAction(resolved.action);
+          runWidgetAction(resolved.action, say);
           return;
         }
         // With no agent to answer, the refusal is the answer, whether or not a widget is focused.

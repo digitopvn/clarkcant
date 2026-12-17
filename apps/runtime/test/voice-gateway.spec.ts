@@ -1510,6 +1510,19 @@ describe("a spoken sentence the agent answers", () => {
     expect(adapter.spoken).toEqual(["answer to second"]);
   });
 
+  it("discards unstarted audio when a new question arrives without activity events", async () => {
+    const { adapter, client, requests } = await answerDuringProviderSpeech();
+    adapter.finishSpeaking();
+    adapter.emitTranscript("ne", "user");
+    adapter.startSpeaking(new Uint8Array([3, 4]));
+    adapter.finishSpeaking();
+    adapter.emitTranscript("xt", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to next", "the new answer");
+    expect(client.received.filter((m) => m.binary)).toEqual([]);
+    expect(requests).toEqual(["first", "next"]);
+    expect(adapter.spoken).toEqual(["answer to first", "answer to next"]);
+  });
+
   it("revokes a submitted reply when fresh activity precedes its first audio", async () => {
     const { adapter, client, requests } = await answerDuringProviderSpeech();
     adapter.finishSpeaking();
