@@ -37,11 +37,16 @@ function checkout(services: Host, project: Project) {
 export function projectAliasTurn(
   services: Host, principalId: string, text: string, references: unknown, composerOnly: boolean,
 ): UserMessageInput["resolveAccepted"] {
-  const attempt = /(?:^|\s)(?:(?:add|remove|list)\s+project\s+alias(?:es)?|(?:thêm|bỏ|xem)\s+tên\s+gọi)(?![\p{L}\p{M}\p{N}_])/iu
-    .exec(text.normalize().trimStart());
-  if (!attempt || (attempt.index !== 0 && !/(?:^|\s)@\S/u.test(text))) return;
-  // Composer resolution normally folds duplicate chips. A command must have exactly one as submitted.
+  // Recognize a leading command only. A project chip can also introduce an ordinary question.
   const items = composerReferencesSchema.safeParse(references).data?.items;
+  let words = text.normalize().trimStart();
+  const tokens = (items ?? []).map((item) => referenceToken(item).normalize()).sort((a, b) => b.length - a.length);
+  while (words.startsWith("@")) {
+    const token = tokens.find((name) => words.toLowerCase().startsWith(name.toLowerCase() + " "));
+    words = words.slice(token?.length ?? /^\S+/u.exec(words)![0].length).trimStart();
+  }
+  if (!/^(?:(?:add|remove|list)\s+project\s+alias(?:es)?|(?:thêm|bỏ|xem)\s+tên\s+gọi)(?![\p{L}\p{M}\p{N}_])/iu.test(words)) return;
+  // Composer resolution normally folds duplicate chips. A command must have exactly one as submitted.
   const project = items?.length === 1 && items[0]?.kind === "project" ? items[0] : undefined;
   const action = project && command(text, project);
   const pinned = composerOnly && principalId === services.runtime.identity.ownerPrincipalId && project && action
@@ -61,9 +66,13 @@ export function projectAliasTurn(
         !ownerProjectRequest(projects, message.conversationId, principalId, message.messageId) ||
         !isDeepStrictEqual(pinned, checkout(services, project))) return retry;
     const result = projectAliases(projects, pinned, action);
+    const suspended = en
+      ? "The checkout changed. Old aliases are suspended. Remove them before adding names to this checkout."
+      : "Kho Git đã thay đổi nên các tên gọi cũ đang tạm ngưng. Hãy bỏ hết tên cũ trước khi thêm tên cho kho này.";
     if (!result.ok) {
       switch (result.reason) {
         case "stale": return retry;
+        case "replaced": return { text: suspended };
         case "conflict": return { text: en
           ? "That name is already in use. Nothing changed. Choose a different alias."
           : "Tên này đã được dùng. Chưa thay đổi gì. Hãy chọn tên gọi khác." };
@@ -86,10 +95,14 @@ export function projectAliasTurn(
       const names = result.aliases.map((alias) => `“${redactSecrets(alias)}”`).join(", ");
       const summary = en ? (names ? `Aliases for ${name} are ${names}.` : `${name} has no aliases.`)
         : (names ? `Tên gọi của ${name} gồm ${names}.` : `${name} chưa có tên gọi khác.`);
-      return { text: `${summary} ${scope}` };
+      return { text: `${summary} ${result.suspended ? suspended : scope}` };
     }
     const added = action.kind === "add";
     const alias = redactSecrets(added ? result.aliases.at(-1)! : action.alias);
+    if (result.suspended) {
+      const removed = en ? `Removed “${alias}” for ${name}.` : `Đã bỏ tên gọi “${alias}” cho ${name}.`;
+      return { text: result.aliases.length ? `${removed} ${suspended}` : removed };
+    }
     return { text: en
       ? `${added ? "Added" : "Removed"} “${alias}” for ${name}. ${scope} To undo, select @${name} and type “${added ? "remove" : "add"} project alias ${alias}”.`
       : `Đã ${added ? "thêm" : "bỏ"} tên gọi “${alias}” cho ${name}. ${scope} Để hoàn tác, chọn @${name} rồi gõ “${added ? "bỏ" : "thêm"} tên gọi ${alias}”.` };

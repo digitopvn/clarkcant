@@ -67,6 +67,10 @@ Chọn lại dự án và gõ `xem tên gọi`. Tải lại trang rồi kiểm t
 `bỏ tên gọi Đám Mây` theo đúng cách viết trong danh sách. Việc gỡ tên có hiệu lực cho các lượt tra cứu sau
 và giữ nguyên tin nhắn trước đó. Không thể thêm tên mà dự án khác trong chỉ mục đã dùng.
 
+Hãy chọn bản làm việc chính có thư mục `.git`. Bạn không thể quản lý tên gọi từ worktree liên kết.
+Nếu bạn thay bản làm việc hoặc thư mục Git, Clark tạm ngưng các tên đã lưu. Chọn dự án theo tên thư mục,
+xem danh sách rồi bỏ từng tên cũ. Chỉ thêm lại tên nếu bạn muốn dùng tên đó cho bản làm việc mới.
+
 ### Chọn cách viết theo số
 
 Trong dự án thử Atlas đã được cấp quyền và lập chỉ mục, lưu một tên vào `account.ts` và tên còn lại vào `legacy.ts`, rồi tạo commit trên nhánh cục bộ `dev`. Nhắc đến cả hai tên trong cuộc trò chuyện và mở phiên thoại mới. Nói “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.” Thử thêm câu “Fix get user ID in project Atlas on branch dev.”

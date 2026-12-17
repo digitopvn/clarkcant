@@ -67,6 +67,10 @@ Select the project again and type `list project aliases`. Reload and check the s
 the project and type `remove project alias Blue Cloud` with the spelling shown. Removal changes future lookups
 and leaves earlier messages intact. A name already used by another indexed project cannot be added.
 
+Choose the main checkout with a `.git` directory. A linked worktree cannot manage aliases. If you replace
+the checkout or its Git directory, Clark suspends the names you saved. Select the project by its folder name,
+list the old names and remove each one. Add a name again only if you want it to identify the new checkout.
+
 ### Choose a spelling by number
 
 In an approved, indexed test project called Atlas, commit one spelling in `account.ts` and the other in `legacy.ts` on the local branch `dev`. Mention both names in the conversation and start a fresh voice session. Say “Fix get user ID in project Atlas on branch dev.” Also try “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.”

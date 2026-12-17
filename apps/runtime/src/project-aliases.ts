@@ -5,8 +5,8 @@ import type { ProjectFinderDeps } from "./project-finder.ts";
 
 type AliasAction = { kind: "list" } | { kind: "add" | "remove"; alias: string };
 type AliasResult =
-  | { ok: true; aliases: string[] }
-  | { ok: false; reason: "stale" | "invalid" | "conflict" | "limit" | "missing" };
+  | { ok: true; aliases: string[]; suspended?: true }
+  | { ok: false; reason: "stale" | "replaced" | "invalid" | "conflict" | "limit" | "missing" };
 
 function nameKey(name: string) {
   return name.normalize().trim().replace(/\s+/gu, " ").toLowerCase();
@@ -24,21 +24,24 @@ function spokenName(raw: string) {
 /** The host verifies the selected checkout. Only the current node's index can supply or change its names. */
 export function projectAliases(
   { db, nodeId }: Pick<ProjectFinderDeps, "db" | "nodeId">,
-  target: Pick<ProjectRecord, "projectId" | "path" | "name">,
+  target: Pick<ProjectRecord, "projectId" | "path" | "name"> & { repositoryId: string },
   action: AliasAction,
 ): AliasResult {
   const project = getProject(db, target.projectId);
-  if (!project || project.nodeId !== nodeId || project.path !== target.path || project.name !== target.name) {
+  if (!project || !target.repositoryId || project.nodeId !== nodeId || project.path !== target.path || project.name !== target.name) {
     return { ok: false, reason: "stale" };
   }
-  if (action.kind === "list") return { ok: true, aliases: project.aliases };
+  // The verified selection can point at a replacement checkout. Its owner can clear old names,
+  // but adding a name must never reassign the previous checkout's aliases to the replacement.
+  const suspended = project.aliasRepositoryId !== undefined && project.aliasRepositoryId !== target.repositoryId;
 
-  let aliases: string[];
   if (action.kind === "remove") {
     // Allow the owner to remove older spellings even if they would no longer be accepted.
     if (!project.aliases.includes(action.alias)) return { ok: false, reason: "missing" };
-    aliases = project.aliases.filter((name) => name !== action.alias);
-  } else {
+    project.aliases = project.aliases.filter((name) => name !== action.alias);
+    if (!project.aliases.length) delete project.aliasRepositoryId;
+  } else if (action.kind === "add") {
+    if (suspended) return { ok: false, reason: "replaced" };
     const alias = spokenName(action.alias);
     if (!alias) return { ok: false, reason: "invalid" };
     if (project.aliases.length >= 8) return { ok: false, reason: "limit" };
@@ -48,8 +51,9 @@ export function projectAliases(
       [other.name, ...other.aliases].some((name) => nameKey(name) === key))) {
       return { ok: false, reason: "conflict" };
     }
-    aliases = [...project.aliases, alias];
+    project.aliases.push(alias);
+    project.aliasRepositoryId = target.repositoryId;
   }
-  upsertProject(db, { ...project, aliases });
-  return { ok: true, aliases };
+  if (action.kind !== "list") upsertProject(db, project);
+  return { ok: true, aliases: project.aliases, ...(suspended && { suspended: true as const }) };
 }

@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { instantSchema } from "@clarkcant/contracts";
-import { getProject, migrate, openDatabase, searchProjects, upsertProject } from "@clarkcant/storage";
+import { managedRepositoryId } from "@clarkcant/project-work";
+import { getProject, migrate, openDatabase, searchProjects, upsertProject, type ProjectRecord } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { projectAliases } from "../src/project-aliases.ts";
@@ -29,12 +30,16 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+function selection(project: ProjectRecord) {
+  return { ...project, repositoryId: managedRepositoryId(project.projectId, project.path) };
+}
+
 function register(name: string) {
   const path = join(root, name);
   mkdirSync(join(path, ".git"), { recursive: true });
   const result = indexDirectoryPath(deps, path);
   if (!result.ok) throw new Error(result.message);
-  return getProject(deps.db, result.projectId)!;
+  return selection(getProject(deps.db, result.projectId)!);
 }
 
 describe("local project aliases", () => {
@@ -49,6 +54,7 @@ describe("local project aliases", () => {
 
     deps.db.close();
     deps.db = openDatabase({ path: join(root, "index.sqlite") });
+    expect(getProject(deps.db, project.projectId)?.aliasRepositoryId).toBe(project.repositoryId);
     expect(projectAliases(deps, project, { kind: "list" })).toEqual({ ok: true, aliases: [alias] });
     expect(searchProjects(deps.db, deps.nodeId, alias)).toMatchObject([{ how: "alias", project: { projectId: project.projectId } }]);
     expect(searchProjects(deps.db, deps.nodeId, "Mây")).toMatchObject([{ how: "search" }]);
@@ -61,7 +67,38 @@ describe("local project aliases", () => {
     expect(getProject(deps.db, project.projectId)).toMatchObject({
       aliases: [], lastUsedAt: at, markers: expect.arrayContaining(["package.json"]),
     });
+    expect(getProject(deps.db, project.projectId)).not.toHaveProperty("aliasRepositoryId");
     expect(searchProjects(deps.db, deps.nodeId, alias)).toEqual([]);
+  });
+
+  it.each(["checkout", ".git directory"])("suspends all aliases after replacing the %s until each old name is removed", (replaced) => {
+    const original = register("WestLab");
+    const stored = () => getProject(deps.db, original.projectId)!;
+    const names = ["Đám Mây", "Cloud"];
+    for (const alias of names) expect(projectAliases(deps, original, { kind: "add", alias }).ok).toBe(true);
+    expect(stored()).toMatchObject({ aliases: names, aliasRepositoryId: original.repositoryId });
+
+    const git = join(original.path, ".git");
+    renameSync(replaced === "checkout" ? original.path : git, join(root, "previous"));
+    mkdirSync(git, { recursive: true });
+    const current = selection(stored());
+    expect(current.repositoryId).not.toBe(original.repositoryId);
+    const add = { kind: "add", alias: "New Name" } as const;
+    expect(projectAliases(deps, current, { kind: "list" })).toEqual({ ok: true, suspended: true, aliases: names });
+    expect(projectAliases(deps, current, add)).toEqual({ ok: false, reason: "replaced" });
+    expect(projectAliases(deps, current, { kind: "remove", alias: "cloud" })).toEqual({ ok: false, reason: "missing" });
+    expect(stored()).toMatchObject({ aliases: names, aliasRepositoryId: original.repositoryId });
+
+    expect(projectAliases(deps, current, { kind: "remove", alias: "Cloud" }))
+      .toEqual({ ok: true, suspended: true, aliases: ["Đám Mây"] });
+    expect(stored()).toMatchObject({ aliases: ["Đám Mây"], aliasRepositoryId: original.repositoryId });
+    expect(projectAliases(deps, current, add)).toEqual({ ok: false, reason: "replaced" });
+    expect(projectAliases(deps, current, { kind: "remove", alias: "Đám Mây" }))
+      .toEqual({ ok: true, suspended: true, aliases: [] });
+    expect(stored()).not.toHaveProperty("aliasRepositoryId");
+    expect(projectAliases(deps, current, { kind: "list" })).toEqual({ ok: true, aliases: [] });
+    expect(projectAliases(deps, current, add)).toEqual({ ok: true, aliases: [add.alias] });
+    expect(stored()).toMatchObject({ aliases: [add.alias], aliasRepositoryId: current.repositoryId });
   });
 
   it("reserves every local project name and alias across case, spacing and Unicode forms", () => {
@@ -81,13 +118,13 @@ describe("local project aliases", () => {
   it("rejects stale selections and never borrows a name or edits an index from another node", () => {
     const project = register("WestLab");
     const action = { kind: "add", alias: "Phòng Lab" } as const;
-    for (const mismatch of [{ projectId: "gone" }, { name: "Previous" }, { path: root }]) {
+    for (const mismatch of [{ projectId: "gone" }, { name: "Previous" }, { path: root }, { repositoryId: "" }]) {
       expect(projectAliases(deps, { ...project, ...mismatch }, action)).toEqual({ ok: false, reason: "stale" });
     }
-    const remote = { ...project, projectId: "remote", nodeId: "node_remote", aliases: [action.alias] };
+    const remote = { ...getProject(deps.db, project.projectId)!, projectId: "remote", nodeId: "node_remote", aliases: [action.alias] };
     upsertProject(deps.db, remote);
-    expect(projectAliases(deps, remote, { kind: "list" })).toEqual({ ok: false, reason: "stale" });
-    expect(projectAliases(deps, remote, { kind: "remove", alias: action.alias })).toEqual({ ok: false, reason: "stale" });
+    expect(projectAliases(deps, selection(remote), { kind: "list" })).toEqual({ ok: false, reason: "stale" });
+    expect(projectAliases(deps, selection(remote), { kind: "remove", alias: action.alias })).toEqual({ ok: false, reason: "stale" });
     expect(projectAliases(deps, project, action)).toEqual({ ok: true, aliases: [action.alias] });
     expect(getProject(deps.db, remote.projectId)).toEqual(remote);
   });
@@ -108,5 +145,6 @@ describe("local project aliases", () => {
     expect(projectAliases(deps, project, { kind: "list" })).toEqual({ ok: true, aliases });
     expect(projectAliases(deps, project, { kind: "add", alias: "New" })).toEqual({ ok: false, reason: "limit" });
     expect(projectAliases(deps, project, { kind: "remove", alias: old })).toEqual({ ok: true, aliases: aliases.slice(1) });
+    expect(getProject(deps.db, project.projectId)).not.toHaveProperty("aliasRepositoryId");
   });
 });

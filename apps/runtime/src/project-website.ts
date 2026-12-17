@@ -10,7 +10,7 @@ import { digestSchema, observationIdSchema, type AutomationAction, type Digest }
 import { inspectReadmeSource, inspectionGit } from "@clarkcant/project-work";
 import { listProjects } from "@clarkcant/storage";
 
-import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
+import { matchesProjectName, verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { pinnedSites } from "./task-browser.ts";
 
@@ -109,8 +109,10 @@ function target(projects: ProjectFinderDeps, name: string) {
   const exact = name.normalize().trim().toLowerCase();
   if (!exact) return;
   const [one, other] = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
-    [project.name, ...project.aliases].some((alias) => alias.normalize().toLowerCase() === exact));
-  if (!one || other || !verifyProject(projects, one.projectId).ok || !ownsReadmeProject(projects, one.path)) return;
+    matchesProjectName(project, exact));
+  if (!one || other) return;
+  const checked = verifyProject(projects, one.projectId);
+  if (!checked.ok || !matchesProjectName(checked.project, exact) || !ownsReadmeProject(projects, one.path)) return;
   const repository = githubRepository(one.gitRemote);
   return repository ? { projectId: one.projectId, path: one.path, repository } : undefined;
 }

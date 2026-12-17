@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { disambiguate } from "@clarkcant/core";
 import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
@@ -427,6 +428,7 @@ export async function refreshProjectIndex(
       path: project.path,
       name: project.name,
       aliases: existing?.aliases ?? [],
+      ...(existing?.aliasRepositoryId === undefined ? {} : { aliasRepositoryId: existing.aliasRepositoryId }),
       gitRemote: project.gitRemote,
       markers: project.markers,
       kind: project.kind,
@@ -555,6 +557,14 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
       }
       // A lexical refusal did no filesystem work. It must not consume the probe budget.
       if (!roots.some((root) => isWithinRoot(root, project.path))) continue;
+    } else if (!aliasBindingCurrent(project)) {
+      // A stale full-text hit can have come from an alias. Only the directory's own name survives.
+      const [canonical, ...aliases] = names;
+      const refusal = { status: "rejected", code: "PROJECT_UNKNOWN", message: "the project checkout changed" } as const;
+      for (const alias of aliases) if (mentionsProject(input.query, alias)) staleNames.set(alias, refusal);
+      if (canonical && mentionsProject(input.query, canonical)) {
+        available.push({ candidate: toCandidate(checked.root, project, score, how), names: [canonical] });
+      }
     } else {
       available.push({ candidate: toCandidate(checked.root, project, score, how), names });
     }
@@ -649,6 +659,23 @@ export function rankProjectCandidates(candidates: readonly ProjectCandidate[]): 
   });
 }
 
+/** Call after confirming the path is inside the approved roots. Older imported names
+ * without a checkout binding retain their existing semantics. */
+export function aliasBindingCurrent(project: ProjectRecord): boolean {
+  if (project.aliasRepositoryId === undefined) return true;
+  try {
+    return lstatSync(join(project.path, ".git")).isDirectory() &&
+      managedRepositoryId(project.projectId, project.path) === project.aliasRepositoryId;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesProjectName(project: ProjectRecord, name: string): boolean {
+  const key = name.normalize().toLowerCase();
+  return [project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === key);
+}
+
 export type ProjectVerification =
   | { ok: true; project: ProjectRecord }
   | { ok: false; code: "PROJECT_UNKNOWN" | "PATH_MISSING" | "OUTSIDE_APPROVED_ROOTS" | "LEASED"; message: string };
@@ -671,7 +698,7 @@ export function verifyProjectLocation(deps: ProjectFinderDeps, projectId: string
     return checked.code === "NOT_A_DIRECTORY" ? { ...checked, code: "PATH_MISSING" } : checked;
   }
 
-  return { ok: true, project };
+  return { ok: true, project: aliasBindingCurrent(project) ? project : { ...project, aliases: [] } };
 }
 
 /** Starting a session also requires the source checkout to be free of other writers. */

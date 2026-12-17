@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect } from "vitest";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { projectAliasTurn } from "../src/project-alias-turn.ts";
-import { indexDirectoryPath } from "../src/project-finder.ts";
+import { findProjectCandidates, indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { voiceRecognitionContext } from "../src/voice-vocabulary.ts";
 import { storeSelectionFile } from "./fixtures/selected-images.ts";
@@ -114,8 +114,12 @@ it("adds, lists and removes the selected project's names on both routes and upda
 });
 
 it("leaves ordinary discussion of aliases available for a normal turn", () => {
-  for (const text of ["Explain how to add project aliases", "Trong ghi chú hãy thêm tên gọi ở dưới"]) {
-    expect(projectAliasTurn(services, services.runtime.identity.ownerPrincipalId, text, undefined, true)).toBeUndefined();
+  for (const text of [
+    "Explain how to add project aliases", "Trong ghi chú hãy thêm tên gọi ở dưới",
+    "@Atlas explain how to add project aliases", "In @Atlas explain how to add project aliases",
+    "@Atlas viết hướng dẫn thêm tên gọi", "Please add project alias in @Atlas",
+  ]) {
+    expect(projectAliasTurn(services, services.runtime.identity.ownerPrincipalId, text, { version: 1, items: [atlas] }, true)).toBeUndefined();
   }
 });
 
@@ -147,6 +151,31 @@ it("does not accept a machine's edit, removal or list request, even if the body 
   expect(await reply(await request("@Atlas xem tên gọi", { surface: "relay", stream: true }))).not.toContain("Đám Mây");
   await reply(await request("@Atlas remove project alias Đám Mây", { surface: "mcp", stream: true }));
   expect(aliases()).toEqual(["Đám Mây"]);
+});
+
+it("suspends old names when the checkout is replaced and lets the owner explicitly bind the new one", async () => {
+  await reply(await request(add));
+  const find = () => findProjectCandidates(services.projects, { query: "Đám Mây" }).candidates;
+  const lookup = () => request("Tìm dự án Đám Mây trên máy này.", { items: [] }).then(reply);
+  expect(find()).toHaveLength(1);
+  expect(await lookup()).toContain("Atlas");
+  renameSync(join(dir, "projects", atlas.label), join(dir, "original"));
+  expect(repository("Atlas")).toEqual(atlas);
+  for (const rescan of [false, true]) {
+    if (rescan) await refreshProjectIndex(services.projects);
+    expect(find()).toEqual([]);
+    expect(await lookup()).not.toContain("Atlas");
+    expect(await request("Đám Mây", { items: [] }).then(reply)).not.toContain("Atlas");
+    const context = await voiceRecognitionContext(services, { conversationId, projectId: atlas.projectId, locale: "vi" });
+    expect(context.terms).not.toContainEqual(expect.objectContaining({ kind: "repository", text: "Đám Mây" }));
+  }
+  expect(await reply(await request("@Atlas xem tên gọi"))).toContain("tạm ngưng");
+  expect(await reply(await request("@Atlas thêm tên gọi Blue Cloud"))).toContain("tạm ngưng");
+  expect(aliases()).toEqual(["Đám Mây"]);
+  expect(await reply(await request("@Atlas bỏ tên gọi Đám Mây"))).not.toContain("hoàn tác");
+  expect(aliases()).toEqual([]);
+  await reply(await request(add));
+  expect(await lookup()).toContain("Atlas");
 });
 
 it("rechecks the approved root, the same Git checkout and local authority when a stream starts", async () => {

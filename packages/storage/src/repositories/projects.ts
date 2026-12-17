@@ -18,6 +18,8 @@ export interface ProjectRecord {
   path: string;
   name: string;
   aliases: string[];
+  /** Local checkout identity captured when the owner assigned these aliases. Omit to clear the binding. */
+  aliasRepositoryId?: string;
   gitRemote: string | undefined;
   markers: string[];
   kind: ProjectKind;
@@ -34,6 +36,7 @@ function mapProject(row: Record<string, unknown>): ProjectRecord {
     path: String(row.path),
     name: String(row.name),
     aliases: parsed(row.aliases, "project_index.aliases"),
+    ...(row.alias_repository_id == null ? {} : { aliasRepositoryId: String(row.alias_repository_id) }),
     gitRemote: row.git_remote === null ? undefined : String(row.git_remote),
     markers: parsed(row.markers, "project_index.markers"),
     kind: String(row.kind) as ProjectKind,
@@ -53,11 +56,12 @@ export function upsertProject(db: Database, project: ProjectRecord): void {
   transaction(db, () => {
     db.prepare(
       `INSERT INTO project_index
-         (project_id, node_id, path, name, aliases, git_remote, markers, kind, mtime, last_used_at, indexed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (project_id, node_id, path, name, aliases, alias_repository_id, git_remote, markers, kind, mtime, last_used_at, indexed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(project_id) DO UPDATE SET
          name = excluded.name,
          aliases = excluded.aliases,
+         alias_repository_id = excluded.alias_repository_id,
          git_remote = excluded.git_remote,
          markers = excluded.markers,
          kind = excluded.kind,
@@ -69,6 +73,7 @@ export function upsertProject(db: Database, project: ProjectRecord): void {
       project.path,
       project.name,
       toJson(project.aliases),
+      project.aliasRepositoryId ?? null,
       project.gitRemote ?? null,
       toJson(project.markers),
       project.kind,
