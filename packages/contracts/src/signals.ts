@@ -131,7 +131,9 @@ export const persistentIntentSchema = z
     intentId: z.string().min(1).max(100),
     principalId: z.string().min(1).max(200),
     /** Host-captured owner turn for a scoped local timer. Earlier requests have no such proof. */
-    localProjectRequest: z.strictObject({ version: z.literal(1), messageId: z.string().min(1).max(128) }).optional(),
+    localProjectRequest: z.strictObject({
+      version: z.literal(1), messageId: z.string().min(1).max(128), projectId: z.string().min(1).max(128).optional(),
+    }).optional(),
     /** Last instruction or state change for this local timer. Renaming it leaves its fired slots valid. */
     localProjectRevision: z.number().int().positive().optional(),
     /** Where the person set it up, which is where it reports. */

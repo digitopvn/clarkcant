@@ -74,6 +74,9 @@ describe("hints", () => {
     expect([...hintedFamilies("chay git log giup minh")]).toEqual(["terminal"]);
     expect([...hintedFamilies("Open settings and switch to the dark theme")]).toEqual(["interface"]);
     expect(hintedFamilies("Mỗi ngày nhắc mình uống nước").has("automation")).toBe(true);
+    for (const words of ["Một phút nữa, sửa tệp", "5 giờ nữa", "In five minutes, add a file", "In 1 hour, edit Atlas"]) {
+      expect(hintedFamilies(words).has("automation")).toBe(true);
+    }
     // "runtime" contains "run", but not as a word.
     expect(hintedFamilies("what is a runtime").has("terminal")).toBe(false);
   });
