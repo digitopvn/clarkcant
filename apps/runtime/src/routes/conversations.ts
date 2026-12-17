@@ -719,6 +719,8 @@ export async function answerQuestionForNode(
     optionIds?: unknown;
     confirmed?: unknown;
     viaVoice?: boolean;
+    /** Only the local voice gateway holds this live restriction across the resumed turn. */
+    commandLimit?: { forbidden: boolean };
     at: Instant;
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
@@ -744,6 +746,7 @@ export async function answerQuestionForNode(
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: answered.note,
+    ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
     note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.`,
     at: input.at,
     origin: input.origin ?? "person",

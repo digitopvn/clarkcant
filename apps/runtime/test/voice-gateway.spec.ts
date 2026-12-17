@@ -16,10 +16,10 @@ import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { answerQuestion, createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -282,10 +282,7 @@ describe("one spoken turn with selected files", () => {
         const question = pendingForConversation(interactionDepsFor(services, id)).at(-1);
         return question && { ...question, voicePrompt: voicePromptFor(question) };
       },
-      answerQuestion: async ({ conversationId, questionId, ...answer }) => {
-        const result = answerQuestion(interactionDepsFor(services, conversationId), questionId, { ...answer, viaVoice: true });
-        return result.ok ? { ok: true, message: result.note } : result;
-      },
+      answerQuestion: (input) => answerSpokenQuestion(services, input),
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
@@ -363,34 +360,61 @@ describe("one spoken turn with selected files", () => {
     });
   }
 
-  it("carries the same live limit through the voice bootstrap and conductor without storing it", async () => {
+  it.each(["request", "question continuation"])(
+    "carries the live limit to the model on a spoken %s without storing it", async (kind) => {
+      if (kind === "question continuation") {
+        const questions = interactionDepsFor(services, CONVERSATION);
+        const asked = createQuestion(questions, { kind: "text", question: "Which branch should I use?" });
+        if (!asked.ok) throw new Error(asked.message);
+      }
+      const client = connect(url);
+      await client.opened;
+      client.auth(token, CONVERSATION);
+      await client.control("ready");
+      const seen: { forbidden: boolean }[] = [];
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      services.conductor.respondWithModel = async ({ commandLimit }) => {
+        if (commandLimit) seen.push(commandLimit);
+        await pending;
+        const text = "Understood.";
+        return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+      };
+      try {
+        sayFor(adapter, kind === "request" ? "Review the project." : "The main branch.");
+        await expect.poll(() => seen[0]?.forbidden).toBe(false);
+        sayFor(adapter, "Do not run commands.");
+        await expect.poll(() => seen[0]?.forbidden).toBe(true);
+        expect(seen).toHaveLength(1);
+      } finally {
+        release();
+      }
+      // The host appends a provenance notice after the model's reply.
+      const first = kind === "request" ? "Understood." : "Đã ghi câu trả lời của bạn.";
+      await expect.poll(() => adapter.spoken.map((reply) => reply.split("\n")[0])).toEqual([first, "Understood."]);
+      expect(seen[1]?.forbidden).toBe(true);
+      expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("commandLimit");
+      expect(client.received.some((msg) => !msg.binary && "commandLimit" in msg.control)).toBe(false);
+      client.ws.close();
+      await client.closed;
+  });
+
+  it("keeps a spoken condition when a confirmation is reduced to a choice", async () => {
     const client = connect(url);
     await client.opened;
     client.auth(token, CONVERSATION);
     await client.control("ready");
-    const seen: { forbidden: boolean }[] = [];
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
-    services.conductor.respondWithModel = async ({ commandLimit }) => {
-      if (commandLimit) seen.push(commandLimit);
-      await pending;
-      const text = "Understood.";
-      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    const questions = interactionDepsFor(services, CONVERSATION);
+    const asked = createQuestion(questions, { kind: "confirm", question: "Summarize this project?" });
+    if (!asked.ok) throw new Error(asked.message);
+    const seen: boolean[] = [];
+    services.conductor.respondWithModel = async ({ channel, commandLimit }) => {
+      seen.push(channel === "voice" && commandLimit?.forbidden === true);
+      return { text: "OK", segments: [{ kind: "text", text: "OK" }], provider: "test", model: "test", elapsedMs: 1 };
     };
-    try {
-      sayFor(adapter, "Review the project.");
-      await expect.poll(() => seen[0]?.forbidden).toBe(false);
-      sayFor(adapter, "Do not run commands.");
-      await expect.poll(() => seen[0]?.forbidden).toBe(true);
-      expect(seen).toHaveLength(1);
-    } finally {
-      release();
-    }
-    // The host appends a provenance notice after the model's reply.
-    await expect.poll(() => adapter.spoken.map((reply) => reply.split("\n")[0])).toEqual(["Understood.", "Understood."]);
-    expect(seen[1]?.forbidden).toBe(true);
-    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("commandLimit");
-    expect(client.received.some((msg) => !msg.binary && "commandLimit" in msg.control)).toBe(false);
+    sayFor(adapter, "Yes, but do not run commands.");
+    await expect.poll(() => seen).toEqual([true]);
+    expect(pendingForConversation(questions)).toEqual([]);
     client.ws.close();
     await client.closed;
   });

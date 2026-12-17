@@ -241,6 +241,7 @@ export interface VoiceGatewayOptions {
   answerQuestion?: (input: {
     conversationId: ConversationId;
     questionId: string;
+    commandLimit: { forbidden: boolean };
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
@@ -811,6 +812,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let answerQueue: Promise<void> = Promise.resolve();
     const outstandingAnswers = new Set<{ forbidden: boolean }>();
+    const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
+      const limit = { forbidden };
+      outstandingAnswers.add(limit);
+      return answerQueue.then(() => run(limit)).finally(() => { outstandingAnswers.delete(limit); });
+    };
 
     /** Sends a frame to the page; `false` when the socket has closed and nothing went out. */
     const send = (payload: unknown): boolean => {
@@ -1357,9 +1363,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
 
         waiting = undefined;
-        answerQueue = answerQueue.then(async () => {
+        answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           const recorded = await record({
             conversationId: askIn,
+            commandLimit,
             questionId: pending.questionId,
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
@@ -1472,10 +1479,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
-      const commandLimit = { forbidden };
-      outstandingAnswers.add(commandLimit);
-      answerQueue = answerQueue
-        .then(async () => {
+      answerQueue = queueModelAnswer(
+        forbidden,
+        async (commandLimit) => {
           if (selectionFailed) return;
           // A retake without a current pair goes to the host's clarification path. An echo
           // can invalidate the original binding, never supply a replacement.
@@ -1572,21 +1578,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
           } else if (reply) say(reply);
-        })
-        .catch((cause: unknown) => {
-          if (reserved !== undefined && !accepted) {
-            rejectSelection();
-            return;
-          }
-          // A failed answer must not end the session. The microphone still works and the next sentence
-          // deserves its own attempt, so this is reported and the queue moves on.
-          send({
-            type: "error",
-            code: "VOICE_ANSWER_FAILED",
-            message: cause instanceof Error ? cause.message : "the agent could not answer",
-          });
-        })
-        .finally(() => { outstandingAnswers.delete(commandLimit); });
+        },
+      ).catch((cause: unknown) => {
+        if (reserved !== undefined && !accepted) {
+          rejectSelection();
+          return;
+        }
+        // A failed answer must not end the session. The microphone still works and the next sentence
+        // deserves its own attempt, so this is reported and the queue moves on.
+        send({
+          type: "error",
+          code: "VOICE_ANSWER_FAILED",
+          message: cause instanceof Error ? cause.message : "the agent could not answer",
+        });
+      });
     };
 
     let finishing = false;
