@@ -6,12 +6,18 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
 import { applyTaskEvent, createTask } from "@clarkcant/core";
-import { ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, listNotifications } from "@clarkcant/storage";
+import { ensureManagedWorktree, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
+import { allRows, appendMessage, createConversation, listNotifications, messagesSince, nextMessageSequence } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
+import { createReadmeImagesTool, readmeTaskId } from "../src/readme-images-tool.ts";
+import { draftLocationMessageId } from "../src/readme-review.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher } from "../src/task-dispatch.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
+import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
 /**
  * What a node that stopped mid-task left in its worktree folder, tidied on the next boot.
@@ -81,6 +87,66 @@ afterEach(async () => {
 });
 
 describe("the worktrees a stopped node left behind", () => {
+  it("keeps the verified README and its location together after restart, without silencing another checkout", async () => {
+    const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+    const conversationId = CONVERSATION_ID;
+    const messageId = "msg_image";
+    const worktreesDir = join(dir, "worktrees");
+    const projects = { ...conductor, roots: () => [dir], home: () => dir, ignore: () => [] };
+    const original = "# Example\n\nA short guide.\n";
+    writeFileSync(join(repo, "README.md"), original);
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "add guide"]);
+    expect(indexDirectoryPath(projects, repo).ok).toBe(true);
+    const attachment = storeSelectionFile({ db, dataDir: dir, principalId, conversationId }, "overview", png(120));
+    appendMessage(db, {
+      messageId, conversationId, authorNodeId: nodeId, authorPrincipalId: principalId,
+      role: "user", origin: "person", surface: "composer", delivery: "accepted", createdAt: conductor.now(),
+      blocks: [
+        { type: "text", format: "plain", content: "Add this image to the README for repo.", streaming: false },
+        { type: "attachment", attachment },
+      ],
+    }, nextMessageSequence(db, conversationId));
+    const dispatcher = createTaskDispatcher({
+      conductor, ...taskDispatchReports(services), ownerPrincipalId: () => principalId,
+      ownedRoots: projects.roots, projectRoots: projects.roots, worktreesDir: () => worktreesDir,
+      readmeImages: { dataDir: dir, projects },
+    });
+    try {
+      const tool = createReadmeImagesTool({
+        tasks: conductor, projects, conversationId, principalId, userMessageId: () => messageId,
+        origin: () => "person", signal: () => new AbortController().signal, dispatcher: () => dispatcher,
+      });
+      const reply = await tool.execute({ project: "repo" });
+      expect(await dispatcher.drain(45_000), reply.text).toBe(true);
+    } finally {
+      dispatcher.close();
+    }
+    const taskId = readmeTaskId(nodeId, principalId, conversationId, messageId);
+    const path = managedWorktreePath(worktreesDir, taskId, repo);
+    const branch = managedBranchFor(taskId);
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: dir, label: "sweep node" });
+    const replies = () => messagesSince(services.runtime.db, conversationId, 0).filter((message) => message.role === "assistant");
+    expect(replies()).toMatchObject([{
+      messageId: draftLocationMessageId(taskId), blocks: [
+        { type: "task-summary-card", owner: "host", taskId, outcome: "succeeded", evidence: "verified", readmeReview: { conversationId } },
+        { type: "text", format: "plain", content: path, streaming: false },
+        { type: "text", format: "plain", content: branch, streaming: false },
+      ],
+    }]);
+    expect((await sweepTaskWorktrees(services, { worktreesDir })).kept).toEqual([{ taskId, path, branch }]);
+    expect(replies()).toHaveLength(1);
+    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe(original);
+    expect(git(repo, ["status", "--porcelain"])).toBe("");
+    const other = await worktreeFor(taskId, makeRepo(join(dir, "other")));
+    writeFileSync(join(other.path, "readme.txt"), "keep this work\n");
+    await sweepTaskWorktrees(services, { worktreesDir });
+    await sweepTaskWorktrees(services, { worktreesDir });
+    expect(replies()).toHaveLength(2);
+    expect(replies()[1]!.blocks).toMatchObject([{ type: "text", content: expect.stringContaining(other.path) }]);
+  });
+
   it("removes a finished task's clean worktree and keeps its branch with what it committed", async () => {
     const taskId = taskIn("cancelled");
     const worktree = await worktreeFor(taskId);

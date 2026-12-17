@@ -195,6 +195,11 @@ export const TIMELINE_CSS = `
 /* No WebGL: the profile's colours, set inline as a round gradient, clipped to the orb's circle. */
 .cc-avatar[data-orb="fallback"] { border-radius: var(--cc-radius-pill); }
 .cc-assistant-body { display: flex; flex-direction: column; gap: var(--cc-space-sm); min-width: 0; flex: 1; }
+.cc-readme-location { min-width: 0; font-size: var(--cc-text-label); overflow-wrap: anywhere; }
+.cc-readme-location summary { padding-block: var(--cc-space-sm); min-height: 40px; box-sizing: border-box; }
+.cc-readme-location dl { margin: 0; }
+.cc-readme-location dt { color: var(--cc-text-muted); }
+.cc-readme-location dd { margin: 0 0 var(--cc-space-sm); white-space: pre-wrap; }
 
 /*
  * The Undo for a notice dismissed by a sentence: a quiet line in the flow, under the reply that said so and lined up

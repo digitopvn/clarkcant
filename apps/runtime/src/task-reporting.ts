@@ -1,6 +1,6 @@
-import type { Instant, MessageBlock } from "@clarkcant/contracts";
+import type { Instant, MessageBlock, MessageRecord } from "@clarkcant/contracts";
 
-import { getTask } from "@clarkcant/storage";
+import { getTask, messageById } from "@clarkcant/storage";
 
 import { offerDashboardReview } from "./dashboard-review.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
@@ -21,6 +21,17 @@ import { taskSettledText } from "./task-settled-text.ts";
  */
 type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { blocks?: readonly MessageBlock[] };
 
+/** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */
+export function hasDraftLocation(message: MessageRecord | undefined, location: { taskId: string; path: string; branch: string }) {
+  if (message?.role !== "assistant") return false;
+  const [card, path, branch] = message.blocks;
+  if (message.blocks.length === 1 && card?.type === "text") return true;
+  return message.blocks.length === 3 && card?.type === "task-summary-card" && card.owner === "host" &&
+    card.taskId === location.taskId && card.outcome === "succeeded" && card.evidence === "verified" &&
+    card.readmeReview?.conversationId === message.conversationId && card.readmeReview.runId === card.cardId &&
+    path?.type === "text" && path.content === location.path && branch?.type === "text" && branch.content === location.branch;
+}
+
 /**
  * How a dispatched task is reported, where the person asked for it.
  *
@@ -32,15 +43,18 @@ export function taskDispatchReports(
 ): Pick<TaskDispatcherDeps, "onWorktreeKept" | "onWaitingApproval"> & { onSettled: (input: TaskSettledReport) => void } {
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
-      const origin = getTask(services.runtime.db, taskId)?.origin;
+      const task = getTask(services.runtime.db, taskId);
+      const id = task?.origin?.kind === "interactive" && task.origin.readmeImages ? draftLocationMessageId(taskId) : undefined;
+      const saved = id ? messageById(services.runtime.db, conversationId, id) : undefined;
+      if (task?.state === "succeeded" && hasDraftLocation(saved, { taskId, path, branch })) return;
       appendHostReply(services, {
-        ...(origin?.kind === "interactive" && origin.readmeImages ? { messageId: draftLocationMessageId(taskId) } : {}),
+        ...(id && !saved ? { messageId: id } : {}),
         conversationId,
         text: ownerHostText(services.runtime).tasks.worktreeKept(taskId, [{ path, branch }]),
         at: new Date().toISOString() as Instant,
       });
     },
-    onSettled: ({ taskId, conversationId, outcome, message, reason, ran, outputs, blocks }: TaskSettledReport) => {
+    onSettled: ({ taskId, conversationId, outcome, message, reason, ran, outputs, blocks, draftLocation }: TaskSettledReport) => {
       const at = new Date().toISOString() as Instant;
       // Read once, so the line in the conversation and the notice are in the same language, all the way through: the
       // host's own words are worded from their reason, never passed through under a title in another language.
@@ -54,7 +68,20 @@ export function taskDispatchReports(
       const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
       const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
-      appendHostReply(services, { conversationId, blocks: [report, ...(git ? [git] : []), ...(blocks ?? [])], at });
+      // Store the verified result and both literal values together. A crash before cleanup must not leave
+      // a result without its location. A failure or a recovery without the original checkout stays explicit.
+      if (review?.readmeReview && draftLocation && !git && !blocks?.length) {
+        appendHostReply(services, {
+          conversationId, messageId: draftLocationMessageId(taskId), at,
+          blocks: [
+            review,
+            { type: "text", format: "plain", streaming: false, content: draftLocation.path },
+            { type: "text", format: "plain", streaming: false, content: draftLocation.branch },
+          ],
+        });
+      } else {
+        appendHostReply(services, { conversationId, blocks: [report, ...(git ? [git] : []), ...(blocks ?? [])], at });
+      }
       if (review && origin?.kind === "interactive" && origin.websiteCapture && !origin.websiteCapture.retake) {
         void offerDashboardReview(services, taskId, conversationId, language).catch(() => {
           process.stderr.write("The dashboard review could not be reported.\n");
