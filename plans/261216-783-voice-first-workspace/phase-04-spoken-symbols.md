@@ -11,7 +11,7 @@ Phần chọn dự án cho [UX-03](https://github.com/digitopvn/clarkcant/issues
 
 ## Chọn dự án trong ô soạn
 
-Sau [#893](https://github.com/digitopvn/clarkcant/pull/893), dùng nhánh `codex/788-voice-project-reference` cho phần giao giữa #788 và #797. Khi có một tham chiếu dự án rõ ràng, người dùng có thể chọn dự án này cho lần tra tên bằng giọng nói tiếp theo. Giữ nguyên bản nháp và lối mở micro thông thường.
+Sau [#893](https://github.com/digitopvn/clarkcant/pull/893), [#897](https://github.com/digitopvn/clarkcant/pull/897) đã nối lựa chọn dự án với phiên thoại cho #788 và #797. Khi có một tham chiếu dự án rõ ràng, người dùng có thể chọn dự án này cho lần tra tên bằng giọng nói tiếp theo. Giữ nguyên bản nháp và lối mở micro thông thường.
 
 - Kết nối [ô soạn](../../packages/conversation-client/src/ConversationComposerBar.tsx) với [phiên thoại](../../apps/runtime/src/voice-session.ts) bằng giao thức có phiên bản. Dừng nếu máy không hỗ trợ, người dùng đổi lựa chọn hoặc xuất hiện câu hỏi khác.
 - Trước khi nhận âm thanh, ràng buộc dự án với thư mục được phép và phiên bản Git. Không nhận đường dẫn từ trình duyệt. Chỉ dùng bản chép lời cuối của câu đầu tiên. Từ chối tên dự án mâu thuẫn, tham chiếu đã cũ và nhánh đã đổi.
