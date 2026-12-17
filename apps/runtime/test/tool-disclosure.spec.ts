@@ -552,6 +552,16 @@ describe("the model turn applies the plan through the adapter", () => {
       expect(await resolveCommandFolder(projects, "Archive-notes or Missing")).toMatchObject({ status: "ask" });
       expect(await resolveCommandFolder(projects, "in Archive-notes or Missing")).toMatchObject({ status: "ask" });
       expect.soft(await resolveCommandFolder(projects, "~/Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      const exact = join(approved, "Archive");
+      mkdirSync(exact);
+      expect(indexDirectoryPath(projects, exact).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "Archive")).toMatchObject({ status: "resolved", cwd: exact });
+      const tools = join(approved, "Tools");
+      mkdirSync(tools);
+      expect(indexDirectoryPath(projects, tools).ok).toBe(true);
+      expect(await resolveCommandFolder(projects, "project Tools")).toMatchObject({ status: "resolved", cwd: tools });
+      expect.soft(await resolveCommandFolder(projects, "project Tools for Teams")).toMatchObject({ status: "ask" });
+      expect.soft(await resolveCommandFolder(projects, "dự án Tools trên máy khác")).toMatchObject({ status: "ask" });
       const spaced = join(approved, "Cedar team");
       mkdirSync(spaced);
       expect(indexDirectoryPath(projects, spaced).ok).toBe(true);

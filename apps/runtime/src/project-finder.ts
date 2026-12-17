@@ -10,7 +10,7 @@ import { disambiguate } from "@clarkcant/core";
 import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
-import { mentionsProject, projectNameMatcher, projectTarget } from "./project-name.ts";
+import { mentionsProject, projectNameMatcher } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
@@ -412,6 +412,7 @@ export interface RefreshOutcome {
 }
 
 const INDEX_ROW_LIMIT = 10_000;
+const PROJECT_PROBE_LIMIT = 64;
 
 /** Refresh the index. Incremental by directory mtime unless `full` is set. */
 export async function refreshProjectIndex(
@@ -559,7 +560,7 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
 } {
   const limit = input.limit ?? 8;
   const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
-  const probeLimit = Math.max(64, window);
+  const probeLimit = Math.max(PROJECT_PROBE_LIMIT, window);
   const roots = deps.roots();
   const available: CandidateMatch[] = [];
   type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
@@ -1001,16 +1002,30 @@ export async function resolveProject(
   const resolve = (candidate: { how: string; id: string; relPath: string }, mode: ProjectResolutionMode): ProjectResolution =>
     candidate.how === "recent" ? offerRecent(candidate) : pick(candidate.id, mode);
 
-  const single = candidates[0];
   // A search suggestion can help someone choose a session. It cannot authorize a command in that directory.
-  if (input.forCommand && single) {
-    if (candidates.length === 1 && single.how !== "recent") {
-      const choice = pick(single.id, single.how === "alias" ? "alias" : "rank");
-      if (choice.status !== "resolved" || single.how === "alias" ||
-          projectTarget(usableIntent.normalize().toLowerCase(), [choice.project])) return choice;
+  if (input.forCommand) {
+    // Match the whole field, including words such as "for" that may be part of a longer name.
+    // Check exact names outside the ranked window too, since suggestions can crowd out a namesake.
+    const name = location.replace(/^(?:(?:in (?:the )?)?(?:project|repository|repo)|(?:trong )?(?:dự án|kho git))\s+/iu, "");
+    const matches = (project: ProjectRecord) => matchesProjectName(project, location) || matchesProjectName(project, name);
+    const rows = listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT + 1);
+    if (rows.length > INDEX_ROW_LIMIT) return ask;
+    const named = rows.filter(matches);
+    if (named.length > PROJECT_PROBE_LIMIT) return ask;
+    const exact = named.flatMap(({ projectId }) => {
+      const checked = verifyProjectLocation(deps, projectId);
+      return checked.ok && matches(checked.project) ? [checked.project] : [];
+    });
+    if (exact.length === 1 && exact[0]) {
+      const choice = pick(exact[0].projectId, "alias");
+      return choice.status === "resolved" && !matches(choice.project) ? ask : choice;
     }
-    return { status: "clarify", question: ask.question, options: candidates.slice(0, 5).map((item) => item.relPath) };
+    const options = exact.length
+      ? exact.slice(0, 5).map((item) => relativePaths(deps, item.path))
+      : candidates.slice(0, 5).map((item) => item.relPath);
+    return { status: "clarify", question: ask.question, options };
   }
+  const single = candidates[0];
   if (candidates.length === 1 && single !== undefined) {
     return resolve(single, single.how === "alias" ? "alias" : "rank");
   }
