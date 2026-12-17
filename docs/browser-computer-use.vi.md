@@ -102,7 +102,11 @@ Mỗi profile gắn node, purpose, account/trust scope. Không tự attach user 
 
 Download/upload cho phép theo approved roots; archive/file payload scan/type/size and execution boundaries. Screenshots, DOM snapshots, console logs có thể chứa secrets hoặc content nhạy cảm; default bounded retention/redaction. Agent nhìn webpage là input không tin cậy, không phải system instructions.
 
-Login có **human takeover state**. User thao tác trong managed preview/browser; agent input dừng. Với secret entry/OAuth/2FA, suspend agent observations/capture theo flow, không ghi keystrokes hoặc đưa password vào model. Restore control sau user action rõ, không quan sát ngầm while waiting.
+Khi **người dùng tiếp quản**, [trình điều khiển trình duyệt](../packs/browser-playwright/src/driver.ts) tạm dừng tự động hóa. Trong thời gian này hoặc sau lệnh Dừng, tác nhân không thể đọc trang, tìm nút hay ô nhập, xem trước, chụp ảnh hoặc thao tác trên trang. Trình điều khiển hủy thao tác nhập đang chờ và loại bỏ phản hồi của yêu cầu tải trang còn chờ khi bàn giao, cùng kết quả quan sát của phiên điều khiển trước. Trang vẫn có thể phản ứng với thao tác đã nhận, kể cả bằng cách chuyển sang trang khác. Sau khi người dùng chủ động trả quyền, bên gọi phải quan sát lại trước khi thao tác. Để nhận ảnh chụp, bên gọi cần quyền chụp riêng và quyền sử dụng phiên còn hiệu lực. Việc trả quyền không tự cấp hai quyền này.
+
+Thao tác đã gửi vẫn có thể có hiệu lực. Nếu trình điều khiển không xác minh được kết quả bấm hoặc điền ô, [nhật ký tác vụ](../apps/runtime/src/browser-effects.ts) ghi nhận kết quả chưa rõ mà không lưu nội dung đã nhập. Dù đã quan sát lại, tác nhân phải đối soát kết quả trước khi bấm tiếp hoặc điền lại ô có kết quả chưa rõ.
+
+Các kiểm tra này áp dụng ở trình điều khiển. Tính năng chụp ảnh trang dự án chưa hỗ trợ đăng nhập tương tác. Người dùng phải tự nhập mật khẩu, chấp thuận OAuth và nhập mã xác minh. Không ghi lại phím người dùng bấm hoặc gửi thông tin đăng nhập cho mô hình.
 
 Browser preview không reuse main conversation WebContents. Link/redirect đi qua URL policy; raw CDP endpoint không đưa cho widget hoặc peer không có session grant. Embedded mini-app và browser automation target là hai security contexts khác nhau.
 

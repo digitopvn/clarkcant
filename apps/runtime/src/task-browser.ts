@@ -23,7 +23,7 @@ import {
   recordEffectExecution,
 } from "@clarkcant/core";
 
-import { BROWSER_CAPABILITY, actWithLedger, browserDigest, type BrowserEffectLedger } from "./browser-effects.ts";
+import { BROWSER_CAPABILITY, actWithLedger, browserDigest, type BrowserEffectLedger, possibleBrowserEffect } from "./browser-effects.ts";
 import { hostText } from "./host-text.ts";
 
 /**
@@ -667,8 +667,8 @@ export function createTaskBrowserBroker(input: TaskBrowserInput): TaskBrowserBro
         if (!consequential) {
           const clicked = await act(current, action, { approvalGranted: false, press });
           if (clicked === undefined) return stoppedReply();
-          // A click nobody marked consequential that sent something is an effect all the same, and is audited as one.
-          if (clicked.sentEffect === true) audit();
+          // Audit an interrupted press even when control changed before a request could be observed.
+          if (possibleBrowserEffect(clicked)) audit();
           return replyFor(clicked, "Observe the page again before the next action.");
         }
 

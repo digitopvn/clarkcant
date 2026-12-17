@@ -236,7 +236,17 @@ describe("a submit that really timed out", () => {
   const PAGE = `<!doctype html>
 <html><body>
   <button id="submit">Submit application</button>
+  <button id="more">Show more</button>
+  <input id="city" aria-label="City">
   <script>
+    function pendingInput() {
+      // A read-only signal to the local test host. Keep the event handler on the page stack during takeover.
+      void fetch("/input-started");
+      const until = Date.now() + 1000;
+      while (Date.now() < until) { /* the input has reached the page */ }
+    }
+    document.querySelector("#more").addEventListener("click", pendingInput);
+    document.querySelector("#city").addEventListener("input", pendingInput);
     document.querySelector("#submit").addEventListener("click", () => {
       navigator.sendBeacon("/submit", "application-payload");
       const until = Date.now() + ${BLOCK_MS};
@@ -282,6 +292,57 @@ describe("a submit that really timed out", () => {
       observationId: observationIdSchema.parse("obs_none"),
       ...overrides,
     };
+  }
+
+  for (const operation of ["click", "fill"] as const) {
+    it(`records an uncertain ${operation} if a human takes over after input has reached the page`, async () => {
+      const { taskId } = runningTask();
+      const created = createDriver({
+        profileName: `handoff-${Date.now()}`, nodeId: services.runtime.identity.nodeId,
+        allowedOrigins: [origin], profileDir: join(dir, "profile"),
+      });
+      if (!created.ok) throw new Error(created.refused);
+      const driver = created.driver;
+      const ledger = { services, taskId };
+      const takeOver = (request: { url?: string | undefined }) => {
+        if (request.url === "/input-started") driver.setHumanTakeover(true);
+      };
+      try {
+        driver.startLease();
+        const open = driverAction(driver, { operation: "navigate", arguments: { url: origin } });
+        expect((await driver.act(open, { approvalGranted: false })).status).toBe("applied");
+        const { observation } = await driver.observe();
+        const elementRef = await driver.findRefByName(observation, operation === "click" ? "Show more" : "City");
+        const args = operation === "click" ? { elementRef } : { elementRef, value: "private field content" };
+        const input = driverAction(driver, { actionId: "act_input", operation, observationId: observation.observationId, arguments: args });
+        server.on("request", takeOver);
+        const result = await actWithLedger(ledger, driver, input, { approvalGranted: false });
+        expect(result.status).toBe("unknown");
+        expect(result.sentEffect).toBeUndefined();
+        const effects = effectsForTask(services.runtime.db, taskId);
+        expect(effects.map((effect) => effect.state)).toEqual(["unknown"]);
+        expect(JSON.stringify(effects)).not.toContain("private field content");
+        expect(getTask(services.runtime.db, taskId)?.state).toBe("uncertain");
+        expect(taskNotices(taskId)).toHaveLength(1);
+        driver.setHumanTakeover(false);
+        const retry = await actWithLedger(ledger, driver, driverAction(driver, { operation: "click" }), { approvalGranted: false });
+        expect(retry.message).toContain("an earlier action");
+        if (operation === "fill") {
+          server.off("request", takeOver);
+          const fresh = (await driver.observe()).observation;
+          const newRef = await driver.findRefByName(fresh, "City");
+          const repeated = driverAction(driver, {
+            operation, observationId: fresh.observationId, arguments: { ...args, elementRef: newRef },
+          });
+          const replay = await actWithLedger(ledger, driver, repeated, { approvalGranted: false });
+          expect(replay.status).toBe("refused");
+          expect(replay.message).toContain("an earlier action");
+        }
+      } finally {
+        server.off("request", takeOver);
+        await driver.close();
+      }
+    }, 45_000);
   }
 
   it("writes an unknown row and one notice pointing at the task, and answers nothing twice", async () => {

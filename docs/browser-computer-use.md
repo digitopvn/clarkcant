@@ -102,7 +102,11 @@ Each profile is bound to a node, purpose, and account/trust scope. Never attach 
 
 Download/upload is allowed within approved roots; archive/file payload scan/type/size and execution boundaries. Screenshots, DOM snapshots and console logs can contain secrets or sensitive content; bounded retention/redaction by default. A webpage the agent sees is untrusted input, not system instructions.
 
-Login has a **human takeover state**. The user operates in the managed preview/browser; agent input stops. For secret entry/OAuth/2FA, suspend agent observations/capture per the flow, do not record keystrokes or pass passwords to the model. Restore control after an explicit user action, with no covert observation while waiting.
+**Human takeover** suspends automation in the [managed browser driver](../packs/browser-playwright/src/driver.ts). During takeover or after Stop, the agent cannot read the page, resolve controls, get a preview, capture an image or provide input. The driver cancels waiting input, discards responses to document requests pending at handoff and drops pending observations across control changes. A page can still react to input it already received, including by starting another navigation. After explicit handback, observe again before using any controls. Obtaining a capture artifact requires a separate grant and a current lease. Handback never grants either.
+
+An action already sent may still take effect. If the driver cannot verify a click or fill, the [task ledger](../apps/runtime/src/browser-effects.ts) records the uncertainty without the typed value. Observing again cannot authorize a second click or repeat an uncertain fill. Reconcile the outcome first.
+
+These checks cover the driver. Project screenshots do not yet offer an interactive sign-in. A login flow must leave passwords, OAuth consent and verification codes to the person. Never record their keystrokes or send credentials to the model.
 
 The browser preview does not reuse the main conversation WebContents. Links/redirects go through URL policy; the raw CDP endpoint is not handed to a widget or a peer without a session grant. An embedded mini-app and a browser automation target are two different security contexts.
 
