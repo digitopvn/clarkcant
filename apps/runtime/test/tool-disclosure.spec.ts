@@ -331,7 +331,7 @@ describe("the model turn applies the plan through the adapter", () => {
       override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
     }
     const timer = { name: "create_automation", params: { project: "Aurora", action: "task" } };
-    const blocked = ["terminal_read", "terminal_run", "run_command", "another_shell_tool", "find_project",
+    const blocked = ["terminal_read", "terminal_run", "run_command", "another_shell_tool", "find_project", "stop_work",
       "search_files", "invoke_capability", "start_browser_task"].map((name) => ({ name, params: {} }));
     const adapter = new FailingAdapter({ script: [
       { callTools: [...blocked, ...[
@@ -355,6 +355,9 @@ describe("the model turn applies the plan through the adapter", () => {
 
   it("keeps lookup, reminder and general search authority separate", () => {
     expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
+    expect(localProjectRequest("Find the GitHub repository for React.")).toBeUndefined();
+    expect(localProjectRequest("Where is the local Git project Aurora?")).toBe("lookup");
+    expect(localProjectRequest("Dự án Aurora nằm ở đâu?")).toBe("lookup");
     expect(localProjectRequest("Thêm dự án Add Lat trên máy và kiểm tra lỗi.")).toBe("lookup");
     expect(localProjectRequest("Một phút nữa, sửa lỗi trong kho Git Đông Á.")).toBe("timer");
     expect(localProjectRequest("In 1 minute remind me to edit the local project Atlas.")).toBeUndefined();

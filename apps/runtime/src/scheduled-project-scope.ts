@@ -39,15 +39,23 @@ export function ownerProjectRequest(deps: LocalNode, conversationId: string, own
   return ownerMessage(deps, conversationId, ownerPrincipalId, messageId)?.origin === "person";
 }
 
+const TIMER_FIELDS = new Set(["summary", "action", "goal", "project", "schedule", "allowedEffects", "match"]);
+
+/** A local timer cannot set GitHub preferences or grant work to another machine. */
+export function namedTimerFields(params: Record<string, unknown>): boolean {
+  return Object.keys(params).every((key) => TIMER_FIELDS.has(key));
+}
+
 /** A relative path from the finder is for display. Only the local index resolves a named repository. */
 export function namedTimerProject(
-  projects: ProjectFinderDeps, conversationId: string, owner: string, messageId: string, name: string,
+  projects: ProjectFinderDeps, conversationId: string, owner: string, messageId: string, name: string, recurring = false,
 ) {
   const message = ownerMessage(projects, conversationId, owner, messageId);
   if (message?.origin !== "person") return;
   const normalize = (text: string) => text.normalize().toLowerCase();
   const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
+  if (recurring && !/(?:\bevery (?:[\da-z]+ )?(?:minutes?|hours?)\b|(?:mỗi|cứ) (?:[\p{L}\d]+ )?(?:phút|giờ))/u.test(text)) return;
   if (!requested || requested.length > 128 || !text.includes(requested)) return;
   const mentions = [...text.matchAll(exactProjectName(requested))];
   if (!mentions.length) return;

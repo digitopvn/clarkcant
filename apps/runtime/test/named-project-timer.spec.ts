@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vitest";
 
-import { instantSchema, type Instant } from "@clarkcant/contracts";
+import { attachmentRefSchema, instantSchema, type Instant } from "@clarkcant/contracts";
 import { fireDueTimers, handleUserMessage, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
 import { appendMessage, createConversation, getTask, listPersistentIntents, messageById, nextMessageSequence } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { png } from "./fixtures/selected-images.ts";
 import { createAutomationTools, type AutomationToolDeps } from "../src/automation-tools.ts";
 import { indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
+import { githubSelfLogins } from "../src/routes/github-signals.ts";
 import { scheduledProjectScope } from "../src/scheduled-project-scope.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -95,6 +98,9 @@ for (const surface of ["voice", "composer"] as const) it(`keeps a local project 
   for (const text of [
     "Find the local Git project Atlas-UI and check why the addition test fails.",
     "Tìm dự án At Lat trên máy và kiểm tra lỗi.",
+    "Where is the local Git project Atlas-UI?",
+    "Please fix the bug in project Atlas-UI.",
+    "Sửa lỗi trong dự án Atlas-UI.",
     "In one minute fix the bug in the local Git repository Unknown.",
     "Một phút nữa, sửa lỗi trong kho Git Atlas hoặc Beta trên máy này.",
   ]) {
@@ -130,6 +136,41 @@ for (const [surface, text] of [
   renameSync(repository, join(dir, "original"));
   indexRepository(repository);
   expect(result?.timer?.current()).toBe(false);
+  expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })).toEqual([]);
+});
+
+it("retains the named project boundary when a voice turn includes an image or the model retries setup", async () => {
+  const bytes = png(76);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const attachment = attachmentRefSchema.parse({
+    attachmentId: "att_pick", filename: "selection.png", mime: "image/png", kind: "image",
+    sizeBytes: bytes.length, sha256: `sha256:${digest}`, blobRef: `${digest.slice(0, 32)}.png`,
+  });
+  for (const text of ["Find project Atlas.", request]) {
+    const deps = turn(text, "voice");
+    const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+    if (!message) throw new Error("missing accepted request");
+    const result = services.conductor.resolveLocalProject!({
+      conversationId: conversationId as never, text, surface: "voice", channel: "voice", origin: "person",
+      attachmentRefs: [attachment],
+      principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+    }, message, "en");
+    if (text === request) {
+      expect(result?.timer?.current()).toBe(true);
+      expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+      expect(result?.timer?.current()).toBe(false);
+    } else {
+      expect(result?.text).toContain("Atlas");
+      expect(result?.timer).toBeUndefined();
+    }
+  }
+});
+
+it("does not let a one-time project request write unrelated preferences or create a recurring timer", async () => {
+  const deps = turn();
+  await tool(deps).execute({ ...timer, githubSelfLogins: ["canary-account"] });
+  expect.soft(githubSelfLogins(deps.db, deps.principalId, deps.now)).toEqual([]);
+  await tool(deps).execute({ ...timer, schedule: { everyMinutes: 1 } });
   expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })).toEqual([]);
 });
 

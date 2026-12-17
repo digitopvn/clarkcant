@@ -66,6 +66,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
+import { namedTimerFields } from "./scheduled-project-scope.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
 import { channelToolWords } from "./channels/channel-tool-gate.ts";
@@ -788,12 +789,11 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
-      if (turn.projectTimer && tool.name !== "stop_work") {
+      if (turn.projectTimer) {
         const { name, current } = turn.projectTimer;
         if (tool.name !== "create_automation" || params.action !== "task" || typeof params.project !== "string" ||
             params.project.trim().normalize().toLowerCase() !== name.normalize().toLowerCase() ||
-            params.folders !== undefined || params.repositories !== undefined || params.executor !== undefined ||
-            params.topic !== undefined || !current()) {
+            !namedTimerFields(params) || !current()) {
           return { text: "Only the exact approved local project timer is available. No action taken. Do not search or delegate." };
         }
       }
@@ -1387,7 +1387,7 @@ export async function createModelTurn(options: {
       baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
         (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
     }
-    if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation" || name === "stop_work");
+    if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation");
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
     if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
