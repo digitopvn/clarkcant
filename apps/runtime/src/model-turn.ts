@@ -428,7 +428,7 @@ interface Turn {
   projectTimer: ModelTurnInput["projectTimer"];
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
-  projectLookups: { unresolved: number };
+  projectLookups: { unresolved: number; lookupOnly: boolean };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -756,6 +756,11 @@ function flushReasoning(turn: Turn): void {
   });
 }
 
+const PROJECT_LOOKUP_TOOLS = new Set(["find_project", "ask_user", "ask_user_question", "stop_work"]);
+const PROJECT_LOOKUP_NOTE =
+  "Use find_project to locate the named project in approved folders. Ask for clarification if needed. " +
+  "Even after a match, do not search files, run commands or delegate.";
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -791,9 +796,10 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
-      if (turn.projectLookups.unresolved > 0 && tool.name !== "find_project" && tool.name !== "ask_user" &&
-          tool.name !== "ask_user_question" && tool.name !== "stop_work") {
-        return { text: "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+      const { lookupOnly, unresolved } = turn.projectLookups;
+      if ((lookupOnly || unresolved > 0) && !PROJECT_LOOKUP_TOOLS.has(tool.name)) {
+        return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
+          "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
       }
       if (turn.projectTimer) {
         const { name, current } = turn.projectTimer;
@@ -1332,7 +1338,8 @@ export async function createModelTurn(options: {
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
-      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden || turn.projectLookups.unresolved > 0,
+      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
+        turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
       beginProjectLookup: () => {
         // A session survives the message. Capture its counter before any asynchronous refresh.
         const lookups = turn.projectLookups;
@@ -1403,6 +1410,7 @@ export async function createModelTurn(options: {
       baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
         (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
     }
+    if (turn.projectLookups.lookupOnly) baseline = turn.registeredTools.filter((name) => PROJECT_LOOKUP_TOOLS.has(name));
     if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation");
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
@@ -1882,7 +1890,7 @@ export async function createModelTurn(options: {
       imageScope: undefined,
       projectTimer: undefined,
       commandLimit: { forbidden: false },
-      projectLookups: { unresolved: 0 },
+      projectLookups: { unresolved: 0, lookupOnly: false },
       toolsUsed: new Set(),
       preparing: undefined,
       touched: [],
@@ -2251,7 +2259,7 @@ export async function createModelTurn(options: {
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
     if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
     if (turn.preparing) await turn.preparing;
-    if (!turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer) return false;
+    if (!turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.projectLookups.lookupOnly) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
     // preparation, which is when the turn's channel is set.
     if (turn.channel === "voice") return false;
@@ -2574,6 +2582,10 @@ export async function createModelTurn(options: {
         // its id, never the newest one: a turn that waited may start after a later message was stored.
         const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
         turn.imageScope = imageToolScope(input.text, turn.channel, refs);
+        // Some surfaces bypass the composer's direct lookup. An exact match authorizes no other
+        // work on this message, even when a provider retries it in a new session.
+        projectLookups.lookupOnly ||= !turn.projectTimer && !turn.imageScope && !input.attached &&
+          refs.length === 0 && localProjectRequest(input.text) === "lookup";
         attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
         [recap, memoryPart, referencePart] = await Promise.all([
@@ -2649,6 +2661,7 @@ export async function createModelTurn(options: {
           : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
         [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
+          projectLookups.lookupOnly ? PROJECT_LOOKUP_NOTE : "",
           turn.projectTimer ? "The host verified the named local project. Use create_automation with the exact project name from the request and only read and local-write effects. Do not use a path, search, or delegate." : "",
           commandLimit.forbidden ? commandLimitNote() : ""].filter((part) => part !== "").join("\n\n"),
         input.note,
@@ -3201,7 +3214,7 @@ export async function createModelTurn(options: {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
         commandLimit.forbidden ||= forbidsCommands(input.text);
-        const projectLookups = { unresolved: 0 };
+        const projectLookups = { unresolved: 0, lookupOnly: false };
         for (;;) {
           let reply: ModelTurnReply;
           try {
