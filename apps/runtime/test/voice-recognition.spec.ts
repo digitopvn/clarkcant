@@ -324,6 +324,21 @@ function recordingAgent(): { asked: string[]; answer: NonNullable<VoiceGatewayOp
 const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("a session with a dedicated recognizer", () => {
+  it("never routes a screenshot retake from an interim, a session-end flush or a replay", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+
+    recognizer.emit("voice-1:s0", "Retake screenshot 1.", false);
+    recognizer.emit("voice-1:s0", "Retake screenshot 1.", true, { settledBy: "session-end" });
+    recognizer.emit("voice-1:s0", "Retake screenshot 1.", true, { settledBy: "provider" });
+    recognizer.emit("voice-1:s1", "Chụp lại hình thứ hai, bỏ sidebar.", true, { settledBy: "provider" });
+    await client.waitFor((control) => control["role"] === "assistant", "the settled reply");
+    expect(agent.asked).toEqual(["Chụp lại hình thứ hai, bỏ sidebar."]);
+    expect(client.userLines().filter((line) => line.final)).toEqual([{ text: agent.asked[0], final: true }]);
+  });
+
   it("shows interim hypotheses, and dispatches only the settled final, once, in its canonical spelling", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
@@ -697,6 +712,18 @@ describe("a session with a dedicated recognizer", () => {
 });
 
 describe("a session on the live transcription", () => {
+  it("waits for a provider final before routing a retake even without a review", async () => {
+    const live = new FakeLive();
+    const agent = recordingAgent();
+    const client = await open({ answer: agent.answer, utteranceSettleMs: 10 }, live);
+    live.hearPartial("Retake screenshot 1");
+    await settle(40);
+    expect(agent.asked).toEqual([]);
+    live.hear(" without the sidebar.");
+    await client.waitFor((control) => control["role"] === "assistant", "the complete request");
+    expect(agent.asked).toEqual(["Retake screenshot 1 without the sidebar."]);
+  });
+
   it("dispatches the live reading as heard when there is no vocabulary, as before", async () => {
     const live = new FakeLive();
     const agent = recordingAgent();

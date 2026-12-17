@@ -6,7 +6,7 @@ Mốc đối chiếu là `ae71a759`. Chưa có kịch bản nào được xác n
 | Giai đoạn | Điều kiện qua mốc | Trạng thái |
 | --- | --- | --- |
 | [M0–M1](phase-01-baseline-and-voice.md) | Build lặp lại, thống nhất quy tắc, kiểm chứng giọng nói và đích thao tác | [Đã đo độ trễ](reports/voice-timing.md). Cần đo với người thật và kiểm tra lại cách nhận tên dự án. |
-| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | [Đã gộp sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356) và [kiểm tra bố cục](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7782935629). [Đã chụp trang chủ](https://github.com/digitopvn/clarkcant/pull/826). Đang thử đổi thứ tự ảnh, hoàn tác và kiểm tra trên kho khác. |
+| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | [Đã gộp sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356) và [kiểm tra bố cục](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7782935629). [Đã chụp trang chủ](https://github.com/digitopvn/clarkcant/pull/826). [Đã kiểm tra thứ tự hai ảnh](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7789506937), [hoàn tác](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7788781164) và [thử trên Vitest](https://github.com/digitopvn/clarkcant/issues/831#issuecomment-7789472043). Đang kiểm tra chụp lại theo số và bàn giao đăng nhập. |
 | [M5–M14](phase-03-platform.md) | Không gian làm việc, công cụ, thiết bị và kiểm thử phát hành | Chưa đạt |
 
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.

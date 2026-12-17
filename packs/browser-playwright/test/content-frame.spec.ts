@@ -27,10 +27,14 @@ const server = createServer((request, response) => {
   const pages: Record<string, string> = {
     "/home": `<main>${intro}</main>`,
     "/hero": `<header>${intro}</header><main></main>`,
+    "/caption": `<main><p style="margin-left:319px;width:160px">Image caption</p>
+      <h1 style="width:320px">Welcome</h1><p>Read the guide</p></main>`,
     "/split": `<main>${split}</main>`,
     "/bleed": `<main class="bleed">${split}</main>`,
     "/standalone": `<div class="lead">${lead}</div>${cards}`,
     "/overlapping-cards": `${split}${cards}`,
+    "/retake": `<main><nav><h1>Guide index</h1><p>Contents</p></nav>
+      <aside><h1>Related</h1><p>More reading</p></aside><article>${content}</article></main>`,
   };
   const page = pages[request.url ?? ""] ?? guide;
   response.writeHead(200, { "content-type": "text/html" });
@@ -45,7 +49,7 @@ const server = createServer((request, response) => {
     article, .column { margin: 0 137px 0 179px; height: 100%; background: ivory }
     nav, aside { position: absolute; top: 0; height: 100%; background: coral }
     nav { left: 0; width: ${request.url === "/overlap" ? 180 : 179}px }
-    aside { right: 0; width: 137px }
+    aside { right: 0; width: ${request.url === "/right-overlap" ? 138 : 137}px }
     h1 { height: 60px }
     p { height: 32px }
     h1 + p { margin-top: 11px }
@@ -135,10 +139,57 @@ it("frames an unambiguous headline and paragraph before the first article withou
   expect(contentFrame(observed, "section")).toBeUndefined();
 });
 
+it("retakes only the heading and introduction between navigation and complementary columns", async () => {
+  const { observed, viewport } = await open("/retake");
+  expect(contentFrame(observed, "overview")).toBeUndefined();
+  const frame = contentFrame(observed, "overview", true);
+  if (!frame) throw new Error("expected an introduction");
+  expect(frame).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 179, y: 48, width: viewport.width - 179 - 137,
+    height: 60 + 11 + 32,
+  });
+  const shot = await driver.captureArtifact(action("screenshot", frame, observed.observation.observationId), {
+    approvalGranted: false, captureAllowed: true,
+  });
+  if (!shot.ok) throw new Error(shot.message);
+  expect(shot.artifact.provenance.bounds).toEqual({ x: frame.x, y: frame.y, width: frame.width, height: frame.height });
+});
+
+it("uses a complete introduction above the heading only when the following copy is unavailable", async () => {
+  const { observed, viewport } = await open("/home");
+  const frame = contentFrame(observed, "overview", true);
+  if (!frame) throw new Error("expected the leading paragraph and heading");
+  expect(frame).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 0, y: 48, width: viewport.width, height: 32 + 60,
+  });
+  const shot = await driver.captureArtifact(action("screenshot", frame, observed.observation.observationId), {
+    approvalGranted: false, captureAllowed: true,
+  });
+  if (!shot.ok) throw new Error(shot.message);
+  expect(shot.artifact).toMatchObject({ width: viewport.width, height: 32 + 60 });
+  expect(contentFrame((await open("/hero")).observed, "overview", true)).toMatchObject({
+    y: 48 + 32, height: 60 + 11 + 32,
+  });
+  expect(contentFrame((await open("/caption")).observed, "overview", true)).toBeUndefined();
+});
+
+it("refuses an explicit crop through either sidebar, clipped copy or another content block", async () => {
+  for (const path of ["/overlap", "/right-overlap", "/bleed"]) {
+    expect(contentFrame((await open(path)).observed, "overview", true)).toBeUndefined();
+  }
+  const { observed, regions } = await open("/standalone");
+  const title = regions.find(({ role }) => role === "heading")!;
+  expect(contentFrame(observed, "overview", true)).toMatchObject({ y: 48, height: 60 + 11 + 32 });
+  expect(contentFrame({ ...observed, captureRegions: [...regions, title] }, "overview", true)).toBeUndefined();
+  expect(contentFrame({ ...observed, captureRegions: regions.filter(({ role }) => role !== "paragraph") },
+    "overview", true)).toBeUndefined();
+});
+
 it("captures the first complete article section in CSS pixels between adjacent sidebars", async () => {
   const { observed, viewport } = await open("/guide");
   const frame = contentFrame(observed, "section");
   if (!frame) throw new Error("expected an article");
+  expect(contentFrame(observed, "section", true)).toEqual(frame);
   expect(frame).toEqual({
     kind: "rectangle", space: "viewport-css", x: 179, y: 48, width: viewport.width - 179 - 137,
     height: 60 + 11 + 32 + 12 + 32 + 11,

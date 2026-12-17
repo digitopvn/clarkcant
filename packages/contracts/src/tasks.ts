@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { digestSchema, effectCategorySchema, instantSchema, taskIdSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
+import { websiteReviewSchema } from "./website-review.ts";
 
 /**
  * Task and run lifecycle.
@@ -330,6 +331,11 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       repository: z.string().min(1).max(141),
       repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
       readmeDigest: digestSchema,
+      retake: z.strictObject({
+        review: websiteReviewSchema,
+        index: z.union([z.literal(0), z.literal(1)]),
+        withoutSidebar: z.boolean(),
+      }).optional(),
       guidePath: z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional(),
       branch: z.string().min(1).max(255),
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),

@@ -13,6 +13,7 @@ import { useBlockActions } from "../src/use-block-actions.ts";
 import { attachWebsitePreview, websiteAttachmentState, type WebsitePreviewActions } from "../src/website-preview.tsx";
 import { websitePreviewSchema } from "../src/website-preview-bytes.ts";
 import { attachWebsiteShots, editWebsiteShots, websiteShotReceipt, type WebsiteShot } from "../src/website-preview-shots.ts";
+import { createWebsiteReviews } from "../src/website-reviews.ts";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const image = () => new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
@@ -32,6 +33,102 @@ const overviewShot: WebsiteShot = { slot: "overview", preview: binding };
 const guideShot: WebsiteShot = { slot: "section", preview: guide };
 const pair = { ...summary, websitePreview: undefined, websiteShots: [overviewShot, guideShot] };
 const guideImage = () => new Response(guidePng, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+
+function reviewList() {
+  const viewport = { top: 20, bottom: 300, left: 0, right: 400 };
+  const bounds = { ...viewport };
+  const ownerDocument = Object.assign(new EventTarget(), { hidden: false, defaultView: { innerWidth: 400, innerHeight: 500 } });
+  const list = {
+    ownerDocument, isConnected: true, getBoundingClientRect: () => bounds,
+    closest: () => ({ getBoundingClientRect: () => viewport }),
+  } as unknown as HTMLElement;
+  return { list, bounds, ownerDocument };
+}
+
+describe("the numbered website review on screen", () => {
+  it("freezes only slot and digest in display order and never revives a selection across a swap, Undo or reopening", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const { list } = reviewList();
+    const register = (shots: WebsiteShot[]) => reviews.register(list, summary.taskId, summary.cardId, shots, true);
+    const close = register(pair.websiteShots);
+    const initial = reviews.capture()!;
+    expect(initial.current()).toBe(true);
+    expect(reviews.capture(list)?.review.revision).toBe(initial.review.revision);
+    close();
+    const swapped = editWebsiteShots([pair.websiteShots], "swap");
+    const closeSwapped = register(swapped.at(-1)!);
+    const second = reviews.capture()!;
+    expect(second.review).toEqual({
+      version: 1, taskId: summary.taskId, cardId: summary.cardId, conversationId: binding.conversationId,
+      revision: expect.any(String),
+      shots: [{ slot: "section", digest: guide.digest }, { slot: "overview", digest: binding.digest }],
+    });
+    closeSwapped();
+    const closeRestored = register(editWebsiteShots(swapped, "undo").at(-1)!);
+    const restored = reviews.capture()!;
+    expect(initial.current()).toBe(false);
+    expect(second.current()).toBe(false);
+    expect(restored.current()).toBe(true);
+    closeRestored();
+    expect(reviews.capture()).toBeUndefined();
+    const closeReopened = register(pair.websiteShots);
+    expect(restored.current()).toBe(false);
+    const revisions = [initial, second, restored, reviews.capture()!].map(({ review }) => review.revision);
+    expect(new Set(revisions).size).toBe(4);
+    closeReopened();
+  });
+
+  it("checks the viewport synchronously and rejects a second visible preview, including one with an omitted shot", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const one = reviewList();
+    const two = reviewList();
+    one.bounds.top = 305;
+    one.bounds.bottom = 450;
+    const close = reviews.register(one.list, summary.taskId, summary.cardId, pair.websiteShots, true);
+    expect(reviews.capture()).toBeUndefined();
+    one.bounds.top = 299;
+    const selection = reviews.capture()!;
+    expect(selection.current()).toBe(true);
+    expect(reviews.capture(two.list)).toBeUndefined();
+    const closeOther = reviews.register(two.list, "task_two", "run_two", [guideShot], true);
+    expect(reviews.capture()).toBeUndefined();
+    expect(reviews.capture(one.list)).toBeUndefined();
+    closeOther();
+    expect(selection.current()).toBe(false);
+    const visible = reviews.capture()!;
+    one.bounds.top = 300;
+    expect(visible.current()).toBe(false);
+    one.bounds.top = 200;
+    const beforeHide = reviews.capture()!;
+    one.ownerDocument.hidden = true;
+    one.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+    expect(reviews.capture()).toBeUndefined();
+    one.ownerDocument.hidden = false;
+    expect(beforeHide.current()).toBe(false);
+    const beforeUnmount = reviews.capture()!;
+    close();
+    expect(beforeUnmount.current()).toBe(false);
+  });
+
+  it("never targets an incomplete, expired, duplicate or foreign pair", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const { list } = reviewList();
+    const expired = pair.websiteShots.map(({ slot, preview }) => ({
+      slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt: new Date(0).toISOString() }),
+    }));
+    for (const shots of [
+      [guideShot], [overviewShot, overviewShot], expired,
+      [overviewShot, { ...guideShot, preview: websitePreviewSchema.parse({ ...guide, conversationId: "conv_other" }) }],
+    ]) {
+      const close = reviews.register(list, summary.taskId, summary.cardId, shots, true);
+      expect(reviews.capture()).toBeUndefined();
+      close();
+    }
+    const close = reviews.register(list, summary.taskId, summary.cardId, pair.websiteShots, false);
+    expect(reviews.capture()).toBeUndefined();
+    close();
+  });
+});
 
 function page(reply: () => Response | Promise<Response> = image, refuseUpload = false) {
   const requests: Request[] = [];
@@ -78,12 +175,13 @@ describe("reviewing a homepage and guide", () => {
     const { html } = draw(pair);
     expect(html.match(/data-website-preview=/gu)).toHaveLength(1);
     expect(html).toContain("Preview 2 screenshots");
+    expect(draw({ ...pair, websiteShots: [guideShot, overviewShot] }).html).toContain("Preview 2 screenshots");
     expect(html).not.toMatch(/<img|data-website-attach|sha256:|blob:|\/tasks\//u);
     expect(draw(pair, "conv_one", "conv_one", "vi").html).toContain("Xem trước 2 ảnh chụp");
     for (const card of [
       { ...pair, owner: "widget" }, { ...pair, taskId: "../other" }, { ...pair, outcome: "failed" },
       { ...pair, evidence: "not-verified" }, { ...pair, websitePreview: binding },
-      { ...pair, websiteShots: [guideShot, overviewShot] }, { ...pair, websiteShots: [overviewShot] },
+      { ...pair, websiteShots: [overviewShot] },
       { ...pair, websiteShots: [overviewShot, overviewShot] }, { ...pair, websiteShots: [...pair.websiteShots, guideShot] },
       ...[binding, { ...guide, conversationId: "conv_two" }, { ...guide, expiresAt: new Date(0).toISOString() },
         { ...guide, url: "https://example.org/" }].map((preview) => ({ ...pair, websiteShots: [overviewShot, { ...guideShot, preview }] })),

@@ -96,6 +96,13 @@ describe("discovery", () => {
     expect(response.status).toBe(200);
     const document = (await response.json()) as { openapi: string; paths: Record<string, unknown> };
     expect(document.openapi).toBe("3.1.0");
+    for (const route of ["/conversations/{conversationId}/messages", "/conversations/{conversationId}/messages/stream"]) {
+      expect(document.paths[route]).toMatchObject({
+        post: { requestBody: { content: { "application/json": { schema: { properties: {
+          websiteReview: { additionalProperties: false, required: ["version", "taskId", "cardId", "conversationId", "revision", "shots"] },
+        } } } } } },
+      });
+    }
     for (const path of [
       "/conversations",
       "/conversations/{conversationId}/messages",

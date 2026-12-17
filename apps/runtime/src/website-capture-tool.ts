@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  type CapabilityRef, conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema,
+  type CapabilityRef, conversationIdSchema, type IntentOrigin, nodeIdSchema, principalIdSchema, taskIdSchema, websiteRetakeIntent,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
@@ -13,8 +13,25 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { personTextOf } from "./browser-task-tool.ts";
 import { lookupPublicWebsite, resolveProjectHomepage } from "./project-website.ts";
 import type { ReadmeImagesToolDeps } from "./readme-images-tool.ts";
+import type { TaskDispatcher } from "./task-dispatch.ts";
 
 export const WEBSITE_CAPTURE_CAPABILITY = "browser.public-homepage@1" as CapabilityRef;
+export type CaptureRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["websiteCapture"]>;
+
+/** A review may produce only one replacement, even when reopened or submitted on a second surface. */
+export function websiteRetakeRequested(
+  deps: TaskServiceDeps, conversationId: string, principalId: string, messageId: string, retake: NonNullable<CaptureRequest["retake"]>,
+) {
+  const { review } = retake;
+  const record = messageById(deps.db, conversationId, messageId);
+  if (!record || record.hostWritten || record.delivery !== "accepted" || record.origin !== "person" ||
+    (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId) ||
+    review.conversationId !== conversationId || record.blocks.some((block) => block.type !== "text")) return;
+  const asked = websiteRetakeIntent(personTextOf([record], deps.nodeId));
+  if (!asked || asked === "clarify" || asked.index !== retake.index || asked.withoutSidebar !== retake.withoutSidebar) return;
+  const key = [deps.nodeId, principalId, conversationId, review.taskId, review.cardId, WEBSITE_CAPTURE_CAPABILITY];
+  return taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
+}
 
 /** Only an imperative with one complete public target qualifies. A dashboard or README clause
  * may describe the rest of the person's request, but cannot expand what this task can do. */
@@ -65,7 +82,14 @@ export function websiteCaptureRequested(
   return requireMultiple && !request?.multiple ? undefined : request?.taskId;
 }
 
-export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string): string {
+export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string, retake?: CaptureRequest["retake"]): string {
+  if (retake) {
+    const page = origin + (retake.review.shots[retake.index].slot === "section" ? guidePath : "/");
+    const number = retake.index + 1;
+    return locale === "en"
+      ? `Retake screenshot ${number} of ${name} at ${page}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other image unchanged. Preview only. No saving, sending or README edit.`
+      : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên ảnh còn lại. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
+  }
   if (guidePath) return locale === "en"
     ? "Capture the public homepage of " + name + " at " + origin + " and the guide at " + origin + guidePath +
       " for local review. Do not open the dashboard, save or send images, or edit the README."
@@ -78,13 +102,30 @@ export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | 
 
 /** No network lookup until observation is allowed. The dispatcher handles a capture approval
  * only after the host has resolved the exact site and source revision it would cover. */
-function mayResolve(tasks: TaskServiceDeps, principalId: string, taskId: string): boolean {
+export function mayResolve(tasks: TaskServiceDeps, principalId: string, taskId: string): boolean {
   const policy = readExecutionPolicy(tasks, principalId);
   const decision = (category: "read" | "media-capture") => decideExecution({
     policy, action: { kind: "effect", category, operationDigest: "sha256:task-effect:" + taskId + ":" + WEBSITE_CAPTURE_CAPABILITY },
     intent: { kind: "interactive", origin: "person" },
   }).kind;
   return decision("read") === "execute" && decision("media-capture") !== "deny";
+}
+
+export function queueWebsiteCapture(
+  tasks: TaskServiceDeps, dispatcher: TaskDispatcher, principalId: string, conversationId: string,
+  taskId: ReturnType<typeof taskIdSchema.parse>, request: CaptureRequest,
+) {
+  const { name, origin, guidePath, retake } = request;
+  createTask(tasks, {
+    taskId, conversationId: conversationIdSchema.parse(conversationId),
+    goal: websiteCaptureGoal(name, origin, preferredAppIntentLocale(tasks, principalId), guidePath, retake),
+    principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
+    origin: { kind: "interactive", principalId, turnOrigin: "person", websiteCapture: request },
+  });
+  if (!applyTaskEvent(tasks, taskId, "resolve.start").ok ||
+    !advanceResolving(tasks, taskId, { kind: "ready", executionNodeId: tasks.nodeId }).ok ||
+    !applyTaskEvent(tasks, taskId, "dispatch.acknowledged").ok) throw new Error("Task refused");
+  return dispatcher.dispatch({ taskId, capabilityRef: WEBSITE_CAPTURE_CAPABILITY, executionNodeId: tasks.nodeId });
 }
 
 export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lookupPublicWebsite): ToolDefinition {
@@ -146,19 +187,7 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
           "Chưa bắt đầu chụp. Không xác minh được trang chủ công khai. Hãy kiểm tra dự án, thông tin GitHub và README.md.",
           "No capture started. The public homepage could not be verified. Check the project, GitHub metadata and README.md.",
         );
-        createTask(tasks, {
-          taskId, conversationId: conversationIdSchema.parse(conversationId),
-          goal: websiteCaptureGoal(name, site.origin, locale, site.guidePath),
-          principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
-          origin: {
-            kind: "interactive", principalId, turnOrigin: "person",
-            websiteCapture: { version: 1, messageId, name, ...site },
-          },
-        });
-        if (!applyTaskEvent(tasks, taskId, "resolve.start").ok ||
-          !advanceResolving(tasks, taskId, { kind: "ready", executionNodeId: tasks.nodeId }).ok ||
-          !applyTaskEvent(tasks, taskId, "dispatch.acknowledged").ok) throw new Error("Task refused");
-        const queued = dispatcher.dispatch({ taskId, capabilityRef: WEBSITE_CAPTURE_CAPABILITY, executionNodeId: tasks.nodeId });
+        const queued = queueWebsiteCapture(tasks, dispatcher, principalId, conversationId, taskId, { version: 1, messageId, name, ...site });
         if (!queued) return reply(
           "Không thể chạy tác vụ chụp trang chủ. Hãy xem báo cáo trong cuộc trò chuyện.",
           "The homepage capture could not run. Check the report in this conversation.",

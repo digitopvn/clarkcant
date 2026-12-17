@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 
@@ -11,16 +12,21 @@ import {
   type ConfirmationDecision,
   type ConversationId,
   type Instant,
+  MACHINE_SURFACE_HEADER,
+  machineSurfaceOf,
   type QuestionKind,
   type RecognitionContext,
   type RecognitionProvenance,
   type RecognizedUtterance,
   type SemanticView,
   type VoiceCapabilities,
+  type WebsiteReview,
   VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
+  websiteRetakeIntent,
+  websiteReviewSchema,
   nowInstant,
 } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
@@ -68,18 +74,20 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
- *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
  *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
+ *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
  *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, playbackVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, playbackVersion? }`
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
+ *   `{ type: "freeze-website-review", requestId }`
  *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
@@ -169,6 +177,7 @@ export interface VoiceGatewayOptions {
     conversationId: ConversationId;
     text: string;
     at: Instant;
+    websiteReview?: WebsiteReview;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
     /**
@@ -514,6 +523,8 @@ const CLOSE_POLICY = 1008;
 const CLOSE_TRY_LATER = 1013;
 /** The longest a dedicated recognizer may delay a session's `ready` before the session opens without it. */
 const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
+/** An acknowledgement that arrives after the page was unresponsive cannot establish visibility. */
+const REVIEW_TIMEOUT_MS = 2000;
 
 /**
  * What the live session is for.
@@ -592,6 +603,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let selection: SpokenFiles | undefined;
     let picks: VoiceAttachmentPicks | undefined;
     let pickContextCurrent: (() => boolean) | undefined;
+    let review: { binding: WebsiteReview; current: () => boolean; utteranceId?: string } | undefined;
+    let reviewReply: ((reply?: Record<string, unknown>) => void) | undefined;
     let previousImages: PreviousImages | undefined;
     let sentence = 0;
     let selectionFailed = false;
@@ -716,6 +729,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * to send, and the client has no mapper to keep in step with the contract.
      */
     let focusedInstanceId: string | undefined;
+    let focusReported = false;
     /** A widget action that is waiting for a spoken yes, when the widget says it needs one. */
     let waitingWidget: VoiceWidgetAction | undefined;
     /**
@@ -738,6 +752,37 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       send({ type: "denied", code, message, ...extra });
       ws.close(closeCode, code);
     };
+
+    // Capture the conversation before audio starts. Another client can also open a question
+    // or approval without sending a message while this socket is waiting for the page.
+    const unchangedConversation = (id: ConversationId): (() => boolean) => {
+      const lastMessage = () => latestMessages(options.services.runtime.db, id, 1)[0]?.messageId;
+      const original = lastMessage();
+      return () => !waiting && !waitingWidget && !waitingIntent && !options.pendingFor?.(id) &&
+        !hasPendingApproval(options.services, id, now()) && lastMessage() === original;
+    };
+
+    const forgetReview = (): void => {
+      review = undefined;
+      reviewReply?.();
+    };
+    // An intervening utterance can begin while the first final is still being settled or confirmed.
+    const hearReview = (id: string): void => {
+      if (!review) return;
+      review.utteranceId ??= id;
+      if (review.utteranceId !== id || reviewReply) forgetReview();
+    };
+    const freezeReview = (): Promise<boolean> => new Promise((resolve) => {
+      const requestId = randomUUID();
+      const deadline = performance.now() + REVIEW_TIMEOUT_MS;
+      const timer = setTimeout(() => reviewReply?.(), REVIEW_TIMEOUT_MS);
+      reviewReply = (reply) => {
+        clearTimeout(timer);
+        reviewReply = undefined;
+        resolve(performance.now() < deadline && isDeepStrictEqual(reply, { type: "website-review-current", requestId, current: true }));
+      };
+      if (!send({ type: "freeze-website-review", requestId })) reviewReply();
+    });
 
     const discardPicks = (): void => {
       if (closing) return;
@@ -816,8 +861,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (settle !== undefined) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = undefined;
-        // A pause after “stop” may still be followed by a task name. Wait for the provider boundary.
-        if (!picks && !bareStop(liveText)) askLive(now());
+        // A pause can precede a task name after “stop” or a correction to the selected screenshot.
+        if (!picks && !review && !bareStop(liveText) && !websiteRetakeIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
@@ -832,6 +877,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
+      if (sentence !== 1 || playbackOnly) forgetReview();
       if (playbackOnly) previousImages = undefined;
       else ask(text, at);
     };
@@ -879,6 +925,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     const onRecognized = (utterance: RecognizedUtterance): void => {
       if (closing || recognizer === undefined || settledUtterances.has(utterance.utteranceId)) return;
+      if (utterance.text.trim()) hearReview(utterance.utteranceId);
       if (!utterance.isFinal) {
         if (utterance.text.trim() && interimPlayback?.id !== utterance.utteranceId) {
           interimPlayback = { id: utterance.utteranceId, reply: playbackAtOnset() };
@@ -896,6 +943,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
       if (picks && utterance.settledBy === "session-end") return discardPicks();
+      if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
       const playbackOnly = silencePlayback(utterance.text, onset);
       recognitionQueue = recognitionQueue
@@ -913,6 +961,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               options.onRecognition?.(settled.provenance);
             }
           }
+          if (utterance.settledBy === "session-end" && websiteRetakeIntent(text)) return;
           dispatchSentence(text, utterance.at, playbackOnly);
         })
         .catch(dispatchFailed);
@@ -925,6 +974,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const recognizerLost = (): void => {
       const lost = recognizer;
       if (lost === undefined) return;
+      forgetReview();
       if (picks) return discardPicks();
       recognizer = undefined;
       utteranceAudio?.clear();
@@ -1096,6 +1146,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
       const pending = waiting ?? options.pendingFor?.(askIn);
+      const retake = websiteRetakeIntent(text);
+      if (!retake || retake === "clarify" || pending || waitingWidget || waitingIntent) forgetReview();
       // A delayed transcript or a page's playback report cannot decide a pending question.
       if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
@@ -1253,8 +1305,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * is spoken and nothing happens, which is the issue's rule about not guessing at a command; `none` leaves the
        * sentence to the agent exactly as before.
        */
-      // The selected files are the target. Only a turn that revalidates them can use this sentence.
-      const resolveIntent = pickContextCurrent ? undefined : options.resolveAppIntent;
+      // Explicit file picks and numbered screenshots are different targets. Neither can become
+      // an app command or a focused widget action, even when the selected target is unavailable.
+      if (retake && pickContextCurrent) return discardPicks();
+      const resolveIntent = pickContextCurrent || retake ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1283,7 +1337,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (!pickContextCurrent && options.widgetAction !== undefined) {
+      if (!pickContextCurrent && !retake && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1323,10 +1377,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Reserve before queuing. Two closely spaced finals must never send the same selection twice.
       const destination = !selection && previous ? correctionTarget(options.services, text, previous) : undefined;
       const correction = destination ? previous : undefined;
-      const reserved = selection ?? correction;
+      const reserved = retake ? undefined : selection ?? correction;
       const checkPicks = pickContextCurrent;
       pickContextCurrent = undefined;
-      selection = undefined;
+      if (!retake) selection = undefined;
       let accepted = false;
       let originalId: string | undefined;
       const rejectSelection = (): void => {
@@ -1341,6 +1395,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       answerQueue = answerQueue
         .then(async () => {
           if (selectionFailed) return;
+          // A retake without a current pair goes to the host's clarification path. An echo
+          // can invalidate the original binding, never supply a replacement.
+          let websiteReview: WebsiteReview | undefined;
+          if (retake) {
+            const current = () => !closing && !muted && active?.sessionId === sessionId &&
+              ws.readyState === ws.OPEN && sentence === 1 && review?.current();
+            if (current() && await freezeReview() && current()) websiteReview = review?.binding;
+            forgetReview();
+            if (closing || ws.readyState !== ws.OPEN) return;
+          }
           if (reserved !== undefined) {
             const ids = reserved.refs.map((ref) => ref.attachmentId);
             const current = (): boolean => {
@@ -1371,6 +1435,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             conversationId: askIn,
             text,
             at,
+            ...(websiteReview ? { websiteReview } : {}),
             ...(reserved === undefined ? {} : {
               attachmentRefs: reserved.refs,
               onAttachmentsUsed: (attachmentIds: string[], messageId: string) => {
@@ -1445,6 +1510,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const finish = async (): Promise<void> => {
       closing = true;
+      forgetReview();
       picks?.cancel();
       selectionLifetime.abort();
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
@@ -1491,6 +1557,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       const control = safeJson(data.toString());
+      if (control?.["type"] === "website-review-current") {
+        reviewReply?.(control);
+        return;
+      }
       if (control?.["type"] === "attachment-pick") {
         if (muted || !picks?.pick(control)) discardPicks();
         return;
@@ -1513,6 +1583,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // Mute is applied at the adapter as well as at the client's track. Two layers on purpose:
         // a mute that depends on one is a mute that fails silently when that one is broken.
         muted = control["muted"] === true;
+        if (muted) forgetReview();
         adapter?.setMuted(muted);
         // A mute ends what was being said: the recognizer is told the audio stopped, so the sentence before the mute is
         // finalized now rather than left open until the person speaks again and joined to whatever they say then.
@@ -1528,7 +1599,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // without a usable id clears the focus, so a spoken action then answers that nothing is open rather than
         // acting on an instance named by a page.
         const named = control["instanceId"];
-        focusedInstanceId = typeof named === "string" && named.trim() !== "" ? named : undefined;
+        const next = typeof named === "string" && named.trim() !== "" ? named : undefined;
+        if ((focusReported || review?.utteranceId) && next !== focusedInstanceId) forgetReview();
+        focusReported = true;
+        focusedInstanceId = next;
         return;
       }
     });
@@ -1593,15 +1667,23 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
           return;
         }
-        const lastMessage = () => latestMessages(options.services.runtime.db, id, 1)[0]?.messageId;
-        const original = lastMessage();
+        const unchanged = unchangedConversation(id);
         const expiresAt = selection.expiresAt;
         picks = new VoiceAttachmentPicks(selection.refs);
-        pickContextCurrent = () => !waiting && !waitingWidget && !waitingIntent && !options.pendingFor?.(id) &&
-          !hasPendingApproval(options.services, id, now()) && lastMessage() === original && Date.parse(now()) < expiresAt;
+        pickContextCurrent = () => unchanged() && Date.parse(now()) < expiresAt;
         if (!pickContextCurrent()) {
           deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
           return;
+        }
+      }
+
+      const reviewOffered = message["websiteReview"] !== undefined && options.answer !== undefined &&
+        !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
+      if (reviewOffered && conversationId) {
+        const parsed = websiteReviewSchema.safeParse(message["websiteReview"]);
+        if (parsed.success && parsed.data.conversationId === conversationId) {
+          const current = unchangedConversation(conversationId);
+          if (current()) review = { binding: parsed.data, current };
         }
       }
 
@@ -1621,13 +1703,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // takes once transcription is done, and puts the real agent model in charge of the decision.
       if (options.voiceLiveUtterance !== undefined) {
         options.voiceLiveUtterance.sendUserText = (text: string) => {
+          forgetReview();
           liveText += text;
           askLive(now());
         };
       }
 
       adapter.onStateChange((state) => {
-        if (picks && (state === "failed" || state === "reconnecting" || state === "ended")) return discardPicks();
+        if (state === "failed" || state === "reconnecting" || state === "ended") {
+          forgetReview();
+          if (picks) return discardPicks();
+        }
         // The provider says when it stops speaking; until it does, the audio it sends belongs to the reply we asked for.
         if (state !== "speaking") awaitingSpeech = false;
         send({ type: "state", state });
@@ -1660,6 +1746,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         if (fragment.role === "user") {
+          if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
@@ -1709,7 +1796,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const candidate = create();
         candidate.onUtterance(onRecognized);
         candidate.onStateChange((state) => {
-          if (picks && recognizer === candidate && state === "reconnecting") return discardPicks();
+          if (recognizer === candidate && state === "reconnecting") {
+            forgetReview();
+            if (picks) return discardPicks();
+          }
           if (state === "failed" && recognizer === candidate) recognizerLost();
         });
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1775,6 +1865,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
+        ...(reviewOffered ? { websiteReviewVersion: 1 } : {}),
         inputSampleRateHz: 16000,
         outputSampleRateHz: 24000,
         // Reported rather than assumed, so a client that opened voice without a conversation knows

@@ -3,21 +3,22 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, type MessageRecord, taskRecordSchema } from "@clarkcant/contracts";
+import { COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, type MessageRecord, taskRecordSchema, websiteReviewSchema } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { appendMessage, createConversation, getTask, nextMessageSequence, oneRow } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
-import { createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested } from "../src/website-capture-tool.ts";
+import { createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "../src/website-capture-tool.ts";
 
 const { it, settled } = trackedTests(45_000);
-const conversationId = "conv_website";
+const conversationId = conversationIdSchema.parse("conv_website");
 const request = "Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.";
 let root: string;
 let services: NodeServices;
@@ -100,6 +101,62 @@ function inputs(messageId: string) {
     userMessageId: () => messageId, signal: () => signal, dispatcher: () => dispatcher,
   };
 }
+
+const review = websiteReviewSchema.parse({
+  version: 1, taskId: "task_source", cardId: "run_source", conversationId, revision: "r1",
+  shots: [{ slot: "section", digest: "sha256:" + "a".repeat(64) }, { slot: "overview", digest: "sha256:" + "b".repeat(64) }],
+});
+const retakeText = "Chụp lại hình thứ hai, bỏ sidebar.";
+
+it("binds a correction to the exact person request and deduplicates across surfaces and reopened reviews", () => {
+  const change = { review, index: 1 as const, withoutSidebar: true };
+  const resolve = (id: string, retake: Parameters<typeof websiteRetakeRequested>[4] = change) =>
+    websiteRetakeRequested(services.conductor, conversationId, principalId, id, retake);
+  const id = message(retakeText);
+  const taskId = resolve(id);
+  expect(taskId).toMatch(/^task_[a-f0-9]{64}$/u);
+  expect(resolve(message("Retake the second screenshot without the sidebar.", { surface: "voice" }),
+    { ...change, review: { ...review, revision: "reopened" } })).toBe(taskId);
+  expect(resolve(id, { ...change, index: 0 })).toBeUndefined();
+  expect(resolve(id, { ...change, withoutSidebar: false })).toBeUndefined();
+  expect(resolve(message(retakeText, { authorNodeId: "node_remote" as never }))).toBeUndefined();
+  expect(resolve(message(retakeText, { authorPrincipalId: "prin_other" as never }))).toBeUndefined();
+  expect(resolve(message(retakeText, { origin: "mcp" }))).toBeUndefined();
+  expect(resolve(message(request))).toBeUndefined();
+  expect(websiteRetakeRequested(services.conductor, "conv_other", principalId, id, change)).toBeUndefined();
+  const goal = websiteCaptureGoal("Project", "https://example.org", "en", "/guide", change);
+  expect(goal).toContain("screenshot 2");
+  expect(goal).toContain("without the sidebar");
+  expect(goal).not.toContain("/guide");
+});
+
+it("clarifies missing, malformed and unknown selections on both message routes and voice without a model or capture", async () => {
+  services.taskDispatch = dispatcher;
+  for (const [stream, binding] of [[false, undefined], [true, review], [false, { ...review, granted: true }]] as const) {
+    const response = await handleRequest({ services }, {
+      method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+      body: JSON.stringify({ text: retakeText, websiteReview: binding }),
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: "composer" },
+    });
+    if (stream) {
+      const chunks: string[] = [];
+      await response.stream?.run((chunk) => chunks.push(chunk));
+      expect(chunks.join("")).toContain("Chưa chụp lại");
+      expect(chunks.join("")).toContain('"resolution":"clarification"');
+    } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
+  }
+  const answer = await answerSpokenSentence(services, {
+    conversationId, text: retakeText, at: services.conductor.now(), websiteReview: review,
+  });
+  expect(answer.reply).toContain("Chưa chụp lại");
+  policy("media-capture", "deny");
+  const denied = await answerSpokenSentence(services, {
+    conversationId, text: retakeText, at: services.conductor.now(), websiteReview: review,
+  });
+  expect(denied.reply).toContain("không cho phép");
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+  expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+});
 
 it("accepts only the person's direct, unambiguous instruction for one indexed project", () => {
   index();

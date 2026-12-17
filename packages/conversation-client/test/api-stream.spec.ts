@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { websiteReviewSchema } from "@clarkcant/contracts";
 
 import { GatewayClient, GatewayError, parseSseChunk, type SendMessageResult } from "../src/api.ts";
 import type { Timeline } from "../src/api.ts";
@@ -92,6 +93,28 @@ describe("reading an event stream", () => {
 });
 
 describe("streaming a message", () => {
+  it("sends review metadata in the message body only for a matching, unambiguous numbered request", async () => {
+    const review = websiteReviewSchema.parse({
+      version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_1", revision: "rev_1",
+      shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
+    });
+    const withExtraField = { ...review, url: "https://example.com/" };
+    for (const [text, websiteReview, included] of [
+      ["Retake screenshot 1.", review, true],
+      ["Chụp lại ảnh số 2.", review, true],
+      ["Retake screenshot 3.", review, false],
+      ["Tell me about this screenshot", review, false],
+      ["Retake screenshot 2.", websiteReviewSchema.parse({ ...review, conversationId: "conv_other" }), false],
+      ["Retake screenshot 1.", withExtraField, false],
+    ] as const) {
+      const recorded: { url?: string; init?: RequestInit | undefined } = {};
+      const client = clientFor(sseResponse([`event: done\ndata: ${JSON.stringify({ resolution: "model", timeline: TIMELINE })}\n\n`]), recorded);
+      await client.streamMessage("conv_1", text, { onEvent: () => {}, onDone: () => {} }, { websiteReview });
+      expect(recorded.url).toBe("http://127.0.0.1:8765/conversations/conv_1/messages/stream");
+      expect(JSON.parse(String(recorded.init?.body))).toEqual(included ? { text, websiteReview: review } : { text });
+    }
+  });
+
   it("reports the deltas and then the finished timeline", async () => {
     const chunks: string[] = [];
     let done: SendMessageResult | undefined;

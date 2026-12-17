@@ -41,7 +41,7 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references? }` — waits for the answer |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — waits for the answer |
 | POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — stops the reply being written; keeps what was written, labelled as stopped; answers `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, each with `&limit=` | – one page of the conversation; see [Reading a long conversation](#reading-a-long-conversation) |
@@ -243,13 +243,28 @@ The origin stays with the work it started:
   references stay on the message. This metadata grants no write permission.
 - For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s
   [summary card](../packages/contracts/src/surfaces.ts) carries `websitePreview` for one image or `websiteShots`
-  for a verified pair. The pair contains two `{ slot, preview }` entries in order, `overview` (homepage) then
-  `section` (guide). Each image has a distinct digest and both expire together.
+  for a verified pair. Read the two `{ slot, preview }` entries in array order. The initial pair starts with
+  `overview` (homepage), then `section` (guide). A retake can return them in reverse order. The images have
+  distinct digests and expire together.
   The person’s client calls `POST /tasks/{taskId}/website-preview` once per image. Send the unchanged
   `websitePreview` or individual `websiteShots[i].preview` object as the body (`version: 1`, `conversationId`,
   `digest`, `width`, `height`, `expiresAt`). Each response is `image/png` with `Cache-Control: no-store`,
   `403` for a machine surface or `410` for an expired, mismatched or unavailable preview.
   Before uploading attachments, fetch and verify each selected PNG again in the person’s chosen order.
+- For a numbered retake, send the person’s request and [`websiteReview`](../packages/contracts/src/website-review.ts)
+  on `/messages` or `/messages/stream`. Omit attachments and references. Only one preview may be visible,
+  with both images ready. Include `version: 1`, `taskId`, `cardId`, `conversationId` and a fresh `revision`
+  for this view. List both `{ slot, digest }` entries in `shots` in display order. The number refers to that
+  order, including any swap. If the pair is missing or stale, the host asks for clarification.
+- For [voice](../apps/runtime/src/voice-session.ts), send the same `websiteReview` in the `/voice` auth frame
+  without `attachmentSelection`. Require `websiteReviewVersion: 1` in `ready` before sending audio. Only the first
+  utterance can use the pair. On `freeze-website-review`, reply within two seconds with
+  `{ type: "website-review-current", requestId, current }`. Echo the request ID and set `current` to `true` only if
+  the same pair stayed visible and unchanged. The reply cannot substitute another pair.
+- The [host](../apps/runtime/src/website-capture-task.ts) checks both digests and rechecks read and capture
+  permissions for the source and the retake. The review grants no access. Retries cannot create a second
+  retake task for the same source card. On success, use the new card’s task ID for both previews. The other
+  PNG, display order and original expiry stay unchanged.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. Both [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).

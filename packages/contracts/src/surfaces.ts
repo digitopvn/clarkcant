@@ -635,6 +635,9 @@ const websitePreviewBinding = z.strictObject({
   expiresAt: instantSchema,
 });
 
+const overviewShot = z.strictObject({ slot: z.literal("overview"), preview: websitePreviewBinding });
+const sectionShot = z.strictObject({ slot: z.literal("section"), preview: websitePreviewBinding });
+
 /**
  * A task that has finished.
  *
@@ -646,10 +649,7 @@ export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
   readmeReview: readmeReviewBindingSchema.optional(),
   websitePreview: websitePreviewBinding.optional(),
-  websiteShots: z.tuple([
-    z.strictObject({ slot: z.literal("overview"), preview: websitePreviewBinding }),
-    z.strictObject({ slot: z.literal("section"), preview: websitePreviewBinding }),
-  ]).optional(),
+  websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),

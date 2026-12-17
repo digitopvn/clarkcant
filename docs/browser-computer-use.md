@@ -114,7 +114,11 @@ For up to two images, ask “Take some screenshots of the Atlas website.” Only
 
 Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
 
-Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. Check each image for private information. The homepage comes first, followed by the guide. Use **Swap order**, **Omit** or **Undo** before attaching. The node keeps up to four preview images in memory for at most ten minutes. A pair expires together and counts as two images. Restarting clears previews. The conversation retains the addresses, dimensions, digests and expiry.
+Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. Check each image for private information. The initial pair shows the homepage first, followed by the guide. Use **Swap order**, **Omit** or **Undo** before attaching. The node keeps up to four preview images in memory for at most ten minutes. A pair expires together and counts as two images. Restarting clears previews. The conversation retains the addresses, dimensions, digests and expiry.
+
+To replace one image, keep just one preview open and wait for both images to load. Choose **Retake** beside the image or type “Retake the second screenshot without the sidebar.” The number follows the order shown. If you swap the initial pair, the second image is the homepage. For voice, turn on the mic with the pair in view and make this your first request. Keep the pair visible and unchanged while speaking.
+
+Clark revisits only the selected public page. If you asked to omit the sidebar and Clark cannot [frame the content](../packs/browser-playwright/src/content-frame.ts) that way, the pair stays unchanged. On success, review the new pair in the task report. The other image, order and expiry stay the same. If you lose the reply, check the report. Repeating the request on the same pair cannot start a second retake task.
 
 Choose **Attach both screenshots** or **Attach to next message**. Clark reads and verifies each selected PNG again before saving the files to the node’s attachment store in the order shown. The model can see the images only when you send a message with them. For a README draft, send a separate request with the reviewed images attached, such as “Add these screenshots to the Atlas README.”
 
@@ -129,6 +133,14 @@ node tools/probe-project-website.mjs <checkout> <owner/repo> --observe-homepage 
 The probe indexes the selected directory in memory and reads the public repository’s homepage metadata using `gh`. The remote must match. The root README.md must be tracked and unchanged. The two flags allow observation and capture separately for this invocation. Neither a README link nor page content grants access. Missing permission prevents browsing. The [host](../apps/runtime/src/project-website.ts) checks the checkout identity, HEAD, branch and source again before returning the result.
 
 Only a public HTTPS root with a pinned address is eligible. A fresh managed profile loads one HTML document with page scripts off. It uses a direct connection because [an HTTP proxy would resolve the hostname itself](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md). A network that requires a proxy may prevent this check. It blocks redirects, input and foreign assets. Clark tries up to three fresh observations to frame the headline. It rejects unsupported layouts, including an unrendered canvas in the crop. The report includes dimensions, digests, sizes and elapsed time. Images stay in memory for local inspection. The probe cannot check the fidelity of dynamic content, open a dashboard, save assets or edit a README. It does not grant these capabilities to a worker or a voice session.
+
+#### Verify a numbered retake
+
+For an approved checkout with a public guide and a homepage that supports a sidebar-free crop, run the [retake probe](../tools/probe-website-retake.mjs). The flag authorizes the public lookups and captures for this test. The probe uses an isolated temporary node and the typed composer route. It checks the exchanged order, the one fresh observation, the other image's bytes and the original expiration time. It also replays the request and advances the temporary node clock to the expiration boundary. It does not use a model, sign in to the website, or edit the checkout.
+
+```sh
+node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
+```
 
 ## 6. Computer Use on macOS
 

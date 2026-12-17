@@ -16,6 +16,8 @@ import { canPickFolder, pickFolderOnDesktop } from "./desktop-compact.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
+import type { SendOptions } from "./use-turn-send.ts";
+import type { WebsiteReviews } from "./website-reviews.ts";
 import { nodeDecidedRefusal, nodeViewRefusalText, refusalReason, refusalSentence, retryNext, retryableFailure } from "./node-view-refusal.ts";
 import type { TerminalFirstState } from "./terminal-card.tsx";
 import { signInStartRefused, signOutRefused, signOutSettled, useProviderSignIns } from "./use-provider-sign-ins.ts";
@@ -40,7 +42,9 @@ export interface BlockActionsDeps {
   applyTimeline: (next: Timeline) => void;
   setError: (message: string | undefined) => void;
   /** The same path as a question: an answer becomes the user's own next message. */
-  send: (text: string) => void;
+  send: (text: string, options?: SendOptions) => void;
+  websiteReviews?: WebsiteReviews;
+  replying?: boolean;
   /**
    * The translator for the current UI language, passed rather than read via `useT()`: this hook is
    * called directly from `Conversation`'s own body, before `Conversation`'s `<LocaleProvider>` — a
@@ -53,7 +57,7 @@ export interface BlockActionsDeps {
   openConversation?: (conversationId: string) => void;
   /** Starts a new conversation and keeps this one, as `/new` does. */
   newConversation?: () => void;
-  /** The same upload path used by the file picker. Reviews never send a message. */
+  /** The same upload path used by the file picker. Attaching never sends a message. */
   addFiles?: AttachmentComposerState["addFiles"];
   chips?: AttachmentComposerState["chips"];
 }
@@ -577,6 +581,8 @@ export function useBlockActions({
   client,
   addFiles,
   chips,
+  websiteReviews,
+  replying = false,
   conversationId,
   timeline,
   applyTimeline,
@@ -1014,6 +1020,11 @@ export function useBlockActions({
       ...(addFiles && chips && conversationId && timeline?.conversationId === conversationId ? {
         websitePreview: {
           conversationId, addFiles, chips,
+          ...(websiteReviews && {
+            reviews: websiteReviews,
+            replying,
+            retake: (text, list) => send(text, { references: [], readWebsiteReview: () => websiteReviews.capture(list)?.review }),
+          }),
           async read(taskId, binding, signal) {
             if (binding.conversationId !== conversationId) throw new GatewayError(403, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
             return client.websitePreview(taskId, binding, signal);
@@ -1094,6 +1105,8 @@ export function useBlockActions({
     [
       addFiles,
       chips,
+      websiteReviews,
+      replying,
       client,
       timeline?.conversationId,
       modelPicker,

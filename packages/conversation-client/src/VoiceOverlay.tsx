@@ -12,6 +12,7 @@ import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * Voice, as its own screen.
@@ -162,6 +163,7 @@ export interface VoiceOverlayProps {
   conversationId?: string;
   /** The files chosen at open, independent of later changes in the composer. */
   selectedFiles?: VoiceFiles;
+  websiteReview?: WebsiteReviewSelection;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
@@ -224,6 +226,7 @@ export function VoiceOverlay({
   client,
   conversationId,
   selectedFiles,
+  websiteReview,
   onAttachmentsUsed,
   onClose,
   onAnswered,
@@ -250,7 +253,9 @@ export function VoiceOverlay({
    *
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
-  const [collapsed, setCollapsed] = useState(startCollapsed);
+  // The full-screen voice surface obscures the review. Hiding it again cannot restore a spoken reference.
+  const [collapsed, setCollapsed] = useState(startCollapsed || !!websiteReview);
+  const reviewCovered = useRef(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
@@ -336,6 +341,9 @@ export function VoiceOverlay({
         signal,
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
+        ...(websiteReview && !selectedFiles && {
+          websiteReview: { review: websiteReview.review, current: () => !reviewCovered.current && websiteReview.current() },
+        }),
         events: {
           onState: setState,
           onPicksFrozen: () => setPicksFrozen(true),
@@ -664,7 +672,10 @@ export function VoiceOverlay({
             aria-pressed={collapsed}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
-            onClick={() => setCollapsed((current) => !current)}
+            onClick={() => {
+              if (collapsed) reviewCovered.current = true;
+              setCollapsed((current) => !current);
+            }}
           >
             <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
             <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>

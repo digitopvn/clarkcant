@@ -15,7 +15,7 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followScrollBehavior, followsAfterScroll, reportScroll, scrollAsTranscript, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { type AppIntentDecision, type ComposerReference, parseSlashCommand } from "@clarkcant/contracts";
+import { type AppIntentDecision, type ComposerReference, type WebsiteReview, parseSlashCommand, websiteRetakeIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
@@ -79,6 +79,8 @@ export interface TurnSendState {
 export interface SendOptions {
   demo?: boolean;
   references?: readonly ComposerReference[];
+  /** Only the person's typed request or the review's Retake button may refer to an open screenshot pair. */
+  readWebsiteReview?: () => WebsiteReview | undefined;
 }
 
 export interface TurnSendDeps {
@@ -335,6 +337,9 @@ export function useTurnSend({
       // A selected file still uploading must remain with this draft, rather than being silently omitted from a turn.
       if (!standalone && chips.some((chip) => chip.state === "checking")) return;
 
+      // Capture before clearing the draft or following the new message moves the review off screen.
+      const websiteReview = options.readWebsiteReview && conversationId && (standalone || !chips.length)
+        && typeof websiteRetakeIntent(trimmed) === "object" ? options.readWebsiteReview() : undefined;
       setBusy(true);
       setError(undefined);
       startMark.current += 1;
@@ -412,7 +417,10 @@ export function useTurnSend({
               if (parseSlashCommand(trimmed)?.command === "thinking") client.notifyModelChange();
             },
           },
-          { ...(options.demo === undefined ? {} : { demo: options.demo }), attachmentIds, references: [...references] },
+          {
+            ...(options.demo === undefined ? {} : { demo: options.demo }), attachmentIds, references: [...references],
+            ...(websiteReview?.conversationId === target ? { websiteReview } : {}),
+          },
         );
         // Cleared only after the send succeeded: a failed send leaves the chips stored on the node,
         // so the person can press send again rather than attaching the same file a second time. A command the host

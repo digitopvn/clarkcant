@@ -114,7 +114,11 @@ Trong bản dựng từ mã nguồn có tính năng thử nghiệm này, hãy n�
 
 Clark chỉ tra cứu địa chỉ khi được phép đọc và không bị cấm chụp. Nếu chính sách yêu cầu phê duyệt, hãy kiểm tra các địa chỉ trước khi xác nhận. Với mỗi trang, Clark kiểm tra lại quyền rồi tải trang bằng một hồ sơ trình duyệt mới đã tắt JavaScript. Tác vụ chụp ảnh không đăng nhập, mở bảng điều khiển hay sửa kho mã. Dừng tác vụ sẽ loại bỏ ảnh chưa xác minh. Chỉ tắt tiếng trả lời thì tác vụ vẫn chạy.
 
-Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem trước 2 ảnh chụp**. Kiểm tra từng ảnh xem có thông tin riêng tư hay không. Ảnh trang chủ đứng trước ảnh trang hướng dẫn. Bạn có thể chọn **Đổi thứ tự**, **Bỏ ảnh** hoặc **Hoàn tác** trước khi đính kèm. Máy chạy Clark giữ tối đa bốn ảnh xem trước trong bộ nhớ, mỗi ảnh tối đa mười phút. Một cặp được tính là hai ảnh và hết hạn cùng lúc. Khởi động lại sẽ xóa các ảnh xem trước. Cuộc trò chuyện lưu địa chỉ trang, kích thước, mã băm và hạn xem.
+Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem trước 2 ảnh chụp**. Kiểm tra từng ảnh xem có thông tin riêng tư hay không. Ban đầu, ảnh trang chủ đứng trước ảnh trang hướng dẫn. Bạn có thể chọn **Đổi thứ tự**, **Bỏ ảnh** hoặc **Hoàn tác** trước khi đính kèm. Máy chạy Clark giữ tối đa bốn ảnh xem trước trong bộ nhớ, mỗi ảnh tối đa mười phút. Một cặp được tính là hai ảnh và hết hạn cùng lúc. Khởi động lại sẽ xóa các ảnh xem trước. Cuộc trò chuyện lưu địa chỉ trang, kích thước, mã băm và hạn xem.
+
+Để thay một ảnh, chỉ mở một bản xem trước và chờ cả hai ảnh tải xong. Chọn **Chụp lại** bên cạnh ảnh hoặc gõ “Chụp lại hình thứ hai, bỏ thanh bên.” Số thứ tự tính theo vị trí trên màn hình. Nếu bạn đổi chỗ hai ảnh ban đầu, ảnh thứ hai là ảnh trang chủ. Nếu dùng giọng nói, hãy bật mic khi đang xem cặp ảnh và nói yêu cầu này ngay ở lượt đầu tiên. Trong lúc nói, hãy giữ cặp ảnh trên màn hình và giữ nguyên thứ tự.
+
+Clark chỉ mở lại trang công khai tương ứng với ảnh đã chọn. Nếu bạn yêu cầu bỏ thanh bên nhưng Clark không thể [chọn vùng chụp](../packs/browser-playwright/src/content-frame.ts) phù hợp, Clark giữ nguyên cặp ảnh. Nếu thành công, hãy xem cặp ảnh mới trong báo cáo tác vụ. Ảnh còn lại, thứ tự và hạn xem không đổi. Nếu mất phản hồi, hãy kiểm tra báo cáo. Gửi lại yêu cầu cho cùng cặp ảnh sẽ không tạo thêm tác vụ chụp lại.
 
 Khi bạn chọn **Đính kèm cả 2 ảnh** hoặc **Đính kèm vào tin nhắn tiếp theo**, Clark đọc và kiểm tra lại từng ảnh PNG đã chọn rồi lưu vào kho tệp đính kèm trên máy chạy Clark theo thứ tự hiển thị. Mô hình chỉ xem được ảnh khi bạn gửi tin nhắn kèm ảnh. Để tạo bản nháp README, hãy gửi một yêu cầu riêng kèm ảnh đã xem, chẳng hạn “Thêm các ảnh chụp màn hình này vào README của Atlas.”
 
@@ -129,6 +133,14 @@ node tools/probe-project-website.mjs <checkout> <owner/repo> --observe-homepage 
 Lệnh lập chỉ mục thư mục đã chọn trong bộ nhớ và dùng `gh` để lấy thông tin trang chủ của kho công khai. Địa chỉ kho từ xa phải khớp. Git phải theo dõi README.md ở thư mục gốc và tệp này không được có thay đổi. Hai cờ cho phép quan sát và chụp ảnh riêng biệt trong lần chạy này. Liên kết trong README và nội dung trang không có quyền cấp phép. Nếu thiếu quyền, Clark không mở trang. [Máy thực thi](../apps/runtime/src/project-website.ts) kiểm tra lại danh tính kho, HEAD, nhánh và nội dung tệp gốc trước khi trả kết quả.
 
 Clark chỉ mở trang gốc HTTPS công khai sau khi kiểm tra và cố định địa chỉ IP. Clark kết nối trực tiếp vì [proxy HTTP tự phân giải tên miền](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md). Nếu mạng bắt buộc dùng proxy, bước kiểm tra có thể không thực hiện được. Trình duyệt dùng hồ sơ mới, tải một trang HTML, tắt JavaScript của trang, chặn chuyển hướng, nhập liệu và tài nguyên từ nguồn khác. Clark quan sát lại tối đa ba lần để chọn vùng có tiêu đề chính và từ chối bố cục không hỗ trợ, kể cả vùng chứa canvas chưa được vẽ. Báo cáo có kích thước, mã băm, dung lượng và thời gian. Ảnh chỉ nằm trong bộ nhớ để kiểm tra tại chỗ. Lệnh này không đánh giá được độ chính xác của nội dung động, không mở dashboard, lưu ảnh, sửa README hay cấp thêm quyền cho tiến trình nền hoặc phiên thoại.
+
+#### Kiểm tra chụp lại theo số thứ tự
+
+Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với một kho đã cấp quyền có trang hướng dẫn công khai và trang chủ cho phép cắt ảnh bỏ thanh bên. Cờ trong lệnh cho phép tra cứu và chụp trang công khai trong lần thử này. Lệnh dùng một nút tạm riêng và gửi yêu cầu bằng chữ qua giao diện soạn tin. Lệnh kiểm tra thứ tự sau khi đổi chỗ, đúng một lần chụp mới, từng byte của ảnh còn lại và hạn xem ban đầu. Sau đó lệnh gửi lại yêu cầu và đưa đồng hồ của nút tạm đến thời điểm hết hạn. Lệnh không dùng mô hình, đăng nhập trang web hay sửa kho.
+
+```sh
+node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
+```
 
 ## 6. Computer Use trên macOS
 

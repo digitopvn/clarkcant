@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /** How often the conversation is re-read while a spoken turn runs, at most. */
 const VOICE_REFRESH_INTERVAL_MS = 400;
@@ -17,6 +18,7 @@ export interface VoiceSessionState {
   voiceOpen: boolean;
   setVoiceOpen: (open: boolean) => void;
   selectedFiles: VoiceAttachments | undefined;
+  websiteReview: WebsiteReviewSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
    * Whether this window is showing the compact surface only.
@@ -53,6 +55,7 @@ export interface VoiceSessionState {
 export interface VoiceSessionDeps {
   client: GatewayClient;
   conversationId: string | undefined;
+  websiteReviews?: WebsiteReviews;
   onConversationCreated: (conversationId: string) => void;
   onOpenFailed: (message: string) => void;
   refreshTimeline: () => void;
@@ -67,21 +70,28 @@ export interface VoiceSessionDeps {
 export function useVoiceSession({
   client,
   conversationId,
+  websiteReviews,
   onConversationCreated,
   onOpenFailed,
   refreshTimeline,
   t,
 }: VoiceSessionDeps): VoiceSessionState {
   // The selection belongs to this opening only. Closing or leaving its conversation discards it.
-  const [voice, setVoice] = useState<{ client: GatewayClient; conversationId: string; files?: VoiceAttachments }>();
+  const [voice, setVoice] = useState<{
+    client: GatewayClient; conversationId: string; files?: VoiceAttachments; websiteReview?: WebsiteReviewSelection;
+  }>();
   // Home clears the visible conversation while ordinary voice finishes its read-back.
   // A file grant ends immediately on leaving the conversation that owns the files.
   const voiceOpen = voice?.client === client &&
     (voice.conversationId === conversationId || (voice.files === undefined && conversationId === undefined));
   const setVoiceOpen = useCallback((open: boolean) => {
     if (!open) setVoice(undefined);
-    else if (conversationId !== undefined) setVoice((current) => current ?? { client, conversationId });
-  }, [client, conversationId]);
+    else if (conversationId !== undefined) {
+      // Read at the opening gesture, before React mounts the overlay or microphone permission can delay capture.
+      const websiteReview = websiteReviews?.capture();
+      setVoice((current) => current ?? { client, conversationId, ...(websiteReview && { websiteReview }) });
+    }
+  }, [client, conversationId, websiteReviews]);
   const openVoiceWithFiles = (files: VoiceAttachments): void => {
     // A ready chip was already stored in this conversation, including one made for the first upload.
     if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
@@ -139,5 +149,8 @@ export function useVoiceSession({
     if (compactSurface) void openVoice();
   }, [compactSurface, openVoice]);
 
-  return { voiceOpen, setVoiceOpen, selectedFiles: voice?.files, openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh };
+  return {
+    voiceOpen, setVoiceOpen, selectedFiles: voice?.files, websiteReview: voice?.websiteReview,
+    openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
+  };
 }
