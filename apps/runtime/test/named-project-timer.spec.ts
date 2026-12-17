@@ -175,13 +175,14 @@ it("retains the named project boundary when a voice turn includes an image or th
     attachmentId: "att_pick", filename: "selection.png", mime: "image/png", kind: "image",
     sizeBytes: bytes.length, sha256: `sha256:${digest}`, blobRef: `${digest.slice(0, 32)}.png`,
   });
-  const photo = "Edit the attached photo for the Atlas project.";
-  const accepted = turn(photo, "voice");
-  expect(services.conductor.resolveLocalProject!({
-    conversationId: conversationId as never, text: photo, surface: "voice", channel: "voice", origin: "person",
-    attachmentRefs: [attachment],
-    principal: { principalId: accepted.principalId as never, kind: "user", nodeId: accepted.nodeId as never },
-  }, messageById(accepted.db, conversationId, accepted.userMessageId!()!)!, "en")).toBeUndefined();
+  for (const photo of ["Edit the attached photo for the Atlas project.", "I'm working in the Atlas project. Edit the attached photo."]) {
+    const accepted = turn(photo, "voice");
+    expect(services.conductor.resolveLocalProject!({
+      conversationId: conversationId as never, text: photo, surface: "voice", channel: "voice", origin: "person",
+      attachmentRefs: [attachment],
+      principal: { principalId: accepted.principalId as never, kind: "user", nodeId: accepted.nodeId as never },
+    }, messageById(accepted.db, conversationId, accepted.userMessageId!()!)!, "en")).toBeUndefined();
+  }
   for (const text of ["Find project Atlas.", request]) {
     const deps = turn(text, "voice");
     const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
