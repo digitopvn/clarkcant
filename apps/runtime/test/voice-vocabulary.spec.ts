@@ -101,6 +101,10 @@ async function vocabulary(services: NodeServices): Promise<string[]> {
   return context.terms.map((term) => term.text);
 }
 
+function appendTurn(services: NodeServices, userText: string): void {
+  recordVoiceTranscript(services.conductor, { conversationId: CONVERSATION, userText, assistantText: "", at: AT });
+}
+
 function linkedProject(workspace: string) {
   const git = (...args: string[]) => execFileSync("git", args, {
     cwd: workspace,
@@ -177,6 +181,42 @@ describe("the session vocabulary", () => {
     expect(texts).toContain("@acme/voice-lab");
     expect(texts).not.toContain("@acme/unrelated-shop");
     expect(texts).not.toContain("stripe");
+  });
+
+  it("uses the latest stored project mention and ignores later redacted values", async () => {
+    const services = servicesWith(projectDir(), {}, "trong unrelated-shop, ");
+    appendTurn(services, "chuyển về phòng lab");
+    appendTurn(services, "sửa getUserID, password=" + "unrelated-shop");
+    const terms = await vocabulary(services);
+    expect(terms).toEqual(expect.arrayContaining(["@acme/voice-lab", "feat/468-code-switching", "getUserID"]));
+    expect(terms).not.toContain("@acme/unrelated-shop");
+    expect(terms).not.toContain("stripe");
+  });
+
+  it.each([
+    { kind: "ambiguous", mention: "so sánh voice-lab và unrelated-shop", revoked: false },
+    { kind: "revoked", mention: "chuyển sang unrelated-shop", revoked: true },
+  ])("does not fall back to an earlier project after a newer $kind mention", async ({ mention, revoked }) => {
+    const dir = projectDir();
+    const services = servicesWith(dir);
+    appendTurn(services, mention);
+    if (revoked) services.projects.roots = () => [dir];
+    const terms = await vocabulary(services);
+    expect(terms).toContain("voice-lab");
+    expect(terms.includes("unrelated-shop")).toBe(!revoked);
+    for (const hint of ["@acme/voice-lab", "feat/468-code-switching", "@acme/unrelated-shop", "stripe"]) {
+      expect(terms).not.toContain(hint);
+    }
+  });
+
+  it("keeps the newest symbols when an older turn could fill the entire list", async () => {
+    const older = Array.from({ length: 30 }, (_, index) => `olderSymbol${index}`);
+    const services = servicesWith(projectDir(), {}, `${older.join(" ")}. `);
+    appendTurn(services, "sửa getUserID");
+    const terms = await vocabulary(services);
+    expect(terms).toContain("getUserID");
+    expect(terms).toContain("olderSymbol0");
+    expect(terms).not.toContain("olderSymbol29");
   });
 
   it("reads no manifest or branch when the conversation names no project", async () => {
