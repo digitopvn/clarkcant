@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Owner-only local probe. No node gateway, model, saved browser profile or website-provided instructions.
 import { createHash, randomUUID } from "node:crypto";
-import { open, realpath, stat } from "node:fs/promises";
+import { link, lstat, open, realpath, stat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
@@ -12,35 +12,56 @@ import { captureProtectedDocument } from "../packs/browser-playwright/src/driver
 import { inspectCaptures } from "../packs/browser-playwright/src/inspect-captures.ts";
 import { reviewFrame } from "./protected-view-review.mjs";
 
-async function destination(directory) {
+export async function grantOutputDirectory(directory) {
   const path = await realpath(directory);
   const info = await stat(path, { bigint: true });
   if (!info.isDirectory()) throw new Error("Choose an existing directory.");
   return { path, dev: info.dev, ino: info.ino };
 }
 
-// A mask is a local edit, not permission to write. Only an explicit save of this revision can create a file.
+function sameFile(left, right) {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+async function verifyDirectory(output) {
+  const current = await grantOutputDirectory(output.path);
+  if (current.path !== output.path || !sameFile(current, output)) throw new Error("The output directory changed.");
+}
+
+// Only a complete, synced revision can become the reviewed PNG. A hard link cannot overwrite an existing name.
 async function saveReviewed(output, image, signal) {
-  const current = await destination(output.path);
-  if (current.path !== output.path || current.dev !== output.dev || current.ino !== output.ino) return;
+  await verifyDirectory(output);
   if (image.contentType !== "image/png") return;
   const name = "reviewed-" + randomUUID() + ".png";
   const bytes = Buffer.from(image.bytes);
   if ("sha256:" + createHash("sha256").update(bytes).digest("hex") !== image.digest) return;
   signal.throwIfAborted();
-  const file = await open(join(output.path, name), "wx", 0o600);
+  const staging = join(output.path, "." + name + ".partial");
+  const file = await open(staging, "wx", 0o600);
+  let owned;
+  const stillOurs = async () => owned && sameFile(owned, await lstat(staging, { bigint: true }));
   try {
-    await file.writeFile(bytes);
-    await file.sync();
+    try {
+      owned = await file.stat({ bigint: true });
+      await verifyDirectory(output);
+      await file.writeFile(bytes, { signal });
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await verifyDirectory(output);
+    if (!(await stillOurs())) throw new Error("The staged file changed.");
+    signal.throwIfAborted();
+    await link(staging, join(output.path, name));
   } finally {
-    await file.close();
+    if (await stillOurs()) await unlink(staging);
   }
   return { name, digest: image.digest, width: image.width, height: image.height };
 }
 
 /** Render only decoded pixels in a separate offline page. Never run review code on the signed-in origin. */
-export async function reviewProtectedCapture(page, artifact, { signal, language, saveIn }) {
-  const output = saveIn ? await destination(saveIn) : undefined;
+export async function reviewProtectedCapture(page, artifact, { signal, language, output }) {
+  if (output) await verifyDirectory(output);
   const rectangles = [];
   while (!signal.aborted && !page.isClosed()) {
     const mask = { sourceDigest: artifact.digest, space: "image-px", rectangles };
@@ -97,7 +118,7 @@ async function main() {
     return;
   }
   const [signInUrl, documentUrl, accountSelector, signedOutSelector] = positionals;
-  const saveIn = values["save-in"] ? (await destination(values["save-in"])).path : undefined;
+  const output = values["save-in"] ? await grantOutputDirectory(values["save-in"]) : undefined;
   const controller = new globalThis.AbortController();
   const signal = globalThis.AbortSignal.any([controller.signal, globalThis.AbortSignal.timeout(5 * 60_000)]);
   const stop = () => controller.abort();
@@ -105,8 +126,8 @@ async function main() {
   const terminal = createInterface({ input: process.stdin, output: process.stdout, historySize: 0 });
   terminal.on("SIGINT", stop);
   try {
-    if (saveIn) {
-      console.log(vi ? "Che dữ liệu riêng tư trước khi chọn lưu vào thư mục" : "Mask private details before choosing to save in", saveIn);
+    if (output) {
+      console.log(vi ? "Che dữ liệu riêng tư trước khi chọn lưu vào thư mục" : "Mask private details before choosing to save in", output.path);
     } else {
       console.log(vi ? "Chỉ xem trên máy này. Không lưu ảnh." : "Local review only. No image will be saved.");
     }
@@ -129,7 +150,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const saved = await localReview(result.artifact, { signal, language: vi ? "vi" : "en", saveIn });
+    const saved = await localReview(result.artifact, { signal, language: vi ? "vi" : "en", output });
     console.log(saved ? JSON.stringify(saved) : vi ? "Đã bỏ ảnh." : "Image discarded.");
   } finally {
     terminal.close();

@@ -1,13 +1,13 @@
 /// <reference lib="dom" />
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { chromium, type Page } from "@playwright/test";
 import { expect, it } from "vitest";
 
-import { reviewProtectedCapture } from "../probe-protected-view.mjs";
+import { grantOutputDirectory, reviewProtectedCapture } from "../probe-protected-view.mjs";
 
 const hash = (bytes: Uint8Array) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 
@@ -31,12 +31,13 @@ it("requires a storage grant and a fresh decision on the masked PNG, preserving 
   try {
     browser = await chromium.launch({ chromiumSandbox: true });
     const page = await browser.newPage({ offline: true, serviceWorkers: "block", viewport: { width: 900, height: 720 } });
-    page.setDefaultTimeout(8000);
+    // A review step can launch an isolated image decoder before the next control appears.
+    page.setDefaultTimeout(15_000);
     let requests = 0;
     page.on("request", () => { requests += 1; });
     const frame = await localFrame(page);
     const signal = AbortSignal.timeout(30_000);
-    const discard = reviewProtectedCapture(page, frame, { signal, language: "en", saveIn: undefined });
+    const discard = reviewProtectedCapture(page, frame, { signal, language: "en", output: undefined });
     await Promise.race([
       page.locator("#preview").waitFor(),
       discard.then(() => { throw new Error("Preview was discarded before the first mask."); }),
@@ -46,13 +47,23 @@ it("requires a storage grant and a fresh decision on the masked PNG, preserving 
     await page.keyboard.press("Escape");
     expect(await discard).toBeUndefined();
 
-    const review = reviewProtectedCapture(page, frame, { signal, language: "vi", saveIn: dir });
+    const chosen = join(dir, "selected");
+    await mkdir(chosen);
+    const stale = await grantOutputDirectory(chosen);
+    await rename(chosen, join(dir, "before-login"));
+    await mkdir(chosen);
+    await expect(reviewProtectedCapture(page, frame, { signal, language: "vi", output: stale }))
+      .rejects.toThrow("The output directory changed.");
+    expect(await readdir(chosen)).toEqual([]);
+
+    const output = await grantOutputDirectory(chosen);
+    const review = reviewProtectedCapture(page, frame, { signal, language: "vi", output });
     await page.getByText("Che thông tin riêng tư trước khi lưu.").waitFor();
     expect(await page.locator("#save").count()).toBe(0);
     await addMask(page);
     await page.locator("#undo").press("Enter");
     await page.getByText("Che thông tin riêng tư trước khi lưu.").waitFor();
-    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(chosen)).toEqual([]);
     await addMask(page);
     await page.locator("#save:enabled").waitFor();
     await page.locator("#x").fill("1");
@@ -67,8 +78,8 @@ it("requires a storage grant and a fresh decision on the masked PNG, preserving 
     const saved = await review;
     if (!saved) throw new Error("No reviewed image was saved.");
     expect(saved.name).toMatch(/^reviewed-[a-f0-9-]+\.png$/);
-    expect(await readdir(dir)).toEqual([saved.name]);
-    expect(hash(await readFile(join(dir, saved.name)))).toBe(saved.digest);
+    expect(await readdir(chosen)).toEqual([saved.name]);
+    expect(hash(await readFile(join(chosen, saved.name)))).toBe(saved.digest);
     expect(saved.digest).not.toBe(frame.digest);
     expect(requests).toBe(0);
   } finally {
