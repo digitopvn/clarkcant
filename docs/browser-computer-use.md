@@ -188,7 +188,7 @@ For an approved checkout with a public guide and a homepage that supports a side
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 ```
 
-To check cancellation as well, append `--decline-dashboard /absolute/path/to/review.json` in an interactive terminal. Use the local configuration above and press Enter at both prompts to decline. The probe checks that a retry needs a fresh decision and leaves the public pair intact. This does not verify an authenticated capture.
+To check cancellation as well, append `--decline-dashboard /absolute/path/to/review.json` in an interactive terminal. Use the local configuration above and press Enter at both prompts to decline. Verify both terminal prompts yourself. The probe checks the two reports and the unchanged public pair. A failure before the prompt can also produce a report without a shared image. This does not verify an authenticated capture.
 
 ## 6. Computer Use on macOS
 

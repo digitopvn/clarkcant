@@ -188,7 +188,7 @@ Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với 
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 ```
 
-Để kiểm tra thêm thao tác hủy, hãy thêm `--decline-dashboard /đường/dẫn/tuyệt/đối/review.json` vào cuối lệnh trong cửa sổ dòng lệnh tương tác. Dùng cấu hình cục bộ ở trên và nhấn Enter ở cả hai lần hỏi để từ chối. Lệnh kiểm tra lần thử lại có hỏi quyền lần nữa và giữ nguyên cặp ảnh công khai hay không. Bước này chưa xác minh việc chụp sau khi đăng nhập.
+Để kiểm tra thêm thao tác hủy, hãy thêm `--decline-dashboard /đường/dẫn/tuyệt/đối/review.json` vào cuối lệnh trong cửa sổ dòng lệnh tương tác. Dùng cấu hình cục bộ ở trên và nhấn Enter ở cả hai lần hỏi để từ chối. Hãy kiểm tra cả hai lần cửa sổ dòng lệnh hỏi quyền. Lệnh kiểm tra hai báo cáo và xác minh cặp ảnh công khai còn nguyên. Nếu gặp lỗi trước khi hỏi quyền, máy cũng có thể báo chưa chia sẻ ảnh. Bước này chưa xác minh việc chụp sau khi đăng nhập.
 
 ## 6. Computer Use trên macOS
 
