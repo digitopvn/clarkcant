@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
+  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
   type VoiceState, type VoiceTranscriptFragment, type WebsiteReview,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
@@ -16,7 +16,7 @@ import { GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkca
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
@@ -32,6 +32,7 @@ import {
 } from "../src/voice-session.ts";
 import { stopTurnOnNode } from "../src/application/stop-turn.ts";
 import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
+import { configureNodeWork, createWorkSupervisor, nodeWork } from "../src/work-supervisor.ts";
 import { png } from "./fixtures/selected-images.ts";
 
 /**
@@ -285,7 +286,7 @@ describe("one spoken turn with selected files", () => {
       },
       pendingFor: (id) => {
         const question = pendingForConversation(interactionDepsFor(services, id)).at(-1);
-        return question && { ...question, voicePrompt: voicePromptFor(question) };
+        return question && voiceQuestion(question);
       },
       answerQuestion: (input) => answerSpokenQuestion(services, input),
     };
@@ -417,6 +418,127 @@ describe("one spoken turn with selected files", () => {
     await client.control("ready");
     return { client, questions };
   }
+
+  describe("choosing a job to cancel", () => {
+    let previous: ReturnType<typeof nodeWork>;
+    beforeEach(() => {
+      previous = nodeWork();
+      configureNodeWork(createWorkSupervisor());
+      for (const title of ["Private report", "Private calendar"]) {
+        const accepted = nodeWork().submitBackground({
+          conversationId: CONVERSATION, title, requestText: title,
+          run: (signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+        });
+        expect(accepted).toMatchObject({ accepted: true, state: "running" });
+      }
+    });
+    afterEach(async () => {
+      await nodeWork().drain(1_000);
+      configureNodeWork(previous);
+    });
+    const askFromAnotherClient = () => answerSpokenSentence(services, {
+      conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
+    });
+
+    it("waits for a final number, keeps titles private and says the actual outcome once", async () => {
+      gatewayOptions.utteranceSettleMs = 5;
+      const { client, questions } = await openLookup("initial");
+      sayFor(adapter, "Hủy việc đó đi.");
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      const card = pendingForConversation(questions)[0]!;
+      expect(adapter.spoken).toEqual([card.prompt]);
+      expect(voiceQuestion(card).options.map((option) => option.label)).toEqual(["1", "2"]);
+      sayFor(adapter, "stop");
+      await client.waitFor((msg) => !msg.binary && msg.control["text"] === "stop" && msg.control["final"] === true, "Stop");
+      adapter.emitTranscript("one", "user");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      adapter.emitTranscript(" or two", "user", true);
+      await expect.poll(() => adapter.spoken.length).toBe(2);
+      for (const invalid of [card.options[0]!.label, "do not cancel 2", "9"]) {
+        const count = adapter.spoken.length;
+        sayFor(adapter, invalid);
+        await expect.poll(() => adapter.spoken.length).toBe(count + 1);
+      }
+      expect(nodeWork().list()).toHaveLength(2);
+      expect(pendingForConversation(questions)).toEqual([card]);
+      sayFor(adapter, "Chọn số hai.");
+      await expect.poll(() => nodeWork().list()).toHaveLength(1);
+      expect(card.options[0]!.label).toContain(nodeWork().list()[0]!.title);
+      expect(pendingForConversation(questions)).toEqual([]);
+      expect(adapter.spoken.slice(5)).toEqual(["Đã yêu cầu dừng. Đang chờ việc kết thúc."]);
+      expect(adapter.spoken.join(" ")).not.toContain("Private");
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("never moves a late number onto a new list and only dismisses the current card on skip", async () => {
+      const { client, questions } = await openLookup("initial");
+      await askFromAnotherClient();
+      adapter.activity({ kind: "start", sample: 0 });
+      await askFromAnotherClient();
+      const waiting = pendingForConversation(questions);
+      sayFor(adapter, "two");
+      await expect.poll(() => adapter.spoken[0]).toContain("bỏ qua lựa chọn");
+      expect(pendingForConversation(questions)).toEqual(waiting);
+      sayFor(adapter, "skip");
+      await expect.poll(() => adapter.spoken[1]).toContain("không hủy việc nào");
+      expect(pendingForConversation(questions)).toEqual(waiting.slice(0, -1));
+      expect(nodeWork().list()).toHaveLength(2);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("honors Stop while the number is still in the recognition queue", async () => {
+      const { client, questions } = await openLookup("initial");
+      await askFromAnotherClient();
+      sayFor(adapter, "one");
+      expect(stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" }).stopped).toBe(true);
+      await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+      expect(nodeWork().list()).toHaveLength(2);
+      expect(pendingForConversation(questions)).toHaveLength(1);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it.each(["chat Stop", "stop", "close", "new list", "another number"])(
+      "discards a queued work choice on %s", async (reason) => {
+        const { client, questions } = await openLookup("initial");
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        gatewayOptions.answer = async () => { await held; return undefined; };
+        const final = (text: string) => client.waitFor((msg) =>
+          !msg.binary && msg.control["text"] === text && msg.control["final"] === true, text);
+        try {
+          sayFor(adapter, "Explain recursion.");
+          await final("Explain recursion.");
+          await askFromAnotherClient();
+          sayFor(adapter, "one");
+          await final("one");
+          expect(conversationActionRunning(CONVERSATION)).toBe(true);
+          if (reason === "chat Stop") {
+            expect(stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" }).stopped).toBe(true);
+          } else if (reason === "close") {
+            client.send({ type: "end" });
+            await client.closed;
+          } else if (reason === "new list") await askFromAnotherClient();
+          else {
+            const text = reason === "stop" ? "stop" : "two";
+            sayFor(adapter, text);
+            await final(text);
+          }
+          const waiting = pendingForConversation(questions);
+          release();
+          await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+          expect(nodeWork().list()).toHaveLength(2);
+          expect(pendingForConversation(questions)).toEqual(waiting);
+        } finally {
+          release();
+          client.ws.close();
+          await client.closed;
+        }
+      },
+    );
+  });
 
   async function rejectFolder(questions: ReturnType<typeof interactionDepsFor>) {
     const asked = createQuestion(questions, { kind: "text", question: "Which folder?" }, "project-lookup");

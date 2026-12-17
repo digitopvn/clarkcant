@@ -118,8 +118,9 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
+import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -739,6 +740,7 @@ export async function answerQuestionForNode(
   },
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
+  if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
@@ -1411,6 +1413,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
       ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+      ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
+        ? workCancellationTurn(services, text) : {}),
     };
 
     /*
@@ -1639,6 +1643,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
                 ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
                 ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
                 ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+                ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
+                  ? workCancellationTurn(services, text) : {}),
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),

@@ -39,7 +39,7 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "../interactions.ts";
+import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
@@ -53,6 +53,7 @@ import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
+import { workCancellationTurn } from "../work-cancellation.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -305,10 +306,12 @@ export async function answerSpokenQuestion(
   services: NodeServices,
   { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<VoiceQuestionResult> {
-  if (cancel && questionId.startsWith(SYMBOL_QUESTION)) {
+  const workChoice = questionId.startsWith(WORK_QUESTION);
+  if (cancel && (workChoice || questionId.startsWith(SYMBOL_QUESTION))) {
     const deps = interactionDepsFor(services, conversationId);
     const ok = cancelQuestion(deps, questionId);
     const en = deps.language?.() === "en";
+    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Mình không hủy việc nào." };
     return { ok, message: ok
       ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
       : en ? "This question is closed." : "Câu hỏi đã đóng." };
@@ -332,26 +335,27 @@ export async function answerSpokenQuestion(
   });
   if (!result.ok) return { ok: false, message: result.message };
   if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
-  return { ok: true, message: questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." };
+  return { ok: true, message: workChoice || questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." };
 }
 
 type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
 
-/** Keep the real labels for matching. A lookup speaks only the visible choices, including after a reconnect. */
-function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voicePrompt?: string }): VoiceQuestion {
+/** Match jobs by number only. A reconnect has only the stored prompt, so never derive speech from job titles. */
+export function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voicePrompt?: string }): VoiceQuestion {
   const { questionId, prompt, questionType, allowOther, options } = card;
+  const workChoice = questionId.startsWith(WORK_QUESTION);
   return {
     kind: "question", questionId, prompt, questionType, allowOther,
-    options: options.map(({ id, label }) => ({ id, label })),
-    voicePrompt: questionId.startsWith(PROJECT_LOOKUP_QUESTION)
+    options: options.map(({ id, label }, index) => ({ id, label: workChoice ? String(index + 1) : label })),
+    voicePrompt: workChoice ? card.voicePrompt ?? prompt : questionId.startsWith(PROJECT_LOOKUP_QUESTION)
       ? redactSecrets(redactLocalPaths(voicePromptFor({ prompt, questionType, options })))
       : voicePromptFor(card),
   };
 }
 
-function lookupQuestion(blocks: readonly MessageBlock[]): VoiceQuestion | undefined {
+function hostQuestion(blocks: readonly MessageBlock[]): VoiceQuestion | undefined {
   const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
-    block.questionId.startsWith(PROJECT_LOOKUP_QUESTION));
+    (block.questionId.startsWith(PROJECT_LOOKUP_QUESTION) || block.questionId.startsWith(WORK_QUESTION)));
   return next?.type === "question-card" ? voiceQuestion(next) : undefined;
 }
 
@@ -360,7 +364,7 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
   const lookup = { recordedMessages: outcome.messages.length };
   if (outcome.stopped) return { ok: true, message: "", lookup };
   const blocks = outcome.messages.flatMap((message) => message.role === "assistant" ? message.blocks : []);
-  const question = lookupQuestion(blocks);
+  const question = hostQuestion(blocks);
   if (question) return { ok: true, message: question.voicePrompt, lookup: { ...lookup, question } };
   const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
   const retry = english
@@ -412,6 +416,7 @@ export async function answerSpokenSentence(
       ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>
@@ -458,7 +463,7 @@ export async function answerSpokenSentence(
   indexMessages(services.search, { conversationId, messages: outcome.messages, at: spokenAt });
 
   const assistant = outcome.messages.filter((message) => message.role === "assistant");
-  const question = lookupQuestion(assistant.flatMap((message) => message.blocks));
+  const question = hostQuestion(assistant.flatMap((message) => message.blocks));
   // The session sends the prompt itself. A separate searchable summary would repeat raw labels and host diagnostics.
   if (question) return {
     reply: "",
