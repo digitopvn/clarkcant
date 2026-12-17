@@ -30,8 +30,10 @@ import {
   type TurnOrigin,
   type WidgetSemanticDoc,
   modelChangeNeedsGeneration,
+  questionCardBlockSchema,
   redactSecrets,
   uiContextNote,
+  voicePromptFor,
 } from "@clarkcant/contracts";
 
 import {
@@ -65,7 +67,9 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
+import { fitHead } from "./card-text.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
+import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
@@ -428,7 +432,7 @@ interface Turn {
   projectTimer: ModelTurnInput["projectTimer"];
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
-  projectLookups: { unresolved: number; lookupOnly: boolean };
+  projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -771,10 +775,21 @@ function bindLookupQuestion(block: Record<string, unknown>): Record<string, unkn
 // lookup restriction is known, so its live receipt and the saved receipt settle together.
 function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean, emit: Turn["onEvent"]): void {
   const { segments, projectLookups } = turn;
+  const { projects } = projectLookups;
   const restricted = projectLookups.lookupOnly || projectLookups.unresolved > 0;
   for (const [index, segment] of segments.entries()) {
     if (segment.kind !== "host-card") continue;
     if (restricted) segment.block = bindLookupQuestion(segment.block);
+    if (projects && segment.block.type === "question-card") {
+      const card = questionCardBlockSchema.safeParse(segment.block).data;
+      if (card?.questionId.startsWith(PROJECT_LOOKUP_QUESTION) && card.options.length) {
+        // A provider may offer one folder twice, with and without the finder's "~/" prefix.
+        const options = card.options.map((option) => bindProjectOption(projects, option))
+          .filter(({ id }, i, all) => all.findIndex((option) => option.id === id) === i);
+        const { prompt, questionType } = card;
+        segment.block = { ...card, options, voicePrompt: fitHead(voicePromptFor({ prompt, questionType, options }), 500) };
+      }
+    }
     if (segment.block.type !== "form-card") continue;
 
     const receipt = segments[index + 1];
@@ -1185,8 +1200,8 @@ export async function createModelTurn(options: {
     origin: () => TurnOrigin | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
     commandsForbidden: () => boolean;
-    /** Only a single exact live match settles this lookup. A retry cannot settle an earlier miss. */
-    beginProjectLookup: () => () => void;
+    /** The finder binds displayed choices. Only a single exact live match settles this lookup. */
+    beginProjectLookup: (projects?: ProjectFinderDeps) => () => void;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
   }) => readonly ToolDefinition[];
@@ -1382,9 +1397,10 @@ export async function createModelTurn(options: {
       origin: () => turn.origin,
       commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
         turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
-      beginProjectLookup: () => {
+      beginProjectLookup: (projects) => {
         // A session survives the message. Capture its counter before any asynchronous refresh.
         const lookups = turn.projectLookups;
+        if (projects) lookups.projects = projects;
         lookups.unresolved++;
         return () => { lookups.unresolved--; };
       },

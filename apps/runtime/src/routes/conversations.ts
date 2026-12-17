@@ -132,7 +132,7 @@ import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { type OwnedResources, ownedResources } from "../preflight.ts";
-import { markProjectUsed, projectContext, resolveProject } from "../project-finder.ts";
+import { markProjectUsed, projectContext, resolveProject, verifiedProjectAnswer } from "../project-finder.ts";
 import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -754,12 +754,25 @@ export async function answerQuestionForNode(
    * printed twice.
    */
   const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
+  const { folder } = answered;
+  const resolveFolder = () => {
+    const owner = (input.origin ?? "person") === "person" &&
+      input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
+    const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
+    const english = deps.language?.() === "en";
+    if (!location) return { text: english
+      ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
+      : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép." };
+    return { text: english
+      ? `Verified “${location}” in the approved folder. No work started.`
+      : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };
+  };
   const outcome = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
-    ...(lookup
+    ...(folder ? { resolveAccepted: resolveFolder } : lookup
       ? { projectLookupOnly: true as const }
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,

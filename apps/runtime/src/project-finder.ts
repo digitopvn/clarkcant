@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
 import { disambiguate } from "@clarkcant/core";
-import { type Instant, redactSecrets } from "@clarkcant/contracts";
+import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
 import { mentionsProject } from "./project-name.ts";
@@ -946,6 +947,50 @@ export function findProjectById(deps: ProjectFinderDeps, projectId: string): Pro
 export function findProjectAtPath(deps: ProjectFinderDeps, path: string): ProjectRecord | undefined {
   const project = findProjectByPath(deps.db, deps.nodeId, path);
   return project && inspectProjectDirectory(deps.roots(), project.path).ok ? project : undefined;
+}
+
+// A relative location may occur under more than one root. Never pick a winner by
+// search rank, by root order or by silently indexing a new folder on an answer.
+function indexedFolder(deps: ProjectFinderDeps, location: string, typed: boolean) {
+  const roots = deps.roots();
+  const absolute = looksLikePath(location);
+  if ((absolute && !typed) || location.split(/[\\/]/u).includes("..")) return;
+  const paths = absolute
+    ? [resolve(expandHome(location, deps.home()))]
+    : roots.map((root) => resolve(root, location));
+  let match: QuestionOption | undefined;
+  for (const path of new Set(paths)) {
+    const project = findProjectByPath(deps.db, deps.nodeId, path);
+    if (!project) continue;
+    if (match) return;
+    const checked = inspectProjectDirectory(roots, project.path);
+    if (!checked.ok) return;
+    const label = relativeProjectPath(checked.root, project.path);
+    if (!absolute && label !== location.split(sep).join("/")) return;
+    // A refresh can keep the index row when a different directory replaces this
+    // one. Bind both identities, without storing a machine path on the card.
+    const { dev, ino, birthtimeMs } = checked.stats;
+    const identity = [project.projectId, checked.physical, dev, ino, birthtimeMs];
+    const id = "folder_" + createHash("sha256").update(JSON.stringify(identity)).digest("base64url");
+    match = { id, label };
+  }
+  return match;
+}
+
+/** Convert the finder's display spelling into a host choice before a card is stored. */
+export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOption): QuestionOption {
+  const location = option.label.replace(/^~\//u, "");
+  const folder = indexedFolder(deps, location, false);
+  return folder ? { ...option, ...folder } : option;
+}
+
+/** Only the typed path or the exact stored choice can resolve this answer. */
+export function verifiedProjectAnswer(deps: ProjectFinderDeps, answer: { location: string; optionId?: string }) {
+  const location = answer.optionId === undefined ? answer.location.replace(/^(["'])(.+)\1$/u, "$2") : answer.location;
+  if (!location) return;
+  const folder = indexedFolder(deps, location, answer.optionId === undefined);
+  if (answer.optionId !== undefined && folder?.id !== answer.optionId) return;
+  return folder?.label;
 }
 
 /**

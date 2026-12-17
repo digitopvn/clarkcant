@@ -1508,7 +1508,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         waiting = undefined;
         const check = symbolChoice && !cancel ? new AbortController() : undefined;
         checkingSymbol = check ? { controller: check, kind: "lookup" } : undefined;
+        // A card can open in chat while the microphone is still waiting for an earlier reply.
+        // Stop reaches the queued answer here, then the model's own turn once record takes over.
+        const queuedId = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
+        const queued = queuedId ? beginActionRun({ invocationId: queuedId, conversationId: askIn }) : undefined;
+        if (queuedId && !queued) return;
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
+          if (queuedId) endActionRun(queuedId);
+          if (queued && (queued.signal.aborted || !currentSession())) return;
           const recorded = await record({
             conversationId: askIn,
             commandLimit,
@@ -1537,7 +1544,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(symbolChoice && recorded.ok && !cancel
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
-        }).finally(() => { if (check) checkingSymbol = undefined; }).catch(dispatchFailed);
+        }).finally(() => {
+          if (queuedId) endActionRun(queuedId);
+          if (check) checkingSymbol = undefined;
+        }).catch(dispatchFailed);
         return;
       }
 

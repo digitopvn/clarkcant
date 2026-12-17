@@ -337,7 +337,7 @@ describe("falling back when the chosen model refuses", () => {
         },
       }],
     });
-    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, projectLookupOnly: true };
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, projectLookupOnly: true as const };
     const pending = turn!.answer({ ...input, messageId: "m1", text: "The Pine folder" });
     await selecting.promise;
     const running = turn!.running();

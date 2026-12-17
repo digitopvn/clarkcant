@@ -30,6 +30,7 @@ import {
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { stopTurnOnNode } from "../src/application/stop-turn.ts";
 import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
 import { png } from "./fixtures/selected-images.ts";
 
@@ -413,6 +414,42 @@ describe("one spoken turn with selected files", () => {
     await client.control("ready");
     return { client, questions };
   }
+
+  it("stops a spoken project answer already queued behind another turn without consuming the card", async () => {
+    const { client, questions } = await openLookup("initial");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const requests: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      requests.push(text);
+      await held;
+      const reply = "Finished.";
+      return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests.length).toBe(1);
+      const asked = createQuestion(questions, { kind: "text", question: "Which project?" }, "project-lookup");
+      if (!asked.ok) throw new Error(asked.message);
+      sayFor(adapter, "Pine");
+      await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Pine" && msg.control["final"] === true, "queued answer");
+      const result = stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" });
+      release();
+      await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
+      await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+      expect(result.stopped).toBe(true);
+      expect(requests).toHaveLength(1);
+      expect(pendingForConversation(questions)).toHaveLength(1);
+      sayFor(adapter, "Maple");
+      await expect.poll(() => requests.length).toBe(2);
+      expect(requests[1]).toContain("Maple");
+      expect(pendingForConversation(questions)).toEqual([]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
 
   it.each(["initial", "continuation"] as const)("redacts the %s lookup prompt and respects Stop before selection", async (start) => {
     const { client, questions } = await openLookup(start);

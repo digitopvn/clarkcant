@@ -106,7 +106,7 @@ const COLOR_SCHEMES = colorSchemeSchema.options;
 export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
-  beginProjectLookup?: () => () => void;
+  beginProjectLookup?: (projects?: ProjectFinderDeps) => () => void;
   /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
   roots?: () => readonly string[];
   /**
@@ -288,9 +288,10 @@ export function createNodeTools(input: {
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
   const roots = input.roots ?? machineRoots;
+  const { beginProjectLookup } = input;
   const limits = {
     ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
-    ...(input.beginProjectLookup && { beginProjectLookup: input.beginProjectLookup }),
+    ...(beginProjectLookup && { beginProjectLookup: () => beginProjectLookup(input.projects) }),
   };
   return [
     createSearchHistoryTool(input.search),
@@ -328,7 +329,7 @@ export function createNodeTools(input: {
       nodeId: input.search.nodeId,
       now: input.search.now,
     }),
-    createFindProjectTool(input.projects, input.beginProjectLookup),
+    createFindProjectTool(input.projects, limits.beginProjectLookup),
     ...(input.attachments === undefined
       ? []
       : [
@@ -954,8 +955,8 @@ export async function decideGuardrailForCommand(
 /**
  * Turn a finder's indecision into a question card.
  *
- * The options are the folders themselves, in the finder's own words, and the answer comes back as the label the
- * person saw — which is what the next turn needs to re-propose against. Returns nothing when the node cannot ask
+ * The options are the finder's relative locations. The turn binds them to the approved index before display.
+ * Returns nothing when the node cannot ask
  * or when the manager refuses the question, so the caller keeps its text fallback rather than inventing a card.
  */
 function askWhichFolder(

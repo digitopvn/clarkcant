@@ -255,9 +255,25 @@ export function interactionFor(deps: InteractionDeps, questionId: string): Quest
   return undefined;
 }
 
+interface FolderAnswer {
+  location: string;
+  optionId?: string;
+}
+
 export type AnswerQuestionResult =
-  | { ok: true; note: string; blocks: MessageBlock[] }
+  | { ok: true; note: string; blocks: MessageBlock[]; folder?: FolderAnswer }
   | { ok: false; code: "QUESTION_NOT_FOUND" | "QUESTION_CLOSED" | "INVALID_ANSWER"; message: string };
+
+/** Keep raw paths out of the receipt and any later model's conversation history. */
+function folderAnswer(interaction: QuestionInteraction, answer: QuestionAnswer): FolderAnswer | undefined {
+  if (!interaction.questionId.startsWith(PROJECT_LOOKUP_QUESTION)) return;
+  const path = (value: string) => /[\\/]/u.test(value) || value === ".";
+  if (answer.text && path(answer.text)) return { location: answer.text };
+  const choices = interaction.options.filter((option) => answer.optionIds?.includes(option.id));
+  if (!choices.some((option) => /^folder[_-]/u.test(option.id) || path(option.label))) return;
+  const choice = choices.length === 1 ? choices[0] : undefined;
+  return choice ? { location: choice.label, optionId: choice.id } : { location: "" };
+}
 
 /**
  * Record an answer, and write the two blocks it becomes.
@@ -293,7 +309,10 @@ export function answerQuestion(
   if (!normalized.ok) return { ok: false, code: "INVALID_ANSWER", message: normalized.message };
   const answer: QuestionAnswer = normalized.answer;
 
-  const note = answerNote(interaction, answer);
+  const folder = folderAnswer(interaction, answer);
+  const note = folder
+    ? deps.language?.() === "en" ? "I selected a folder." : "Mình đã chọn thư mục."
+    : answerNote(interaction, answer);
   const blocks: MessageBlock[] = [
     {
       type: "tool-activity",
@@ -305,7 +324,7 @@ export function answerQuestion(
         questionId,
         decision: "answered",
         kind: answer.kind,
-        ...(answer.text === undefined ? {} : { text: answer.text }),
+        ...(answer.text === undefined || folder ? {} : { text: answer.text }),
         ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
         ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),
         ...(answer.viaVoice === true ? { viaVoice: true } : {}),
@@ -319,7 +338,7 @@ export function answerQuestion(
   // waiting; the message a person sees is the turn the caller starts from this note, and writing it here as
   // well would put the same sentence in the transcript twice.
   deps.append({ at, blocks });
-  return { ok: true, note, blocks };
+  return { ok: true, note, blocks, ...(folder && { folder }) };
 }
 
 /**
