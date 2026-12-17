@@ -318,6 +318,35 @@ describe("the scan", () => {
 });
 
 describe("ranking and candidates", () => {
+  it("settles only the current exact lookup, never a stale, fuzzy, recent or ambiguous suggestion", async () => {
+    const first = join(home, "first", "Atlas");
+    const second = join(home, "second", "Atlas");
+    const archive = join(home, "Archive-notes");
+    for (const path of [first, archive]) {
+      mkdirSync(path, { recursive: true });
+      const indexed = indexDirectoryPath(deps, path);
+      if (!indexed.ok) throw new Error(indexed.message);
+      if (path === first) markProjectUsed(deps, indexed.projectId);
+    }
+    let begun = 0;
+    const settled: number[] = [];
+    const tool = createFindProjectTool(deps, () => {
+      const id = ++begun;
+      return () => { settled.push(id); };
+    });
+    await tool.execute({ query: "missing" });
+    await tool.execute({ query: "Archive" });
+    await tool.execute({ query: "Atlas" });
+    mkdirSync(second, { recursive: true });
+    expect(indexDirectoryPath(deps, second).ok).toBe(true);
+    await tool.execute({ query: "Atlas" });
+    renameSync(archive, join(home, "moved"));
+    await tool.execute({ query: "Archive-notes" });
+    await tool.execute({ query: "" });
+    expect(begun).toBe(6);
+    expect(settled).toEqual([3]);
+  });
+
   it("keeps revoked names and paths out of both search and recent suggestions without pruning the cache", async () => {
     const allowed = join(home, "allowed");
     const revoked = join(home, "revoked");

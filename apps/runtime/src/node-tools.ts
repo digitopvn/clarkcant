@@ -106,6 +106,7 @@ const COLOR_SCHEMES = colorSchemeSchema.options;
 export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
+  beginProjectLookup?: () => () => void;
   /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
   roots?: () => readonly string[];
   /**
@@ -323,7 +324,7 @@ export function createNodeTools(input: {
       nodeId: input.search.nodeId,
       now: input.search.now,
     }),
-    createFindProjectTool(input.projects),
+    createFindProjectTool(input.projects, input.beginProjectLookup),
     ...(input.attachments === undefined
       ? []
       : [

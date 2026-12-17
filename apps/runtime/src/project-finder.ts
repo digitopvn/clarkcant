@@ -954,7 +954,7 @@ export function findProjectAtPath(deps: ProjectFinderDeps, path: string): Projec
  * The tool returns names and relative paths, never absolute ones: the model is choosing a directory
  * to work in, and a home path in a prompt is a path in a log.
  */
-export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
+export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () => () => void): ToolDefinition {
   return {
     name: "find_project",
     label: "Tìm thư mục project",
@@ -979,6 +979,8 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
     },
     promptSnippet: "find_project — locate a project directory on this machine",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      // A miss, exception or ambiguous result keeps the current message in clarification.
+      const resolved = beginLookup?.();
       const query = typeof params.query === "string" ? params.query : "";
       if (query.trim() === "") return { text: "No query was given." };
       const kind =
@@ -1016,6 +1018,12 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
       const lines = candidates.map(
         (candidate) => `- ${candidate.name} (${candidate.kind}) at ~/${candidate.relPath}`,
       );
+      // The index uses "alias" for an exact name or alias. A sole text-search hit
+      // (e.g. Archive-notes for Archive) is still just a suggestion.
+      if (candidates.length !== 1 || candidates[0]?.how !== "alias") {
+        return { text: prefix + "Ask which approved directory to use before continuing.\n" + lines.join("\n") };
+      }
+      resolved?.();
       return { text: `${prefix}${candidates.length} match(es):\n${lines.join("\n")}` };
     },
   };
