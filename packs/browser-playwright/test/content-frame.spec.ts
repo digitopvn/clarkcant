@@ -35,6 +35,10 @@ const server = createServer((request, response) => {
     "/overlapping-cards": `${split}${cards}`,
     "/retake": `<main><nav><h1>Guide index</h1><p>Contents</p></nav>
       <aside><h1>Related</h1><p>More reading</p></aside><article>${content}</article></main>`,
+    "/spaced-retake": `<main><nav>Contents</nav><article style="position:relative;padding:32px">
+      <p>Getting started</p><h1>Typography</h1><p style="height:100vh">Read the guide</p>
+      <button aria-label="Menu" style="position:absolute;top:40px;right:16.5px;width:8px;height:8px;padding:0"></button>
+    </article><aside>More reading</aside></main>`,
   };
   const page = pages[request.url ?? ""] ?? guide;
   response.writeHead(200, { "content-type": "text/html" });
@@ -82,10 +86,10 @@ afterAll(async () => {
   if (profileDir) await removeTestDirectory(profileDir);
 }, 60_000);
 
-function action(operation: "navigate" | "screenshot", args: Record<string, unknown>, id = "obs_none"): AutomationAction {
+function action(operation: "navigate" | "screenshot", args: Record<string, unknown>, id = "obs_none", browser = driver): AutomationAction {
   return {
     operation, arguments: args, actionId: `act_${operation}`, observationId: observationIdSchema.parse(id),
-    targetId: driver.target.targetId, leaseEpoch: driver.leaseEpoch, expectedTargetVersion: driver.targetVersion,
+    targetId: browser.target.targetId, leaseEpoch: browser.leaseEpoch, expectedTargetVersion: browser.targetVersion,
     consequential: false,
   };
 }
@@ -153,6 +157,57 @@ it("retakes only the heading and introduction between navigation and complementa
   });
   if (!shot.ok) throw new Error(shot.message);
   expect(shot.artifact.provenance.bounds).toEqual({ x: frame.x, y: frame.y, width: frame.width, height: frame.height });
+});
+
+it("leaves room around a public introduction without crossing nearby content or controls", async () => {
+  const url = origin + "/spaced-retake";
+  const created = createDriver({
+    nodeId: "node_test", profileName: "retake", profileDir, allowedOrigins: [origin], publicDocument: url, deviceScaleFactor: 1.25,
+  });
+  if (!created.ok) throw new Error(created.refused);
+  const browser = created.driver;
+  try {
+    browser.startLease();
+    const navigation = await browser.act(action("navigate", { url }, "obs_none", browser), { approvalGranted: false });
+    if (navigation.status !== "applied") throw new Error(navigation.message);
+    const view = await browser.observe();
+    const { viewport, observationId } = view.observation;
+    if (!viewport || !view.captureRegions) throw new Error("no layout");
+    const tight = { x: 179 + 32, y: 48 + 32, width: viewport.width - 179 - 137 - 64, height: 32 + 60 };
+    const frame = contentFrame(view, "overview", true);
+    if (!frame) throw new Error("expected an introduction");
+    // The button fits entirely in a 16px margin. Leave half the 7.5px gap to it and half
+    // the 11px gap to the next paragraph, rounding towards the introduction.
+    expect(view.captureControls).toMatchObject([{ x: tight.x + tight.width + 7.5, width: 8 }]);
+    expect(frame).toMatchObject({
+      x: tight.x - 16, y: tight.y - 16, width: tight.width + 16 + 3, height: tight.height + 16 + 5,
+    });
+    const shot = await browser.captureArtifact(action("screenshot", frame, observationId, browser), {
+      approvalGranted: false, captureAllowed: true,
+    });
+    if (!shot.ok) throw new Error(shot.message);
+    expect(shot.artifact).toMatchObject({ width: frame.width, height: frame.height });
+
+    const unmeasured = { ...view };
+    delete unmeasured.captureControls;
+    expect(contentFrame(unmeasured, "overview", true)).toMatchObject(tight);
+    const [button] = view.elements;
+    if (!button) throw new Error("expected a control");
+    const atLimit = { ...view, elements: Array<typeof button>(500).fill(button) };
+    expect(contentFrame(atLimit, "overview", true)).toMatchObject(tight);
+    expect(contentFrame({ ...view, elements: [{ ...button, tag: "input" }] }, "overview", true)).toMatchObject(tight);
+    const corner = { x: tight.x - 2, y: tight.y - 2, width: 2, height: 2 };
+    for (const role of ["complementary", "navigation", "img", "paragraph"] as const) {
+      const captureRegions = [...view.captureRegions, { role, bounds: corner, clipped: false }];
+      expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject({ x: tight.x, y: tight.y });
+    }
+    for (const role of ["main", "article"] as const) {
+      const captureRegions = view.captureRegions.map((part) => part.role === role ? { ...part, bounds: tight } : part);
+      expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject(tight);
+    }
+  } finally {
+    await browser.close();
+  }
 });
 
 it("uses a complete introduction above the heading only when the following copy is unavailable", async () => {

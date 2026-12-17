@@ -70,9 +70,44 @@ function cutsControl(frame: Bounds, controls: Bounds[]): boolean {
   return controls.some((box) => overlaps(frame, box) && !contains(frame, box));
 }
 
+// Keep a little space for glyphs that reach the edge of a line box. Only public observations
+// supply control geometry. At the reference cap or with unmeasured inputs, keep the exact crop.
+function padIntroduction(frame: Bounds, view: Bounds, regions: BrowserCaptureRegion[], observed: ObserveResult): Bounds {
+  const { captureControls, elements } = observed;
+  if (!captureControls || elements.length >= 500 ||
+    elements.some(({ tag }) => tag === "input" || tag === "select" || tag === "textarea")) return frame;
+
+  const margin = 16;
+  let x = Math.max(view.x, frame.x - margin);
+  let y = Math.max(view.y, frame.y - margin);
+  let endX = Math.min(right(view), right(frame) + margin);
+  let endY = Math.min(bottom(view), bottom(frame) + margin);
+  const neighbors = [...captureControls];
+  for (const { role, bounds } of regions) {
+    if ((role === "main" || role === "article") && contains(bounds, frame)) {
+      x = Math.max(x, bounds.x);
+      y = Math.max(y, bounds.y);
+      endX = Math.min(endX, right(bounds));
+      endY = Math.min(endY, bottom(bounds));
+    } else {
+      neighbors.push(bounds);
+    }
+  }
+  // Split a narrow gap with the next block on either axis, including at corners.
+  const outer = { x, y, width: endX - x, height: endY - y };
+  for (const box of neighbors) {
+    if (contains(frame, box) || !overlaps(outer, box)) continue;
+    if (right(box) <= frame.x) x = Math.max(x, Math.ceil((right(box) + frame.x) / 2));
+    if (bottom(box) <= frame.y) y = Math.max(y, Math.ceil((bottom(box) + frame.y) / 2));
+    if (box.x >= right(frame)) endX = Math.min(endX, midpoint(right(frame), box.x));
+    if (box.y >= bottom(frame)) endY = Math.min(endY, midpoint(bottom(frame), box.y));
+  }
+  return { x, y, width: endX - x, height: endY - y };
+}
+
 // An explicit retake keeps only the heading and an adjacent paragraph. A sidebar may have its own
 // headings before the page title in layout order, even inside a full-width main landmark.
-function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined, controls: Bounds[]): Rectangle | undefined {
+function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined, view: Bounds, observed: ObserveResult): Rectangle | undefined {
   const sidebars = regions.filter(sidebar);
   const title = regions.find(({ role, bounds }) => role === "heading" &&
     (!main || contains(main, bounds) || bottom(bounds) <= main.y) &&
@@ -94,8 +129,8 @@ function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined,
     // Only the two complete text blocks and their enclosing landmarks may intersect the crop.
     const content = regions.filter(({ role, bounds }) => overlaps(frame, bounds) &&
       !((role === "main" || role === "article") && contains(bounds, frame)));
-    if (content.length === 2 && !cutsControl(frame, controls)) {
-      return { kind: "rectangle", space: "viewport-css", ...frame };
+    if (content.length === 2 && !cutsControl(frame, observed.captureControls ?? [])) {
+      return { kind: "rectangle", space: "viewport-css", ...padIntroduction(frame, view, regions, observed) };
     }
   }
   return;
@@ -152,7 +187,7 @@ export function contentFrame(observed: ObserveResult, purpose: "overview" | "sec
   const regions = captureRegions.toSorted((a, b) => a.bounds.y - b.bounds.y);
   const controls = observed.captureControls ?? [];
   if (purpose === "overview") {
-    return withoutSidebar ? introduction(regions, main?.bounds, controls) : overview(regions, main?.bounds, view, controls);
+    return withoutSidebar ? introduction(regions, main?.bounds, view, observed) : overview(regions, main?.bounds, view, controls);
   }
   if (purpose === "chart" && main) return chart(regions, main.bounds, controls);
   if (purpose !== "section" || !main) return;
