@@ -15,6 +15,11 @@ import { correctionBesideCommandLimit } from "./turn-command-limit.ts";
 const PROJECT_RETRY = "msg_project_retry";
 const RETRY_SCOPES = [PROJECT_RETRY, FOLDER_RETRY] as const;
 
+/** A verified result still accepts an explicit correction, but no longer expects a bare answer. */
+export function verifiedLookupId(projects: ProjectFinderDeps, scope: typeof RETRY_SCOPES[number], questionId?: string) {
+  return projects.newId(scope + "_verified") + (questionId ? "_" + questionId : "");
+}
+
 /** Retain the host question ID, never the supplied path or a provider's option ID. */
 export function folderRetryId(projects: ProjectFinderDeps, questionId?: string) {
   return projects.newId(FOLDER_RETRY) + (questionId ? "_" + questionId : "");
@@ -60,14 +65,16 @@ export function projectCorrection(
   const dot = scope === FOLDER_RETRY && (trimmed === "." || trimmed === "..");
   const words = dot ? trimmed : trimmed.replace(/[.!?。]+$/u, "").trim();
   if (!words) return;
-  const name = correctionTarget(projects, words);
+  const verified = messageId.startsWith(scope + "_verified_");
+  const name = correctionTarget(projects, words, verified);
   if (name === undefined) return;
   return { ...retry, name, projectId: undefined };
 }
 
-function correctionTarget(projects: ProjectFinderDeps, words: string) {
+function correctionTarget(projects: ProjectFinderDeps, words: string, verified: boolean) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
+  if (verified && words === target) return;
   // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
   if (/[\\/]/u.test(target) && /^(?:["“][^"”]*|'[^']*)$/u.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;
@@ -129,11 +136,11 @@ export function resolveProjectCorrection(
   if (!correction) return;
   const { scope, name, questionId } = correction;
   const location = localCorrectionLocation(projects, correction);
-  const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
+  const receipt = /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
   if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location, correction.projectId))) {
     const label = location === "." && correction.projectId !== undefined ? name : location;
-    return { ...receipt, text: locale === "vi"
+    return { ...receipt, messageId: verifiedLookupId(projects, scope, questionId), text: locale === "vi"
       ? `Đã xác minh “${label}” trong thư mục được phép. Chưa chạy tác vụ.`
       : `Verified “${label}” in the approved folder. No work started.` };
   }
@@ -168,7 +175,7 @@ export function resolveLocalProject(
       : "I couldn't verify a single Git checkout. Check the approved folder and project name before trying again." };
     const { name } = bound;
     const location = relativePaths(projects, bound.path);
-    if (kind === "lookup") return { text: locale === "vi"
+    if (kind === "lookup") return { messageId: verifiedLookupId(projects, PROJECT_RETRY), text: locale === "vi"
       ? `Đã tìm thấy dự án Git “${name}” tại “${location}” trong thư mục được phép. Mình chỉ xác minh vị trí, chưa đọc mã hay thay đổi tệp.`
       : `Found the Git project “${name}” at “${location}” inside the approved folder. I only checked its location. I haven't read code or changed files.` };
     return {

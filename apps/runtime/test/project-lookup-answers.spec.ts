@@ -128,6 +128,33 @@ function initCheckout(path: string) {
   });
 }
 
+for (const surface of ["composer", "voice", "stream"] as const) {
+  it("keeps explicit corrections local after a verified project and restart on " + surface, async () => {
+    initCheckout(join(approved, "Pine"));
+    const cedar = join(approved, "Cedar");
+    mkdirSync(cedar);
+    initCheckout(cedar);
+    expect(indexDirectoryPath(services.projects, cedar).ok).toBe(true);
+    await request("Find the local Git project Pine.", surface);
+    expect(transcript()).toContain("“Pine”");
+    services.runtime.close();
+    services = boot();
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("I meant Cedar.", surface);
+    expect(scans).toBe(0);
+    expect(transcript()).toContain("“Cedar”");
+    await request("Ý mình là Pine.", surface);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.stringContaining("“Pine”"),
+    });
+    await request("Thử lại.", surface);
+    expect(transcript()).toMatch(/chưa xác minh được thư mục|couldn't verify that folder/u);
+    expect(transcript()).not.toContain("outside-marker");
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  });
+}
+
 for (const surface of ["composer", "voice"] as const) {
   it("keeps non-Git answers unresolved and respects a new path-led request on " + surface, async () => {
     const adapter = await model("A new task.");
@@ -756,6 +783,69 @@ it("preserves alias commands and explicit searches beside a project chip after a
   expect(adapter.allPrompts()).toHaveLength(1);
   expect(scans).toBe(1);
   expect(transcript()).toContain("outside-marker.txt");
+});
+
+it("permits a separate request or a simple acknowledgement after finding the project", async () => {
+  initCheckout(join(approved, "Pine"));
+  const adapter = await model("You're welcome.", { callTool: search, reply: "Searched." });
+  await request("Find the local Git project Pine.", "composer");
+  await request("Thanks.", "voice");
+  expect(latestReply()).toContain("You're welcome.");
+  await request("Find the local Git project Pine.", "voice");
+  await request("Search all drives for outside-marker.", "composer");
+  expect(adapter.allPrompts()).toHaveLength(2);
+  expect(scans).toBe(1);
+  expect(transcript()).toContain("outside-marker.txt");
+});
+
+it("rechecks access and hides the path when correcting a verified Git location", async () => {
+  initCheckout(join(approved, "Pine"));
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await request("Find the local Git project Pine.", "voice");
+  await request("I meant ~/Pine.", "stream");
+  expect(latestReply()).toContain("“Pine”");
+  expect(transcript()).not.toContain("~/Pine");
+  services.projects.roots = () => [];
+  await request("I meant Pine.", "composer");
+  expect(latestReply()).not.toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(scans).toBe(0);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("rejects a late correction after a newer successful lookup of the same project", async () => {
+  initCheckout(join(approved, "Pine"));
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await request("Find the local Git project Pine.", "voice");
+  const response = await handleRequest({ services }, correctionRequest("I meant Cedar.", true));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  await request("Find the local Git project Pine.", "composer");
+  const before = transcript();
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks).toEqual([expect.stringMatching(/^event: error\ndata: .*TURN_FAILED/u)]);
+  expect(transcript()).toBe(before);
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(scans).toBe(0);
+});
+
+it("retains the original folder identity after a successful choice and a later correction", async () => {
+  const second = indexCopy();
+  await model({ callTool: { name: "run_command", params: { where: "Pine", command: "check" } }, reply: "Which one?" });
+  await send("Check Pine.");
+  const asked = pending();
+  const chosen = asked.options.find((option) => option.label === "copies/Pine")!;
+  expect((await answer(asked.questionId, { optionIds: [chosen.id] })).status).toBe(200);
+  expect(latestReply()).toContain("“copies/Pine”");
+  await request("I meant ~/Pine.", "composer");
+  expect(latestReply()).toContain("“Pine”");
+  renameSync(second, join(approved, "moved"));
+  mkdirSync(second);
+  expect(indexDirectoryPath(services.projects, second).ok).toBe(true);
+  await request("Ý mình là ~/copies/Pine.", "voice");
+  expect(latestReply()).not.toContain("Pine");
+  expect(scans).toBe(0);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
 });
 
 it("discards a plain correction when another reply arrives during message validation", async () => {
