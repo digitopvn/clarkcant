@@ -65,7 +65,7 @@ import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { SYMBOL_QUESTION } from "./interactions.ts";
-import { spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
 /**
@@ -196,6 +196,7 @@ export interface VoiceGatewayOptions {
     commandLimit?: { forbidden: boolean };
     websiteReview?: WebsiteReview;
     symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
+    symbolSignal?: AbortSignal;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
     /**
@@ -253,6 +254,7 @@ export interface VoiceGatewayOptions {
     conversationId: ConversationId;
     questionId: string;
     cancel?: boolean;
+    symbolSignal?: AbortSignal;
     commandLimit: { forbidden: boolean };
     text?: string;
     optionIds?: string[];
@@ -801,6 +803,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let answeredMessages = 0;
     /** What the agent asked for and is waiting on, if the person has not answered yet. */
     let waiting: PendingVoiceInteraction | undefined;
+    // Reserve the whole exchange before another final can become an unrelated agent or widget turn.
+    let checkingSymbol: AbortController | undefined;
     /**
      * A token for a command that asked a question first.
      *
@@ -1281,6 +1285,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // queued answers immediately, even if the next answer must wait for the first to finish.
       const forbidden = forbidsCommands(text);
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
+      if (checkingSymbol) {
+        checkingSymbol.abort();
+        const stopped = locale() === "en"
+          ? "Stopped checking the name. Repeat the request to start again."
+          : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
+        send({ type: "transcript", role: "assistant", text: stopped, final: true });
+        say(stopped);
+        return;
+      }
 
       // A sentence said while something is pending is an answer, not a new request for the agent. The question need
       // not have been asked here: what is pending belongs to the conversation, so a card a click asked is answerable
@@ -1440,16 +1453,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
 
         waiting = undefined;
+        const check = symbolChoice && !cancel ? new AbortController() : undefined;
+        checkingSymbol = check;
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           const recorded = await record({
             conversationId: askIn,
             commandLimit,
             questionId: pending.questionId,
             ...(cancel ? { cancel: true } : {}),
+            ...(check ? { symbolSignal: check.signal } : {}),
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),
           });
+          if (check?.signal.aborted) return;
           const said = symbolChoice && recorded.ok ? recorded.message : recorded.ok
             ? locale() === "en"
               ? "I recorded your answer."
@@ -1462,7 +1479,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(symbolChoice && recorded.ok && !cancel
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
-        });
+        }).finally(() => { if (check) checkingSymbol = undefined; });
         return;
       }
 
@@ -1476,7 +1493,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Explicit file picks and screenshot reviews are different targets. Neither can become
       // an app command or a focused widget action, even when the selected target is unavailable.
       if (reviewIntent && pickContextCurrent) return discardPicks();
-      const resolveIntent = pickContextCurrent || reviewIntent ? undefined : options.resolveAppIntent;
+      const symbolCollisions = vocabulary && !pickContextCurrent && !reviewIntent && isSymbolEdit(text)
+        ? spokenSymbolCollisions(text, vocabulary) : [];
+      const resolveIntent = pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1505,7 +1524,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (!pickContextCurrent && !reviewIntent && options.widgetAction !== undefined) {
+      if (!pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1560,6 +1579,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
+      const check = symbolCollisions.length && !reserved ? new AbortController() : undefined;
+      checkingSymbol = check;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -1601,10 +1622,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           // The answer so far, accumulated here so the surface showing it never has to decide whether two
           // updates overlap.
           let draft = "";
-          const symbolCollisions = vocabulary && !reserved && !websiteReview ? spokenSymbolCollisions(text, vocabulary) : [];
           const result = await answer({
             conversationId: askIn,
-            ...(symbolCollisions.length ? { symbolCollisions } : {}),
+            ...(check ? { symbolCollisions, symbolSignal: check.signal } : {}),
             text,
             at,
             commandLimit,
@@ -1636,7 +1656,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             rejectSelection();
             return;
           }
-          if (result === undefined) return;
+          if (result === undefined || check?.signal.aborted) return;
           // A late reply must never re-arm an older selection after a newer utterance or Stop.
           if (reserved && originalId && turn === sentence && !closing && !result.pendingInteraction &&
             reserved.refs.every((ref) => ref.mime === "image/png")) {
@@ -1664,7 +1684,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               ? symbolSpeech(proposed.options, locale() === "en") : question);
           } else if (reply) say(reply);
         },
-      ).catch((cause: unknown) => {
+      ).finally(() => { if (check) checkingSymbol = undefined; }).catch((cause: unknown) => {
         if (reserved !== undefined && !accepted) {
           rejectSelection();
           return;

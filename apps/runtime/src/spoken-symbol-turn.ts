@@ -32,12 +32,14 @@ function mayRead(services: Host, messageId: string) {
   }).kind === "execute";
 }
 
-async function inspect(services: Host, conversationId: string, messageId: string, spellings: string[]) {
+async function inspect(services: Host, conversationId: string, messageId: string, spellings: string[], cancelled?: AbortSignal) {
   const { runtime: { db, identity: { ownerPrincipalId } }, projects } = services;
   const invocationId = SYMBOL_QUESTION + messageId;
   const control = beginActionRun({ invocationId, conversationId });
   if (!control) return;
+  const signal = cancelled ? AbortSignal.any([control.signal, cancelled]) : control.signal;
   try {
+    if (signal.aborted) return;
     const message = messageById(db, conversationId, messageId);
     const first = message?.blocks[0];
     if (message?.surface !== "voice" ||
@@ -48,9 +50,9 @@ async function inspect(services: Host, conversationId: string, messageId: string
     const target = resolve();
     if (!target) return;
     const observed = await inspectSymbolLocations({
-      projectId: target.projectId, root: target.path, branch, spellings, signal: control.signal,
+      projectId: target.projectId, root: target.path, branch, spellings, signal,
     });
-    if (!observed || observed.repositoryId !== target.repositoryId || observed.branch !== branch || control.signal.aborted ||
+    if (!observed || observed.repositoryId !== target.repositoryId || observed.branch !== branch || signal.aborted ||
         !mayRead(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
         !isDeepStrictEqual(latestMessages(db, conversationId, 40).findLast((row) => row.role === "user"), message)) return;
     const { matches, head } = observed;
@@ -70,17 +72,22 @@ async function inspect(services: Host, conversationId: string, messageId: string
   }
 }
 
+export function isSymbolEdit(text: string) {
+  return /(?:^|\s)(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)(?=\s)/iu.test(text);
+}
+
 export function spokenSymbolTurn(
-  services: Host, text: string, collisions: ReturnType<typeof spokenSymbolCollisions> | undefined,
+  services: Host, text: string, collisions: ReturnType<typeof spokenSymbolCollisions> | undefined, signal?: AbortSignal,
 ): Pick<UserMessageInput, "resolveAccepted"> {
-  if (!collisions?.length || !/(?:^|\s)(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)(?=\s)/iu.test(text)) return {};
+  if (!collisions?.length || !isSymbolEdit(text)) return {};
   return { async resolveAccepted(message) {
     const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
     const unclear = { text: en
       ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
       : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
     if (collisions.length !== 1 || message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
-    const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates);
+    const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates, signal);
+    if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
     if (!found) return unclear;
     const { name, branch, options } = found;
     const prompt = en
@@ -132,7 +139,7 @@ export function spokenSymbolAnswer(options: readonly { id: string }[], text: str
 export async function answerSymbolQuestion(
   services: Host, deps: InteractionDeps, input: {
     questionId: string; principal: { principalId: string; nodeId: string }; origin?: TurnOrigin;
-    optionIds?: unknown; text?: unknown; confirmed?: unknown; viaVoice?: boolean;
+    optionIds?: unknown; text?: unknown; confirmed?: unknown; viaVoice?: boolean; symbolSignal?: AbortSignal;
   },
 ) {
   const en = deps.language?.() === "en";
@@ -147,20 +154,25 @@ export async function answerSymbolQuestion(
   const selected = question.options.findIndex((option) => option.id === optionIds[0]);
   if (selected === -1 || actionRunning(questionId)) return invalid;
   const spellings = [...new Set(question.options.map((option) => option.label.replace(/^\d\. /u, "")))];
-  const current = await inspect(services, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length), spellings);
-  if (!current || !isDeepStrictEqual(current.options, question.options)) {
+  const current = await inspect(services, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length), spellings, input.symbolSignal);
+  if (input.symbolSignal?.aborted || !current || !isDeepStrictEqual(current.options, question.options)) {
     const message = en
       ? "I couldn't recheck the same project, permissions and revision. Repeat the request. No work started."
       : "Chưa xác minh lại được dự án, quyền đọc và phiên bản mã. Hãy nói lại yêu cầu. Chưa chạy tác vụ.";
     cancelQuestion(deps, questionId, message);
     return { ok: false as const, code: "QUESTION_CLOSED", message };
   }
-  const answered = answerQuestion(deps, questionId, { optionIds, viaVoice: input.viaVoice === true });
-  if (!answered.ok) return answered;
   const { symbol, path } = current.matches[selected]!;
   const target = `${symbol} · ${path} · ${current.name} · ${current.branch} (${current.head.slice(0, 12)})`;
   const note = en ? `Selected ${target}. No agent started and no files changed.`
     : `Đã chọn ${target}. Chưa giao tác vụ hay thay đổi tệp.`;
-  deps.append({ at: deps.now(), blocks: [{ type: "text", format: "plain", content: note, streaming: false }] });
+  // Store the selection and its revision together, so a failed write leaves the card open.
+  const answered = answerQuestion({
+    ...deps,
+    append: ({ at, blocks }) => deps.append({ at, blocks: [
+      { type: "text", format: "plain", content: note, streaming: false }, ...blocks,
+    ] }),
+  }, questionId, { optionIds, viaVoice: input.viaVoice === true });
+  if (!answered.ok) return answered;
   return { ok: true as const, note };
 }

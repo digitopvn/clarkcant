@@ -721,6 +721,7 @@ export async function answerQuestionForNode(
     optionIds?: unknown;
     confirmed?: unknown;
     viaVoice?: boolean;
+    symbolSignal?: AbortSignal;
     /** Only the local voice gateway holds this live restriction across the resumed turn. */
     commandLimit?: { forbidden: boolean };
     at: Instant;

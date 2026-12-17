@@ -61,7 +61,7 @@ In an approved, indexed test project called Atlas, commit one spelling in `accou
 
 With both variants in the session vocabulary, the [local lookup](../apps/runtime/src/spoken-symbol-turn.ts) checks the named branch without switching checkouts. The card lists matching names and relative paths in supported tracked source files. Matches can include references or comments. The reader gets the differences in case or a request to check the card. Say “choose number two” or “chọn số hai”, select an option directly, or say “skip”. Verify the selected name, file, branch and short commit after reload. Choosing records a reference only. No coding agent starts.
 
-Repeat the test, move the branch before answering, and verify the old answer is refused. Missing project or branch information, denied reads and incomplete scans must leave the request unassigned. The [Git reader](../packs/project-work/src/symbol-locations.ts) defines which files and repository sizes it supports. Track live recognition and speaker accuracy separately from a scripted transcript.
+Repeat the test, move the branch before answering, and verify the old answer is refused. Missing project or branch information, denied reads and incomplete scans must leave the request unassigned. The [Git reader](../packs/project-work/src/symbol-locations.ts) defines which files and repository sizes it supports. For the checked-out branch, even a line ending conversion in a candidate file can prevent an exact match. A second utterance during inspection stops the check. Repeat the request once the check has stopped. Track live recognition and speaker accuracy separately from a scripted transcript.
 
 ## Check a quick reply
 

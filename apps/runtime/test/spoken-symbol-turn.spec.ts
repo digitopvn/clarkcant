@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +11,10 @@ import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@cla
 import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
+import { WebSocket } from "ws";
+
+import { attachVoiceGateway } from "../src/voice-session.ts";
+import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
@@ -156,6 +163,71 @@ it("cancels the local Git inspection on Stop before offering any names", async (
   expect((await pending).pendingInteraction).toBeUndefined();
   noWork();
 });
+
+for (const phase of ["lookup", "selection"]) {
+  it("keeps speech received during " + phase + " out of the general agent turn", async () => {
+    const checkingAnswer = phase === "selection";
+    if (checkingAnswer) await question(en);
+    const words = checkingAnswer ? ["choose number two", "stop"] : [en, "skip"];
+    const adapter = new FixtureLiveAdapter({ words: () => words.shift() });
+    const server = createServer();
+    let unlock!: () => void;
+    const blocked = new Promise<void>((resolve) => { unlock = resolve; });
+    let entered = false;
+    let ended = false;
+    const turnTexts: string[] = [];
+    const gateway = attachVoiceGateway({
+      services, server, credential: () => "fixture", createAdapter: () => adapter,
+      recognitionContext: async () => buildRecognitionContext({ symbols: ["getUserId", "getUserID"] }),
+      pendingFor: (id) => {
+        const pending = pendingForConversation(interactionDepsFor(services, id)).at(-1);
+        return pending && { ...pending, voicePrompt: pending.prompt };
+      },
+      answer: async (input) => {
+        turnTexts.push(input.text);
+        entered = true;
+        await blocked;
+        const result = await answerSpokenSentence(services, input);
+        ended = true;
+        return result;
+      },
+      answerQuestion: async (input) => {
+        entered = true;
+        await blocked;
+        const result = await answerSpokenQuestion(services, input);
+        ended = true;
+        return result;
+      },
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const ws = new WebSocket("ws://127.0.0.1:" + (server.address() as AddressInfo).port + "/voice");
+    try {
+      const received: string[] = [];
+      ws.on("message", (bytes, binary) => { if (!binary) received.push(bytes.toString()); });
+      await once(ws, "open");
+      ws.send(JSON.stringify({ type: "auth", token: services.runtime.identity.localToken, conversationId }));
+      await expect.poll(() => received.some((frame) => JSON.parse(frame).type === "ready")).toBe(true);
+      const speak = () => { for (let index = 0; index < 10; index++) ws.send(Buffer.alloc(3200)); };
+      speak();
+      await expect.poll(() => entered).toBe(true);
+      speak();
+      await expect.poll(() => words.length).toBe(0);
+      unlock();
+      await expect.poll(() => ended).toBe(true);
+      ws.close();
+      await once(ws, "close");
+      expect(turnTexts).toEqual(checkingAnswer ? [] : [en]);
+      expect(pendingForConversation(interactionDepsFor(services, conversationId))).toHaveLength(0);
+      expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0))).not.toContain('"decision":"answered"');
+      noWork();
+    } finally {
+      unlock();
+      ws.terminate();
+      await gateway.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+}
 
 it("admits just one concurrent answer even when both choices are real", async () => {
   const card = await question();

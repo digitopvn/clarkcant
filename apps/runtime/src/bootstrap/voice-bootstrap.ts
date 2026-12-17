@@ -309,7 +309,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
 
 export async function answerSpokenQuestion(
   services: NodeServices,
-  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<{ ok: boolean; message: string }> {
   if (cancel && questionId.startsWith(SYMBOL_QUESTION)) {
     const deps = interactionDepsFor(services, conversationId);
@@ -331,6 +331,7 @@ export async function answerSpokenQuestion(
     ...(optionIds === undefined ? {} : { optionIds }),
     ...(confirmed === undefined ? {} : { confirmed }),
     viaVoice: true,
+    ...(symbolSignal ? { symbolSignal } : {}),
     origin: "person",
     commandLimit,
     at: new Date().toISOString() as never,
@@ -356,7 +357,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = imageClarification(text, attachmentRefs);
@@ -377,7 +378,7 @@ export async function answerSpokenSentence(
     ...(commandLimit ? { commandLimit } : {}),
     ...(clarification ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
-    ...(!attachmentRefs?.length && !websiteReview && !clarification ? spokenSymbolTurn(services, text, symbolCollisions) : {}),
+    ...(!attachmentRefs?.length && !websiteReview && !clarification ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal) : {}),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>

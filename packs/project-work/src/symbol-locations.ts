@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { lstat, opendir } from "node:fs/promises";
+import { constants, lstatSync, realpathSync } from "node:fs";
+import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
 import { containsSecretShape } from "@clarkcant/contracts";
@@ -50,7 +50,7 @@ async function identity(root: string, projectId: string, signal: AbortSignal) {
 }
 
 async function revision(git: Git, root: string, requested?: string) {
-  // Even a read-only status check can run a clean filter. Reject redirects and includes before inspecting the index.
+  // Configuration can change between processes. Never ask Git to convert working files, even after this check.
   const config = decode(await git("config", "--no-includes", "--list", "--name-only", "-z"));
   if (config.split("\0").some((key) => /^(?:filter\.|include(?:if)?\.|core\.(?:worktree|attributesfile|excludesfile)$)/i.test(key))) return;
   const [top, dir, common, current] = decode(await git("rev-parse", "--show-toplevel", "--absolute-git-dir",
@@ -60,22 +60,48 @@ async function revision(git: Git, root: string, requested?: string) {
   const branch = requested ?? current?.match(/^refs\/heads\/(.+)$/)?.[1];
   if (!branch || !safeBranch(branch)) return;
   const ref = "refs/heads/" + branch;
-  if (current === ref) {
-    const index = await git("ls-files", "--sparse", "-v", "-z");
-    if (index.length > 2 * 1024 * 1024 || decode(index).split("\0").some((entry) => entry && !entry.startsWith("H ")) ||
-      (await git("status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=normal")).length) return;
-  }
   // Strict shortening fails to yield the requested name when a tag or other ref makes it ambiguous.
   const record = decode(await git("-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--ignore-case", "--count=2",
     "--format=%(refname)%00%(refname:short)%00%(objecttype)%00%(symref)%00%(objectname)", ref)).trimEnd();
   const [full, short, type, alias, head] = record.split("\0");
   if (full !== ref || short !== branch || type !== "commit" || alias !== "" ||
     !head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return;
-  return { branch, head };
+  if (current === ref) {
+    const index = await git("ls-files", "--cached", "--sparse", "-v", "-z");
+    if (index.length > 2 * 1024 * 1024 || decode(index).split("\0").some((entry) => entry && !entry.startsWith("H "))) return;
+    // A staged change can be hidden by an unstaged edit restoring the same working bytes.
+    await git("diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames",
+      "--ignore-submodules=all", head, "--");
+  }
+  return { branch, head, checkedOut: current === ref };
+}
+
+/** Compare only bounded candidates. A link or junction in a parent can redirect even an unchanged file. */
+async function unchanged(root: string, path: string, expected: Buffer, signal: AbortSignal) {
+  let file = root;
+  for (const part of path.split("/")) {
+    signal.throwIfAborted();
+    if (!(await lstat(file)).isDirectory()) return false;
+    file = join(file, part);
+  }
+  const before = await lstat(file, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(expected.length)) return false;
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino ||
+      opened.ctimeNs !== before.ctimeNs || await realpath(file) !== file) return false;
+    signal.throwIfAborted();
+    const local = Buffer.alloc(expected.length);
+    const { bytesRead } = await handle.read(local);
+    return bytesRead === local.length && local.equals(expected) && (await handle.stat({ bigint: true })).ctimeNs === opened.ctimeNs;
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Limit Git to literal, regular source files from the pinned tree, including on Windows with its shorter argv. */
-async function locations(git: Git, head: string, spellings: readonly string[]) {
+async function locations(git: Git, head: string, spellings: readonly string[], signal: AbortSignal, checkout?: string) {
   const tree = await git("ls-tree", "--full-tree", "-rlz", head);
   if (tree.length > 2 * 1024 * 1024) return;
   const files = new Map<string, string>();
@@ -119,6 +145,7 @@ async function locations(git: Git, head: string, spellings: readonly string[]) {
   for (const path of candidates) {
     const bytes = await git("cat-file", "blob", files.get(path)!);
     if (bytes.includes(0)) continue;
+    if (checkout && !await unchanged(checkout, path, bytes, signal)) return;
     // Git's word boundary would also match $getUserId and can depend on the machine's locale.
     const found = new Set<string>();
     for (const [word] of decode(bytes).matchAll(/[\p{ID_Continue}$\u200c\u200d]+/gu)) {
@@ -145,14 +172,15 @@ export async function inspectSymbolLocations(input: {
     const git: Git = (...args) => managedGitBytes(root, ["--git-dir=.git", ...args], signal);
     const repositoryId = await identity(root, projectId, signal);
     if (!repositoryId) return;
+    const physicalRoot = realpathSync.native(root);
     const pinned = await revision(git, root, branch);
     if (!pinned) return;
-    const matches = await locations(git, pinned.head, spellings);
+    const matches = await locations(git, pinned.head, spellings, signal, pinned.checkedOut ? physicalRoot : undefined);
     if (!matches || await identity(root, projectId, signal) !== repositoryId) return;
     const after = await revision(git, root, branch);
-    if (!after || after.branch !== pinned.branch || after.head !== pinned.head ||
+    if (!after || after.branch !== pinned.branch || after.head !== pinned.head || after.checkedOut !== pinned.checkedOut ||
       managedRepositoryId(projectId, root) !== repositoryId || signal.aborted) return;
-    return { repositoryId, ...pinned, matches };
+    return { repositoryId, branch: pinned.branch, head: pinned.head, matches };
   } catch {
     // Git diagnostics can contain source paths.
     return undefined;

@@ -166,6 +166,24 @@ describe("project symbol locations", () => {
     expect(await inspect()).toMatchObject({ head: next, matches: [{ symbol: "getUserID", path: "src/user.ts" }] });
   });
 
+  it("rejects a same-size spelling edit and a staged change hidden by restoring the working file", async () => {
+    const file = join(root, "src/user.ts");
+    const original = readFileSync(file, "utf8");
+    writeFileSync(file, original.replace("getUserId", "getUserID"));
+    expect(await inspect({ branch: "main" })).toBeUndefined();
+    git("add", "src/user.ts");
+    writeFileSync(file, original);
+    expect(await inspect({ branch: "main" })).toBeUndefined();
+  });
+
+  it("never verifies a current occurrence through a redirected parent even when its bytes still match", async () => {
+    const source = join(root, "src");
+    const outside = join(fixture, "outside");
+    renameSync(source, outside);
+    symlinkSync(outside, source, process.platform === "win32" ? "junction" : "dir");
+    expect(await inspect()).toBeUndefined();
+  });
+
   it("never runs checkout, clean or text conversion commands from the repository", async () => {
     writeFileSync(join(root, ".gitattributes"), "*.ts filter=test diff=test\n");
     commit();
