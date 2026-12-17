@@ -1,5 +1,6 @@
 import { memo, type ReactElement } from "react";
 
+import { taskIdSchema, taskSummaryCardSchema, textBlockSchema } from "@clarkcant/contracts";
 import type { GatewayClient, Timeline, TimelineMessage } from "./api.ts";
 import { TranscriptRow } from "./transcript-row.tsx";
 import { renderBlock, type BlockActions, type SurfaceBlockRef } from "./blocks.tsx";
@@ -7,7 +8,7 @@ import { echoesCommandReceipt } from "./command-receipts.ts";
 import { repeatsDrawnSurface } from "./surface-refs.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
-import { SurfaceViewScope } from "./surface-view-state.tsx";
+import { SurfaceViewScope, useSurfaceViewState } from "./surface-view-state.tsx";
 import { WorkStepsFold } from "./work-steps-fold.tsx";
 import { countsAsStep, foldWorkSteps, isWorkBlock } from "./work-steps.ts";
 
@@ -39,6 +40,39 @@ export function hostWrittenLineKey(hostWritten: NonNullable<TimelineMessage["hos
   return hostWritten.kind === "host-continuation" ? "timeline.hostWritten.continuation" : "timeline.hostWritten.other";
 }
 
+/** Only the host's complete, single-message draft result carries a folder and branch.
+ * Never infer a location from a warning's words or from the preceding row. */
+function readmeLocation(message: TimelineMessage, conversationId: string | undefined) {
+  const [summary, folder, branch] = message.blocks;
+  if (message.role !== "assistant" || message.blocks.length !== 3 || summary?.type !== "task-summary-card" ||
+    !/^msg_[a-f0-9]{64}$/u.test(message.messageId)) return;
+  const card = taskSummaryCardSchema.safeParse(summary).data;
+  if (!card?.readmeReview || card.readmeReview.conversationId !== conversationId || card.readmeReview.runId !== card.cardId ||
+    card.outcome !== "succeeded" || card.evidence !== "verified" || !taskIdSchema.safeParse(card.taskId).success ||
+    card.gitObservations || card.websitePreview || card.websiteShots) return;
+  const place = textBlockSchema.safeParse(folder).data;
+  const ref = textBlockSchema.safeParse(branch).data;
+  if (place?.format !== "plain" || place.streaming || !place.content || ref?.format !== "plain" || ref.streaming || !ref.content) return;
+  return { folder: place.content, branch: ref.content };
+}
+
+function ReadmeLocation({ folder, branch }: { folder: string; branch: string }): ReactElement {
+  const t = useT();
+  const [open, setOpen] = useSurfaceViewState("location.open", false);
+  return (
+    <details className="cc-text-alt cc-readme-location" open={open}
+      onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
+      <summary>{t("blocks.readmeReview.location")}</summary>
+      <dl>
+        <dt>{t("blocks.readmeReview.folder")}</dt>
+        <dd><code>{folder}</code></dd>
+        <dt>{t("blocks.readmeReview.branch")}</dt>
+        <dd><code>{branch}</code></dd>
+      </dl>
+    </details>
+  );
+}
+
 /**
  * One row of the transcript: a stored user or assistant message.
  *
@@ -68,7 +102,8 @@ function TimelineMessageRowComponent({
   }
   // A block that only echoes a command receipt, or only names a widget a surface above already draws, is left out
   // before folding, so it neither splits a run nor counts in it.
-  const shown = message.blocks
+  const location = readmeLocation(message, blockActions.readmeReview?.conversationId);
+  const shown = (location ? message.blocks.slice(0, 1) : message.blocks)
     .map((block, blockIndex) => ({ block, blockIndex }))
     .filter(({ blockIndex }) => !echoesCommandReceipt(message.blocks, blockIndex) && !repeatsDrawnSurface(message.blocks, blockIndex));
   // Each block is its own surface for view state (`surface-view-state.tsx`): the message and the block's place in it,
@@ -93,6 +128,11 @@ function TimelineMessageRowComponent({
             </WorkStepsFold>
           </SurfaceViewScope>
         ),
+      )}
+      {location && (
+        <SurfaceViewScope id={`${message.messageId}#location`}>
+          <ReadmeLocation {...location} />
+        </SurfaceViewScope>
       )}
     </TranscriptRow>
   );

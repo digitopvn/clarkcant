@@ -7,6 +7,7 @@ import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
+import { hasDraftLocation } from "./task-reporting.ts";
 
 /**
  * What a crash left in the node's worktree folder, tidied at boot.
@@ -49,9 +50,9 @@ export async function sweepTaskWorktrees(
       }
     }
     sweep.kept.push({ taskId: task.taskId, path: worktree.path, branch: worktree.branch });
-    // A successful host draft already has a result notice and one location in the conversation.
+    // Only the checkout already reported with the draft is expected. Keep any other recovery visible.
     if (task.state === "succeeded" && task.origin?.kind === "interactive" && task.origin.readmeImages &&
-      messageById(services.runtime.db, task.conversationId, draftLocationMessageId(task.taskId))) continue;
+      hasDraftLocation(messageById(services.runtime.db, task.conversationId, draftLocationMessageId(task.taskId)), worktree)) continue;
     const entry = keptByTask.get(task.taskId) ?? { task, worktrees: [] };
     entry.worktrees.push(worktree);
     keptByTask.set(task.taskId, entry);

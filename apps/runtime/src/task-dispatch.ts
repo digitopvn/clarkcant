@@ -273,6 +273,8 @@ export interface TaskDispatcherDeps {
     /** Whether a worker was started for it; false for a task refused before one existed. Absent means it was. */
     ran?: boolean;
     outputs?: readonly TaskOutputFile[];
+    /** The separate checkout of a verified local README edit, for its host reply only. */
+    draftLocation?: Pick<ManagedWorktree, "path" | "branch">;
   }) => void;
   /**
    * Reported when the gate parks a dispatched run waiting for approval, instead of settling it.
@@ -1214,7 +1216,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           collectEvidence: async () => interrupted ? { ...result, summary: dispatchRefusalMessage(interrupted) } : result,
         });
         journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : outcome.outcome === "cancelled" ? "stopped" : "failed"));
-        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted);
+        const location = draft && result.verified && outcome.outcome === "succeeded"
+          ? { path: draft.tree.path, branch: draft.tree.branch } : undefined;
+        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted, location);
         return;
       }
       const context = await taskContext(task, launch);
@@ -1533,6 +1537,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     ran: boolean,
     outputs?: readonly TaskOutputFile[],
     reason?: TaskSettledReason,
+    draftLocation?: Pick<ManagedWorktree, "path" | "branch">,
   ): void {
     // Every path reports here straight after `runDispatchedTask` wrote the run's settlement, so from now on nothing this
     // run does can settle the task: an answer to one of its effects has to settle it itself.
@@ -1547,6 +1552,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       ...(reason === undefined ? {} : { reason }),
       ran,
       ...(outputs === undefined || outputs.length === 0 ? {} : { outputs }),
+      ...(draftLocation === undefined ? {} : { draftLocation }),
     });
   }
 

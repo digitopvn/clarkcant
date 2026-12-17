@@ -3,10 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { digestSchema, readmeReviewBindingSchema, readmeReviewResponseSchema } from "@clarkcant/contracts";
-import { GatewayClient } from "../src/api.ts";
+import { GatewayClient, type TimelineMessage } from "../src/api.ts";
 import { type BlockActions, CodeDiffCardBlock, ReadmeReviewView, TaskSummaryCardBlock, renderBlock } from "../src/blocks.tsx";
+import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 import { reviewedImages } from "../src/readme-preview.tsx";
+import { TimelineMessageRow } from "../src/TimelineMessageRow.tsx";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { findAll } from "./block-helpers.ts";
 
@@ -74,6 +76,53 @@ function view(review: ComponentProps<typeof ReadmeReviewView>["review"], locale:
 }
 
 describe("reviewing a recorded README draft", () => {
+  it("discloses the saved checkout only with its verified host result and keeps other recovery messages visible", () => {
+    const { draw, client, requests } = session();
+    const { actions } = draw(summary);
+    const folder = { type: "text", format: "plain", content: "/work/<draft>/task_draft", streaming: false };
+    const branch = { ...folder, content: "clarkcant/task-task_draft" };
+    function row(blocks: TimelineMessage["blocks"], locale: "vi" | "en" = "en", extra: Partial<TimelineMessage> = {}) {
+      const t = (key: MessageKey) => CATALOGS[locale][key];
+      return renderToStaticMarkup(createElement(LocaleProvider, {
+        value: { t, locale, setLocale: () => undefined },
+        children: createElement(TimelineMessageRow, {
+          message: { messageId: `msg_${"a".repeat(64)}`, role: "assistant", blocks, createdAt: summary.updatedAt, ...extra },
+          index: 0, client, blockActions: actions, settled: true, renderSurface: () => createElement("div"),
+        }),
+      }));
+    }
+    for (const locale of ["en", "vi"] as const) {
+      const html = row([summary, folder, branch], locale);
+      const [visible, details] = html.split("<details");
+      expect(visible).toContain('data-readme-review="idle"');
+      expect(visible).not.toContain("task_draft");
+      expect(details).toContain(`<summary>${locale === "vi" ? "Vị trí bản nháp README" : "README draft location"}</summary>`);
+      expect(details).not.toMatch(/ open=|href=|<draft>/u);
+      expect(details).toContain("<code>/work/&lt;draft&gt;/task_draft</code>");
+      expect(details).toContain(`<code>${branch.content}</code>`);
+    }
+    const warning = { ...folder, content: "Inspect the saved work after a conflict." };
+    for (const changed of [
+      { owner: "widget" }, { outcome: "failed" }, { outcome: "cancelled" },
+      { evidence: "contradicted" }, { evidence: "not-verified" }, { readmeReview: undefined },
+      { cardId: "run_other" }, { readmeReview: { ...binding, conversationId: "conv_other" } },
+    ]) {
+      const html = row([{ ...summary, ...changed }, warning, branch]);
+      expect(html).toContain(warning.content);
+      expect(html).not.toContain("<details");
+    }
+    for (const html of [
+      row([warning]), row([summary, warning]), row([summary, folder, branch, warning]),
+      row([summary, { ...warning, streaming: true }, branch]),
+      row([summary, warning, branch], "en", { role: "user" }),
+      row([summary, warning, branch], "en", { messageId: "msg_other" }),
+    ]) {
+      expect(html).toContain(warning.content);
+      expect(html).not.toContain("<details");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
   it("offers a keyboard button in the matching conversation without fetching or embedding the draft", () => {
     const { draw, requests } = session();
     const { html } = draw(summary);
