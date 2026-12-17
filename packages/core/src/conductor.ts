@@ -245,6 +245,8 @@ export function rejectedHostCardDiagnostic(
 
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
+  /** See UserMessageInput.commandLimit. */
+  commandLimit?: UserMessageInput["commandLimit"];
   conversationId: ConversationId;
   principal: Principal;
   text: string;
@@ -404,6 +406,8 @@ export interface ModelTurnFailure {
 }
 
 export interface UserMessageInput {
+  /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
+  commandLimit?: { forbidden: boolean };
   conversationId: ConversationId;
   principal: Principal;
   text: string;
@@ -1003,6 +1007,7 @@ async function runModelTurn(
       text: input.text,
       messageId,
       userMessageId,
+      ...(input.commandLimit ? { commandLimit: input.commandLimit } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),

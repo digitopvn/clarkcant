@@ -196,23 +196,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * first, but the same function. By the time this is called the session has already matched the words against
      * the question's own options, so nothing here has to be lenient about speech.
      */
-    answerQuestion: async ({ conversationId, questionId, text, optionIds, confirmed }) => {
-      const result = await answerQuestionForNode(deps.services, {
-        conversationId,
-        questionId,
-        principal: {
-          principalId: deps.services.runtime.identity.ownerPrincipalId,
-          kind: "user",
-          nodeId: deps.services.runtime.identity.nodeId,
-        },
-        ...(text === undefined ? {} : { text }),
-        ...(optionIds === undefined ? {} : { optionIds }),
-        ...(confirmed === undefined ? {} : { confirmed }),
-        viaVoice: true,
-        at: new Date().toISOString() as never,
-      });
-      return result.ok ? { ok: true, message: "Đã ghi câu trả lời." } : { ok: false, message: result.message };
-    },
+    answerQuestion: (input) => answerSpokenQuestion(deps.services, input),
     /**
      * What this conversation is still waiting on, in the shape the voice session reads.
      *
@@ -321,6 +305,28 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
   return { capabilities: () => voice.capabilities(), close: () => voice.close() };
 }
 
+export async function answerSpokenQuestion(
+  services: NodeServices,
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+): Promise<{ ok: boolean; message: string }> {
+  const result = await answerQuestionForNode(services, {
+    conversationId,
+    questionId,
+    principal: {
+      principalId: services.runtime.identity.ownerPrincipalId,
+      kind: "user",
+      nodeId: services.runtime.identity.nodeId,
+    },
+    ...(text === undefined ? {} : { text }),
+    ...(optionIds === undefined ? {} : { optionIds }),
+    ...(confirmed === undefined ? {} : { confirmed }),
+    viaVoice: true,
+    commandLimit,
+    at: new Date().toISOString() as never,
+  });
+  return result.ok ? { ok: true, message: "Đã ghi câu trả lời." } : { ok: false, message: result.message };
+}
+
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
 
 /**
@@ -337,7 +343,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = imageClarification(text, attachmentRefs);
@@ -355,6 +361,7 @@ export async function answerSpokenSentence(
     },
     text,
     at: spokenAt as never,
+    ...(commandLimit ? { commandLimit } : {}),
     ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,

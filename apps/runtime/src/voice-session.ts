@@ -55,6 +55,7 @@ import {
   type VoiceWidgetRun,
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
+import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
@@ -182,6 +183,7 @@ export interface VoiceGatewayOptions {
     conversationId: ConversationId;
     text: string;
     at: Instant;
+    commandLimit?: { forbidden: boolean };
     websiteReview?: WebsiteReview;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
@@ -239,6 +241,7 @@ export interface VoiceGatewayOptions {
   answerQuestion?: (input: {
     conversationId: ConversationId;
     questionId: string;
+    commandLimit: { forbidden: boolean };
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
@@ -808,6 +811,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * spoke. Chaining keeps the conversation in the order it happened.
      */
     let answerQueue: Promise<void> = Promise.resolve();
+    const outstandingAnswers = new Set<{ forbidden: boolean }>();
+    const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
+      const limit = { forbidden };
+      outstandingAnswers.add(limit);
+      return answerQueue.then(() => run(limit)).finally(() => { outstandingAnswers.delete(limit); });
+    };
 
     /** Sends a frame to the page; `false` when the socket has closed and nothing went out. */
     const send = (payload: unknown): boolean => {
@@ -1211,6 +1220,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      // Recognition can split one request across finals. Tighten this session's running and
+      // queued answers immediately, even if the next answer must wait for the first to finish.
+      const forbidden = forbidsCommands(text);
+      if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
+
       // A sentence said while something is pending is an answer, not a new request for the agent. The question need
       // not have been asked here: what is pending belongs to the conversation, so a card a click asked is answerable
       // by a sentence and a card this session asked is answerable by a click.
@@ -1349,9 +1363,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
 
         waiting = undefined;
-        answerQueue = answerQueue.then(async () => {
+        answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           const recorded = await record({
             conversationId: askIn,
+            commandLimit,
             questionId: pending.questionId,
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
@@ -1464,8 +1479,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
-      answerQueue = answerQueue
-        .then(async () => {
+      answerQueue = queueModelAnswer(
+        forbidden,
+        async (commandLimit) => {
           if (selectionFailed) return;
           // A retake without a current pair goes to the host's clarification path. An echo
           // can invalidate the original binding, never supply a replacement.
@@ -1507,6 +1523,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             conversationId: askIn,
             text,
             at,
+            commandLimit,
             ...(websiteReview ? { websiteReview } : {}),
             ...(reserved === undefined ? {} : {
               attachmentRefs: reserved.refs,
@@ -1561,20 +1578,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
           } else if (reply) say(reply);
-        })
-        .catch((cause: unknown) => {
-          if (reserved !== undefined && !accepted) {
-            rejectSelection();
-            return;
-          }
-          // A failed answer must not end the session. The microphone still works and the next sentence
-          // deserves its own attempt, so this is reported and the queue moves on.
-          send({
-            type: "error",
-            code: "VOICE_ANSWER_FAILED",
-            message: cause instanceof Error ? cause.message : "the agent could not answer",
-          });
+        },
+      ).catch((cause: unknown) => {
+        if (reserved !== undefined && !accepted) {
+          rejectSelection();
+          return;
+        }
+        // A failed answer must not end the session. The microphone still works and the next sentence
+        // deserves its own attempt, so this is reported and the queue moves on.
+        send({
+          type: "error",
+          code: "VOICE_ANSWER_FAILED",
+          message: cause instanceof Error ? cause.message : "the agent could not answer",
         });
+      });
     };
 
     let finishing = false;

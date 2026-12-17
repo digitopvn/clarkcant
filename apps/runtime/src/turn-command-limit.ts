@@ -1,5 +1,5 @@
 /**
- * Only the request and accepted steers can narrow this turn. Never scan the assembled
+ * Only the request, accepted steers and later final speech in the same session can narrow this turn. Never scan the assembled
  * prompt (history, attachments, tool output and widget text are not instructions).
  * Keep this to explicit prohibitions, independent of which language the UI uses.
  */
