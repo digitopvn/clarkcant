@@ -15,7 +15,7 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followScrollBehavior, followsAfterScroll, reportScroll, scrollAsTranscript, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { type AppIntentDecision, type ComposerReference, type WebsiteReview, parseSlashCommand, websiteReviewIntent } from "@clarkcant/contracts";
+import { type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
@@ -81,6 +81,7 @@ export interface SendOptions {
   references?: readonly ComposerReference[];
   /** Only the person's typed request or the review's Retake button may refer to an open screenshot pair. */
   readWebsiteReview?: () => WebsiteReview | undefined;
+  editWebsiteReview?: (edit: WebsiteShotEdit) => boolean;
 }
 
 export interface TurnSendDeps {
@@ -257,6 +258,19 @@ export function useTurnSend({
       const standalone = options.references !== undefined;
       // A surface's own message waits for the reply being written; only something the person typed can be a command.
       if (busy && standalone) return;
+      // Keep a local edit out of the message stream. The composer can hold unrelated files and references.
+      if (!standalone && options.editWebsiteReview) {
+        const edit = websiteShotEditIntent(trimmed);
+        if (edit) {
+          if (!conversationId || edit === "clarify" || !options.editWebsiteReview(edit)) {
+            onNotice(t("blocks.website.editUnavailable"));
+            return;
+          }
+          clearDraft();
+          onNotice(t(edit === "swap" ? "blocks.website.swapped" : edit === "undo" ? "blocks.website.restored" : "blocks.website.omitted"));
+          return;
+        }
+      }
       if (busy) {
         /*
          * A command typed while a reply is being written, "dừng lại" above all.

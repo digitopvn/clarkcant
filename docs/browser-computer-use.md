@@ -160,6 +160,12 @@ Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. C
 
 If you scroll away in a long conversation, reopen the same report to see your order, omissions and Undo history. Clark checks the selected images again. Images already attached to the current draft remain linked. These choices last only in the current conversation while the preview is available.
 
+With exactly one public pair open and loaded, type “Swap the screenshots” or “Omit the first screenshot”.
+Numbers follow the order on screen. “Undo the screenshot edit” restores the previous selection, even with one
+image left. You can also start voice with the preview visible and say one of these commands as the first sentence.
+Start voice again for another edit. If Clark cannot confirm an edit, check the order before trying again.
+Editing the selection leaves the original captures and existing draft attachments alone.
+
 To replace one image, keep just one preview open and wait for both images to load. Choose **Retake** beside the image or type “Retake the second screenshot without the sidebar.” The number follows the order shown. If you swap the initial pair, the second image is the homepage. For voice, turn on the mic with the pair in view and make this your first request. Keep the pair visible and unchanged while speaking.
 
 For a chart, say “Retake screenshot 2, only the chart, without the sidebar.” Clark looks on the selected public page for one fully visible static image or inline SVG labeled “chart” or “biểu đồ” in the main content. The label is a hint from the page. Check that the preview shows the intended chart before attaching it. If the chart is missing, ambiguous or obstructed, Clark keeps the original pair. This request cannot open a private dashboard.

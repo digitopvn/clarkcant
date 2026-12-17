@@ -3,14 +3,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayClient } from "../src/api.ts";
 import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
 import { renderBlock } from "../src/blocks.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 import { useAttachmentComposer } from "../src/use-attachment-composer.ts";
 import { useBlockActions } from "../src/use-block-actions.ts";
-import { attachWebsitePreview, WebsitePreview, websiteAttachmentState, type WebsitePreviewActions } from "../src/website-preview.tsx";
+import {
+  attachWebsitePreview, WebsitePreview, websiteAttachmentState, websiteReviewState, type WebsitePreviewActions,
+} from "../src/website-preview.tsx";
 import { websitePreviewSchema } from "../src/website-preview-bytes.ts";
 import { attachWebsiteShots, editWebsiteShots, websiteShotReceipt, type WebsiteShot } from "../src/website-preview-shots.ts";
 import { createWebsiteReviews } from "../src/website-reviews.ts";
@@ -46,13 +48,94 @@ function reviewList() {
 }
 
 describe("the numbered website review on screen", () => {
+  it("binds a local edit once to the displayed revision and allows only Undo after a remounted omission", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const { taskId, cardId, websiteShots } = pair;
+    let history: readonly WebsiteShot[][] = [websiteShots];
+    function mount() {
+      return reviews.register(reviewList().list, taskId, cardId, history.at(-1)!, true, {
+        original: history[0]!,
+        apply(change: WebsiteShotEdit) {
+          const next = editWebsiteShots(history, change);
+          if (next === history) return false;
+          history = next;
+          reviews.save(taskId, cardId, history);
+          return true;
+        },
+      });
+    }
+    const close = mount();
+    const first = reviews.captureEdit()!;
+    expect(first.revision).toBe(reviews.capture()!.review.revision);
+    expect(first.current()).toBe(true);
+    expect(first.apply("undo")).toBe(false);
+    expect(first.apply("swap")).toBe(false);
+    const swap = reviews.captureEdit()!;
+    expect(swap.apply("swap")).toBe(true);
+    expect(swap.current()).toBe(false);
+    expect(swap.apply("swap")).toBe(false);
+    close();
+    const closeSwapped = mount();
+    const omit = reviews.captureEdit()!;
+    expect(omit.revision).not.toBe(swap.revision);
+    expect(omit.apply("omit-second")).toBe(true);
+    expect(history.at(-1)).toEqual([guideShot]);
+    closeSwapped();
+
+    history = reviews.resume(taskId, cardId, structuredClone(websiteShots))!.history;
+    const closeOmitted = mount();
+    expect(reviews.capture()).toBeUndefined();
+    expect(reviews.captureEdit()!.apply("swap")).toBe(false);
+    expect(reviews.captureEdit()!.apply("omit-first")).toBe(false);
+    expect(reviews.captureEdit()!.apply("undo")).toBe(true);
+    expect(history.at(-1)).toEqual([guideShot, overviewShot]);
+    closeOmitted();
+    const closeRestored = mount();
+    expect(reviews.captureEdit()!.apply("omit-first")).toBe(true);
+    expect(history.at(-1)).toEqual([overviewShot]);
+    closeRestored();
+  });
+
+  it("rejects a hidden, ambiguous, expired or replaced edit target even when the same list returns", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const { taskId, cardId, websiteShots } = pair;
+    const one = reviewList();
+    const editor = { original: websiteShots, apply: () => { throw new Error("A stale edit reached the card"); } };
+    const mount = () => reviews.register(one.list, taskId, cardId, websiteShots, true, editor);
+    const close = mount();
+    const initial = reviews.captureEdit()!;
+    const hideOther = reviews.register(reviewList().list, "task_two", "run_two", [guideShot], false);
+    expect(reviews.captureEdit()).toBeUndefined();
+    hideOther();
+    expect(initial.apply("swap")).toBe(false);
+    const visible = reviews.captureEdit()!;
+    one.bounds.top = 300;
+    expect(visible.apply("omit-second")).toBe(false);
+    expect(reviews.captureEdit()).toBeUndefined();
+    one.bounds.top = 20;
+    const prior = reviews.captureEdit()!;
+    close();
+    const unmount = mount();
+    expect(prior.apply("omit-first")).toBe(false);
+    const fresh = reviews.captureEdit()!;
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse(binding.expiresAt));
+      expect(fresh.apply("swap")).toBe(false);
+      expect(reviews.captureEdit()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
+  });
+
   it("restores order, omission and Undo from the card without reviving a numbered selection", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
     const swapped = editWebsiteShots([pair.websiteShots], "swap");
     const close = reviews.register(reviewList().list, pair.taskId, pair.cardId, swapped.at(-1)!, true);
     const previous = reviews.capture()!;
     close();
-    const omitted = editWebsiteShots(swapped, "overview");
+    const omitted = editWebsiteShots(swapped, "omit-second");
     reviews.save(pair.taskId, pair.cardId, omitted);
 
     const fresh = structuredClone(pair.websiteShots);
@@ -87,7 +170,7 @@ describe("the numbered website review on screen", () => {
 
   it("limits edits to the original task, card, ordered bindings, conversation and preview lifetime", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
-    const edited = editWebsiteShots([pair.websiteShots], "section");
+    const edited = editWebsiteShots([pair.websiteShots], "omit-second");
     reviews.save(pair.taskId, pair.cardId, edited);
     const { taskId, cardId, websiteShots } = pair;
     expect(reviews.resume("task_other", cardId, websiteShots)).toBeUndefined();
@@ -190,12 +273,18 @@ describe("the numbered website review on screen", () => {
       [guideShot], [overviewShot, overviewShot], expired,
       [overviewShot, { ...guideShot, preview: websitePreviewSchema.parse({ ...guide, conversationId: "conv_other" }) }],
     ]) {
-      const close = reviews.register(list, summary.taskId, summary.cardId, shots, true);
+      const close = reviews.register(list, summary.taskId, summary.cardId, shots, true, {
+        original: shots, apply: () => { throw new Error("Invalid preview"); },
+      });
       expect(reviews.capture()).toBeUndefined();
+      expect(reviews.captureEdit()).toBeUndefined();
       close();
     }
-    const close = reviews.register(list, summary.taskId, summary.cardId, pair.websiteShots, false);
+    const close = reviews.register(list, summary.taskId, summary.cardId, pair.websiteShots, false, {
+      original: pair.websiteShots, apply: () => { throw new Error("Preview still loading"); },
+    });
     expect(reviews.capture()).toBeUndefined();
+    expect(reviews.captureEdit()).toBeUndefined();
     close();
   });
 });
@@ -249,7 +338,7 @@ describe("reviewing a homepage and guide", () => {
     const { draw, requests } = page(image, refused, () => { started(); return response; });
     const reviews = createWebsiteReviews(binding.conversationId);
     const actions = { ...draw(pair).actions!, reviews };
-    const history = editWebsiteShots([pair.websiteShots], "section");
+    const history = editWebsiteShots([pair.websiteShots], "omit-second");
     const controller = new AbortController();
     const batch = attachWebsiteShots(pair.taskId, history.at(-1)!, () => actions, controller.signal,
       undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, history, submitted));
@@ -277,6 +366,8 @@ describe("reviewing a homepage and guide", () => {
     const settled = attachmentReducer(chips, refused
       ? { type: "failed", id: "chip_1", reason: "Quota exceeded" }
       : { type: "stored", id: "chip_1", attachmentId: "att_one" });
+    expect(websiteReviewState(history.at(-1)!, { overview: "ready" }, websiteShotReceipt(settled, submission.files)))
+      .toBe(refused ? "ready" : "draft");
     expect(remount(settled)).toContain(`data-website-preview="${refused ? "closed" : "draft"}" aria-expanded="false" aria-disabled="false"`);
     expect(remount([])).toContain('data-website-preview="closed" aria-expanded="false" aria-disabled="false"');
     expect(requests).toHaveLength(2);
@@ -306,6 +397,16 @@ describe("reviewing a homepage and guide", () => {
     expect(remount([{ ...chips[0]!, state: "checking" }])).toContain('data-website-preview="attaching" aria-expanded="false"');
     expect(remount([{ ...chips[0]!, localImage: new File([files[0]!], files[0]!.name) }])).toContain('data-website-preview="closed"');
     expect(remount([])).toContain('data-website-preview="closed"');
+    const resumed = reviews.resume(pair.taskId, pair.cardId, pair.websiteShots)!;
+    const reopened = (retained: readonly AttachmentChip[]) => websiteReviewState(
+      resumed.history.at(-1)!, { overview: "ready", section: "ready" }, websiteShotReceipt(retained, resumed.submitted!.files),
+    );
+    expect(reopened(chips)).toBe("draft");
+    expect(reopened([{ ...chips[0]!, state: "checking" }])).toBe("attaching");
+    const remaining = attachmentReducer(chips, { type: "remove", id: "chip_0" });
+    expect(reopened(remaining)).toBe("partial");
+    expect(reopened(attachmentReducer(remaining, { type: "remove", id: "chip_1" }))).toBe("ready");
+    expect(reopened(attachmentReducer(chips, { type: "sent", chipIds: ["chip_0", "chip_1"] }))).toBe("ready");
     expect(reviews.capture()).toBeUndefined();
     expect(requests).toHaveLength(4);
   });
@@ -338,9 +439,9 @@ describe("reviewing a homepage and guide", () => {
     const actions = draw(pair).actions!;
     const initial = [pair.websiteShots];
     const swapped = editWebsiteShots(initial, "swap");
-    const omitted = editWebsiteShots(swapped, "section");
+    const omitted = editWebsiteShots(swapped, "omit-first");
     expect(omitted.at(-1)).toEqual([overviewShot]);
-    expect(editWebsiteShots(omitted, "overview")).toBe(omitted);
+    expect(editWebsiteShots(omitted, "omit-first")).toBe(omitted);
     const restored = editWebsiteShots(omitted, "undo");
     expect(restored.at(-1)).toEqual([guideShot, overviewShot]);
     expect(editWebsiteShots(restored, "undo")).toEqual(initial);
@@ -368,7 +469,7 @@ describe("reviewing a homepage and guide", () => {
       .rejects.toThrow("digest changed");
     expect(rejected).toEqual([guideShot]);
     expect(requests).toHaveLength(2);
-    const selected = editWebsiteShots([pair.websiteShots], "section").at(-1)!;
+    const selected = editWebsiteShots([pair.websiteShots], "omit-second").at(-1)!;
     const files = await attachWebsiteShots(pair.taskId, selected, () => actions, signal);
     expect(files?.map((file) => file.name)).toEqual(["website-homepage.png"]);
     expect(requests).toHaveLength(4);

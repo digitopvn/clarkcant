@@ -265,6 +265,17 @@ The origin stays with the work it started:
   utterance can use the pair. On `freeze-website-review`, reply within two seconds with
   `{ type: "website-review-current", requestId, current }`. Echo the request ID and set `current` to `true` only if
   the same pair stayed visible and unchanged. The reply cannot substitute another pair.
+- To edit the selection locally, a person’s page may also offer `websiteEdit` with `version: 1` and an opaque
+  `revision` in the same auth frame. Use the revision of the visible `websiteReview` pair. With one image left,
+  omit the pair and offer only Undo. Require `websiteEditVersion: 1` in `ready`. This signals protocol support.
+  Pending questions and approvals take precedence. Only the first utterance can target a preview.
+- On `freeze-website-edit`, return `{ type: "website-edit-current", requestId, current }` within two seconds.
+  Confirm only an unchanged, visible, editable selection. Check it again on the matching
+  [`apply-website-edit`](../packages/contracts/src/website-review.ts) with the same request ID and revision.
+  Apply at most one of `swap`, `omit-first`, `omit-second` or `undo` within two seconds of confirmation. Reply with
+  `{ type: "website-edit-result", requestId, applied }`. Without a matching receipt the outcome is uncertain.
+  Never replay an edit. Edits and retakes consume the same opportunity. A typed edit stays in the composer
+  client and uses the same local action as a button. Neither route grants capture, storage or sharing access.
 - The [host](../apps/runtime/src/website-capture-task.ts) checks both digests and rechecks read and capture
   permissions for the source and the retake. The review grants no access. Retries cannot create a second
   retake task for the same source card. On success, use the new card’s task ID for both previews. The other

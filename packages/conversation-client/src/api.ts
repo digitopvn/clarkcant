@@ -1145,7 +1145,7 @@ export class GatewayClient {
       events: VoiceSessionEvents;
     } & Pick<
       StartVoiceSessionOptions,
-      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "signal"
+      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "websiteEdit" | "signal"
     >,
   ): Promise<VoiceSession> {
     return startVoiceSession({ ...options, nodeBaseUrl: this.#baseUrl, token: this.#token });

@@ -1,4 +1,4 @@
-import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
@@ -57,13 +57,15 @@ export function validWebsiteSelection(shots: readonly WebsiteShot[]): boolean {
 
 /** Only the order and selection change. A preview always keeps its original identity. */
 export function editWebsiteShots(
-  history: readonly WebsiteShot[][], edit: "swap" | "undo" | WebsiteShot["slot"],
+  history: readonly WebsiteShot[][], edit: WebsiteShotEdit,
 ): readonly WebsiteShot[][] {
   if (edit === "undo") return history.length > 1 ? history.slice(0, -1) : history;
   const selected = history.at(-1);
   if (selected?.length !== 2) return history;
-  const next = edit === "swap" ? selected.toReversed() : selected.filter(({ slot }) => slot !== edit);
-  return [...history, next];
+  if (edit === "swap") return [...history, selected.toReversed()];
+  if (edit === "omit-first") return [...history, [selected[1]!]];
+  if (edit === "omit-second") return [...history, [selected[0]!]];
+  return history;
 }
 
 /** Recheck every selected binding before the composer stores any bytes. Never upload the displayed URL. */

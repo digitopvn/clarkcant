@@ -22,16 +22,19 @@ import {
   type VoiceCapabilities,
   type VoiceState,
   type WebsiteReview,
+  type WebsiteShotEdit,
   VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
+  websiteEditBindingSchema,
   websiteReviewIntent,
   websiteReviewSchema,
+  websiteShotEditIntent,
   nowInstant,
 } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
-import { latestMessages } from "@clarkcant/storage";
+import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
@@ -77,20 +80,24 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
- *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
  *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
  *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
+ *   `{ type: "website-edit-current", requestId, current }`
+ *   `{ type: "website-edit-result", requestId, applied }` — result of that same request on this page
  *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, playbackVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion? }`
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "freeze-website-review", requestId }`
+ *   `{ type: "freeze-website-edit", requestId }`
+ *   `{ type: "apply-website-edit", requestId, revision, edit }`
  *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
  *   `{ type: "state", state }`
@@ -616,8 +623,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let selection: SpokenFiles | undefined;
     let picks: VoiceAttachmentPicks | undefined;
     let pickContextCurrent: (() => boolean) | undefined;
-    let review: { binding: WebsiteReview; current: () => boolean; utteranceId?: string } | undefined;
-    let reviewReply: ((reply?: Record<string, unknown>) => void) | undefined;
+    let review: {
+      binding: WebsiteReview | undefined;
+      editRevision: string | undefined;
+      current: () => boolean;
+      utteranceId?: string;
+    } | undefined;
+    let reviewReply: { type: string; settle: (reply?: Record<string, unknown>) => void } | undefined;
     let previousImages: PreviousImages | undefined;
     let sentence = 0;
     let selectionFailed = false;
@@ -841,7 +853,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const forgetReview = (): void => {
       review = undefined;
-      reviewReply?.();
+      reviewReply?.settle();
     };
     // An intervening utterance can begin while the first final is still being settled or confirmed.
     const hearReview = (id: string): void => {
@@ -849,17 +861,56 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       review.utteranceId ??= id;
       if (review.utteranceId !== id || reviewReply) forgetReview();
     };
-    const freezeReview = (): Promise<boolean> => new Promise((resolve) => {
-      const requestId = randomUUID();
+    const reviewCurrent = () => currentSession() && !muted && sentence === 1 && review?.current();
+    // A repeated check cannot double as a receipt. A missing or malformed receipt leaves the outcome unknown.
+    const reviewExchange = (request:
+      | { type: "freeze-website-review" | "freeze-website-edit"; requestId: string }
+      | { type: "apply-website-edit"; requestId: string; revision: string; edit: WebsiteShotEdit },
+    ): Promise<boolean | undefined> => new Promise((resolve) => {
+      const type = request.type === "freeze-website-review" ? "website-review-current"
+        : request.type === "freeze-website-edit" ? "website-edit-current" : "website-edit-result";
+      const flag = type === "website-edit-result" ? "applied" : "current";
       const deadline = performance.now() + REVIEW_TIMEOUT_MS;
-      const timer = setTimeout(() => reviewReply?.(), REVIEW_TIMEOUT_MS);
-      reviewReply = (reply) => {
+      const settle = (reply?: Record<string, unknown>) => {
         clearTimeout(timer);
         reviewReply = undefined;
-        resolve(performance.now() < deadline && isDeepStrictEqual(reply, { type: "website-review-current", requestId, current: true }));
+        const value = reply?.[flag];
+        resolve(typeof value === "boolean" && performance.now() < deadline &&
+          isDeepStrictEqual(reply, { type, requestId: request.requestId, [flag]: value }) ? value : undefined);
       };
-      if (!send({ type: "freeze-website-review", requestId })) reviewReply();
+      const timer = setTimeout(settle, REVIEW_TIMEOUT_MS);
+      reviewReply = { type, settle };
+      if (!send(request)) settle();
     });
+
+    const editReview = async (edit: WebsiteShotEdit | "clarify", epoch: number): Promise<string> => {
+      const english = locale() === "en";
+      if (edit === "clarify") return english
+        ? "Which change do you want? Use Swap order, Omit or Undo in the screenshot preview."
+        : "Bạn muốn thay đổi gì? Hãy chọn Đổi thứ tự, Bỏ ảnh hoặc Hoàn tác trong bản xem trước ảnh chụp màn hình.";
+      const requestId = randomUUID();
+      const revision = review?.editRevision;
+      const current = () => epoch === inputEpoch && reviewCurrent();
+      if (!revision || (!review?.binding && edit !== "undo") || !current() ||
+        !await reviewExchange({ type: "freeze-website-edit", requestId }) || !current()) {
+        return english
+          ? "I couldn’t match the screenshot preview. Use its controls or start voice again with one preview open."
+          : "Mình chưa xác định được bản xem trước ảnh chụp màn hình. Bạn có thể dùng các nút ở đó hoặc mở một bản xem trước rồi bật lại mic.";
+      }
+      const applied = await reviewExchange({ type: "apply-website-edit", requestId, revision, edit });
+      if (applied === undefined) return english
+        ? "I couldn’t confirm the change. Check the screenshot preview before trying again."
+        : "Mình chưa xác nhận được thay đổi. Hãy kiểm tra bản xem trước ảnh chụp màn hình trước khi thử lại.";
+      if (!applied) return english
+        ? "I didn’t change the screenshots. Check the preview and use its controls."
+        : "Mình chưa thay đổi ảnh chụp màn hình. Hãy kiểm tra và dùng các nút trong bản xem trước.";
+      switch (edit) {
+        case "swap": return english ? "Swapped the screenshots." : "Đã đổi chỗ hai ảnh chụp màn hình.";
+        case "omit-first": return english ? "Omitted the first screenshot." : "Đã bỏ ảnh chụp màn hình thứ nhất.";
+        case "omit-second": return english ? "Omitted the second screenshot." : "Đã bỏ ảnh chụp màn hình thứ hai.";
+        case "undo": return english ? "Undid the screenshot edit." : "Đã hoàn tác chỉnh sửa ảnh chụp màn hình.";
+      }
+    };
 
     const discardPicks = (): void => {
       if (closing) return;
@@ -939,7 +990,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       settle = setTimeout(() => {
         settle = undefined;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText)) askLive(now());
+        if (!picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
@@ -1041,7 +1092,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               options.onRecognition?.(settled.provenance);
             }
           }
-          if (utterance.settledBy === "session-end" && websiteReviewIntent(text)) return;
+          if (utterance.settledBy === "session-end" && (websiteReviewIntent(text) || websiteShotEditIntent(text))) return;
           dispatchSentence(text, utterance.at, playbackOnly, onset.epoch);
         })
         .catch(dispatchFailed);
@@ -1233,7 +1284,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
       const pending = waiting ?? options.pendingFor?.(askIn);
       const reviewIntent = websiteReviewIntent(text);
-      if (!reviewIntent || reviewIntent === "clarify" || pending || waitingWidget || waitingIntent) forgetReview();
+      const editIntent = websiteShotEditIntent(text);
+      if ((!reviewIntent && !editIntent) || reviewIntent === "clarify" || editIntent === "clarify" ||
+        pending || waitingWidget || waitingIntent) forgetReview();
+      // Preview edits stay on this page. Even an unavailable edit cannot answer a question,
+      // consume selected files, run an app command or turn into an agent request.
+      if (editIntent) {
+        if (pickContextCurrent) return discardPicks();
+        answerQueue = answerQueue.then(async () => {
+          const said = await editReview(editIntent, epoch).finally(forgetReview);
+          if (!currentSession()) return;
+          send({ type: "transcript", role: "assistant", text: said, final: true });
+          say(said);
+        }).catch(dispatchFailed);
+        return;
+      }
       // A delayed transcript or a page's playback report cannot decide a pending question.
       if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
@@ -1487,9 +1552,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           // can invalidate the original binding, never supply a replacement.
           let websiteReview: WebsiteReview | undefined;
           if (reviewIntent) {
-            const current = () => !closing && !muted && active?.sessionId === sessionId &&
-              ws.readyState === ws.OPEN && sentence === 1 && review?.current();
-            if (current() && await freezeReview() && current()) websiteReview = review?.binding;
+            if (review?.binding && reviewCurrent() &&
+              await reviewExchange({ type: "freeze-website-review", requestId: randomUUID() }) && reviewCurrent()) {
+              websiteReview = review.binding;
+            }
             forgetReview();
             if (closing || ws.readyState !== ws.OPEN) return;
           }
@@ -1653,8 +1719,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       const control = safeJson(data.toString());
-      if (control?.["type"] === "website-review-current") {
-        reviewReply?.(control);
+      if (reviewReply && control?.["type"] === reviewReply.type) {
+        reviewReply.settle(control);
         return;
       }
       if (control?.["type"] === "attachment-pick") {
@@ -1773,13 +1839,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
       }
 
-      const reviewOffered = message["websiteReview"] !== undefined && options.answer !== undefined &&
-        !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
-      if (reviewOffered && conversationId) {
-        const parsed = websiteReviewSchema.safeParse(message["websiteReview"]);
-        if (parsed.success && parsed.data.conversationId === conversationId) {
+      const canReview = options.answer !== undefined && !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
+      const reviewOffered = canReview && message["websiteReview"] !== undefined;
+      // A valid offer negotiates the protocol even when a pending question needs the microphone.
+      // Only a current conversation can keep a target for the first utterance.
+      let editOffered = false;
+      if (canReview && conversationId && (reviewOffered || message["websiteEdit"] !== undefined)) {
+        const pair = websiteReviewSchema.safeParse(message["websiteReview"]).data;
+        const binding = pair?.conversationId === conversationId ? pair : undefined;
+        const edit = websiteEditBindingSchema.safeParse(message["websiteEdit"]).data;
+        const editRevision = edit && (!reviewOffered || binding?.revision === edit.revision) &&
+          getConversation(options.services.runtime.db, conversationId) ? edit.revision : undefined;
+        editOffered = editRevision !== undefined;
+        if (binding || editRevision) {
           const current = unchangedConversation(conversationId);
-          if (current()) review = { binding: parsed.data, current };
+          if (current()) review = { binding, editRevision, current };
         }
       }
 
@@ -2003,6 +2077,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       };
       watchInput(adapter);
       if (recognizer) watchInput(recognizer);
+      if (review?.editRevision && !review.current()) forgetReview();
       gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
@@ -2010,6 +2085,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
         ...(reviewOffered ? { websiteReviewVersion: 1 } : {}),
+        ...(editOffered ? { websiteEditVersion: 1 } : {}),
         inputSampleRateHz: 16000,
         outputSampleRateHz: 24000,
         // Reported rather than assumed, so a client that opened voice without a conversation knows

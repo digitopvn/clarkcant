@@ -21,6 +21,37 @@ function reviewCommand(text: string): string {
     .replace(/(?: please| nhé| nha| giúp mình| giúp tôi)?[.!]?$/u, "");
 }
 
+/** Local edits need no image data or capture authority. An omitted shot can still be restored. */
+export const websiteShotEditSchema = z.enum(["swap", "omit-first", "omit-second", "undo"]);
+export type WebsiteShotEdit = z.infer<typeof websiteShotEditSchema>;
+export const websiteEditBindingSchema = z.strictObject({
+  version: z.literal(1),
+  revision: websiteReviewSchema.shape.revision,
+});
+export const websiteEditRequestSchema = z.strictObject({
+  type: z.literal("apply-website-edit"),
+  requestId: z.string().min(1).max(128),
+  revision: websiteEditBindingSchema.shape.revision,
+  edit: websiteShotEditSchema,
+});
+
+/** Only direct commands naming screenshots qualify. Bare Undo and ordinary photos belong to other workflows. */
+export function websiteShotEditIntent(text: string): WebsiteShotEdit | "clarify" | undefined {
+  const command = reviewCommand(text);
+  if (/^(?:(?:swap|switch) (?:the )?(?:two )?screen ?shots|(?:đổi chỗ|đảo thứ tự) (?:hai|2) (?:ảnh|hình) (?:chụp )?màn hình)$/u.test(command)) return "swap";
+  if (/^(?:undo (?:the )?screen ?shot edit|hoàn tác chỉnh sửa (?:ảnh|hình) (?:chụp )?màn hình)$/u.test(command)
+    || command === "khôi phục danh sách ảnh chụp màn hình trước đó") return "undo";
+  const omit = /^(?:(?:omit|remove) (?:the )?(?:(first|second) screen ?shot|screen ?shot (?:number )?#?([12]|one|two))|bỏ (?:ảnh|hình) (?:chụp )?màn hình (?:thứ |số )?#?([12]|một|hai|nhất))$/u.exec(command);
+  if (omit) return /^(?:second|two|hai|2)$/u.test(omit[1] ?? omit[2] ?? omit[3]!) ? "omit-second" : "omit-first";
+  // A different object or destination (for example screenshots in a README) belongs to the agent.
+  const target = /^(?:(?:swap|switch|omit|remove|undo) (?:the )?(?:(?:first|second|third|two) )?screen ?shots?(?: edit)?|(?:đổi chỗ|đảo thứ tự|bỏ|hoàn tác chỉnh sửa) (?:(?:hai|2) )?(?:ảnh|hình) (?:chụp )?màn hình)/u.exec(command);
+  if (target) {
+    const suffix = command.slice(target[0].length);
+    if (/^(?:$|[?.,!;:\n]| (?:and|or|then|và|hoặc|rồi|hay)(?: |$)| (?:number |số |thứ )?(?:#?\d+|one|two|three|một|hai|ba|nhất)(?:$|[?.,!;:\n]| (?:and|or|then|và|hoặc|rồi|hay) ))/u.test(suffix)) return "clarify";
+  }
+  return undefined;
+}
+
 /** A dashboard retry refers to the original pair. It never selects a public image or grants capture. */
 export function websiteReviewIntent(text: string): ReturnType<typeof websiteRetakeIntent> | { dashboardRetry: true } {
   const command = reviewCommand(text);

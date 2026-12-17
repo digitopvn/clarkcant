@@ -5,8 +5,58 @@ import { describe, expect, it } from "vitest";
 import { GatewayClient } from "../src/api.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS } from "../src/i18n/messages.ts";
-import { VoiceOverlay, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
+import { VoiceOverlay, VoiceReviewOutcome, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
+
+it("keeps the visible screenshot in view when only an edit can be undone", () => {
+  const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+    client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+    conversationId: "conv_site",
+    websiteEdit: { revision: "rev_1", current: () => true, apply: () => true },
+    onClose: () => undefined,
+  }));
+  expect(markup).toContain('data-voice-collapsed="true"');
+  expect(markup).toContain('<p class="cc-voice-review-outcome" role="status" aria-atomic="true"></p>');
+  expect(markup).toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
+  expect(markup).not.toContain("rev_1");
+});
+
+describe("the compact screenshot review", () => {
+  it("leaves an ordinary minimized session unchanged", () => {
+    const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+      client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+      conversationId: "conv_site", startCollapsed: true, onClose: () => undefined,
+    }));
+    expect(markup).not.toContain("cc-voice-review-outcome");
+    expect(markup).not.toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
+  });
+
+  const outcome = (latest: VoiceTranscriptUpdate, problem?: string) =>
+    renderToStaticMarkup(createElement(VoiceReviewOutcome, { latest, problem }));
+
+  it.each(["Swapped the screenshots.", "Mình chưa xác nhận được thay đổi.", "I didn’t change the screenshots."])(
+    "announces the final reply as received (%s)", (text) => {
+      const markup = outcome({ role: "assistant", final: true, text });
+      expect(markup).toContain('role="status" aria-atomic="true"');
+      expect(markup).toContain(text);
+    },
+  );
+
+  it("keeps interim updates and user speech out of the live region and gives errors priority", () => {
+    expect(outcome({ role: "assistant", final: false, text: "Swapped" })).not.toContain("Swapped");
+    expect(outcome({ role: "user", final: true, text: "Swap screenshots" })).not.toContain("Swap screenshots");
+    const failure = outcome({ role: "assistant", final: true, text: "Swapped." }, "Connection failed.");
+    expect(failure).toContain("Connection failed.");
+    expect(failure).not.toContain("Swapped.");
+  });
+
+  it("keeps the native Orb controls clear and still announces the outcome", () => {
+    const markup = renderToStaticMarkup(createElement(VoiceReviewOutcome, {
+      latest: { role: "assistant", final: true, text: "Check the preview." }, nativeCollapsed: true, problem: undefined,
+    }));
+    expect(markup).toContain('<p class="cc-sr-only" role="status" aria-atomic="true">Check the preview.</p>');
+  });
+});
 
 describe("the selected file announcement", () => {
   it.each(["en", "vi"] as const)("offers unselected files while connecting and describes how to correct a pick in %s", (locale) => {

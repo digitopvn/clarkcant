@@ -1,9 +1,15 @@
-import { websiteReviewSchema, type WebsiteReview } from "@clarkcant/contracts";
+import { websiteReviewSchema, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
 
 export interface WebsiteReviewSelection {
   review: WebsiteReview;
   current: () => boolean;
+}
+
+export interface WebsiteEditSelection {
+  revision: string;
+  current: () => boolean;
+  apply: (edit: WebsiteShotEdit) => boolean;
 }
 
 /** VirtualTranscript keeps overscan and focused rows mounted. Only the visible part of the scroll area counts. */
@@ -32,7 +38,11 @@ export function createWebsiteReviews(conversationId: string | undefined) {
     slots: WebsiteShot["slot"][][];
     submitted: WebsiteSubmission | undefined;
   }>();
-  const open = new Map<HTMLElement, { expires: number; review: WebsiteReview | undefined }>();
+  const open = new Map<HTMLElement, {
+    expires: number;
+    review: WebsiteReview | undefined;
+    edit: Pick<WebsiteEditSelection, "revision" | "apply"> | undefined;
+  }>();
   let generation = 0;
   function invalidate(): void { generation += 1; }
 
@@ -57,15 +67,24 @@ export function createWebsiteReviews(conversationId: string | undefined) {
     };
   }
 
-  function register(list: HTMLElement, taskId: string, cardId: string, shots: readonly WebsiteShot[], ready: boolean) {
+  function register(
+    list: HTMLElement, taskId: string, cardId: string, shots: readonly WebsiteShot[], ready: boolean,
+    editor?: { original: readonly WebsiteShot[]; apply: WebsiteEditSelection["apply"] },
+  ) {
     const expires = Date.parse(shots[0]!.preview.expiresAt);
-    const review = ready && shots.length === 2 && shots.every(({ preview }) =>
+    // An omission leaves one reader. Validate its original pair for Undo without exposing a retake.
+    const pair = shots.length === 1 && editor?.original.includes(shots[0]!) ? editor.original : shots;
+    const verified = ready && pair.length === 2 && pair.every(({ preview }) =>
       preview.conversationId === conversationId && Date.parse(preview.expiresAt) === expires)
       ? websiteReviewSchema.safeParse({
         version: 1, taskId, cardId, conversationId, revision: crypto.randomUUID(),
-        shots: shots.map(({ slot, preview }) => ({ slot, digest: preview.digest })),
+        shots: pair.map(({ slot, preview }) => ({ slot, digest: preview.digest })),
       }).data : undefined;
-    open.set(list, { expires, review });
+    open.set(list, {
+      expires,
+      review: shots.length === 2 ? verified : undefined,
+      edit: verified && editor && { revision: verified.revision, apply: editor.apply },
+    });
     let showing = visible(list);
     if (showing) invalidate();
     // Leaving the viewport and coming back during speech must not revive the earlier selection.
@@ -85,18 +104,36 @@ export function createWebsiteReviews(conversationId: string | undefined) {
     };
   }
 
-  function soleReview(target?: HTMLElement): WebsiteReview | undefined {
+  function soleReview(target?: HTMLElement) {
     const displayed = [...open].filter(([list, { expires }]) => expires > Date.now() && visible(list));
     const only = displayed[0];
-    return displayed.length === 1 && only && (!target || target === only[0]) ? only[1].review : undefined;
+    return displayed.length === 1 && only && (!target || target === only[0]) ? only[1] : undefined;
   }
 
   function capture(target?: HTMLElement): WebsiteReviewSelection | undefined {
-    const review = soleReview(target);
+    const review = soleReview(target)?.review;
     const captured = generation;
-    return review && { review, current: () => generation === captured && soleReview() === review };
+    return review && { review, current: () => generation === captured && soleReview()?.review === review };
   }
-  return { save, resume, register, capture };
+
+  function captureEdit(): WebsiteEditSelection | undefined {
+    const entry = soleReview();
+    const edit = entry?.edit;
+    if (!edit) return;
+    const captured = generation;
+    let used = false;
+    const current = () => !used && generation === captured && soleReview() === entry;
+    return {
+      revision: edit.revision,
+      current,
+      apply(change) {
+        const allowed = current();
+        used = true;
+        return allowed && (change === "undo" || !!entry.review) && edit.apply(change);
+      },
+    };
+  }
+  return { save, resume, register, capture, captureEdit };
 }
 
 export type WebsiteReviews = ReturnType<typeof createWebsiteReviews>;

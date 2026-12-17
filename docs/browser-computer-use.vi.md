@@ -160,6 +160,12 @@ Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem tr�
 
 Nếu đã cuộn ra xa trong cuộc trò chuyện dài, hãy mở lại báo cáo đó để xem thứ tự, các ảnh đã bỏ và lịch sử hoàn tác. Clark kiểm tra lại ảnh đã chọn và nhận ra những ảnh đã đính kèm vào bản nháp hiện tại. Các lựa chọn này chỉ được giữ trong cuộc trò chuyện hiện tại khi ảnh còn xem được.
 
+Khi chỉ mở một cặp ảnh công khai đã tải xong, gõ “Đổi chỗ hai ảnh chụp màn hình” hoặc “Bỏ ảnh chụp màn hình
+thứ hai”. Thứ tự tính theo vị trí trên màn hình. “Khôi phục danh sách ảnh chụp màn hình trước đó” hoàn tác
+thay đổi gần nhất, kể cả khi chỉ còn một ảnh. Bạn cũng có thể bật mic trong lúc xem ảnh và nói một trong các câu trên
+ngay ở lượt đầu tiên. Để sửa tiếp bằng lời, hãy mở lại phiên thoại. Nếu Clark chưa xác nhận được thay đổi,
+hãy kiểm tra thứ tự trước khi thử lại. Ảnh gốc và các tệp đã đính kèm vào bản nháp vẫn nguyên vẹn.
+
 Để thay một ảnh, chỉ mở một bản xem trước và chờ cả hai ảnh tải xong. Chọn **Chụp lại** bên cạnh ảnh hoặc gõ “Chụp lại hình thứ hai, bỏ thanh bên.” Số thứ tự tính theo vị trí trên màn hình. Nếu bạn đổi chỗ hai ảnh ban đầu, ảnh thứ hai là ảnh trang chủ. Nếu dùng giọng nói, hãy bật mic khi đang xem cặp ảnh và nói yêu cầu này ngay ở lượt đầu tiên. Trong lúc nói, hãy giữ cặp ảnh trên màn hình và giữ nguyên thứ tự.
 
 Để chỉ chụp biểu đồ, hãy nói “Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.” Trong phần nội dung chính của trang công khai đã chọn, Clark tìm một ảnh tĩnh hoặc hình SVG nội tuyến hiện đầy đủ, có nhãn chứa “chart” hoặc “biểu đồ”. Nhãn do trang cung cấp nên bạn cần kiểm tra lại ảnh trước khi đính kèm. Nếu không tìm thấy, có nhiều biểu đồ hoặc hình bị che, Clark giữ nguyên cặp ảnh ban đầu. Yêu cầu này không mở được dashboard riêng tư.

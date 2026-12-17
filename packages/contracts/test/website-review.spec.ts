@@ -1,7 +1,62 @@
 import { describe, expect, it } from "vitest";
 
 import { intentOriginSchema } from "../src/tasks.ts";
-import { websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
+import { websiteEditBindingSchema, websiteEditRequestSchema, websiteShotEditIntent, websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
+
+describe("editing the local screenshot selection", () => {
+  it.each([
+    ["Swap the screenshots.", "swap"],
+    ["Clark, please switch the two screenshots!", "swap"],
+    ["Đổi chỗ hai ảnh chụp màn hình.", "swap"],
+    ["Đảo thứ tự hai ảnh màn hình nhé!".normalize("NFD"), "swap"],
+    ["Omit the first screenshot.", "omit-first"],
+    ["Remove screenshot number 2.", "omit-second"],
+    ["Bỏ ảnh chụp màn hình thứ hai.", "omit-second"],
+    ["Bỏ hình màn hình số 1.", "omit-first"],
+    ["Undo the screenshot edit.", "undo"],
+    ["Hoàn tác chỉnh sửa ảnh chụp màn hình.", "undo"],
+    ["Khôi phục danh sách ảnh chụp màn hình trước đó.", "undo"],
+  ])("recognises a single named operation in %s", (text, edit) => {
+    expect(websiteShotEditIntent(text)).toBe(edit);
+    expect(websiteReviewIntent(text)).toBeUndefined();
+  });
+
+  it("refuses a second instruction, an uncertain ordinal or missing scope", () => {
+    for (const text of [
+      "Swap the screenshots and upload them.", "Swap the screenshots?", "Omit screenshots 1 and 2.",
+      "Bỏ ảnh chụp màn hình thứ ba.", "Bỏ ảnh chụp màn hình.", "Undo screenshot edit.\nDelete my files.",
+    ]) expect(websiteShotEditIntent(text), text).toBe("clarify");
+    for (const text of [
+      "Hoàn tất chỉnh sửa ảnh chụp màn hình.", "Phím tắt chỉnh sửa ảnh chụp màn hình.",
+      "Undo", "Hoàn tác", "Delete the first file.", "Swap the pictures.", "Bỏ ảnh số hai.",
+      "Do not swap the screenshots.", "Explain how to omit the first screenshot.", "Chụp lại số 2, bỏ sidebar.",
+      "Bỏ sidebar khỏi ảnh chụp màn hình.", "Retry the dashboard screenshot.",
+    ]) expect(websiteShotEditIntent(text), text).toBeUndefined();
+  });
+
+  it("leaves a request explicitly targeting something outside the preview to the normal route", () => {
+    for (const text of [
+      "Remove screenshots from the README.", "Omit the first screenshot in the document.",
+      "Bỏ ảnh chụp màn hình khỏi README.", "Đổi chỗ hai ảnh màn hình trong tệp báo cáo.",
+      "Remove screenshot annotations.", "Swap the screenshots in the presentation.",
+    ]) expect(websiteShotEditIntent(text), text).toBeUndefined();
+  });
+
+  it("binds a closed set of operations to one opaque revision without URLs or authority", () => {
+    const binding = { version: 1, revision: "original" };
+    const request = { type: "apply-website-edit", requestId: "req", revision: binding.revision, edit: "undo" };
+    expect(websiteEditBindingSchema.parse(binding)).toEqual(binding);
+    expect(websiteEditRequestSchema.parse(request)).toEqual(request);
+    expect(websiteEditBindingSchema.safeParse({ ...binding, version: 2 }).success).toBe(false);
+    for (const extra of [{ revision: "" }, { revision: "x".repeat(129) }, { url: "https://example.org" }]) {
+      expect(websiteEditBindingSchema.safeParse({ ...binding, ...extra }).success).toBe(false);
+      expect(websiteEditRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+    }
+    for (const extra of [{ requestId: "" }, { edit: "attach" }, { edit: "retake" }, { type: "freeze-website-edit" }]) {
+      expect(websiteEditRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+    }
+  });
+});
 
 describe("a request about the website review", () => {
   it("recognizes only a direct dashboard screenshot retry and never treats it as a numbered retake", () => {

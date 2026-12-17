@@ -273,6 +273,18 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Chỉ lượt nói đầu tiên được dùng cặp ảnh này. Khi nhận `freeze-website-review`, hãy trả lời trong hai giây
   bằng `{ type: "website-review-current", requestId, current }`. Gửi lại đúng mã yêu cầu và chỉ đặt `current`
   thành `true` nếu cặp ảnh vẫn hiển thị liên tục và không thay đổi. Phản hồi này không thể chọn cặp ảnh khác.
+- Để sửa danh sách ngay trên trang, ứng dụng của người dùng có thể gửi thêm `websiteEdit` với `version: 1`
+  và mã `revision` trong cùng khung xác thực. Dùng mã phiên bản của cặp ảnh `websiteReview` đang hiển thị.
+  Khi còn một ảnh, bỏ trường chứa cặp ảnh và chỉ cho phép hoàn tác. Kiểm tra `websiteEditVersion: 1` trong
+  `ready` để biết máy chủ hỗ trợ giao thức. Câu hỏi và yêu cầu phê duyệt đang chờ được ưu tiên.
+  Chỉ lượt nói đầu tiên có thể thao tác trên bản xem trước.
+- Khi nhận `freeze-website-edit`, trả lời bằng `{ type: "website-edit-current", requestId, current }` trong hai giây.
+  Chỉ xác nhận khi danh sách vẫn hiển thị, chưa thay đổi và cho phép sửa. Kiểm tra lại khi nhận
+  [`apply-website-edit`](../packages/contracts/src/website-review.ts) có cùng mã yêu cầu và phiên bản.
+  Trong hai giây kể từ khi xác nhận, thực hiện tối đa một thao tác `swap`, `omit-first`, `omit-second` hoặc `undo`.
+  Trả về `{ type: "website-edit-result", requestId, applied }`. Nếu thiếu phản hồi khớp, kết quả chưa xác định.
+  Không tự gửi lại. Lệnh sửa và chụp lại dùng chung một lượt. Lệnh gõ trong ô soạn tin dùng cùng thao tác
+  cục bộ với nút bấm. Cả hai cách đều không cấp quyền chụp, lưu hay chia sẻ ảnh.
 - [Host](../apps/runtime/src/website-capture-task.ts) kiểm tra cả hai mã băm và kiểm tra lại quyền đọc,
   quyền chụp cho cả tác vụ gốc lẫn tác vụ chụp lại. `websiteReview` không cấp quyền truy cập. Mỗi thẻ nguồn
   chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
