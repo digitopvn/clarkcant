@@ -4,11 +4,11 @@ Ngày 18/12/2026 trên Windows và Chromium. Hai tiến trình Git vẫn phản 
 
 ## Thử trong năm phút
 
-Sau khi [cài đặt](../../../docs/installation.vi.md) và [bật giọng nói](../../../docs/voice-live-provider.vi.md), chạy `corepack pnpm dev:desktop --data-dir ./.data` từ mã nguồn đã có thay đổi cần thử.
+Sau khi [cài đặt](../../../docs/installation.vi.md) và [bật giọng nói](../../../docs/voice-live-provider.vi.md), chạy `corepack pnpm dev:desktop --data-dir ./.data/voice-stop-trial` từ mã nguồn đã có thay đổi cần thử. Chọn một thư mục mới chưa từng sử dụng. Chỉ chạy hai việc thử có thể bỏ đi trong phiên cô lập này. Không kết nối với máy đang làm việc thật.
 
 1. Với hai việc thử đang chạy, nói “Cho tôi xem những việc đang chạy”. Khi Clark đang đọc, nói “Dừng lại” hoặc “Stop”. Kiểm tra cả hai việc còn chạy. Thử kết thúc phiên khi Clark đang nói. Mic và âm thanh phải dừng ngay trên máy.
 2. Chỉ trong môi trường thử cô lập, khi có mô hình hội thoại, nói “Hủy việc đó đi” lúc chưa rõ đích. Kỳ vọng Clark hỏi lại. Chỉ rõ tên một việc, kiểm tra việc đó thực sự dừng và việc thứ hai vẫn nhận dữ liệu. Đây là bước cần thử thêm với hai tác nhân thật.
-3. Để kiểm tra ảnh công khai riêng, từ kho đã cài Chromium cho Playwright, chạy `corepack pnpm build` rồi `node tools/probe-public-readme.mjs mrgoonie/multix-cli --capture-and-undo`. Lệnh dùng bản sao tạm, truy cập Internet, lưu bằng chứng cục bộ và không đẩy thay đổi. Kiểm tra hai ảnh ở chiều rộng 390 và 1280 px cùng trạng thái Git sau khi hoàn tác.
+3. Để kiểm tra ảnh công khai riêng, từ kho đã cài Chromium cho Playwright và có thể đọc thông tin kho công khai bằng GitHub CLI, chạy `corepack pnpm build` rồi `node tools/probe-public-readme.mjs mrgoonie/multix-cli --capture-and-undo`. Lệnh dùng bản sao tạm, truy cập Internet, lưu bằng chứng cục bộ và không đẩy thay đổi. Kiểm tra hai ảnh ở chiều rộng 390 và 1280 px cùng trạng thái Git sau khi hoàn tác.
 
 ## M1 và M2 · Tách ngắt tiếng khỏi hủy công việc
 
