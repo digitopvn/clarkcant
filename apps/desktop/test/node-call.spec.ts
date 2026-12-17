@@ -162,3 +162,34 @@ describe("an export from the node", () => {
     expect(await callNode("/artifacts/art_1/export", { method: "POST", binary: true })).toMatchObject({ ok: false, code: "ARTIFACT_NOT_OWNED" });
   });
 });
+
+describe("bounded reads from the node", () => {
+  it("cancels a stream as soon as the decoded bytes exceed the bound, even without a length header", async () => {
+    for (const binary of [true, false]) {
+      let cancelled = false;
+      const call = createNodeCaller({ readSession: () => SESSION, fetch: async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(3));
+          controller.enqueue(new Uint8Array(2));
+        },
+        cancel() { cancelled = true; },
+      })) });
+      const answer = await call("/read", { method: "GET", maxResponseBytes: 4, binary });
+      expect(answer).toMatchObject({ ok: false, code: "INVALID_NODE_RESPONSE" });
+      expect(cancelled).toBe(true);
+    }
+  });
+
+  it("times out a stream that sends its first chunk but never finishes", async () => {
+    const call = createNodeCaller({
+      readSession: () => SESSION,
+      fetch: async (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(1));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        },
+      })),
+    });
+    expect(await call("/read", { method: "GET", maxResponseBytes: 8, binary: true, timeoutMs: 20 })).toMatchObject({ ok: false, code: "NODE_TIMEOUT" });
+  });
+});

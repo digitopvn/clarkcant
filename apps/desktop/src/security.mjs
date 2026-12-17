@@ -51,8 +51,8 @@ export const IPC_CHANNELS = Object.freeze([
    * The detached widget window's channels.
    *
    * On the allowlist, and still not reachable by the shell: `reviewIpcCall` decides which *document* may use which
-   * channel, so being listed here is permission to be asked, not permission for any window to ask. Two of these are
-   * the conversation's verbs and two are the detached window's own, because detaching is an act of the conversation
+   * channel, so being listed here is permission to be asked, not permission for any window to ask. Some of these are
+   * the conversation's verbs and others are the detached window's own, because detaching is an act of the conversation
    * while asking for a bootstrap is only a detached window's business.
    */
   "desktop:detachWidget",
@@ -68,6 +68,8 @@ export const IPC_CHANNELS = Object.freeze([
   "desktop:forwardWidgetPerform",
   "detached:perform.report",
   "detached:bootstrap",
+  "detached:composition.read",
+  "detached:image.read",
   "detached:intent",
   "detached:release",
   "detached:frame.read",
@@ -99,6 +101,8 @@ export const IPC_CHANNELS = Object.freeze([
  */
 export const DETACHED_WINDOW_CHANNELS = Object.freeze([
   "detached:bootstrap",
+  "detached:composition.read",
+  "detached:image.read",
   "detached:intent",
   "detached:release",
   /*

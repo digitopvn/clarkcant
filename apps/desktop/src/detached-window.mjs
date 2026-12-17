@@ -36,7 +36,7 @@ export function reviewDetachedAppearance(payload) {
 /**
  * The channels a detached window may use.
  *
- * Two belong to the window that owns the conversation and two to the detached window itself, and they are
+ * Some belong to the window that owns the conversation and others to the detached window itself. They are
  * separate on purpose: detaching is an act of the conversation, while `detached:bootstrap` is a question only a
  * window that was already detached has any business asking.
  */
@@ -46,6 +46,11 @@ export const DETACHED_CHANNELS = Object.freeze([
   ...DETACHED_WINDOW_CHANNELS,
 ]);
 
+/** Only the host names the instance and conversation a detached relay reaches. */
+export function widgetPath(open, suffix) {
+  return `/conversations/${encodeURIComponent(open.conversationId)}/widgets/${encodeURIComponent(open.instanceId)}${suffix}`;
+}
+
 /**
  * The exact fields a detached window may receive. Nothing else, and that is the whole security property.
  *
@@ -54,6 +59,16 @@ export const DETACHED_CHANNELS = Object.freeze([
  * *draw* the widget, and drawing is all a window without a token can do.
  */
 const BOOTSTRAP_FIELDS = Object.freeze(["instanceRef", "title", "widgetKind", "live", "appearance"]);
+
+/** The composition fields the renderer needs, shared by initial display and reconciliation. */
+const COMPOSITION_FIELDS = Object.freeze([
+  "kind", "compositionId", "readOnly", "spec", "bindings", "sections", "availability", "revision",
+  "stateRevision", "state", "semanticState", "ownerSurface", "capturedAt", "tombstone", "period", "timezone",
+]);
+
+export function detachedComposition(live) {
+  return Object.fromEntries(COMPOSITION_FIELDS.filter((key) => Object.hasOwn(live, key)).map((key) => [key, live[key]]));
+}
 
 /**
  * Fields that would make a detached window privileged if they ever appeared.
@@ -84,7 +99,7 @@ export function detachedBootstrap(input) {
     instanceRef: String(record.instanceRef ?? ""),
     title: String(record.title ?? ""),
     widgetKind: String(record.widgetKind ?? "widget"),
-    live: record.live,
+    live: record.live?.kind === "composition" ? detachedComposition(record.live) : record.live,
     ...(record.appearance === undefined ? {} : { appearance: record.appearance }),
   };
 }
@@ -181,6 +196,9 @@ export const RELAY_LIMITS = Object.freeze({
  * the one whose time limit the verb's node calls get.
  */
 export const RELAY_BUCKETS = Object.freeze({
+  // Live reads share the frame read budget. A full gallery needs the file transfer budget.
+  "composition.read": Object.freeze(["frame.read"]),
+  "image.read": Object.freeze(["artifacts"]),
   "artifacts.pick": Object.freeze(["artifacts", "artifacts.dialog"]),
   "artifacts.describe": Object.freeze(["artifacts"]),
   "artifacts.create": Object.freeze(["artifacts"]),

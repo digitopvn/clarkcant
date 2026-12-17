@@ -1008,7 +1008,7 @@ export function PinnedLiveSurface({
  * Kept next to the pin because it is the pin's read path: history uses the bundle, and this uses
  * current records. Both produce the same view shape, so there is one renderer.
  */
-export function toSurfaceViewFromLive(live: LiveWidgetResponse, readOnly: boolean): CompositeSurfaceView {
+export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversationId">, readOnly: boolean): CompositeSurfaceView {
   return {
     compositionId: live.compositionId,
     instanceId: live.spec.instanceId,

@@ -881,6 +881,8 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.detached.reattach": "Gắn lại vào hội thoại",
   "widgets.detached.actionDetached": "Hành động này không còn được gắn với widget.",
   "widgets.detached.serverRefused": "Máy chủ từ chối hành động này.",
+  "widgets.detached.actionUnknown": "Chưa xác nhận được thay đổi. Clark sẽ không tự gửi lại.",
+  "widgets.detached.refreshFailed": "Không tải được dữ liệu mới nhất của widget. Hãy thử tải lại hoặc gắn lại vào hội thoại.",
   "widgets.detached.isolatedFrame": "Cửa sổ này không chạy được widget có khung riêng; hãy gắn lại để xem trong hội thoại.",
 
   // ConversationPinSurfaces.tsx
@@ -1959,6 +1961,8 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.detached.reattach": "Reattach to the conversation",
   "widgets.detached.actionDetached": "This action is no longer attached to the widget.",
   "widgets.detached.serverRefused": "The server refused this action.",
+  "widgets.detached.actionUnknown": "Couldn’t confirm the change. Clark won’t send it again automatically.",
+  "widgets.detached.refreshFailed": "Couldn’t load the latest widget data. Try again or reattach it to the conversation.",
   "widgets.detached.isolatedFrame": "This window cannot run a widget in its own frame; reattach it to show it in the conversation.",
 
   "widgets.pins.unpin": "Unpin",

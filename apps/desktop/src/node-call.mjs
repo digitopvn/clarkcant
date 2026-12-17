@@ -63,6 +63,22 @@ function nodeTimeout() {
   return { ok: false, refused: "the node did not answer in time", code: "NODE_TIMEOUT", details: {} };
 }
 
+/** Limit the decoded stream even when the node omits Content-Length or compresses its answer. */
+async function boundedBytes(response, limit) {
+  if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > limit) return undefined; // Leaving the iterator cancels the rest of the stream.
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length);
+}
+
 /**
  * A `callNode(path, init)` bound to a way of reading the node session.
  *
@@ -77,10 +93,11 @@ export function createNodeCaller(deps) {
    * `headers` adds to the two this always sends and cannot replace them, in any spelling: a caller may say which
    * surface a press came from, never whose credential it carries. `timeoutMs` bounds a call the node accepts and never
    * finishes answering, the body included. `binary` answers an ok response as its bytes (`bytes`, `contentType`,
-   * `contentDisposition`) rather than as JSON; a refusal is read as JSON either way.
+   * `contentDisposition`) rather than as JSON. For a bounded read, refuse redirects, bypass caches and discard
+   * error bodies so no unexpected node data is handed to the renderer.
    *
    * @param {string} path
-   * @param {{ method?: string, body?: unknown, headers?: Record<string, string>, timeoutMs?: number, binary?: boolean }} [init]
+   * @param {{ method?: string, body?: unknown, headers?: Record<string, string>, timeoutMs?: number, binary?: boolean, maxResponseBytes?: number }} [init]
    */
   return async function callNode(path, init) {
     const session = deps.readSession();
@@ -99,6 +116,7 @@ export function createNodeCaller(deps) {
             authorization: `Bearer ${session.token}`,
           },
           ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+          ...(init?.maxResponseBytes === undefined ? {} : { redirect: "error", cache: "no-store" }),
           ...(controller === undefined ? {} : { signal: controller.signal }),
         });
       } catch (error) {
@@ -111,6 +129,25 @@ export function createNodeCaller(deps) {
           code: "NODE_UNREACHABLE",
           details: {},
         };
+      }
+      if (init?.maxResponseBytes !== undefined) {
+        try {
+          const bytes = await boundedBytes(response, init.maxResponseBytes);
+          if (!bytes) {
+            if (!response.ok) return nodeRefusal(response.status, undefined);
+            return { ok: false, refused: "the node's answer was absent or too large", code: "INVALID_NODE_RESPONSE", details: {} };
+          }
+          const current = deps.readSession();
+          if (!current.ok || current.token !== session.token || current.baseUrl !== session.baseUrl) {
+            return { ok: false, refused: "the node session changed during the read", code: "NO_NODE_SESSION", details: {} };
+          }
+          return init.binary
+            ? { ok: true, bytes, contentType: response.headers.get("content-type") ?? "" }
+            : { ok: true, body: JSON.parse(bytes.toString("utf8")) };
+        } catch {
+          if (controller?.signal.aborted === true) return nodeTimeout();
+          return { ok: false, refused: "the node's answer could not be read", code: "NODE_UNREACHABLE", details: {} };
+        }
       }
       if (init?.binary === true && response.ok) {
         // Bytes for the host to write, never parsed: an export. The node's own name and type for them come along.

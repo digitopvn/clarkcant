@@ -1,6 +1,8 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MiniAppSurface, STATE_EVENT_OPERATION, actionForIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type MiniAppSurfaceProps, STATE_EVENT_OPERATION, actionForIntent, composedImageRefs } from "./mini-app-surface.tsx";
+import { useObjectUrls } from "./use-object-urls.ts";
+import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
 import { type IsolatedFrameLiveResponse, type LiveWidgetResponse, withFrameExpiry } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
@@ -29,21 +31,21 @@ import { WidgetDevStatus } from "./widget-dev-status.tsx";
  *
  * This is the other half of the host's relay. The window holds no credential, so it cannot read a conversation,
  * cannot list one and cannot invoke anything itself — it asks the host, and the host performs the action with its
- * own token. Everything this file does is therefore one of three things: draw the composition the host handed
- * over, forward an intent, or hand the instance back.
- *
- * The composition arrives in the bootstrap rather than being fetched, which is what makes "receives only the
- * widget host bootstrap and an instance reference" true in practice instead of only in the policy module: there is
- * no fetch here to authorise, because there is nothing to fetch with.
+ * own token. The host supplies the initial composition, reads back the same instance after an uncertain write
+ * and relays only images that instance uses. The renderer never needs a gateway address.
  */
+type DetachedLive = Omit<LiveWidgetResponse, "conversationId">;
+type ReadRefusal = { ok: false; refused?: string; code?: string };
 
 /** What the detached preload exposes. Declared here so the window's reach is visible in one place. */
 export interface DetachedBridge {
   bootstrap(): Promise<{
     ok: boolean;
-    bootstrap?: { instanceRef: string; title: string; widgetKind: string; live: LiveWidgetResponse | IsolatedFrameLiveResponse; appearance?: AppearanceSnapshot };
+    bootstrap?: { instanceRef: string; title: string; widgetKind: string; live: DetachedLive | IsolatedFrameLiveResponse; appearance?: AppearanceSnapshot };
     refused?: string;
   }>;
+  compositionRead?(): Promise<{ ok: true; live: DetachedLive } | ReadRefusal>;
+  imageRead?(imageRef: string): Promise<{ ok: true; bytes: Uint8Array; mimeType: string } | ReadRefusal>;
   intent(input: {
     instanceRef: string;
     actionBindingId: string;
@@ -75,6 +77,15 @@ const GRAPH_REFUSALS = new Set([
   "INVOCATION_KEY_REUSED", "NOT_AUTHORIZED", "POLICY_REFUSED", "REVISION_MISMATCH", "STATE_CONFLICT",
   "TURN_IN_PROGRESS", "UNSUPPORTED_ACTION",
 ]);
+
+/** Losing the bridge can throw while starting a call or reject after the host already sent it. */
+async function relayAnswer<T>(send: () => Promise<T> | undefined): Promise<T | undefined> {
+  try {
+    return await send();
+  } catch {
+    return undefined;
+  }
+}
 
 /** The bridge, when it carries every relay a frame needs. */
 function frameBridge(bridge: DetachedBridge): DetachedFrameBridge | undefined {
@@ -377,20 +388,14 @@ function DetachedWidgetFrame({
 export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): ReactElement {
   const t = useT();
   const [loaded, setLoaded] = useState<
-    { instanceRef: string; title: string; live: LiveWidgetResponse | IsolatedFrameLiveResponse } | undefined
+    { bridge: DetachedBridge; instanceRef: string; title: string; live: DetachedLive | IsolatedFrameLiveResponse } | undefined
   >(undefined);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  /*
-   * Intents go to the host one at a time, each against the revision the one before it produced. The window never re-reads
-   * the surface, so without this every action after the first would be refused as made against an older view.
-   */
-  const queue = useRef<{ chain: Promise<void>; revision: number | undefined }>({ chain: Promise.resolve(), revision: undefined });
 
   useEffect(() => {
     let cancelled = false;
     let receivedAppearance = false;
+    setRefusal(undefined);
     const apply = (raw: unknown): void => {
       if (!cancelled && applyRelayedAppearance(raw)) receivedAppearance = true;
     };
@@ -404,7 +409,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
         return;
       }
       if (answer.bootstrap.appearance !== undefined && !receivedAppearance) apply(answer.bootstrap.appearance);
-      setLoaded(answer.bootstrap);
+      setLoaded({ ...answer.bootstrap, bridge });
     });
     return () => {
       cancelled = true;
@@ -420,7 +425,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
       </main>
     );
   }
-  if (loaded === undefined) {
+  if (loaded === undefined || loaded.bridge !== bridge) {
     // A window that is opening says so; it does not show an empty frame and call it loaded.
     return (
       <main className="cc-card" data-detached-surface="true" data-detached-loading="true">
@@ -433,71 +438,143 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
   if (live.kind === "isolated-frame") {
     return <DetachedFrame bridge={bridge} instanceRef={loaded.instanceRef} title={loaded.title} />;
   }
-  const view = toSurfaceViewFromLive(live, false);
+  if (live.spec?.instanceId !== loaded.instanceRef) {
+    return (
+      <main className="cc-card" data-detached-surface="true" data-detached-error="true">
+        <h1 className="cc-card-title">{t("widgets.detached.cannotOpen")}</h1>
+        <button type="button" data-detached-release="true" onClick={() => void bridge.release()}>
+          {t("widgets.detached.reattach")}
+        </button>
+      </main>
+    );
+  }
+  return <DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />;
+}
+
+function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridge; initial: DetachedLive; title: string }): ReactElement {
+  const t = useT();
+  const instanceRef = initial.spec.instanceId;
+  const [live, setLive] = useState(initial);
+  const [graphReadThrough, setGraphReadThrough] = useState(0);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const readImage = useMemo(() => detachedImageReader(bridge), [bridge]);
+  const refs = useMemo(
+    () => failed ? [] : composedImageRefs(live.sections.filter((section) => live.availability[section.sectionId] === "live")),
+    [live, failed],
+  );
+  const imageUrl = useObjectUrls(readImage, refs);
+  const [queue] = useState(() => ({
+    chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, needsRead: false, blocked: false, closed: false,
+  }));
+  useEffect(() => {
+    queue.closed = false;
+    return () => { queue.closed = true; };
+  }, [queue]);
+
+  // A lost reply may mean a committed write. Read before sending the next intent, never retry the old one.
+  // A newer local pick may already be on screen. In that case use the revision now and draw only the final read.
+  const refresh = async (through: number): Promise<void> => {
+    const answer = await relayAnswer(() => bridge.compositionRead?.());
+    if (queue.closed) return;
+    const fresh = answer?.ok ? answer.live : undefined;
+    if (
+      fresh?.kind !== "composition" || fresh.spec?.instanceId !== instanceRef || fresh.compositionId !== initial.compositionId ||
+      !Number.isSafeInteger(fresh.revision) || fresh.revision < queue.revision
+    ) {
+      queue.blocked = true;
+      setFailed(true);
+      return;
+    }
+    queue.blocked = false;
+    queue.revision = fresh.revision;
+    queue.latest = fresh;
+    queue.needsRead = through !== queue.submitted;
+    if (queue.needsRead) return;
+    setLive(fresh);
+    setGraphReadThrough(through);
+    setFailed(false);
+  };
+
+  const send: NonNullable<MiniAppSurfaceProps["onIntent"]> = (intent, onSettled) => {
+    const action = actionForIntent(live.spec.actions, intent);
+    const pressed = intent.action !== STATE_EVENT_OPERATION;
+    if (pressed) setBusy(true);
+    setNotice(undefined);
+    const submitted = ++queue.submitted;
+    queue.chain = queue.chain.then(async () => {
+      if (queue.closed || queue.blocked) {
+        onSettled?.("refused");
+        return;
+      }
+      const current = actionForIntent(queue.latest.spec.actions, intent);
+      if (action === undefined || current?.actionBindingId !== action.actionBindingId || queue.latest.readOnly) {
+        onSettled?.("refused");
+        setNotice(t("widgets.detached.actionDetached"));
+        await refresh(submitted);
+        return;
+      }
+      const answer = await relayAnswer(() => bridge.intent({
+        instanceRef,
+        actionBindingId: action.actionBindingId,
+        expectedRevision: queue.revision,
+        input: intent.input,
+      }));
+      const revision = (answer?.result as { revision?: unknown } | undefined)?.revision;
+      if (answer?.ok && typeof revision === "number" && Number.isSafeInteger(revision) && revision >= queue.revision) {
+        queue.revision = revision;
+        onSettled?.("accepted");
+        if (queue.needsRead && submitted === queue.submitted) await refresh(submitted);
+        return;
+      }
+      const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
+      onSettled?.(refused ? "refused" : "unknown");
+      setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
+      if (!queue.closed) await refresh(submitted);
+    }).finally(() => {
+      if (pressed) setBusy(false);
+    });
+  };
+
   return (
-    <main className="cc-detached" data-detached-surface="true" data-detached-instance={loaded.instanceRef}>
+    <main className="cc-detached" data-detached-surface="true" data-detached-instance={instanceRef}>
       <header className="cc-detached-head">
-        <h1 className="cc-detached-title">{loaded.title}</h1>
+        <h1 className="cc-detached-title">{title}</h1>
         {/*
-          * The one control this window owns. It asks the host to close it, which is also what releases the lease —
-          * so the instance goes back to the conversation whether the user clicks this or closes the window.
+          * Closing the window also releases the lease and returns the instance to the conversation.
           */}
         <button type="button" data-detached-release="true" onClick={() => void bridge.release()}>
           {t("widgets.detached.reattach")}
         </button>
       </header>
       {notice !== undefined && (
-        <p className="cc-freshness" data-detached-notice="true">
+        <p className="cc-freshness" data-detached-notice="true" role="status">
           {notice}
         </p>
       )}
-      <MiniAppSurface
-        view={view}
-        title={loaded.title}
-        busy={busy}
-        onIntent={(intent, onSettled) => {
-          const action = actionForIntent(live.spec.actions, intent);
-          if (action === undefined) {
-            onSettled?.("refused");
-            setNotice(t("widgets.detached.actionDetached"));
-            return;
-          }
-          // A graph event is the surface keeping its own state, not a press: it does not hold the other controls.
-          const pressed = intent.action !== STATE_EVENT_OPERATION;
-          if (pressed) {
-            setBusy(true);
-            setNotice(undefined);
-          }
-          queue.current.chain = queue.current.chain.then(() =>
-            bridge
-              .intent({
-                instanceRef: loaded.instanceRef,
-                actionBindingId: action.actionBindingId,
-                // The revision the user is looking at: the node refuses a stale one rather than applying it to
-                // something the window never showed.
-                expectedRevision: queue.current.revision ?? live.revision,
-                input: intent.input,
-              })
-              .then((answer) => {
-                if (pressed) setBusy(false);
-                const revision = (answer.result as { revision?: unknown } | undefined)?.revision;
-                if (answer.ok && typeof revision === "number" && Number.isSafeInteger(revision)) {
-                  queue.current.revision = revision;
-                  onSettled?.("accepted");
-                } else if (!answer.ok) {
-                  onSettled?.(GRAPH_REFUSALS.has(answer.code ?? "") ? "refused" : "unknown");
-                  setNotice(answer.refused ?? t("widgets.detached.serverRefused"));
-                } else {
-                  onSettled?.("unknown");
-                }
-              }, (cause: unknown) => {
-                if (pressed) setBusy(false);
-                onSettled?.("unknown");
-                setNotice(cause instanceof Error ? cause.message : t("widgets.detached.serverRefused"));
-              }),
-          );
-        }}
-      />
+      {failed ? (
+        <div data-detached-error="true">
+          <p role="alert">{t("widgets.detached.refreshFailed")}</p>
+          {bridge.compositionRead !== undefined && (
+            <button type="button" disabled={busy} onClick={() => {
+              setBusy(true);
+              queue.chain = queue.chain.then(() => refresh(queue.submitted)).finally(() => setBusy(false));
+            }}>
+              {t("surface.retry")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <MiniAppSurface
+          view={toSurfaceViewFromLive(live, live.readOnly)}
+          graphReadThrough={graphReadThrough}
+          title={title}
+          busy={busy}
+          imageUrl={imageUrl}
+          onIntent={send}
+        />
+      )}
     </main>
   );
 }

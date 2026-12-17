@@ -2368,6 +2368,13 @@ open. It closes, and hands the instance back, when the conversation view that op
 conversation window closes, when the app quits, or when another surface has taken the lease. Handing the instance back waits for the node to confirm the release for at most a few seconds: a node that does
 not answer does not leave the widget read-only with no window open, and the window's lease then lapses on its own.
 
+A detached composition can display imported images, galleries and carousels. The desktop host checks each
+reference against the current live section and its saved definition before reading the image. A removed picture
+keeps its text alternative. The window receives image bytes and the revision after a successful action. The
+conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
+reads the current selection before sending another action. If that read fails, retry the read without replaying
+the action.
+
 A widget that runs in its own (isolated) frame can be detached on the desktop too. The window still holds no
 credential. The desktop host relays each request the frame makes, against the one instance it opened the window for
 and with its own token:

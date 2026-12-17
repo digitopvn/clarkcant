@@ -2369,6 +2369,13 @@ và trả instance về, khi phần hiển thị trong hội thoại đã mở n
 hoặc khi một bề mặt khác đã lấy lease. Việc trả instance về chỉ chờ node xác nhận nhả lease trong tối đa vài giây: node không trả lời
 thì widget cũng không bị kẹt ở chế độ chỉ đọc khi không còn cửa sổ nào mở, và lease của cửa sổ sẽ tự hết hạn.
 
+Cửa sổ tách riêng có thể hiển thị ảnh đã nhập, bộ sưu tập và băng chuyền ảnh. Trước khi đọc ảnh, ứng dụng
+desktop đối chiếu từng tham chiếu với cả nội dung đang hiển thị và định nghĩa đã lưu của vùng đó. Ảnh đã xóa
+vẫn còn mô tả bằng chữ. Cửa sổ nhận dữ liệu ảnh và số phiên bản sau mỗi thao tác thành công. Lịch sử hội thoại
+và thông tin xác thực của node ở lại phía ứng dụng chủ. Khi node từ chối hoặc chưa rõ kết quả, cửa sổ đọc lại
+lựa chọn hiện tại trước khi gửi thao tác tiếp theo. Nếu không đọc được, hãy thử đọc lại. Thao tác cũ sẽ không
+tự chạy lần nữa.
+
 Widget chạy trong khung riêng (isolated frame) cũng detach được trên desktop. Cửa sổ vẫn không giữ credential nào.
 Desktop host chuyển tiếp từng yêu cầu của frame, cho đúng một instance mà nó đã mở cửa sổ này, bằng token của chính nó:
 
