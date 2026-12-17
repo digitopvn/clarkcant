@@ -485,6 +485,24 @@ describe("one spoken turn with selected files", () => {
       },
     );
 
+    it("waits for a late negation before dispatching a spoken job name", async () => {
+      gatewayOptions.utteranceSettleMs = 5;
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        adapter.emitTranscript("Cancel Private report", "user");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(requests).toEqual([]);
+        adapter.emitTranscript(", no, leave it running.", "user", true);
+        await expect.poll(() => requests).toEqual(["Cancel Private report, no, leave it running."]);
+        expect(nodeWork().list()).toHaveLength(2);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
     it.each(["Stop", "voice end"])("drops a queued named cancellation after %s", async (reason) => {
       const { client } = await openLookup("initial");
       const { requests, release } = delayReply();

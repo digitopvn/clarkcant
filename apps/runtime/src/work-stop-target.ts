@@ -6,7 +6,8 @@ export function cancellableWork(conversationId: string) {
   return nodeWork().list({ conversationId }).filter((work) => work.kind !== "terminal");
 }
 
-const STOP_REQUEST = /^(?:(?:please|hãy|vui lòng)\s+)?(?:stop|cancel|abort|terminate|dừng|hủy|huỷ|ngừng)\s+(.+)$/iu;
+// “Dừng lại” on its own stops the reply. Never interpret “lại” as a job title.
+const STOP_REQUEST = /^(?:(?:please|hãy|vui lòng)\s+)?(?:stop|cancel|abort|terminate|dừng(?!\s+lại[.!?…。]*$)|hủy|huỷ|ngừng)\s+(.+)$/iu;
 
 export function isWorkStopRequest(text: string): boolean {
   return STOP_REQUEST.test(text.trim().normalize());

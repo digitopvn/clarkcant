@@ -1074,8 +1074,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (settle !== undefined) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = undefined;
-        // A partial folder or job number may be followed by a correction. Wait for the provider's final.
-        if (livePathRetryId || livePlayback?.workQuestionId) return;
+        // A partial path, job name or number may be followed by a correction. Wait for the provider's final.
+        if (livePathRetryId || livePlayback?.workQuestionId || isWorkStopRequest(liveText)) return;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
         if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
