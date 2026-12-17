@@ -17,7 +17,9 @@ import { recordNodeNotice, workerSettledNotice } from "../src/notices.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
-import { captureRequest, createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "../src/website-capture-tool.ts";
+import {
+  acceptedWebsiteReviewIntent, captureRequest, createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested,
+} from "../src/website-capture-tool.ts";
 
 const { it, settled } = trackedTests(45_000);
 const conversationId = conversationIdSchema.parse("conv_website");
@@ -123,6 +125,50 @@ it("notifies the original conversation when review ends after public capture was
   const notice = notices.find((item) => item.noticeId !== first!.noticeId);
   expect(notice).toMatchObject({ conversationId, title: "Đã kết thúc duyệt ảnh dashboard" });
   expect(notice?.body).toBeUndefined();
+});
+
+it("requires a local accepted text request from the owner before retrying a dashboard review", () => {
+  const requestRetry = (fields: Partial<MessageRecord>, target: string = conversationId) =>
+    acceptedWebsiteReviewIntent(services.conductor, conversationId, principalId, message("Retry the dashboard screenshot.", fields), target);
+  expect(requestRetry({})).toEqual({ dashboardRetry: true });
+  expect(requestRetry({ surface: "voice" })).toEqual({ dashboardRetry: true });
+  expect(requestRetry({ authorNodeId: "node_foreign" as never })).toBeUndefined();
+  expect(requestRetry({ authorPrincipalId: "prin_other" as never })).toBeUndefined();
+  expect(requestRetry({ origin: "mcp" })).toBeUndefined();
+  expect(requestRetry({ role: "assistant" })).toBeUndefined();
+  expect(requestRetry({}, "conv_elsewhere")).toBeUndefined();
+});
+
+it("reports one outcome per dashboard attempt even if the same completion is delivered twice", () => {
+  const taskId = services.conductor.newId("task");
+  reportDashboardReview(services, taskId, conversationId, "vi");
+  reportDashboardReview(services, taskId, conversationId, "vi", undefined, "retry");
+  reportDashboardReview(services, taskId, conversationId, "vi", undefined, "retry");
+  expect(listNotifications(projects.db, principalId)).toHaveLength(2);
+});
+
+it("keeps dashboard retries on both message routes and voice out of the model without a live original pair", async () => {
+  services.taskDispatch = dispatcher;
+  for (const [stream, binding] of [[false, undefined], [true, review], [false, { ...review, granted: true }]] as const) {
+    const response = await handleRequest({ services }, {
+      method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+      body: JSON.stringify({ text: "Retry the dashboard screenshot.", websiteReview: binding }),
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: "composer" },
+    });
+    if (stream) {
+      const chunks: string[] = [];
+      await response.stream?.run((chunk) => chunks.push(chunk));
+      expect(chunks.join("")).toContain("Chưa thử lại ảnh dashboard");
+    } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
+  }
+  for (const text of ["Thử lại ảnh dashboard.", "Retry the dashboard screenshot and share it."]) {
+    const answer = await answerSpokenSentence(services, {
+      conversationId, text, at: services.conductor.now(), websiteReview: review,
+    });
+    expect(answer.reply).toContain("Chưa thử lại ảnh dashboard");
+  }
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+  expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
 });
 
 it("enables a private handoff only for the original explicit dashboard request", () => {

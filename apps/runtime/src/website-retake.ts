@@ -1,20 +1,21 @@
-import { websiteRetakeIntent, websiteReviewSchema } from "@clarkcant/contracts";
+import { websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
 import { managedRepositoryId } from "@clarkcant/project-work";
 import { getTask } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { prepareDashboardRetry } from "./dashboard-review.ts";
 import { verifyProject } from "./project-finder.ts";
 import type { NodeServices } from "./services.ts";
 import { websiteReviewSource } from "./website-capture-task.ts";
-import { mayResolve, queueWebsiteCapture, websiteRetakeRequested } from "./website-capture-tool.ts";
+import { acceptedWebsiteReviewIntent, mayResolve, queueWebsiteCapture, websiteRetakeRequested } from "./website-capture-tool.ts";
 
-/** Take numbered corrections out of model routing, including unbound requests and failed references. */
+/** Take screenshot corrections out of model routing, including unbound requests and failed references. */
 export function websiteRetakeTurn(
-  services: Pick<NodeServices, "conductor" | "runtime" | "projects" | "taskDispatch">,
+  services: Pick<NodeServices, "conductor" | "runtime" | "projects" | "taskDispatch" | "search">,
   principalId: string, text: string, binding: unknown,
 ): Pick<UserMessageInput, "resolveAccepted"> {
-  const asked = websiteRetakeIntent(text);
+  const asked = websiteReviewIntent(text);
   if (!asked && binding === undefined) return {};
   const { conductor, projects, taskDispatch } = services;
   return { resolveAccepted(message) {
@@ -23,7 +24,22 @@ export function websiteRetakeTurn(
       ? "No retake started. Open one current pair of website screenshots and say which image to retake, 1 or 2."
       : "Chưa chụp lại. Hãy mở một cặp ảnh website còn hạn và nói rõ muốn chụp lại ảnh số 1 hay số 2." };
     const parsed = websiteReviewSchema.safeParse(binding);
-    if (!asked || asked === "clarify" || !parsed.success || !taskDispatch ||
+    if (asked && (asked === "clarify" ? !websiteRetakeIntent(text) : "dashboardRetry" in asked)) {
+      const unavailable = { text: en
+        ? "No dashboard retry started. Open the original public pair after the local review ends. Only one retry is available before expiry."
+        : "Chưa thử lại ảnh dashboard. Khi duyệt xong trên máy, hãy mở cặp ảnh công khai ban đầu. Bạn có thể thử lại một lần trước khi ảnh hết hạn." };
+      if (asked === "clarify" || !parsed.success || principalId !== services.runtime.identity.ownerPrincipalId) return unavailable;
+      try {
+        const accepted = acceptedWebsiteReviewIntent(conductor, message.conversationId, principalId, message.messageId, parsed.data.conversationId);
+        if (accepted && accepted !== "clarify" && "dashboardRetry" in accepted) {
+          return prepareDashboardRetry(services, parsed.data, en ? "en" : "vi") ?? unavailable;
+        }
+      } catch {
+        // Missing local state or revoked access must not dispatch a new public capture.
+      }
+      return unavailable;
+    }
+    if (!asked || asked === "clarify" || "dashboardRetry" in asked || !parsed.success || !taskDispatch ||
       principalId !== services.runtime.identity.ownerPrincipalId) return clarify;
     const { messageId, conversationId } = message;
     const review = parsed.data;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  type CapabilityRef, conversationIdSchema, type IntentOrigin, nodeIdSchema, principalIdSchema, taskIdSchema, websiteRetakeIntent,
+  type CapabilityRef, conversationIdSchema, type IntentOrigin, nodeIdSchema, principalIdSchema, taskIdSchema, websiteReviewIntent,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
@@ -18,17 +18,24 @@ import type { TaskDispatcher } from "./task-dispatch.ts";
 export const WEBSITE_CAPTURE_CAPABILITY = "browser.public-homepage@1" as CapabilityRef;
 export type CaptureRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["websiteCapture"]>;
 
+/** Neither an attached document nor a remote participant can request a local review action. */
+export function acceptedWebsiteReviewIntent(
+  deps: TaskServiceDeps, conversationId: string, principalId: string, messageId: string, reviewConversationId: string,
+) {
+  const record = messageById(deps.db, conversationId, messageId);
+  if (!record || record.hostWritten || record.delivery !== "accepted" || record.origin !== "person" ||
+    (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId) ||
+    reviewConversationId !== conversationId || record.blocks.some((block) => block.type !== "text")) return;
+  return websiteReviewIntent(personTextOf([record], deps.nodeId));
+}
+
 /** A review may produce only one replacement, even when reopened or submitted on a second surface. */
 export function websiteRetakeRequested(
   deps: TaskServiceDeps, conversationId: string, principalId: string, messageId: string, retake: NonNullable<CaptureRequest["retake"]>,
 ) {
   const { review } = retake;
-  const record = messageById(deps.db, conversationId, messageId);
-  if (!record || record.hostWritten || record.delivery !== "accepted" || record.origin !== "person" ||
-    (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId) ||
-    review.conversationId !== conversationId || record.blocks.some((block) => block.type !== "text")) return;
-  const asked = websiteRetakeIntent(personTextOf([record], deps.nodeId));
-  if (!asked || asked === "clarify" || asked.index !== retake.index ||
+  const asked = acceptedWebsiteReviewIntent(deps, conversationId, principalId, messageId, review.conversationId);
+  if (!asked || asked === "clarify" || "dashboardRetry" in asked || asked.index !== retake.index ||
     asked.withoutSidebar !== retake.withoutSidebar || asked.chartOnly !== retake.chartOnly) return;
   const key = [deps.nodeId, principalId, conversationId, review.taskId, review.cardId, WEBSITE_CAPTURE_CAPABILITY];
   return taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));

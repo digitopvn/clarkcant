@@ -502,7 +502,12 @@ export interface UserMessageInput {
    */
   onAccepted?: (message: MessageRecord) => void;
   /** A host-bound turn can act only on the accepted message. Its reply replaces model resolution. */
-  resolveAccepted?: (message: MessageRecord) => { text: string; taskId?: string };
+  resolveAccepted?: (message: MessageRecord) => {
+    text: string;
+    taskId?: string;
+    /** Begin a local handoff only once its instructions are in the transcript. */
+    afterReply?: () => void;
+  };
   /**
    * Files this message carries.
    *
@@ -772,12 +777,13 @@ export async function handleUserMessage(
   if (local?.timer && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
-  const resolved = input.resolveAccepted?.(userMessage) ?? (local && { text: local.text, taskId: undefined });
+  const resolved = input.resolveAccepted?.(userMessage) ?? (local && { text: local.text, taskId: undefined, afterReply: undefined });
   if (resolved) {
-    const { text, taskId } = resolved;
+    const { text, taskId, afterReply } = resolved;
     const message = appendAssistant(deps, input.conversationId,
       [{ type: "text", format: "plain", content: text, streaming: false }],
       { at, ...(taskId ? { taskId } : {}) });
+    afterReply?.();
     input.emit?.({ type: "text-delta", text });
     return { messages: [message], taskId, resolution: taskId ? "task-dispatched" : "clarification" };
   }
