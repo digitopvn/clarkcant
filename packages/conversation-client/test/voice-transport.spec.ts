@@ -331,15 +331,21 @@ describe("the website review at voice open", () => {
     await ending;
   });
 
-  it.each([undefined, 2])("requires edit support before microphone permission even with review support (got %s)", async (websiteEditVersion) => {
+  it.each([undefined, 2])("keeps voice and retakes usable without negotiating edits (got %s)", async (websiteEditVersion) => {
     const h = harness(undefined, { websiteReviewVersion: 1, websiteEditVersion });
-    const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
+    const apply = vi.fn(() => true);
     const current = () => true;
-    await expect(open(h, {
-      conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply: () => true }, mediaDevices: { getUserMedia },
-    })).rejects.toThrow(CATALOGS.vi["voice.reviewUnsupported"]);
-    expect(getUserMedia).not.toHaveBeenCalled();
-    expect(h.contextClosed()).toBe(true);
+    const unsupported = vi.fn();
+    const session = await open(h, {
+      conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply },
+    }, { onWebsiteEditUnavailable: unsupported });
+    expect(unsupported).toHaveBeenCalledOnce();
+    h.deliver(freezeEdit);
+    h.deliver(JSON.stringify(request));
+    expect(apply).not.toHaveBeenCalled();
+    h.deliver(freeze);
+    expect(h.sent.slice(1)).toEqual([{ type: "website-review-current", requestId: "request_1", current: true }]);
+    await session.end();
   });
 
   it("rejects an unbound edit, a different revision or simultaneous file selection before auth", async () => {

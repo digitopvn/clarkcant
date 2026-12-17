@@ -37,6 +37,8 @@ describe("editing the local screenshot selection", () => {
   it("leaves a request explicitly targeting something outside the preview to the normal route", () => {
     for (const text of [
       "Remove screenshots from the README.", "Omit the first screenshot in the document.",
+      "Remove screenshot.png from the README.", "Swap the screenshots, in the README.",
+      "Remove screenshot: draft.png from the article.", "Bỏ ảnh chụp màn hình.jpg khỏi README.",
       "Bỏ ảnh chụp màn hình khỏi README.", "Đổi chỗ hai ảnh màn hình trong tệp báo cáo.",
       "Remove screenshot annotations.", "Swap the screenshots in the presentation.",
     ]) expect(websiteShotEditIntent(text), text).toBeUndefined();

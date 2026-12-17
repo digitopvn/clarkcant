@@ -189,10 +189,11 @@ describe("sending a website review request", () => {
     expect(notices).toEqual(["blocks.website.editUnavailable"]);
   });
 
-  it("sends a README request normally even with a screenshot preview", async () => {
+  it.each(["Remove screenshots from the README.", "Remove screenshot.png from the README."])(
+    "sends %s normally even with a screenshot preview", async (text) => {
     const { render, streams, messages } = harness([]);
     const edits: string[] = [];
-    const sending = render().send("Remove screenshots from the README.", {
+    const sending = render().send(text, {
       editWebsiteReview: (edit) => { edits.push(edit); return true; },
     });
     streams[0]?.();

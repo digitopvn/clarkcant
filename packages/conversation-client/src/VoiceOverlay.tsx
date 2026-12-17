@@ -298,6 +298,7 @@ export function VoiceOverlay({
    */
   const [needsKey, setNeedsKey] = useState<string | undefined>(undefined);
   const [keyDraft, setKeyDraft] = useState("");
+  const [editUnavailable, setEditUnavailable] = useState(false);
   const [keyStatus, setKeyStatus] = useState<string | undefined>(undefined);
   /**
    * A sentence the agent could not answer.
@@ -382,6 +383,7 @@ export function VoiceOverlay({
         }),
         events: {
           onState: setState,
+          onWebsiteEditUnavailable: () => setEditUnavailable(true),
           onPicksFrozen: () => setPicksFrozen(true),
           onAttachmentsUsed: (attachmentIds) => {
             // The receipt only clears the original chip ids, even when the overlay has just closed.
@@ -647,6 +649,7 @@ export function VoiceOverlay({
               </button>
             </form>
           )}
+          {editUnavailable && !compactReview && <p role="status">{t("voice.editUnavailable")}</p>}
           {keyStatus !== undefined && (
             <p className="cc-freshness" data-voice-key-status="true">
               {keyStatus}
@@ -690,7 +693,11 @@ export function VoiceOverlay({
         </div>
 
         {compactReview && (
-          <VoiceReviewOutcome latest={utterances.at(-1)} problem={problem ?? answerProblem} nativeCollapsed={nativeCollapsed} />
+          <VoiceReviewOutcome
+            latest={utterances.at(-1)}
+            problem={problem ?? answerProblem ?? (editUnavailable && !utterances.length ? t("voice.editUnavailable") : undefined)}
+            nativeCollapsed={nativeCollapsed}
+          />
         )}
         <footer className="cc-voice-controls">
           <button

@@ -276,7 +276,8 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Để sửa danh sách ngay trên trang, ứng dụng của người dùng có thể gửi thêm `websiteEdit` với `version: 1`
   và mã `revision` trong cùng khung xác thực. Dùng mã phiên bản của cặp ảnh `websiteReview` đang hiển thị.
   Khi còn một ảnh, bỏ trường chứa cặp ảnh và chỉ cho phép hoàn tác. Kiểm tra `websiteEditVersion: 1` trong
-  `ready` để biết máy chủ hỗ trợ giao thức. Câu hỏi và yêu cầu phê duyệt đang chờ được ưu tiên.
+  `ready` trước khi bật tính năng sửa bằng lời. Nếu máy chủ chưa hỗ trợ, hãy dùng nút dưới ảnh. Phiên thoại
+  và các lệnh chụp lại đã được hỗ trợ vẫn dùng được. Câu hỏi và yêu cầu phê duyệt đang chờ được ưu tiên.
   Chỉ lượt nói đầu tiên có thể thao tác trên bản xem trước.
 - Khi nhận `freeze-website-edit`, trả lời bằng `{ type: "website-edit-current", requestId, current }` trong hai giây.
   Chỉ xác nhận khi danh sách vẫn hiển thị, chưa thay đổi và cho phép sửa. Kiểm tra lại khi nhận

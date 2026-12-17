@@ -55,6 +55,8 @@ export interface VoiceTranscriptUpdate {
 
 export interface VoiceSessionEvents {
   onState(state: VoiceState): void;
+  /** Older nodes can still carry ordinary speech and numbered retakes. */
+  onWebsiteEditUnavailable?(): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
   /** The first request's file order is fixed. Storage still needs a separate receipt. */
   onPicksFrozen?(): void;
@@ -197,7 +199,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
   }
   const edit = options.websiteEdit;
-  const websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 1, revision: edit.revision }).data;
+  let websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 1, revision: edit.revision }).data;
   if (edit && (selection || !conversationIdSchema.safeParse(options.conversationId).success || !websiteEdit
     || (websiteReview && websiteReview.revision !== websiteEdit.revision))) {
     throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
@@ -381,8 +383,11 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       switch (control?.["type"]) {
         case "ready": {
           if (ready) return;
-          if ((websiteReview && control["websiteReviewVersion"] !== websiteReview.version)
-            || (websiteEdit && control["websiteEditVersion"] !== websiteEdit.version)) {
+          if (websiteEdit && control["websiteEditVersion"] !== websiteEdit.version) {
+            websiteEdit = undefined;
+            events.onWebsiteEditUnavailable?.();
+          }
+          if (websiteReview && control["websiteReviewVersion"] !== websiteReview.version) {
             fail(CATALOGS[readStoredLocale()]["voice.reviewUnsupported"]);
             return;
           }

@@ -46,8 +46,9 @@ export function websiteShotEditIntent(text: string): WebsiteShotEdit | "clarify"
   // A different object or destination (for example screenshots in a README) belongs to the agent.
   const target = /^(?:(?:swap|switch|omit|remove|undo) (?:the )?(?:(?:first|second|third|two) )?screen ?shots?(?: edit)?|(?:đổi chỗ|đảo thứ tự|bỏ|hoàn tác chỉnh sửa) (?:(?:hai|2) )?(?:ảnh|hình) (?:chụp )?màn hình)/u.exec(command);
   if (target) {
-    const suffix = command.slice(target[0].length);
-    if (/^(?:$|[?.,!;:\n]| (?:and|or|then|và|hoặc|rồi|hay)(?: |$)| (?:number |số |thứ )?(?:#?\d+|one|two|three|một|hai|ba|nhất)(?:$|[?.,!;:\n]| (?:and|or|then|và|hoặc|rồi|hay) ))/u.test(suffix)) return "clarify";
+    const suffix = command.slice(target[0].length)
+      .replace(/^ (?:number |số |thứ )?(?:#?\d+|one|two|three|một|hai|ba|nhất)(?=$|[?.,!;:\s])/u, "");
+    if (/^(?:[?.,!;:]?$|[.,!;:]?\n|[.,!;:]? (?:and|or|then|và|hoặc|rồi|hay)(?: |$))/u.test(suffix)) return "clarify";
   }
   return undefined;
 }

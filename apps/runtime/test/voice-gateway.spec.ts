@@ -1032,9 +1032,9 @@ describe("a spoken website review request", () => {
     return { ...session, frames, editCheck, reply };
   }
 
-  it("keeps a spoken README request outside the preview", async () => {
+  it.each(["Remove screenshots from the README.", "Swap the screenshots, in the README."])(
+    "keeps %s outside the preview", async (text) => {
     const { adapter, requests, answered, frames } = await openEdit();
-    const text = "Remove screenshots from the README.";
     sayFor(adapter, text);
     await answered(1);
     expect(requests).toEqual([{ text, websiteReview: undefined }]);

@@ -267,7 +267,8 @@ The origin stays with the work it started:
   the same pair stayed visible and unchanged. The reply cannot substitute another pair.
 - To edit the selection locally, a person’s page may also offer `websiteEdit` with `version: 1` and an opaque
   `revision` in the same auth frame. Use the revision of the visible `websiteReview` pair. With one image left,
-  omit the pair and offer only Undo. Require `websiteEditVersion: 1` in `ready`. This signals protocol support.
+  omit the pair and offer only Undo. Enable spoken edits only with `websiteEditVersion: 1` in `ready`. Otherwise
+  use the preview buttons and keep ordinary voice and supported retakes available.
   Pending questions and approvals take precedence. Only the first utterance can target a preview.
 - On `freeze-website-edit`, return `{ type: "website-edit-current", requestId, current }` within two seconds.
   Confirm only an unchanged, visible, editable selection. Check it again on the matching
