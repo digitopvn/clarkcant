@@ -4,6 +4,8 @@ Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](ht
 
 [Bảy phép đo giọng nói trên Chromium](reports/voice-timing.md) tách độ trễ nhận dạng, trả lời và âm thanh. Chưa có kết quả p95 từ người thật.
 
+[Bàn giao](reports/continuity.md) ghi các phép thử từng phần. [#868](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7800481924) còn mở dù hai lượt tra cứu không chạy lệnh. UX-07 cần khôi phục cả điểm đã chọn khi tải lại. Với UX-20, [hai lần từ chối tại terminal](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7801387014) chưa kiểm chứng việc chụp và duyệt ảnh sau đăng nhập.
+
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
 | UX-01 | M5 | #786 | Từ chối mic, thả ảnh, giữ bản nháp qua đăng nhập |
