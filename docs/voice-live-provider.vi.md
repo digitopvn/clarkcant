@@ -49,6 +49,12 @@ Các số đo trong `msFromOpenAttempt` bắt đầu ngay trước khi Playwrigh
 
 Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh đến kết nối chưa cho biết loa phát lúc nào hay câu trả lời có hữu ích hay không. [Đợt thử với người thật](https://github.com/digitopvn/clarkcant/issues/796) vẫn cần đo riêng âm thanh phát ra và đánh giá nội dung.
 
+## Kiểm tra các tên chỉ khác nhau ở chữ hoa và chữ thường
+
+Với [#788](https://github.com/digitopvn/clarkcant/issues/788), hãy so sánh bản chép lời từ nhà cung cấp với kết quả xử lý trên máy trước khi thử lệnh. Trong một cuộc trò chuyện dùng riêng để kiểm thử, nhắc đến cả `getUserId` và `getUserID` bằng văn bản thường. Mở phiên thoại mới để [bộ từ vựng](../apps/runtime/src/voice-vocabulary.ts) ghi nhận các tên này. Hỏi một câu không yêu cầu thao tác, chẳng hạn “Đọc get user ID như thế nào?”
+
+Nếu bộ nhận dạng trả về từng từ riêng và cả hai tên đều phù hợp, [bộ chuẩn hóa](../packages/voice-adapters/src/transcript-normalizer.ts) giữ nguyên cụm từ. Nếu giới hạn từ vựng khiến chỉ còn chỗ cho một tên, cả hai đều bị loại khỏi danh sách dùng để sửa. Nhà cung cấp cũng có thể trả về tên viết liền đã phân biệt hoa thường. Clark giữ nguyên cách viết đó. Ghi nhận riêng trường hợp này vì chữ hoa trong bản chép lời chưa đủ để xác định tệp hay tên mà người nói muốn chọn. Bài thử mở Cài đặt qua mic ở trên không kiểm tra tình huống này.
+
 ## Kiểm tra câu trả lời đến sớm
 
 [Cổng giọng nói](../apps/runtime/src/voice-session.ts) mặc định giữ kết nối micro để nhận dạng và dự phòng. Clark không phát âm thanh sinh ra trên kết nối này. Khi có câu trả lời cần đọc, [bộ đọc](../apps/runtime/src/live-reply-reader.ts) mở một kết nối riêng đến mô hình Live đã cấu hình cho đúng đoạn văn bản đó. Bộ đọc không nhận âm thanh micro. Việc mở kết nối cần thêm thời gian và có thể tiêu tốn thêm hạn mức của nhà cung cấp. Hãy thử cả nhận dạng trực tiếp bằng Live và bộ nhận dạng riêng.

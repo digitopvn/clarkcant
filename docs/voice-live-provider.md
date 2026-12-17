@@ -49,6 +49,12 @@ The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of t
 
 An attachment receipt measures delivery. Audio arriving at a socket cannot establish what was played or whether the answer was useful. The [pilot](https://github.com/digitopvn/clarkcant/issues/796) still needs human evaluation and separate playback measurements.
 
+## Check names that differ only by case
+
+For [#788](https://github.com/digitopvn/clarkcant/issues/788), compare the provider transcript with the local result before testing any commands. Use a disposable conversation mentioning both `getUserId` and `getUserID` in plain text. Start a new voice session so the [vocabulary](../apps/runtime/src/voice-vocabulary.ts) includes those mentions. Use a non-action question such as “How do you pronounce get user ID?”
+
+When the recognizer returns separate words, the [normalizer](../packages/voice-adapters/src/transcript-normalizer.ts) leaves the phrase alone if both names fit. If a vocabulary limit splits the pair, neither spelling should supply a correction. A provider can also return a single, already capitalized identifier. Clark keeps that spelling. Record this separately because capitalization in a transcript cannot establish which file or symbol the speaker intended. The Settings microphone test above does not exercise this case.
+
 ## Check a quick reply
 
 The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.
