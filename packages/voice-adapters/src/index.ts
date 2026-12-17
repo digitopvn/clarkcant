@@ -66,7 +66,7 @@ export {
   vocabularyFromText,
   vocabularyTerm,
 } from "./coding-vocabulary.ts";
-export { type NormalizationResult, normalizeTranscript } from "./transcript-normalizer.ts";
+export { type NormalizationResult, normalizeTranscript, spokenSymbolCollisions } from "./transcript-normalizer.ts";
 export {
   DEFAULT_RETRY_TIMEOUT_MS,
   LOW_CONFIDENCE_THRESHOLD,

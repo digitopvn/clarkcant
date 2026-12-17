@@ -55,6 +55,14 @@ For [#788](https://github.com/digitopvn/clarkcant/issues/788), compare the provi
 
 When the recognizer returns separate words, the [normalizer](../packages/voice-adapters/src/transcript-normalizer.ts) leaves the phrase alone if both names fit. If a vocabulary limit splits the pair, neither spelling should supply a correction. A provider can also return a single, already capitalized identifier. Clark keeps that spelling. Record this separately because capitalization in a transcript cannot establish which file or symbol the speaker intended. The Settings microphone test above does not exercise this case.
 
+### Choose a spelling by number
+
+In an approved, indexed test project called Atlas, commit one spelling in `account.ts` and the other in `legacy.ts` on the local branch `dev`. Mention both names in the conversation and start a fresh voice session. Say “Fix get user ID in project Atlas on branch dev.” Also try “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.”
+
+With both variants in the session vocabulary, the [local lookup](../apps/runtime/src/spoken-symbol-turn.ts) checks the named branch without switching checkouts. The card lists matching names and relative paths in supported tracked source files. Matches can include references or comments. The reader gets the differences in case or a request to check the card. Say “choose number two” or “chọn số hai”, select an option directly, or say “skip”. Verify the selected name, file, branch and short commit after reload. Choosing records a reference only. No coding agent starts.
+
+Repeat the test, move the branch before answering, and verify the old answer is refused. Missing project or branch information, denied reads and incomplete scans must leave the request unassigned. The [Git reader](../packs/project-work/src/symbol-locations.ts) defines which files and repository sizes it supports. For the checked-out branch, even a line ending conversion in a candidate file can prevent an exact match. A second utterance during inspection stops the check. Repeat the request once the check has stopped. Track live recognition and speaker accuracy separately from a scripted transcript.
+
 ## Check a quick reply
 
 The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.

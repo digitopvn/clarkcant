@@ -39,13 +39,14 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { pendingForConversation } from "../interactions.ts";
+import { cancelQuestion, pendingForConversation, SYMBOL_QUESTION } from "../interactions.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
+import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
@@ -308,8 +309,16 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
 
 export async function answerSpokenQuestion(
   services: NodeServices,
-  { conversationId, questionId, text, optionIds, confirmed, commandLimit }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<{ ok: boolean; message: string }> {
+  if (cancel && questionId.startsWith(SYMBOL_QUESTION)) {
+    const deps = interactionDepsFor(services, conversationId);
+    const ok = cancelQuestion(deps, questionId);
+    const en = deps.language?.() === "en";
+    return { ok, message: ok
+      ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
+      : en ? "This question is closed." : "Câu hỏi đã đóng." };
+  }
   const result = await answerQuestionForNode(services, {
     conversationId,
     questionId,
@@ -322,10 +331,14 @@ export async function answerSpokenQuestion(
     ...(optionIds === undefined ? {} : { optionIds }),
     ...(confirmed === undefined ? {} : { confirmed }),
     viaVoice: true,
+    ...(symbolSignal ? { symbolSignal } : {}),
+    origin: "person",
     commandLimit,
     at: new Date().toISOString() as never,
   });
-  return result.ok ? { ok: true, message: "Đã ghi câu trả lời." } : { ok: false, message: result.message };
+  return result.ok
+    ? { ok: true, message: questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." }
+    : { ok: false, message: result.message };
 }
 
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
@@ -344,7 +357,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = imageClarification(text, attachmentRefs);
@@ -365,6 +378,7 @@ export async function answerSpokenSentence(
     ...(commandLimit ? { commandLimit } : {}),
     ...(clarification ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
+    ...(!attachmentRefs?.length && !websiteReview && !clarification ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal) : {}),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>

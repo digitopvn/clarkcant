@@ -412,6 +412,7 @@ export interface ModelTurnFailure {
 
 interface AcceptedReply {
   text: string;
+  question?: Extract<MessageBlock, { type: "question-card" }>;
   taskId?: string;
   /** Begin a local handoff only once its instructions are in the transcript. */
   afterReply?: () => void;
@@ -784,7 +785,7 @@ export async function handleUserMessage(
   if (resolved) {
     const { text, taskId, afterReply } = resolved;
     const message = appendAssistant(deps, input.conversationId,
-      [{ type: "text", format: "plain", content: text, streaming: false }],
+      [resolved.question ?? { type: "text", format: "plain", content: text, streaming: false }],
       { at, ...(taskId ? { taskId } : {}) });
     afterReply?.();
     input.emit?.({ type: "text-delta", text });
