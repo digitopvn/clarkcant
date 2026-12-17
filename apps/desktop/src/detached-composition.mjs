@@ -49,7 +49,9 @@ function holdsPicture(section, ref) {
   const id = section?.definitionRef?.id;
   if (section?.slot === "image" && id === "canvas.image@1") return section.props?.imageRef === ref;
   return section?.slot === "pictures" && (id === "canvas.gallery@1" || id === "canvas.carousel@1") &&
-    Array.isArray(section.props?.imageRefs) && section.props.imageRefs.includes(ref);
+    Array.isArray(section.props?.imageRefs) && section.props.imageRefs.includes(ref) &&
+    // Saved specs and older nodes omit rows. When present, they narrow the layout to the imports still held.
+    (section.rows === undefined || (Array.isArray(section.rows) && section.rows.some((row) => row?.imageId === ref)));
 }
 
 function hasPicture(live, ref) {

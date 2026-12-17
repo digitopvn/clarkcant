@@ -2370,8 +2370,11 @@ hoặc khi một bề mặt khác đã lấy lease. Việc trả instance về c
 thì widget cũng không bị kẹt ở chế độ chỉ đọc khi không còn cửa sổ nào mở, và lease của cửa sổ sẽ tự hết hạn.
 
 Cửa sổ tách riêng có thể hiển thị ảnh đã nhập, bộ sưu tập và băng chuyền ảnh. Trước khi đọc ảnh, ứng dụng
-desktop đối chiếu từng tham chiếu với cả nội dung đang hiển thị và định nghĩa đã lưu của vùng đó. Ảnh đã xóa
-vẫn còn mô tả bằng chữ. Cửa sổ nhận dữ liệu ảnh và số phiên bản sau mỗi thao tác thành công. Lịch sử hội thoại
+desktop đối chiếu từng tham chiếu với cả nội dung đang hiển thị và định nghĩa đã lưu của vùng đó. Mỗi vùng ảnh
+đang hoạt động liệt kê ảnh còn lại dưới dạng các hàng `{imageId, altText}`. Chỉ số và mô tả ban đầu vẫn nằm trong
+`props`. Node từ chối chọn ảnh đã xóa. Khi còn ảnh, cửa sổ kiểm tra lại lúc nhận tiêu điểm và mỗi 15 giây.
+Cửa sổ thu hồi URL của ảnh đã xóa và giữ phần mô tả bằng chữ. Node cũ không gửi các hàng này nên không báo
+được việc xóa một phần bộ ảnh theo cách này. Cửa sổ nhận dữ liệu ảnh và số phiên bản sau mỗi thao tác thành công. Lịch sử hội thoại
 và thông tin xác thực của node ở lại phía ứng dụng chủ. Khi node từ chối hoặc chưa rõ kết quả, cửa sổ đọc lại
 lựa chọn hiện tại trước khi gửi thao tác tiếp theo. Nếu không đọc được, hãy thử đọc lại. Thao tác cũ sẽ không
 tự chạy lần nữa.

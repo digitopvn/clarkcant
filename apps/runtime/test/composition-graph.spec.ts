@@ -350,10 +350,30 @@ describe("a person changing a linked surface", () => {
     expect(unchanged.revision).toBe(reloaded.revision);
     expect(unchanged.semanticState?.values).toMatchObject({ picture: 2 });
 
-    // Pictures the person removed are not drawn as broken images: the set says it is missing.
-    for (const index of [0, 1, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
+    // A deletion changes the available rows, never the positions the graph uses. A stale click cannot select the hole.
+    deleteLocalImage(db(), "image_graph_1", owner, AT);
+    const partial = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    const pictures = {
+      props: { imageRefs: ["image_graph_2", "image_graph_1", "image_graph_0"], alts: ["Ngọn hải đăng", "Cánh đồng", "Bến cảng"] },
+      rows: [{ imageId: "image_graph_2", altText: "Ngọn hải đăng" }, { imageId: "image_graph_0", altText: "Bến cảng" }],
+    };
+    expect(partial).toMatchObject({ revision: reloaded.revision, availability: live.availability, sections: [pictures, pictures] });
+    const removed = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+      instanceId,
+      actionBindingId: binding.actionBindingId,
+      expectedRevision: partial.revision,
+      expectedBindingDigest: binding.bindingDigest,
+      input: { event: "media.select", payload: { selectedIndex: 1 } },
+      invocationId: "inv_picture_removed",
+    });
+    expect(removed.status).toBe(400);
+    expect(removed.body).toMatchObject({ code: "INVALID_INPUT" });
+
+    for (const index of [0, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
     const emptied = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(emptied.availability).toEqual({ "pictures-1": "missing", "pictures-2": "missing" });
+    expect(emptied.revision).toBe(reloaded.revision);
+    expect(emptied.semanticState?.values).toMatchObject({ picture: 2 });
   });
 
   it("refuses an event its rules do not allow, and keeps nothing of it", async () => {

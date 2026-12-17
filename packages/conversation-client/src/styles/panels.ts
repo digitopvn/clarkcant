@@ -482,6 +482,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
 }
 .cc-gallery-select { display: block; width: 100%; padding: 0; color: inherit; text-align: left; background: transparent; border: 0; border-radius: var(--cc-radius-badge); cursor: pointer; }
+.cc-gallery-missing { width: 100%; padding: 0; background: transparent; border: 0; text-align: start; overflow-wrap: anywhere; cursor: default; }
 /* The chosen picture is ringed with a shadow, so the keyboard focus outline stays visible on top of it. */
 .cc-gallery-select[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--cc-accent); }
 .cc-gallery img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; }

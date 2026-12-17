@@ -593,6 +593,7 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
   const detached = await context.newPage();
   const statuses: number[] = [];
   const pictures: string[] = [];
+  const revoked: string[] = [];
   const direct: string[] = [];
   let reads = 0;
   let last!: Intent;
@@ -600,6 +601,8 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
   let failRead = false;
   let hold: Promise<void> | undefined;
   detached.on("request", (sent) => { if (sent.url().startsWith(GATEWAY)) direct.push(sent.url()); });
+  await detached.clock.install();
+  await detached.exposeFunction("__surveyRevoked", (url: string) => { revoked.push(url); });
   await detached.exposeFunction("__surveyRead", async () => {
     reads += 1;
     await hold;
@@ -627,6 +630,12 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     const host = window as unknown as {
       __surveyRead: () => Promise<unknown>; __surveyIntent: (intent: unknown) => Promise<unknown>;
       __surveyImage: (ref: string) => Promise<{ ok: boolean; bytes: number[] }>;
+      __surveyRevoked: (url: string) => Promise<void>;
+    };
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (url) => {
+      revoke(url);
+      void host.__surveyRevoked(url);
     };
     (window as unknown as { clarkcantDetached: unknown }).clarkcantDetached = {
       bootstrap: async () => ({ ok: true, bootstrap }),
@@ -684,23 +693,76 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     // With the node unreachable, stop accepting writes. Retrying only reads the confirmed selection.
     await expect.poll(() => reads).toBe(beforeLoss + 2);
     const selectedRef = await gallery.nth(1).locator("img").getAttribute("data-image-ref");
+    if (!selectedRef) throw new Error("no selected picture reference");
     failRead = true;
     loseReply = true;
     await gallery.nth(1).click();
     await expect(detached.locator("[data-detached-error]")).toBeVisible();
     await expect(gallery).toHaveCount(0);
-    // The saved place still names the removed import. Its description takes the place of the picture.
-    const removed = `/images/${selectedRef}`;
-    expect((await request.delete(GATEWAY + removed, { headers })).status()).toBe(200);
-    added.delete(removed);
     failRead = false;
     await detached.locator("[data-detached-error] button").click();
-    await expect(gallery).toHaveCount(2);
+    await expect(gallery).toHaveCount(3);
+    await expect(chosen).toHaveAccessibleName("Đà Nẵng gần");
+    await expect(detached.locator(".cc-carousel img")).toHaveAttribute("data-image-ref", selectedRef);
+
+    // Delete while the bytes are displayed. Refocusing must retire just that URL and preserve the confirmed place.
+    const beforeRemoval = pictures.length;
+    const urls = await gallery.locator("img").evaluateAll((images) => images.map((image) => (image as HTMLImageElement).src));
+    const remove = async (ref: string) => {
+      const path = `/images/${ref}`;
+      expect((await request.delete(GATEWAY + path, { headers })).status()).toBe(200);
+      added.delete(path);
+    };
+    await chosen.focus();
+    await remove(selectedRef);
+    await detached.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(gallery).toHaveCount(2, { timeout: 3_000 });
+    await expect.poll(() => revoked).toContain(urls[1]);
+    const missing = detached.locator(".cc-gallery [aria-disabled='true']").filter({ hasText: "Đà Nẵng gần" });
+    await expect(missing).toBeFocused();
+    await missing.press("Enter");
+    await expect(chosen).toHaveCount(0);
     await expect(detached.locator(".cc-carousel")).toContainText("Đà Nẵng gần");
     await expect(detached.locator(".cc-carousel img")).toHaveCount(0);
     await expect(detached.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
     await expect(costs).toHaveText([/Thuê xe/u]);
     expect(statuses).toEqual([200, 409, 200, 200, 200]);
+
+    // An idle window also notices removal. The surviving button still sends its original graph index.
+    await gallery.last().focus();
+    await remove((await gallery.first().locator("img").getAttribute("data-image-ref"))!);
+    await detached.clock.fastForward(30_000);
+    await expect(gallery).toHaveCount(1);
+    await expect.poll(() => revoked).toContain(urls[0]);
+    await expect(gallery.locator("img")).toHaveAttribute("src", urls[2]!);
+    await expect(gallery).toBeFocused();
+    expect(pictures).toHaveLength(beforeRemoval);
+    await gallery.press("Enter");
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200]);
+    expect(last.input).toEqual({ event: "media.select", payload: { selectedIndex: 2 } });
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    await expect(costs).toHaveText([/Vé tàu/u]);
+
+    // A slow availability read shares the action queue. Repeated ticks and focus events cannot compete with Escape.
+    const beforeCheck = reads;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await detached.clock.fastForward(30_000);
+      await expect.poll(() => reads).toBe(beforeCheck + 1);
+      await detached.clock.fastForward(30_000);
+      await detached.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await viewport.press("Escape");
+      await expect(costs).toHaveCount(2);
+      expect(reads).toBe(beforeCheck + 1);
+      expect(statuses).toHaveLength(6);
+    } finally {
+      release();
+    }
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200, 200]);
+    await expect.poll(() => reads).toBe(beforeCheck + 2);
+    await expect(viewport).toBeFocused();
+    await expect(chosen).toHaveCount(0);
+    expect((await read()).state.graph?.place).toBe("");
     expect(direct).toEqual([]);
     expect(await detached.evaluate(() => [sessionStorage.getItem("cc_token"), localStorage.getItem("cc_token")])).toEqual([null, null]);
   } finally {

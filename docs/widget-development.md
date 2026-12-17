@@ -2369,8 +2369,12 @@ conversation window closes, when the app quits, or when another surface has take
 not answer does not leave the widget read-only with no window open, and the window's lease then lapses on its own.
 
 A detached composition can display imported images, galleries and carousels. The desktop host checks each
-reference against the current live section and its saved definition before reading the image. A removed picture
-keeps its text alternative. The window receives image bytes and the revision after a successful action. The
+reference against the current live section and its saved definition before reading the image. Live picture
+sections list surviving imports as `{imageId, altText}` rows. The original indices and descriptions stay in
+`props`. The node refuses a selection if the import has gone. While it has pictures, the window rechecks on
+focus and every 15 seconds. It releases the removed picture's URL and keeps its text alternative. Older nodes
+that omit these rows cannot report a partial removal this way. The window receives image bytes and the
+revision after a successful action. The
 conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
 reads the current selection before sending another action. If that read fails, retry the read without replaying
 the action.

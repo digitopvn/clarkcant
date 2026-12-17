@@ -93,6 +93,7 @@ import {
   insertPresentationBundle,
   findCompositionByInstance,
   getDatasetForPrincipal,
+  getLocalImage,
   insertSurfaceComposition,
   oneRow,
   parseJson,
@@ -2203,7 +2204,17 @@ function applyStateEvent(
     event,
     payload: input.input.payload,
   });
-  return applied.ok ? { ok: true, values: applied.values } : { ok: false, problem: applied.problem };
+  if (!applied.ok) return { ok: false, problem: applied.problem };
+  if (event === "media.select") {
+    // The graph checked the index against the immutable layout. Removal can race a press without moving its revision.
+    const { selectedIndex } = input.input.payload as { selectedIndex: number };
+    const refs = section.props.imageRefs;
+    const ref: unknown = Array.isArray(refs) ? refs[selectedIndex] : undefined;
+    if (typeof ref !== "string" || getLocalImage(deps.db, ref, input.principalId) === undefined) {
+      return { ok: false, problem: "the selected picture is no longer available" };
+    }
+  }
+  return { ok: true, values: applied.values };
 }
 
 /**

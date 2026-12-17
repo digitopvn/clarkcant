@@ -51,7 +51,7 @@ export interface CompositeSurfaceSection {
   definitionRef: { id: string; version: string; digest: string };
   props: Record<string, unknown>;
   dataRefs: string[];
-  /** Materialised rows for a snapshot render. Absent for a live render resolved from `dataRefs`. */
+  /** Materialised rows for a live read or a snapshot. Picture rows name the imports available at that read. */
   rows?: Record<string, unknown>[];
   textAlternative: string;
 }
@@ -410,6 +410,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             state={sectionState}
             statedAt={view.capturedAt}
             {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
+            {...(view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
             // Local view state stays interactive everywhere: which day is selected and which
             // period is on screen are presentation, not a change to the node. Only the action
             // channel is gated, because that is the one that would reach the server.
@@ -633,15 +634,23 @@ function LayoutCollapsible(props: { label: string; path: string; open: boolean; 
     </details>
   );
 }
-/**
- * Every imported picture a composed surface's sections ask for: an image leaf's one reference and a gallery's or
- * carousel's list. A renderer only draws a URL it is handed, so a reference missed here is a picture left unread.
- */
-export function composedImageRefs(sections: readonly { props: Record<string, unknown> }[]): string[] {
+
+type PictureSection = { props: Record<string, unknown>; slot?: string; rows?: Record<string, unknown>[] };
+
+/** Older live responses omit picture rows. An explicit empty list means every import was removed. */
+function resolvedPictures(section: PictureSection): Set<unknown> | undefined {
+  return section.slot === "pictures" && section.rows !== undefined ? new Set(section.rows.map((row) => row.imageId)) : undefined;
+}
+
+/** Only request pictures in the original layout that still exist, sharing one URL across leaves. */
+export function composedImageRefs(sections: readonly PictureSection[]): string[] {
   const refs = new Set<string>();
   for (const section of sections) {
+    const pictures = resolvedPictures(section);
     const listed: unknown[] = Array.isArray(section.props.imageRefs) ? section.props.imageRefs : [];
-    for (const ref of [section.props.imageRef, ...listed]) if (typeof ref === "string" && ref !== "") refs.add(ref);
+    for (const ref of [section.props.imageRef, ...listed]) {
+      if (typeof ref === "string" && ref !== "" && (pictures === undefined || pictures.has(ref))) refs.add(ref);
+    }
   }
   return [...refs];
 }

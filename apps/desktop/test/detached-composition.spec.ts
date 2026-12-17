@@ -37,9 +37,10 @@ it("reads only the imported pictures in the detached layout through the real aut
     };
     const first = await importPhoto("Red");
     const second = await importPhoto("Another photo");
+    const last = await importPhoto("Blue");
     const outcome = composeLayout(services.compose, {
       conversationId, messageId: "msg_pictures", principalId: identity.ownerPrincipalId as never, intent: "",
-      layout: { kind: "widget", widget: "canvas.gallery@1", props: {}, pictureAlts: ["Red"] },
+      layout: { kind: "widget", widget: "canvas.gallery@1", props: {}, pictureAlts: ["Red", "Blue"] },
     });
     if (!outcome.ok) throw new Error(outcome.message);
     const { instanceId, compositionId } = outcome;
@@ -65,9 +66,16 @@ it("reads only the imported pictures in the detached layout through the real aut
     expect(result).toEqual({ ok: true, mimeType: "image/png", bytes });
     expect(result.bytes.buffer.byteLength).toBe(bytes.byteLength);
     expect(await callNode(`/images/${first}`, { method: "DELETE" })).toMatchObject({ ok: true });
+    paths.length = 0;
     expect(await image(first)).toMatchObject({ ok: false });
+    expect(paths).toEqual([`/conversations/${conversationId}/widgets/${instanceId}/live`]);
     expect((await read()).live).toMatchObject({
-      availability: { "pictures-1": "missing" }, sections: [{ props: { alts: ["Red"] } }],
+      availability: { "pictures-1": "live" }, sections: [{ props: { alts: ["Red", "Blue"] }, rows: [{ imageId: last }] }],
+    });
+    expect(await image(last)).toMatchObject({ ok: true, bytes });
+    expect(await callNode(`/images/${last}`, { method: "DELETE" })).toMatchObject({ ok: true });
+    expect((await read()).live).toMatchObject({
+      availability: { "pictures-1": "missing" }, sections: [{ props: { alts: ["Red", "Blue"] }, rows: [] }],
     });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

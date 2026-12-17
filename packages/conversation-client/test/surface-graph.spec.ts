@@ -181,6 +181,32 @@ describe("routing a leaf's report", () => {
     ).toEqual(["image_one", "image_two"]);
   });
 
+  it("keeps the original order but asks only for live pictures still present in the layout", () => {
+    const props = { imageRefs: ["a", "b", "c"] };
+    expect(composedImageRefs([
+      { slot: "pictures", props, rows: [{ imageId: "c" }, { imageId: "a" }, { imageId: "other" }] },
+    ])).toEqual(["a", "c"]);
+    expect(composedImageRefs([{ slot: "pictures", props, rows: [] }])).toEqual([]);
+    expect(composedImageRefs([{ slot: "pictures", props }])).toEqual(["a", "b", "c"]);
+  });
+
+  it("replaces a removed gallery picture with its description even before its old URL is revoked", () => {
+    const view: CompositeSurfaceView = {
+      compositionId: "survey", instanceId: "survey-1", catalogDigest: "sha256:x", revision: 2,
+      initialState: { period: "week", timezone: "UTC" }, actions: [],
+      availability: { pictures: "live" },
+      sections: [{
+        ...section("pictures", "canvas.gallery@1", { imageRefs: ["a", "b"], alts: ["Quay", "Station"] }),
+        slot: "pictures", dataRefs: [], rows: [{ imageId: "b", altText: "Station" }], textAlternative: "Survey pictures",
+      }],
+    };
+    const markup = renderToStaticMarkup(createElement(MiniAppSurface, { view, imageUrl: (ref) => `blob:test/${ref}` }));
+    expect(markup).not.toContain("blob:test/a");
+    expect(markup).toContain("blob:test/b");
+    expect(markup).toContain("Quay");
+    expect(markup).toContain('aria-disabled="true"');
+  });
+
   it("says which series a chart shows, and why it kept its own, in both languages", () => {
     for (const messages of [MESSAGES_EN, MESSAGES_VI]) {
       expect(messages["widgets.chart.showingSeries"]).toContain("{series}");

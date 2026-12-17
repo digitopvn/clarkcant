@@ -451,6 +451,8 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
   return <DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />;
 }
 
+const PICTURE_AVAILABILITY_MS = 15_000;
+
 function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridge; initial: DetachedLive; title: string }): ReactElement {
   const t = useT();
   const instanceRef = initial.spec.instanceId;
@@ -475,7 +477,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   // A lost reply may mean a committed write. Read before sending the next intent, never retry the old one.
   // A newer local pick may already be on screen. In that case use the revision now and draw only the final read.
-  const refresh = async (through: number): Promise<void> => {
+  const refresh = useCallback(async (through: number): Promise<void> => {
     const answer = await relayAnswer(() => bridge.compositionRead?.());
     if (queue.closed) return;
     const fresh = answer?.ok ? answer.live : undefined;
@@ -495,7 +497,32 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     setLive(fresh);
     setGraphReadThrough(through);
     setFailed(false);
-  };
+  }, [bridge, initial.compositionId, instanceRef, queue]);
+
+  // Removing an import does not advance the widget revision. Read metadata only, sharing the action queue so a
+  // focus or timer tick cannot race a write or restore an older choice. The host read budget refills once a second.
+  const watchesPictures = refs.length > 0 && bridge.compositionRead !== undefined;
+  useEffect(() => {
+    if (!watchesPictures) return;
+    let checking = false;
+    let lastRead = -Infinity;
+    const check = () => {
+      if (checking || performance.now() - lastRead < 1_000) return;
+      checking = true;
+      const through = queue.submitted;
+      queue.chain = queue.chain.then(async () => {
+        if (queue.closed || queue.blocked || through !== queue.submitted) return;
+        lastRead = performance.now();
+        await refresh(through);
+      }).finally(() => { checking = false; });
+    };
+    window.addEventListener("focus", check);
+    const timer = setInterval(check, PICTURE_AVAILABILITY_MS);
+    return () => {
+      window.removeEventListener("focus", check);
+      clearInterval(timer);
+    };
+  }, [queue, refresh, watchesPictures]);
 
   const send: NonNullable<MiniAppSurfaceProps["onIntent"]> = (intent, onSettled) => {
     const action = actionForIntent(live.spec.actions, intent);
