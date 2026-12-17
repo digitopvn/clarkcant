@@ -6,9 +6,11 @@ import { disambiguate } from "@clarkcant/core";
 import { type Instant, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
+import { mentionsProject } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
+  type ProjectMatch,
   type ProjectRecord,
   findProjectByPath,
   getProject,
@@ -378,13 +380,15 @@ export interface RefreshOutcome {
   durationMs: number;
 }
 
+const INDEX_ROW_LIMIT = 10_000;
+
 /** Refresh the index. Incremental by directory mtime unless `full` is set. */
 export async function refreshProjectIndex(
   deps: ProjectFinderDeps,
   options: { full?: boolean; signal?: AbortSignal } = {},
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
-  const known = new Map(listProjects(deps.db, deps.nodeId, 10_000).map((project) => [project.path, project]));
+  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
@@ -491,40 +495,68 @@ export function findProjectCandidates(
   return { candidates, source: candidates.length === 0 ? "empty" : "cache" };
 }
 
-function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery) {
-  const limit = input.limit ?? 8;
-  const matches = searchProjects(deps.db, deps.nodeId, input.query, limit * 2);
-
-  // Recent use is a signal even when the query does not match the name: "the project I was in" is a
-  // real request, and the plan ranks recent-use above a fuzzy name match.
-  // Recent use is a different signal from a match, and it is labelled as one. Calling it a search hit
-  // made an unmatched query indistinguishable from a matched one, and the caller then opened whatever
-  // directory had been used last — "the project I was in" and "a project that does not exist" looked
-  // the same, and the second one silently opened the wrong directory.
-  const recent =
-    matches.length === 0
-      ? listProjects(deps.db, deps.nodeId, limit)
+// The storage queries apply LIMIT before the finder can check the roots. Widen the
+// metadata window only when excluded rows crowd out the requested number of hits.
+function* cachedProjectMatches(deps: ProjectFinderDeps, query: string, size: number) {
+  const seen = new Set<string>();
+  let recent = false;
+  for (;;) {
+    const hits: ProjectMatch[] = recent ? [] : searchProjects(deps.db, deps.nodeId, query, size);
+    // Recent use can prompt a question on a miss. It never makes a directory a name match.
+    recent = hits.length === 0;
+    const rows = recent
+      ? listProjects(deps.db, deps.nodeId, size)
           .filter((project) => project.lastUsedAt !== undefined)
           .map((project) => ({ project, score: undefined, how: "recent" as const }))
-      : [];
+      : hits;
+    for (const row of rows) {
+      if (seen.has(row.project.projectId)) continue;
+      seen.add(row.project.projectId);
+      yield row;
+    }
+    if (rows.length < size || size >= INDEX_ROW_LIMIT) return;
+    size = Math.min(INDEX_ROW_LIMIT, size * 4);
+  }
+}
 
+function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery) {
+  const limit = input.limit ?? 8;
+  const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
+  const probeLimit = Math.max(64, window);
   const roots = deps.roots();
-  const deduped = new Map<string, ProjectCandidate>();
-  let rejected: Extract<ProjectResolution, { status: "rejected" }> | undefined;
-  for (const { project, score, how } of [...matches, ...recent]) {
+  const available: { candidate: ProjectCandidate; names: string[] }[] = [];
+  type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
+  const staleNames = new Map<string, Refusal>();
+  let probes = 0;
+  let rejected: Refusal | undefined;
+  for (const { project, score, how } of cachedProjectMatches(deps, input.query, window)) {
     if (input.kind !== undefined && project.kind !== input.kind) continue;
+    const names = [project.name, ...project.aliases].map((name) => name.normalize().toLowerCase());
     const checked = inspectProjectDirectory(roots, project.path);
     if (!checked.ok) {
-      // A stale exact match or the sole hit is not a cold miss. Preserve its diagnosis instead
-      // of scanning again or silently opening a different, fuzzier match.
-      if (how === "alias" || matches.length === 1) {
-        rejected = { status: "rejected", code: checked.code, message: checked.message };
+      const refusal = { status: "rejected", code: checked.code, message: checked.message } as const;
+      rejected ??= refusal;
+      if (how !== "recent") {
+        for (const name of names) if (mentionsProject(input.query, name)) staleNames.set(name, refusal);
       }
-      continue;
+      // A lexical refusal did no filesystem work. It must not consume the probe budget.
+      if (!roots.some((root) => isWithinRoot(root, project.path))) continue;
+    } else {
+      available.push({ candidate: toCandidate(checked.root, project, score, how), names });
     }
-    deduped.set(project.projectId, toCandidate(checked.root, project, score, how));
+    if (++probes >= probeLimit || available.length >= window) break;
   }
-  return { candidates: rankProjectCandidates([...deduped.values()]).slice(0, limit), rejected };
+
+  // A live checkout with the requested name supersedes a stale homonym. A fuzzy
+  // match cannot stand in for a missing name, even within a longer sentence.
+  for (const [name, refusal] of staleNames) {
+    if (!available.some((item) => item.names.includes(name))) return { candidates: [], rejected: refusal };
+  }
+  const current = staleNames.size === 0
+    ? available
+    : available.filter((item) => item.names.some((name) => staleNames.has(name)));
+  const candidates = rankProjectCandidates(current.map((item) => item.candidate)).slice(0, limit);
+  return { candidates, rejected: candidates.length === 0 ? rejected : undefined };
 }
 
 function toCandidate(

@@ -349,6 +349,60 @@ describe("ranking and candidates", () => {
     expect(listProjects(db, deps.nodeId).some((project) => project.name === "agentkit")).toBe(true);
   });
 
+  it("resolves an approved exact name even if a second checkout with that name was revoked", async () => {
+    const allowed = join(home, "allowed");
+    const path = join(allowed, "atlas");
+    mkdirSync(join(path, ".git"), { recursive: true });
+    mkdirSync(join(allowed, "atlas-docs", ".git"), { recursive: true });
+    mkdirSync(join(home, "revoked", "atlas", ".git"), { recursive: true });
+    await refreshProjectIndex(deps);
+    const scoped = { ...deps, roots: () => [allowed] };
+    expect(findProjectCandidates(scoped, { query: "atlas" }).candidates).toMatchObject([{ name: "atlas" }]);
+    expect(await resolveProject(scoped, { intent: "atlas" })).toMatchObject({ status: "resolved", project: { path } });
+    expect(await resolveProject(scoped, { intent: "work on atlas" })).toMatchObject({ status: "resolved", project: { path } });
+  });
+
+  it("does not substitute a similarly named directory for a revoked project mentioned in a sentence", async () => {
+    const allowed = join(home, "allowed");
+    mkdirSync(join(allowed, "atlas-docs", ".git"), { recursive: true });
+    mkdirSync(join(home, "revoked", "atlas", ".git"), { recursive: true });
+    await refreshProjectIndex(deps);
+    const scoped = { ...deps, roots: () => [allowed] };
+    expect(findProjectCandidates(scoped, { query: "work on atlas" }).candidates).toEqual([]);
+    expect(await resolveProject(scoped, { intent: "work on atlas" })).toMatchObject({
+      status: "rejected", code: "OUTSIDE_APPROVED_ROOTS",
+    });
+    expect(await resolveProject(scoped, { intent: "work on atlas-docs" })).toMatchObject({
+      status: "resolved", project: { name: "atlas-docs" },
+    });
+  });
+
+  it("looks past a page of revoked results without refreshing away an explicitly indexed directory", async () => {
+    const allowed = join(home, "z-allowed");
+    const path = join(allowed, "team", "workspaces", "atlas");
+    for (let i = 0; i < 20; i++) {
+      const other = join(home, "revoked", String(i), "atlas");
+      mkdirSync(other, { recursive: true });
+      const indexed = indexDirectoryPath(deps, other);
+      if (!indexed.ok) throw new Error(indexed.message);
+      markProjectUsed(deps, indexed.projectId);
+    }
+    mkdirSync(path, { recursive: true });
+    const current = indexDirectoryPath(deps, path);
+    if (!current.ok) throw new Error(current.message);
+    db.prepare("UPDATE project_index SET last_used_at = ? WHERE project_id = ?")
+      .run("2026-09-16T00:00:00.000Z", current.projectId);
+    const before = listProjects(db, deps.nodeId);
+    const scoped = { ...deps, roots: () => [allowed] };
+    for (const query of ["atlas", "work on atlas", "unmatched"]) {
+      expect.soft(findProjectCandidates(scoped, { query }).candidates).toMatchObject([{ id: current.projectId }]);
+    }
+    expect.soft(await resolveProject(scoped, { intent: "work on atlas" })).toMatchObject({
+      status: "resolved", project: { projectId: current.projectId },
+    });
+    expect(listProjects(db, deps.nodeId)).toEqual(before);
+  });
+
   it("rejects both indexed and newly named directories after an intermediate junction leaves the root", () => {
     const allowed = join(home, "allowed");
     const outside = join(home, "outside");
