@@ -53,10 +53,19 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
     const bridge: Record<string, unknown> = {
       setCompactMode: async (action: unknown) => {
         calls.push(["setCompactMode", action]);
-        return { ok: true, mode: "normal", bounds: { x: 0, y: 0, width: 1100, height: 760 }, alwaysOnTop: false };
+        const compact = (action as { type: string }).type === "enter-compact";
+        return {
+          ok: true, mode: compact ? "compact" : "normal", alwaysOnTop: false,
+          bounds: { x: 0, y: 0, width: compact ? 68 : 1100, height: compact ? 56 : 760 },
+        };
       },
     };
     if (kind !== "older") {
+      bridge.setWindowMode = async (mode: string) => {
+        calls.push(["setWindowMode", mode]);
+        if (kind === "refusing") return { ok: false, refused: "the Orb is unavailable" };
+        return { ok: true, mode, bounds: { x: 0, y: 0, width: 148, height: 148 }, alwaysOnTop: false };
+      };
       bridge.minimizeWindow = async () => {
         calls.push(["minimizeWindow"]);
         return { ok: true, fullScreen: false, minimized: true };
@@ -80,16 +89,23 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
   }, shape);
 }
 
-async function openApp(page: Page): Promise<void> {
+async function openApp(page: Page, compactPreview = false): Promise<void> {
   await page.route("**/suggestions", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
-  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}${compactPreview ? "&cc-compact=1" : ""}`);
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
 async function windowCalls(page: Page): Promise<unknown[]> {
   return await page.evaluate(() => (window as unknown as { __windowCalls: unknown[] }).__windowCalls);
+}
+
+async function pushMode(page: Page, mode: "compact" | "orb" | "normal"): Promise<void> {
+  await page.evaluate((next) => {
+    const push = (window as unknown as { __pushWindowState: (payload: unknown) => void }).__pushWindowState;
+    push({ ok: true, fullScreen: false, minimized: false, mode: next });
+  }, mode);
 }
 
 const minimize = (page: Page) => page.locator('[data-desktop-minimize="true"]');
@@ -106,6 +122,110 @@ test("an older shell keeps its chrome but gets no minimize or full screen button
   await expect(page.locator('[data-desktop-chrome="true"]')).toBeVisible();
   await expect(minimize(page)).toHaveCount(0);
   await expect(fullScreen(page)).toHaveCount(0);
+  await page.locator("[data-desktop-compact]").click();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  await page.locator("[data-desktop-expand]").click();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  expect(await windowCalls(page)).toEqual([["setCompactMode", { type: "enter-compact" }], ["setCompactMode", { type: "expand" }]]);
+});
+
+for (const screen of ["welcome", "disconnected"] as const) {
+  test(`the Orb restores keyboard focus on the ${screen} screen`, async ({ page }) => {
+    await installBridge(page, "current");
+    if (screen === "welcome") await page.addInitScript(() => localStorage.removeItem("cc_onboarded"));
+    await page.goto("/");
+    const content = page.locator(screen === "welcome" ? "[data-onboarding-start]" : "[data-needs-token]");
+    await expect(content).toBeVisible();
+    const shrink = page.locator("[data-desktop-compact]");
+    await shrink.press("Enter");
+    const restore = page.locator("[data-desktop-expand]");
+    await expect(restore).toBeFocused();
+    await expect(content).toBeHidden();
+    await restore.press("Space");
+    await expect(content).toBeVisible();
+    await expect(shrink).toBeFocused();
+  });
+}
+
+test("the silent Orb restores the same draft and uploaded file without asking for a microphone", async ({ page }) => {
+  let voiceSockets = 0;
+  page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });
+  await installBridge(page, "current");
+  // The browser-only preview flag must have no authority to start desktop capture.
+  await openApp(page, true);
+  const composer = page.locator("[data-composer]");
+  await composer.fill("Bản nháp chưa gửi");
+  await page.locator("[data-attachment-input]").setInputFiles({
+    name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("keep this file"),
+  });
+  const chip = page.locator('[data-attachment-chip="draft.txt"]');
+  await expect(chip).toHaveAttribute("data-attachment-state", "ready");
+  const conversation = await page.evaluate(() => sessionStorage.getItem("cc_conversation"));
+  expect(conversation).toBeTruthy();
+  const collapse = page.locator("[data-desktop-compact]");
+  await expect(collapse).toHaveAccessibleName(/Orb/);
+  await collapse.press("Enter");
+  const shell = page.locator(".cc-shell");
+  await expect(shell).toHaveAttribute("data-window-mode", "orb");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(composer).toBeHidden();
+  const restore = page.locator("[data-desktop-expand]");
+  await expect(restore.locator("canvas[data-orb]")).toBeInViewport({ ratio: 1 });
+  await expect(restore).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(shell).toHaveAttribute("data-window-mode", "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Bản nháp chưa gửi");
+  await expect(chip).toHaveAttribute("data-attachment-state", "ready");
+  expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBe(conversation);
+  expect(voiceSockets).toBe(0);
+  expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
+});
+
+test("a refused Orb stays in the same window with the draft visible", async ({ page }) => {
+  await installBridge(page, "refusing");
+  await openApp(page);
+  await page.locator("[data-composer]").fill("Keep this");
+  await page.locator("[data-desktop-compact]").click();
+  await expect(page.locator(".cc-desktop-problem")).toHaveText("the Orb is unavailable");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  await expect(page.locator("[data-composer]")).toHaveValue("Keep this");
+});
+
+test("native compact and Orb changes preserve one muted voice session and End keeps it closed", async ({ page }) => {
+  let voiceSockets = 0;
+  page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });
+  await installBridge(page, "current");
+  await openApp(page);
+  await page.locator('button[data-voice-open="true"]').click();
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  const mute = page.locator("[data-voice-mute]");
+  const expand = page.locator("[data-voice-minimize]");
+  const end = page.locator("[data-voice-end]");
+  await pushMode(page, "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "compact");
+  for (const control of [mute, expand, end]) await expect(control).toBeInViewport({ ratio: 1 });
+  await mute.click();
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  await pushMode(page, "orb");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await expand.click();
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator(".cc-voice-scrim")).toHaveAttribute("data-voice-collapsed", "false");
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  await pushMode(page, "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  await end.click();
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+  await pushMode(page, "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect(page.locator("[data-voice-state]")).toHaveCount(0);
+  expect(voiceSockets).toBe(1);
 });
 
 test("full screen and back from the keyboard, showing what the window reported", async ({ page }) => {
@@ -166,6 +286,10 @@ async function installPinBridge(page: Page, pinnable: boolean): Promise<void> {
     });
     scope.__releaseStatus = () => release();
     scope.clarkcant = {
+      onWindowStateChanged: (listener: (payload: unknown) => void) => {
+        scope.__pushWindowState = listener;
+        return () => { scope.__pushWindowState = undefined; };
+      },
       setCompactMode: async () => ({ ok: true, mode: "normal", bounds: { x: 0, y: 0, width: 1100, height: 760 }, alwaysOnTop: false }),
       status: async () => {
         await answered;
@@ -205,6 +329,19 @@ test("a desktop that can pin shows the pin once the shell has answered", async (
   await releaseStatus(page);
   await expect(pin(page)).toBeVisible();
   await expect(pinSlot(page)).toHaveCount(0);
+});
+
+test("a late startup snapshot cannot reopen a window collapsed by a newer host event", async ({ page }) => {
+  await installPinBridge(page, true);
+  await openApp(page);
+  await pushMode(page, "orb");
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+  await releaseStatus(page);
+  // The pin state from the same reply is still used after an external restore.
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await pushMode(page, "normal");
+  await expect(pin(page)).toBeVisible();
+  await expect(page.locator("[data-composer]")).toBeFocused();
 });
 
 /** Script what the fixture voice provider will hear next. */

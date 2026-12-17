@@ -159,12 +159,16 @@ export type WindowModeAttribute = (typeof WINDOW_MODES)[number];
 /**
  * Which single window mode to publish, from the surfaces the shell already tracks.
  *
- * `compactSurface` is the desktop window shrunk to the voice bar (`use-voice-session.ts`); it opens
- * voice on its own, so a compact window with voice open is the `orb` presentation rather than a second
- * "compact but somehow not listening" state nothing renders differently. `focusedInstanceId` mirrors
- * the same pin state `Conversation` already reads to know which widget is fullscreen.
+ * Native presentation is independent of the microphone. Only the standalone browser's compact
+ * voice preview derives its presentation from whether the voice overlay is open.
  */
-export function windowModeFrom(input: { compactSurface: boolean; voiceOpen: boolean; hasFocusedPin: boolean }): WindowModeAttribute {
+export function windowModeFrom(input: {
+  desktopMode?: WindowModeAttribute | undefined;
+  compactSurface: boolean;
+  voiceOpen: boolean;
+  hasFocusedPin: boolean;
+}): WindowModeAttribute {
+  if (input.desktopMode && input.desktopMode !== "normal") return input.desktopMode;
   if (input.compactSurface) return input.voiceOpen ? "orb" : "compact";
   if (input.hasFocusedPin) return "expanded";
   return "normal";

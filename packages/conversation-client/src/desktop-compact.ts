@@ -9,6 +9,8 @@
  * arrived - and a client that echoed its own request instead would draw a bar over a full-size window.
  */
 
+import { WINDOW_MODES, type WindowModeAttribute } from "./input-modality.ts";
+
 /** What a window is: the same four numbers Electron reports from `getBounds()`. */
 export interface WindowBounds {
   x: number;
@@ -17,11 +19,16 @@ export interface WindowBounds {
   height: number;
 }
 
-export type WindowMode = "normal" | "compact" | "expanded";
+export type WindowMode = WindowModeAttribute;
+
+function isWindowMode(value: unknown): value is WindowMode {
+  return WINDOW_MODES.some((mode) => mode === value);
+}
 
 /** What the client may ask the window to become. */
 export type WindowModeAction =
   | { type: "enter-compact" }
+  | { type: "enter-orb" }
   | { type: "expand" }
   | { type: "set-always-on-top"; value: boolean };
 
@@ -31,8 +38,15 @@ export type WindowModeAnswer =
   | { ok: false; refused: string };
 
 /** Whether the window has the whole screen and whether it is in the dock, as the shell reported them. */
+interface WindowState {
+  fullScreen: boolean;
+  minimized: boolean;
+  /** Older shells only publish OS flags. */
+  mode?: WindowMode;
+}
+
 export type WindowStateAnswer =
-  | { ok: true; fullScreen: boolean; minimized: boolean }
+  | ({ ok: true } & WindowState)
   | { ok: false; refused: string };
 
 /** The node this window belongs to, handed over by the shell rather than read from the URL. */
@@ -51,6 +65,7 @@ export interface SessionHandover {
 interface DesktopBridge {
   getSession?: () => Promise<unknown>;
   setCompactMode?: (input: WindowModeAction) => Promise<unknown>;
+  setWindowMode?: (mode: WindowMode) => Promise<unknown>;
   minimizeWindow?: () => Promise<unknown>;
   setFullScreen?: (value: boolean) => Promise<unknown>;
   onWindowStateChanged?: (callback: (payload: unknown) => void) => unknown;
@@ -184,7 +199,12 @@ export async function requestWindowMode(
 
   let answer: unknown;
   try {
-    answer = await bridge.setCompactMode(action);
+    if (action.type === "enter-orb") {
+      if (bridge.setWindowMode === undefined) return { ok: false, refused: "this window cannot show the Orb" };
+      answer = await bridge.setWindowMode("orb");
+    } else {
+      answer = await bridge.setCompactMode(action);
+    }
   } catch {
     return { ok: false, refused: "the desktop shell did not answer" };
   }
@@ -230,14 +250,14 @@ export async function requestFullScreen(value: boolean, scope: unknown = globalT
 }
 
 /**
- * Hear about full screen and minimize changes the OS made on its own, such as a keyboard shortcut.
+ * Hear about shell mode changes and full screen or minimize changes made by the OS.
  *
  * Answers with an unsubscribe function, which does nothing when the shell cannot push or did not hand one back.
  * A payload that does not describe a window is dropped rather than passed on as a refusal: nobody asked, so
  * there is nobody to refuse.
  */
 export function subscribeWindowState(
-  callback: (state: { fullScreen: boolean; minimized: boolean }) => void,
+  callback: (state: WindowState) => void,
   scope: unknown = globalThis,
 ): () => void {
   const bridge = desktopBridge(scope);
@@ -246,7 +266,10 @@ export function subscribeWindowState(
   try {
     unsubscribe = bridge.onWindowStateChanged((payload) => {
       const state = readWindowState(payload);
-      if (state.ok) callback({ fullScreen: state.fullScreen, minimized: state.minimized });
+      if (state.ok) {
+        const { fullScreen, minimized, mode } = state;
+        callback({ fullScreen, minimized, ...(mode === undefined ? {} : { mode }) });
+      }
     });
   } catch {
     return () => {};
@@ -257,7 +280,7 @@ export function subscribeWindowState(
 /** The full screen and minimized flags out of an untrusted answer. Both must be real booleans. */
 function readWindowState(answer: unknown): WindowStateAnswer {
   if (typeof answer !== "object" || answer === null) return { ok: false, refused: "the shell said nothing" };
-  const envelope = answer as { ok?: unknown; refused?: unknown; fullScreen?: unknown; minimized?: unknown };
+  const envelope = answer as { ok?: unknown; refused?: unknown; fullScreen?: unknown; minimized?: unknown; mode?: unknown };
   if (envelope.ok !== true) {
     return {
       ok: false,
@@ -267,7 +290,10 @@ function readWindowState(answer: unknown): WindowStateAnswer {
   if (typeof envelope.fullScreen !== "boolean" || typeof envelope.minimized !== "boolean") {
     return { ok: false, refused: "the shell's answer did not describe a window" };
   }
-  return { ok: true, fullScreen: envelope.fullScreen, minimized: envelope.minimized };
+  return {
+    ok: true, fullScreen: envelope.fullScreen, minimized: envelope.minimized,
+    ...(isWindowMode(envelope.mode) ? { mode: envelope.mode } : {}),
+  };
 }
 
 /**
@@ -295,10 +321,8 @@ export async function readShellWindow(scope: unknown = globalThis): Promise<Shel
     fullScreen?: unknown;
     pinnable?: unknown;
   };
-  if (typeof mode !== "string") return undefined;
-  // `orb` has no control of its own in the chrome, so it reads as a window to be restored like any other.
-  const known = mode === "compact" || mode === "expanded" ? mode : "normal";
-  return { mode: known, alwaysOnTop: alwaysOnTop === true, fullScreen: fullScreen === true, pinnable: pinnable !== false };
+  if (!isWindowMode(mode)) return undefined;
+  return { mode, alwaysOnTop: alwaysOnTop === true, fullScreen: fullScreen === true, pinnable: pinnable !== false };
 }
 
 /** Whether this shell can close its window from the chrome. An older shell cannot, and gets no close button. */
@@ -351,10 +375,9 @@ function readModeAnswer(answer: unknown): WindowModeAnswer {
     };
   }
 
-  const mode =
-    envelope.mode === "compact" || envelope.mode === "normal" || envelope.mode === "expanded" ? envelope.mode : undefined;
+  const mode = envelope.mode;
   const bounds = readBounds(envelope.bounds);
-  if (mode === undefined || bounds === undefined) {
+  if (!isWindowMode(mode) || bounds === undefined) {
     return { ok: false, refused: "the shell's answer did not describe a window" };
   }
   return { ok: true, mode, bounds, alwaysOnTop: envelope.alwaysOnTop === true };

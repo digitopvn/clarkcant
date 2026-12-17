@@ -122,6 +122,8 @@ export const MESSAGES_SHELL_VI = {
 
   "shell.desktop.compactAria": "Thu nhỏ cửa sổ thành thanh thoại",
   "shell.desktop.compactTitle": "Thu nhỏ thành thanh thoại",
+  "shell.desktop.orbAria": "Thu nhỏ cửa sổ về Orb, giữ nguyên trạng thái micro",
+  "shell.desktop.orbTitle": "Thu nhỏ về Orb",
   "shell.desktop.expandAria": "Mở rộng cửa sổ",
   "shell.desktop.expandTitle": "Mở rộng",
   "shell.desktop.closeAria": "Đóng cửa sổ",
@@ -507,6 +509,8 @@ export const MESSAGES_SHELL_EN = {
 
   "shell.desktop.compactAria": "Shrink the window to a voice bar",
   "shell.desktop.compactTitle": "Shrink to voice bar",
+  "shell.desktop.orbAria": "Shrink the window to the Orb without changing the microphone",
+  "shell.desktop.orbTitle": "Shrink to Orb",
   "shell.desktop.expandAria": "Expand the window",
   "shell.desktop.expandTitle": "Expand",
   "shell.desktop.closeAria": "Close the window",

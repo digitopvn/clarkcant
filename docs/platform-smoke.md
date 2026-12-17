@@ -146,6 +146,10 @@ session (`apps/desktop/src/window-session.mjs`) and reports the choice in `deskt
 (`applied`) and the parts this session cannot honour (`unsupported`), so the client never shows geometry or a pin that
 did not happen.
 
+Check the native window with a draft and an attached file. With voice closed, choose **Shrink to Orb** on the title bar. In builds with the named window modes, the conversation stays mounted and the Orb becomes the restore button. Press Space or Enter or activate the Orb by touch. Check that the same conversation, draft, attachment and composer focus return. Resizing must not request microphone access. Repeat with a running voice session and use its compact controls to return without opening another session. Older shells may offer the compact bar only.
+
+Compare the actual restored bounds across several cycles. At 150% scale on Windows, Electron 44.3.0 can round a size by one device-independent pixel on the first restore. Check for cumulative movement separately.
+
 What each Linux session gets today:
 
 - **X11, and XWayland** (a Wayland session started with `--ozone-platform=x11`): the same Electron geometry as macOS and
@@ -177,8 +181,8 @@ pnpm install
 pnpm --filter @clarkcant/app-desktop run smoke
 # 2. A real window under the Hyprland backend; stderr says if it ever gives up on Hyprland.
 CLARKCANT_WINDOW_BACKEND=hyprland pnpm dev:desktop
-# 3. Use the window strip's compact, pin and full-screen buttons. For the orb and expanded modes, open the developer
-#    tools (Ctrl+Shift+I) and run: await window.clarkcant.setWindowMode("orb"), then "expanded" and "normal".
+# 3. Try the Orb, restore, pin and full-screen buttons. From developer tools (Ctrl+Shift+I), also exercise
+#    await window.clarkcant.setWindowMode("compact"), then "expanded" and "normal".
 #    After each step, in a second terminal, read what Hyprland reports for the window:
 hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned, fullscreen, at, size}'
 ```
