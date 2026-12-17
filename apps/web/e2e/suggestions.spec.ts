@@ -106,6 +106,18 @@ async function setLanguage(request: APIRequestContext, value: "en" | "vi"): Prom
   expect(response.ok()).toBe(true);
 }
 
+/** Pause one real request before it reaches the node, so the other action can finish first. */
+async function holdRequest(page: Page, path: string) {
+  const url = GATEWAY + path;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  return { started: page.waitForRequest(url), release };
+}
+
 test.describe("reopening the suggested conversation without a model", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
   test.afterEach(async ({ request }) => setLanguage(request, "vi"));
@@ -162,29 +174,108 @@ test.describe("reopening the suggested conversation without a model", () => {
     expect(workCounts()).toEqual(before);
   });
 
+  test("a session removed before its timeline loads is reported and forgotten", async ({ page, request }) => {
+    const id = await seedConversation(request);
+    await openApp(page);
+    const chip = page.locator('[data-suggestion-source="conversation"]');
+    await expect(chip).toBeVisible();
+    const timeline = await holdRequest(page, `/conversations/${id}/timeline?*`);
+    try {
+      await chip.press("Enter");
+      await timeline.started;
+      const removed = await request.post(`${GATEWAY}/conversations/${id}/delete`, {
+        headers: { authorization: `Bearer ${token()}` },
+        data: {},
+      });
+      expect(await removed.json()).toMatchObject({ deleted: true });
+    } finally {
+      timeline.release();
+    }
+    await expect(page.getByText(/Không xác định được phiên này/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
+  });
+
+  test("a timeline for another session never replaces the offered conversation", async ({ page, request }) => {
+    const other = await seedMessage(request, "cho tui xem biểu đồ", true);
+    const offered = await seedConversation(request);
+    await openApp(page);
+    await page.route(`${GATEWAY}/conversations/${offered}/timeline?*`, (route) =>
+      route.continue({ url: route.request().url().replace(offered, other) }),
+    );
+    await page.locator('[data-suggestion-source="conversation"]').tap();
+    await expect(page.getByText(/Không xác định được phiên này/)).toBeVisible();
+    await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
+  });
+
+  test("voice starting on an empty screen cancels an outstanding shortcut", async ({ page, request }) => {
+    const previous = await seedMessage(request, "cho tui xem biểu đồ", true);
+    await openApp(page);
+    const chip = page.locator('[data-suggestion-source="conversation"]');
+    await expect(chip).toBeVisible();
+    const check = await holdRequest(page, "/suggestions");
+    const creation = await holdRequest(page, "/conversations");
+    const created = page.waitForResponse(`${GATEWAY}/conversations`);
+    try {
+      await chip.press("Enter");
+      await check.started;
+      await page.locator('button[data-voice-open="true"]').click();
+      await creation.started;
+      check.release();
+      await (await check.started).response();
+      await expect(chip).toHaveAttribute("aria-busy", "false");
+      await expect(chip).toBeDisabled();
+      expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
+    } finally {
+      check.release();
+      creation.release();
+      await created;
+    }
+    const { conversationId } = await (await created).json() as { conversationId: string };
+    expect(conversationId).not.toBe(previous);
+    await expect(page.locator("[data-voice-state]")).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBe(conversationId);
+    await page.locator("[data-voice-end]").click();
+  });
+
+  test("starting over discards a late voice creation without changing the remembered session", async ({ page, request }) => {
+    await seedConversation(request);
+    await openApp(page);
+    const chip = page.locator('[data-suggestion-source="conversation"]');
+    await expect(chip).toBeEnabled();
+    const creation = await holdRequest(page, "/conversations");
+    try {
+      await page.locator('button[data-voice-open="true"]').click();
+      await creation.started;
+      await expect(chip).toBeDisabled();
+      await page.locator("[data-home]").click();
+    } finally {
+      creation.release();
+    }
+    await (await creation.started).response();
+    await expect(chip).toBeEnabled();
+    await expect(page.locator("[data-voice-state]")).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
+  });
+
   test("a draft started while checking the offer cancels the switch", async ({ page, request }) => {
     await seedConversation(request);
     await openApp(page);
     const chip = page.locator('[data-suggestion-source="conversation"]');
     await expect(chip).toBeVisible();
     const composer = page.locator("[data-composer]");
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route(`${GATEWAY}/suggestions`, async (route) => {
-      await gate;
-      await route.continue();
-    });
-    const answered = page.waitForResponse(`${GATEWAY}/suggestions`);
+    const check = await holdRequest(page, "/suggestions");
     try {
       await chip.press("Enter");
+      await check.started;
       await expect(chip).toHaveAttribute("aria-busy", "true");
       await composer.fill("Giữ bản nháp");
       await expect(chip).toBeDisabled();
       await expect(page.getByRole("status").filter({ hasText: "bản nháp" })).toBeVisible();
     } finally {
-      release();
+      check.release();
     }
-    await answered;
+    await (await check.started).response();
     await expect(chip).toHaveAttribute("aria-busy", "false");
     await expect(composer).toHaveValue("Giữ bản nháp");
     expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
@@ -195,22 +286,18 @@ test.describe("reopening the suggested conversation without a model", () => {
     await openApp(page);
     const chip = page.locator('[data-suggestion-source="conversation"]');
     await expect(chip).toBeEnabled();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route(`${GATEWAY}/attachments`, async (route) => {
-      await gate;
-      await route.continue();
-    });
+    const upload = await holdRequest(page, "/attachments");
     const file = page.locator('[data-attachment-chip="draft.txt"]');
     try {
       await page.locator("[data-attachment-input]").setInputFiles({
         name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("draft"),
       });
+      await upload.started;
       await expect(file).toHaveAttribute("data-attachment-state", "checking");
       await expect(chip).toBeDisabled();
       await expect(page.getByRole("status").filter({ hasText: "bản nháp" })).toBeVisible();
     } finally {
-      release();
+      upload.release();
     }
     await expect(file).toHaveAttribute("data-attachment-state", "ready");
     await expect(chip).toBeDisabled();

@@ -180,7 +180,10 @@ export function Conversation({
     instanceById,
     imageUrl,
     mediaUrls,
-  } = useConversationTimeline(client, initialConversationId, onTimelineChange);
+  } = useConversationTimeline(client, initialConversationId, onTimelineChange, (missing) => {
+    if (missing) onSessionReset?.();
+    appIntents.setIntentNotice(localeState.t("shell.hero.conversationUnavailable"));
+  });
   /** The view state of this conversation's transcript surfaces, for the session (`surface-view-state.tsx`). */
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
   const websiteReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
@@ -333,6 +336,7 @@ export function Conversation({
 
   const {
     voiceOpen,
+    voiceOpening,
     setVoiceOpen,
     selectedFiles,
     websiteReview,
@@ -343,6 +347,7 @@ export function Conversation({
   } = useVoiceSession({
     client,
     conversationId,
+    watchNewStart,
     websiteReviews,
     onConversationCreated: (id) => {
       setConversationId(id);
@@ -354,7 +359,12 @@ export function Conversation({
   });
 
   const desktop = useDesktopWindow();
-  const switchGuard = { busy, voiceOpen, draftNonEmpty: draft.trim() !== "", hasAttachments: chips.length > 0 };
+  const switchGuard = {
+    busy,
+    voiceOpen: voiceOpen || voiceOpening,
+    draftNonEmpty: draft.trim() !== "",
+    hasAttachments: chips.length > 0,
+  };
   const dynamicSuggestions = useDynamicSuggestions(
     client,
     heroPhase === "shown",
