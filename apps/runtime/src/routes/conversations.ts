@@ -120,7 +120,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
-import { imageToolScope } from "../tool-disclosure.ts";
+import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
@@ -1345,7 +1345,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = !retake.resolveAccepted && control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
+    const answering = !retake.resolveAccepted && !localProjectRequest(text) && control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
     // A message that points at something is its own turn: its references are briefed into the turn it starts, and
     // joining a running answer or a background worker would carry its words without them.
     if (control !== undefined && answering && references.blocks.length > 0) {

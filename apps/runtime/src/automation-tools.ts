@@ -52,7 +52,7 @@ import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities 
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
-import { namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { namedTimerFields, namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 
 /**
@@ -582,11 +582,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           const messageId = deps.userMessageId?.();
           if (!deps.projects || !messageId || !deps.origin || (deps.origin() ?? "person") !== "person" ||
               deps.principalId !== deps.ownerPrincipalId || typeof params.project !== "string" || !schedule.schedule ||
-              params.action !== "task" || params.executor || params.folders || params.repositories || topic) {
+              params.action !== "task" || !namedTimerFields(params)) {
             return { text: "No task scheduled. Use a named project only for a local timer, without folders, repositories, a topic or an executor." };
           }
           try {
-            named = namedTimerProject(deps.projects, deps.conversationId, deps.principalId, messageId, params.project);
+            named = namedTimerProject(deps.projects, deps.conversationId, deps.principalId, messageId, params.project, "everyMinutes" in schedule.schedule);
           } catch {
             return { text: "No task scheduled. The indexed project could not be checked." };
           }

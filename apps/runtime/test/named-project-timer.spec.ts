@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vitest";
 
-import { instantSchema, type Instant } from "@clarkcant/contracts";
-import { fireDueTimers, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
-import { appendMessage, createConversation, getTask, listPersistentIntents, nextMessageSequence } from "@clarkcant/storage";
+import { attachmentRefSchema, instantSchema, type Instant } from "@clarkcant/contracts";
+import { fireDueTimers, handleUserMessage, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
+import { appendMessage, createConversation, getTask, listPersistentIntents, messageById, nextMessageSequence } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { png } from "./fixtures/selected-images.ts";
 import { createAutomationTools, type AutomationToolDeps } from "../src/automation-tools.ts";
 import { indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
+import { githubSelfLogins } from "../src/routes/github-signals.ts";
 import { scheduledProjectScope } from "../src/scheduled-project-scope.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -82,6 +85,126 @@ function turn(content = request, surface: "composer" | "voice" = "composer", aut
     projects, ownerPrincipalId: principalId, origin: () => "person", userMessageId: () => messageId,
   };
 }
+
+function ask(text: string, surface: "composer" | "voice") {
+  const { ownerPrincipalId, nodeId } = services.runtime.identity;
+  return handleUserMessage(services.conductor, {
+    conversationId: conversationId as never, text, origin: "person", surface, channel: surface === "voice" ? "voice" : "chat",
+    principal: { principalId: ownerPrincipalId as never, nodeId: nodeId as never, kind: "user" },
+  });
+}
+
+for (const surface of ["voice", "composer"] as const) it(`keeps a local project request out of generic task routing on ${surface}`, async () => {
+  for (const text of [
+    "Find the local Git project Atlas-UI and check why the addition test fails.",
+    "Tìm dự án At Lat trên máy và kiểm tra lỗi.",
+    "Where is the local Git project Atlas-UI?",
+    "Please fix the bug in project Atlas-UI.",
+    "Sửa lỗi trong dự án Atlas-UI.",
+    "In one minute fix the bug in the local Git repository Unknown.",
+    "In 1 minute update project Unknown and project Atlas.",
+    "In 1 minute update project Atlas and Unknown.",
+    "Một phút nữa, sửa dự án Atlas và Orion.",
+    "Một phút nữa, sửa lỗi trong kho Git Atlas hoặc Beta trên máy này.",
+  ]) {
+    const outcome = await ask(text, surface);
+    expect(outcome.resolution, text).toBe("clarification");
+    expect(outcome.taskId).toBeUndefined();
+    expect(JSON.stringify(outcome.messages)).not.toContain(dir);
+  }
+  expect(JSON.stringify((await ask("Dự án Atlas nằm ở đâu?", surface)).messages)).toContain("Atlas");
+  const found = await ask("Find the local Git project Atlas.", surface);
+  expect(found.taskId).toBeUndefined();
+  expect(JSON.stringify(found.messages)).toContain("Atlas");
+  expect(JSON.stringify(found.messages)).not.toContain(dir);
+  approveRoot(join(dir, "other"));
+  const stale = await ask("Tìm dự án Atlas trên máy này.", surface);
+  expect(stale.resolution).toBe("clarification");
+  expect(JSON.stringify(stale.messages)).not.toContain("Atlas");
+  expect((await ask("Search all drives on this computer for README.md", surface)).resolution).not.toBe("clarification");
+});
+
+for (const [surface, text] of [
+  ["voice", "Một phút nữa, sửa lỗi trong kho Git Atlas trên máy này."],
+  ["composer", "In 1 minute fix the addition bug in the local Git project Atlas."],
+] as const) it(`binds the accepted ${surface} request to the same authorized checkout at dispatch`, () => {
+  const deps = turn(text, surface);
+  const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+  if (!message) throw new Error("missing accepted request");
+  const result = services.conductor.resolveLocalProject!({
+    conversationId: conversationId as never, text, surface, origin: "person",
+    principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+  }, message, "en");
+  expect(result?.timer?.name).toBe("Atlas");
+  expect(result?.timer?.current()).toBe(true);
+  renameSync(repository, join(dir, "original"));
+  indexRepository(repository);
+  expect(result?.timer?.current()).toBe(false);
+  expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })).toEqual([]);
+});
+
+it("retains the named project boundary when a voice turn includes an image or the model retries setup", async () => {
+  const bytes = png(76);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const attachment = attachmentRefSchema.parse({
+    attachmentId: "att_pick", filename: "selection.png", mime: "image/png", kind: "image",
+    sizeBytes: bytes.length, sha256: `sha256:${digest}`, blobRef: `${digest.slice(0, 32)}.png`,
+  });
+  for (const text of ["Find project Atlas.", request]) {
+    const deps = turn(text, "voice");
+    const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+    if (!message) throw new Error("missing accepted request");
+    const result = services.conductor.resolveLocalProject!({
+      conversationId: conversationId as never, text, surface: "voice", channel: "voice", origin: "person",
+      attachmentRefs: [attachment],
+      principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+    }, message, "en");
+    if (text === request) {
+      expect(result?.timer?.current()).toBe(true);
+      expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+      expect(result?.timer?.current()).toBe(false);
+    } else {
+      expect(result?.text).toContain("Atlas");
+      expect(result?.timer).toBeUndefined();
+    }
+  }
+});
+
+it("binds a whole name containing a project marker, never its indexed prefix", async () => {
+  const name = "Atlas Project";
+  const fullId = indexRepository(join(dir, "projects", name));
+  const found = await ask("Find the local project Atlas Project.", "voice");
+  expect(JSON.stringify(found.messages)).toContain(name);
+  const deps = turn('In one minute, edit README.md in project "Atlas Project".');
+  await expectRefusal(deps);
+  expect((await tool(deps).execute({ ...timer, project: name })).text).toContain("Set up.");
+  expect(listPersistentIntents(deps.db, deps.principalId)[0]?.namedProject?.projectId).toBe(fullId);
+});
+
+it("keeps both explicitly requested delays available through the accepted voice binding", async () => {
+  const text = "After 1 minute and 5 minutes, update the README in project Atlas.";
+  const deps = turn(text, "voice");
+  const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+  if (!message) throw new Error("missing accepted request");
+  const bound = services.conductor.resolveLocalProject!({
+    conversationId: conversationId as never, text, surface: "voice", channel: "voice", origin: "person",
+    principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+  }, message, "en")?.timer;
+  for (const afterMinutes of [1, 5]) {
+    expect(bound?.current()).toBe(true);
+    expect((await tool(deps).execute({ ...timer, schedule: { afterMinutes } })).text).toContain("Set up.");
+  }
+  expect(bound?.current()).toBe(false);
+  expect(listPersistentIntents(deps.db, deps.principalId).map((i) => i.nextFireAt).sort()).toEqual([later(60_000), later(300_000)]);
+});
+
+it("does not let a one-time project request write unrelated preferences or create a recurring timer", async () => {
+  const deps = turn();
+  await tool(deps).execute({ ...timer, githubSelfLogins: ["canary-account"] });
+  expect.soft(githubSelfLogins(deps.db, deps.principalId, deps.now)).toEqual([]);
+  await tool(deps).execute({ ...timer, schedule: { everyMinutes: 1 } });
+  expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })).toEqual([]);
+});
 
 function tool(deps: AutomationToolDeps, name = "create_automation") {
   return createAutomationTools(deps).find((entry) => entry.name === name)!;
@@ -210,6 +333,13 @@ for (const field of ["goal", "match"]) {
 }
 
 for (const alternative of [
+  'In one minute edit README in project Atlas and "Read Tools".',
+  'In one minute edit README in project "Atlas" and "Check Out".',
+  "Một phút nữa, sửa dự án Atlas và “Sửa nhà”.",
+  "In one minute, update project Atlas and Unknown.",
+  "In one minute, update project Unknown and Atlas.",
+  "In one minute, update project “Atlas”, “Unknown”.",
+  "Một phút nữa, sửa dự án Atlas và Orion.",
   "In one minute, edit README.md locally in Atlas or Orion.",
   "Một phút nữa, sửa tệp README.md cục bộ trong dự án Atlas hoặc Orion.",
   "In one minute, edit Atlas.md in Atlas or Orion.",
@@ -231,6 +361,7 @@ it("keeps a file choice separate from the target and rejects a negated project",
 });
 
 it("refuses an unknown name, a partial match, an unrelated project or a choice between repositories", async () => {
+  await expectRefusal(turn("In 1 minute update project Unknown and project Atlas."));
   await expectRefusal(turn("In one minute, edit Orion locally."), { project: "Orion" });
   await expectRefusal(turn("In one minute, edit Atlas-UI locally."));
   await expectRefusal(turn("In one minute, edit Orion locally."));
