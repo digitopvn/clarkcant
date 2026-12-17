@@ -1,6 +1,6 @@
 # Từ lựa chọn tên trong mã đến bản sửa riêng
 
-Đang thực hiện cho [#795](https://github.com/digitopvn/clarkcant/issues/795), sau bước [xác định đúng tên và nhánh](phase-04-spoken-symbols.md) của [#788](https://github.com/digitopvn/clarkcant/issues/788). Chỉ dùng Pi khi người dùng yêu cầu đích danh. Claude Code và Codex còn phụ thuộc [#402](https://github.com/digitopvn/clarkcant/issues/402) và [#520](https://github.com/digitopvn/clarkcant/issues/520).
+Bản sửa một tệp đã gộp qua [#898](https://github.com/digitopvn/clarkcant/pull/898) tại `08a17674` cho [#795](https://github.com/digitopvn/clarkcant/issues/795), sau bước [xác định đúng tên và nhánh](phase-04-spoken-symbols.md) của [#788](https://github.com/digitopvn/clarkcant/issues/788). Chỉ dùng Pi khi người dùng yêu cầu đích danh. Claude Code và Codex còn phụ thuộc [#402](https://github.com/digitopvn/clarkcant/issues/402) và [#520](https://github.com/digitopvn/clarkcant/issues/520).
 
 ## Phạm vi và thứ tự
 

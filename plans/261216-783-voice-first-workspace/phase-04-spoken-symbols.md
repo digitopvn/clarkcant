@@ -1,6 +1,6 @@
 # Chọn đúng tên trong mã khi nói
 
-Đang thực hiện [UX-03](https://github.com/digitopvn/clarkcant/issues/788) trên `codex/788-voice-project-reference`. Bước chọn bằng số đã gộp tại `1999d8a4` sau [#889](https://github.com/digitopvn/clarkcant/pull/889) và [#892](https://github.com/digitopvn/clarkcant/pull/892).
+Phần chọn dự án cho [UX-03](https://github.com/digitopvn/clarkcant/issues/788) đã gộp qua [#897](https://github.com/digitopvn/clarkcant/pull/897) tại `2390a5d0`. Bước chọn bằng số đã gộp tại `1999d8a4` sau [#889](https://github.com/digitopvn/clarkcant/pull/889) và [#892](https://github.com/digitopvn/clarkcant/pull/892).
 
 ## Phạm vi và thứ tự
 
