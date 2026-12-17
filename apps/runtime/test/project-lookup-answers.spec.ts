@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { answerSpokenQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { createModelTurn } from "../src/model-turn.ts";
@@ -95,6 +96,133 @@ async function model(...script: ScriptedTurn[]) {
 function send(text: string) {
   const { nodeId, ownerPrincipalId: principalId } = services.runtime.identity;
   return handleUserMessage(services.conductor, { conversationId, text, principal: { nodeId, principalId, kind: "user" } });
+}
+
+async function request(text: string, surface: "composer" | "voice") {
+  if (surface === "voice") {
+    await answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
+    return;
+  }
+  const result = await handleRequest({ services, now: services.conductor.now, newConversationId: () => conversationId }, {
+    method: "POST", path: `/conversations/${conversationId}/messages`, query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "x-clarkcant-surface": "composer" },
+    body: JSON.stringify({ text }),
+  });
+  expect([200, 202]).toContain(result.status);
+}
+
+function initCheckout(path: string) {
+  execFileSync("git", ["init", "--initial-branch=main"], {
+    cwd: path, windowsHide: true, env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  });
+}
+
+for (const surface of ["composer", "voice"] as const) {
+  it("keeps non-Git answers unresolved and respects a new path-led request on " + surface, async () => {
+    const adapter = await model("A new task.");
+    await request("Find the local Git project OldPine.", surface);
+    for (const value of ["Pine", "~/Pine", "I meant Pine Forest.", "Ý mình là Pine Forest.", "I meant North Pine Forest.", "Ý mình là dự án thông xanh.", "I mean the project pine forest."]) {
+      await request(value, surface);
+      expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+        type: "text", content: expect.not.stringContaining("“Pine”"),
+      });
+    }
+    initCheckout(join(approved, "Pine"));
+    renameSync(join(approved, "Pine", ".git"), join(approved, "Pine", "former-git"));
+    await request("Pine", surface);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.not.stringContaining("“Pine”"),
+    });
+    expect(adapter.allPrompts()).toHaveLength(0);
+    await request("~/Pine needs a README update.", surface);
+    expect(adapter.allPrompts()).toHaveLength(1);
+    expect(transcript()).toContain("A new task.");
+  });
+
+  it("confines a bare correction after a local lookup miss on " + surface, async () => {
+    initCheckout(join(approved, "Pine"));
+    await request("Find the local Git project OldPine.", surface);
+    expect(pendingForConversation(interactions())).toHaveLength(0);
+    expect(transcript()).toMatch(/xác minh được một kho Git|verify a single Git checkout/u);
+    services.runtime.close();
+    services = boot();
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("Pine", surface);
+    expect(scans).toBe(0);
+    expect(transcript()).not.toContain("outside-marker");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.stringContaining("“Pine”"),
+    });
+  });
+
+  it("keeps a correction local after permission loss without intercepting a new request on " + surface, async () => {
+    initCheckout(join(approved, "Pine"));
+    const adapter = await model("Inbox summary", { callTool: search, reply: "Searched." });
+    await request("Find the local Git project OldPine.", surface);
+    services.projects.roots = () => [];
+    await request("I meant Pine.", surface);
+    expect(adapter.allPrompts()).toHaveLength(0);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.not.stringContaining("“Pine”"),
+    });
+    services.projects.roots = () => [approved];
+    await request("Ý mình là Pine.", surface);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.stringContaining("“Pine”"),
+    });
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    await request("Find the local Git project OldPine.", surface);
+    await request("Summarize my inbox.", surface);
+    expect(adapter.allPrompts()).toHaveLength(1);
+    expect(transcript()).toContain("Inbox summary");
+    await request("Find the local Git project OldPine.", surface);
+    await request("Search all drives for outside-marker.", surface);
+    expect(scans).toBe(1);
+    expect(transcript()).toContain("outside-marker.txt");
+  });
+
+  it("leaves a change of intent after a miss to the normal handler on " + surface, async () => {
+    const adapter = await model("A short poem.", "Inbox summary", { callTool: search, reply: "Searched." });
+    for (const followup of ["I mean write a poem.", "Ý mình là tóm tắt hộp thư.", "I meant search all drives for outside-marker."]) {
+      await request("Find the local Git project OldPine.", surface);
+      await request(followup, surface);
+    }
+    expect(adapter.allPrompts()).toHaveLength(3);
+    expect(transcript()).toContain("A short poem.");
+    expect(transcript()).toContain("Inbox summary");
+    expect(scans).toBe(1);
+  });
+
+  it("requires disambiguation for a repeated name and accepts its approved relative path on " + surface, async () => {
+    const duplicate = join(approved, "archive", "Pine");
+    mkdirSync(duplicate, { recursive: true });
+    initCheckout(duplicate);
+    initCheckout(join(approved, "Pine"));
+    expect(indexDirectoryPath(services.projects, duplicate).ok).toBe(true);
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("Locate the Pine project.", surface);
+    await request("Pine", surface);
+    expect(transcript()).not.toContain("“Pine”");
+    await request("I meant “Pine Forest”.", surface);
+    await request("'~/archive/Pine'", surface);
+    expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "text", content: expect.stringContaining("“archive/Pine”"),
+    });
+    expect(adapter.allPrompts()).toHaveLength(0);
+    expect(scans).toBe(0);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  });
+
+  it("does not park a lookup retry as a new task on " + surface, async () => {
+    await request("Tìm dự án OldPine trên máy.", surface);
+    await request("Thử lại.", surface);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  });
 }
 
 function pending() {

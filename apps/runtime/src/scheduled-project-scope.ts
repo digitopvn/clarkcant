@@ -57,11 +57,17 @@ export function namedTimerProject(
   if (recurring && !/(?:\bevery (?:[\da-z]+ )?(?:minutes?|hours?)\b|(?:mỗi|cứ) (?:[\p{L}\d]+ )?(?:phút|giờ))/u.test(text)) return;
   const target = projectTarget(text, listProjects(projects.db, projects.nodeId, -1));
   if (!target || (name !== undefined && normalize(name.trim()) !== normalize(target.name))) return;
-  const { project } = target;
-  const current = verifyProjectLocation(projects, project.projectId);
-  if (!current.ok || !ownsReadmeProject(projects, project.path) ||
-      !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) return;
+  const project = verifiedLocalCheckout(projects, target.project.projectId);
+  if (!project) return;
   return { name: target.name, projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
+}
+
+/** A matching directory is insufficient for either a Git lookup or a scheduled edit. */
+export function verifiedLocalCheckout(projects: ProjectFinderDeps, projectId: string) {
+  const current = verifyProjectLocation(projects, projectId);
+  if (!current.ok || !ownsReadmeProject(projects, current.project.path) ||
+      !lstatSync(join(current.project.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) return;
+  return current.project;
 }
 
 /** Only the node's timer consumes a slot and writes this particular delivery in the same transaction. */

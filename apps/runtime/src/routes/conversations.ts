@@ -124,6 +124,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
+import { projectCorrection } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -1382,7 +1383,11 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
+    const answering = !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
+      (control.answering?.() ?? control.running()).includes(conversationId) &&
+      projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+        principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
+      }) === undefined;
     // A message that points at something is its own turn: its references are briefed into the turn it starts, and
     // joining a running answer or a background worker would carry its words without them.
     if (control !== undefined && answering && references.blocks.length > 0) {

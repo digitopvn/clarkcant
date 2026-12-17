@@ -130,7 +130,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
-    { text: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
+    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
   /**
    * A deterministic composer the host may provide.
    *
@@ -800,7 +800,7 @@ export async function handleUserMessage(
     const { text, taskId, afterReply } = resolved;
     const message = appendAssistant(deps, input.conversationId,
       [resolved.question ?? { type: "text", format: "plain", content: text, streaming: false }],
-      { at, ...(taskId ? { taskId } : {}) });
+      { at, ...(taskId ? { taskId } : {}), ...(local?.messageId ? { messageId: local.messageId } : {}) });
     afterReply?.();
     input.emit?.({ type: "text-delta", text });
     return { messages: [message], taskId, resolution: taskId ? "task-dispatched" : "clarification" };
