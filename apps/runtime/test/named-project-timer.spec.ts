@@ -98,6 +98,14 @@ function later(ms: number) {
   return instantSchema.parse(new Date(Date.parse(now) + ms).toISOString());
 }
 
+function fireProjectTimer(deps: AutomationToolDeps) {
+  now = later(60_000);
+  expect(fireDueTimers(deps).fired).toHaveLength(1);
+  const [run] = matchDueSignals(deps).runs;
+  expect(prepareIntentRun(deps, run!).kind).toBe("parked");
+  return getTask(deps.db, run!.taskId)!;
+}
+
 for (const surface of ["composer", "voice"] as const) {
   it(`binds one local repository to the owner's ${surface} turn and preserves the first deadline on retry`, async () => {
     const deps = turn(surface === "voice" ? "Một phút nữa, đọc và sửa tệp README.md cục bộ trong dự án Atlas." : request, surface);
@@ -107,10 +115,11 @@ for (const surface of ["composer", "voice"] as const) {
     const intents = listPersistentIntents(deps.db, deps.principalId);
     expect(intents).toMatchObject([{
       conversationId, principalId: deps.principalId, state: "active", nextFireAt: due,
-      localProjectRequest: { version: 1, messageId: deps.userMessageId!(), projectId },
+      namedProject: { version: 1, projectId, repositoryId: expect.any(String), creationKey: expect.any(String) },
       do: { kind: "task", goal: timer.goal, allowedCategories: timer.allowedEffects, resources: [{ kind: "repository", path: repository }] },
     }]);
     const intent = intents[0]!;
+    expect(intent.localProjectRequest).toEqual({ version: 1, messageId: deps.userMessageId!() });
     expect(intent.schedule).toEqual({ at: due });
     now = later(30_000);
     const retry = await tool(deps).execute(timer);
@@ -129,6 +138,93 @@ for (const surface of ["composer", "voice"] as const) {
     expect(fireDueTimers(deps).fired).toEqual([]);
   });
 }
+
+for (const target of ["project name", "absolute repository path"]) {
+  it(`keeps distinct delays for the same ${target} in one turn`, async () => {
+    const deps = turn("In one minute and again in five minutes, read and edit README.md locally in Atlas.");
+    const { project, ...task } = timer;
+    const destination = target === "project name" ? { project } : { repositories: [repository] };
+    for (const afterMinutes of [1, 5]) {
+      const result = await tool(deps).execute({ ...task, ...destination, schedule: { afterMinutes } });
+      expect(result.text).toContain("Set up.");
+    }
+    const intents = listPersistentIntents(deps.db, deps.principalId);
+    expect(intents.map((intent) => intent.nextFireAt).sort()).toEqual([later(60_000), later(300_000)]);
+  });
+}
+
+for (const state of ["active", "removed"]) {
+  it(`does not recreate an edited ${state} timer when the original setup is retried`, async () => {
+    const deps = turn();
+    const all = () => listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true });
+    expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+    const { intentId, namedProject } = all()[0]!;
+    now = later(10_000);
+    const edit = turn("Change the Atlas timer to update the README title only.");
+    const goal = "Update the README title only";
+    const changed = await tool(edit, "update_automation").execute({ intentId, goal });
+    expect(changed.text).not.toContain(dir);
+    expect(all()[0]!.localProjectRequest?.messageId).toBe(edit.userMessageId!());
+    if (state === "removed") {
+      const remove = turn("Remove the Atlas timer.");
+      await tool(remove, "update_automation").execute({ intentId, change: "remove" });
+    }
+    const beforeRetry = all();
+    expect(beforeRetry).toMatchObject([{ intentId, state, do: { goal } }]);
+    expect(beforeRetry[0]!.namedProject).toEqual(namedProject);
+    now = later(10_000);
+    const retry = await tool(deps).execute(timer);
+    expect(retry.text).not.toContain(dir);
+    expect(all()).toEqual(beforeRetry);
+    now = later(60_000);
+    expect(fireDueTimers(deps).fired).toEqual(state === "removed" ? [] : [intentId]);
+  });
+}
+
+for (const field of ["goal", "match"]) {
+  it(`keeps a named target private and bound across a pause with a ${field} change and a resume`, async () => {
+    const deps = turn();
+    const current = () => listPersistentIntents(deps.db, deps.principalId)[0]!;
+    expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+    const original = current();
+    const { intentId } = original;
+    const edit = field === "goal" ? { goal: "Edit the README title" } : { match: [{ path: "payload.scheduledAt", op: "exists" }] };
+    const pause = tool(turn("Pause the Atlas timer and adjust its instructions."), "update_automation");
+    const combined = await pause.execute({ intentId, change: "pause", ...edit });
+    expect(combined.text).not.toContain(dir);
+    if (current().state === "active") {
+      expect(current()).toEqual(original);
+      expect((await pause.execute({ intentId, change: "pause" })).text).not.toContain(dir);
+    }
+    expect(current().state).toBe("paused");
+    expect((await tool(deps, "list_automations").execute({})).text).not.toContain(dir);
+    const resume = turn("Resume the Atlas timer.");
+    const resumed = await tool(resume, "update_automation").execute({ intentId, change: "resume" });
+    expect(resumed.text).not.toContain(dir);
+    expect(current()).toMatchObject({
+      intentId, state: "active", namedProject: original.namedProject,
+      localProjectRequest: { messageId: resume.userMessageId!() },
+    });
+    expect(scheduledProjectScope(deps, fireProjectTimer(deps), deps.principalId, "pending")).toBe(repository);
+  });
+}
+
+for (const alternative of [
+  "In one minute, edit README.md locally in Atlas or Orion.",
+  "Một phút nữa, sửa tệp README.md cục bộ trong dự án Atlas hoặc Orion.",
+]) {
+  it(`refuses a choice even when only Atlas is indexed: ${alternative}`, async () => {
+    await expectRefusal(turn(alternative));
+  });
+}
+
+it("keeps a file choice separate from the target and rejects a negated project", async () => {
+  await expectRefusal(turn("In one minute, edit Orion, not Atlas."));
+  await expectRefusal(turn("Một phút nữa, đừng sửa dự án Atlas."));
+  await expectRefusal(turn("In one minute, edit Orion or the Atlas repository."));
+  const deps = turn("In one minute, read and edit the title or subtitle locally in the Atlas project.");
+  expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+});
 
 it("refuses an unknown name, a partial match, an unrelated project or a choice between repositories", async () => {
   await expectRefusal(turn("In one minute, edit Orion locally."), { project: "Orion" });
@@ -164,14 +260,21 @@ it("rejects invalid delays and a delay combined with a recurrence or a fixed tim
   await expectRefusal(deps, { schedule: { afterMinutes: 1, at: later(60_000) } });
 });
 
+for (const replaced of ["repository", ".git"]) {
+  it(`refuses a timer if the ${replaced} directory was replaced before firing without changing the index ID`, async () => {
+    const deps = turn();
+    expect((await tool(deps).execute(timer)).text).toContain("Set up.");
+    renameSync(replaced === "repository" ? repository : join(repository, ".git"), join(dir, "archived"));
+    expect(indexRepository(repository)).toBe(projectId);
+    const task = fireProjectTimer(deps);
+    expect(scheduledProjectScope(deps, task, deps.principalId, "pending")).toBeUndefined();
+  });
+}
+
 it("does not transfer a waiting edit to a newly indexed repository at the original path", async () => {
   const deps = turn();
   expect((await tool(deps).execute(timer)).text).toContain("Set up.");
-  now = later(60_000);
-  fireDueTimers(deps);
-  const [run] = matchDueSignals(deps).runs;
-  expect(prepareIntentRun(deps, run!).kind).toBe("parked");
-  const task = getTask(deps.db, run!.taskId)!;
+  const task = fireProjectTimer(deps);
   expect(scheduledProjectScope(deps, task, deps.principalId, "pending")).toBe(repository);
 
   renameSync(repository, join(dir, "archived"));

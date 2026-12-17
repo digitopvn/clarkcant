@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
 import type {
@@ -37,8 +38,10 @@ import {
   getSecretMetadata,
   getSignalPollState,
   listPeers,
+  listPersistentIntents,
   livePeerAllowance,
   putPeerAllowance,
+  recentIntentRuns,
   revokePeerAllowance,
   secretBackendFor,
 } from "@clarkcant/storage";
@@ -136,7 +139,7 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     (last?.state === "pending" || (intent.localProjectRevision !== undefined && last?.state === "failed")) &&
     last.reason ? ` · ${last.reason}` : "";
   const next = intent.nextFireAt === undefined ? "" : ` · next ${intent.nextFireAt}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.localProjectRequest?.projectId))} · ${lately}${reason}${next}`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -158,9 +161,9 @@ function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: 
   return { ok: true, match };
 }
 
-function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: AutomationSchedule } | { ok: false; text: string } {
+function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: AutomationSchedule; afterMinutes?: number } | { ok: false; text: string } {
   if (raw === undefined) return { ok: true };
-  if (typeof raw !== "object" || raw === null) return { ok: false, text: "schedule is { everyMinutes } or { at }" };
+  if (typeof raw !== "object" || raw === null) return { ok: false, text: "schedule needs afterMinutes, everyMinutes or at" };
   const { everyMinutes, at, afterMinutes } = raw as Record<string, unknown>;
   if ([everyMinutes, at, afterMinutes].filter((value) => value !== undefined).length !== 1) {
     return { ok: false, text: "Use exactly one schedule field: at, afterMinutes or everyMinutes." };
@@ -171,13 +174,13 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
     }
     const when = new Date(Date.parse(now()) + afterMinutes * 60_000);
     if (!Number.isFinite(when.getTime()) || when.getUTCFullYear() > 9999) return { ok: false, text: "Delay out of range." };
-    return { ok: true, schedule: { at: when.toISOString() as Instant } };
+    return { ok: true, afterMinutes, schedule: { at: when.toISOString() as Instant } };
   }
   if (typeof everyMinutes === "number") return { ok: true, schedule: { everyMinutes } };
   if (typeof at === "string" && !Number.isNaN(Date.parse(at))) {
     return { ok: true, schedule: { at: new Date(at).toISOString() as Instant } };
   }
-  return { ok: false, text: "schedule is { everyMinutes: number } or { at: an ISO time }" };
+  return { ok: false, text: "Use a delay in minutes, a recurring interval or a fixed ISO time." };
 }
 
 /**
@@ -592,17 +595,22 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const action = readAction(named ? { ...params, repositories: [named.path] } : params, ownedResources(deps.ownedRoots()));
         if (!action.ok) return { text: named ? "No task scheduled. Check the project scope, goal and allowed effects." : action.text };
         const task = action.action.kind === "task" ? action.action : undefined;
-        const request = projectRequest(deps, schedule.schedule, action.action);
-        const localProjectRequest = named && request ? { ...request, projectId: named.projectId } : request;
-        if (named && (!request || !task || task.allowedCategories.length !== 2 ||
-            !task.allowedCategories.includes("read") || !task.allowedCategories.includes("local-write"))) {
-          return { text: "No task scheduled. The owner must authorize both reading and a local edit." };
-        }
-        if (localProjectRequest) {
-          const existing = listAutomations({ db: deps.db }, deps.principalId).find(({ intent }) =>
-            intent.conversationId === deps.conversationId && intent.localProjectRequest?.messageId === localProjectRequest.messageId);
-          if (existing) return { text: "This message already scheduled a project. No new timer created.\n" +
-            describe(existing.intent, existing.recentRuns) };
+        const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);
+        let namedProject: PersistentIntent["namedProject"];
+        if (named) {
+          if (!localProjectRequest || !task || task.allowedCategories.length !== 2 ||
+              !task.allowedCategories.includes("read") || !task.allowedCategories.includes("local-write")) {
+            return { text: "No task scheduled. The owner must authorize both reading and a local edit." };
+          }
+          // Hash the requested delay, not the new wall-clock time a retry would compute.
+          const creationKey = createHash("sha256").update(JSON.stringify([
+            deps.conversationId, localProjectRequest.messageId, named.projectId, schedule.afterMinutes ?? schedule.schedule,
+            task.goal, match.match,
+          ])).digest("hex");
+          const existing = listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })
+            .find((intent) => intent.namedProject?.creationKey === creationKey);
+          if (existing) return { text: "This message already scheduled that edit. No new timer created.\n" + describe(existing, recentIntentRuns(deps.db, existing.intentId, 1)) };
+          namedProject = { version: 1, projectId: named.projectId, repositoryId: named.repositoryId, creationKey };
         }
         if (deps.commandsForbidden?.() && task && (!localProjectRequest ||
             task.resources.length !== 1 || task.resources[0]?.kind !== "repository" ||
@@ -623,6 +631,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (!remembered.ok) return { text: remembered.text };
         const created = createAutomation(serviceDeps, {
           ...(localProjectRequest && { localProjectRequest }),
+          ...(namedProject && { namedProject }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,
@@ -721,14 +730,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         }
         if (Object.keys(change).length === 0) return { text: "Nothing to change: pass change, summary, match, goal or message." };
 
+        if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
+          return { text: "Pause the project timer and edit its instructions separately." };
+        }
         if (current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
           const request = current.conversationId === deps.conversationId &&
             projectRequest(deps, current.schedule, change.do ?? current.do);
           if (!request) return { text: "Change this scheduled project from its original conversation as the local owner." };
-          if (change.do || change.match || change.state) {
-            const projectId = current.localProjectRequest.projectId;
-            change.localProjectRequest = projectId ? { ...request, projectId } : request;
-          }
+          if (change.do || change.match || change.state) change.localProjectRequest = request;
         }
         if (current?.localProjectRequest && change.state === "paused" && !change.do && !change.match) {
           change.localProjectRequest = current.localProjectRequest;

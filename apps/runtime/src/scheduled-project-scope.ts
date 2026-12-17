@@ -7,6 +7,7 @@ import {
   type PersistentIntent, type Signal, type TaskRecord,
 } from "@clarkcant/contracts";
 import { automationCapabilityFor, matchIntent, nextTimerSlot, timerProvenance, TIMER_TOPIC, type TaskServiceDeps } from "@clarkcant/core";
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery, getTask, listProjects, messageById, oneRow } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
@@ -47,6 +48,13 @@ export function namedTimerProject(
   const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
   if (!requested || requested.length > 128 || !text.includes(requested)) return;
+  // An unindexed alternative is still an alternative. Never pick the one name the index recognizes.
+  const start = text.indexOf(requested);
+  const prefix = text.slice(0, start);
+  const suffix = text.slice(start + requested.length);
+  if (/(?:^|\s)(?:or|either|hoặc|hoac|hay)\s+(?:(?:the|in|project|git|repository|repo|kho|dự án)\s+)*$/u.test(prefix) ||
+      /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
+  if (/(?:^|\s)(?:not|never|don['’]?t|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
   // Keep punctuation within identifiers significant. "atlas" alone cannot stand in for "atlas-ui".
   const named = (value: string) => {
     const word = normalize(value);
@@ -61,7 +69,7 @@ export function namedTimerProject(
   const current = verifyProjectLocation(projects, project.projectId);
   if (!current.ok || !ownsReadmeProject(projects, project.path) ||
       !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) return;
-  return current.project;
+  return { projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
 }
 
 /** Only the node's timer consumes a slot and writes this particular delivery in the same transaction. */
@@ -125,10 +133,12 @@ export function scheduledProjectScope(
     if ((current.state === "waiting_capability" || current.waitingCapabilityRef !== undefined) &&
       current.waitingCapabilityRef !== automationCapabilityFor(action)) return;
 
-    const projectId = intent.localProjectRequest.projectId;
-    if (projectId) {
+    if (intent.namedProject) {
+      const { projectId, repositoryId } = intent.namedProject;
       const project = getProject(db, projectId);
-      if (!project || project.nodeId !== nodeId || project.path !== repository.path) return;
+      if (!project || project.nodeId !== nodeId || project.path !== repository.path ||
+          !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory() ||
+          managedRepositoryId(projectId, project.path) !== repositoryId) return;
     }
     const delivery = getSignalDelivery(db, run.signalId);
     if (delivery?.state !== "processed" || delivery.settledAt !== run.createdAt) return;

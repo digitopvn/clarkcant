@@ -100,6 +100,15 @@ describe("one turn's plan", () => {
     expect(plan).toEqual({ active: undefined, families: [], reason: "all" });
   });
 
+  it.each(["After five minutes, edit README.md in the Atlas project", "One hour from now, edit the Atlas README"])(
+    "offers scheduled work for a relative delay (%s)", async (text) => {
+      const plan = await planToolDisclosure({
+        mode: "progressive", registered: ["find_project", "create_automation", "run_command"], current: undefined, text, usedLastTurn: [],
+      });
+      expect(plan.active).toContain("create_automation");
+    },
+  );
+
   it("offers the core, tools in no family and the hinted family on a session's first turn", async () => {
     const plan = await planToolDisclosure({ mode: "progressive", registered: REGISTERED, current: undefined, text: "chạy git log", usedLastTurn: [] });
     expect(plan.reason).toBe("hinted");
