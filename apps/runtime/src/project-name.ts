@@ -35,6 +35,11 @@ function targetPosition(before: string, after: string): boolean {
   if (marker.test(left) || marker.test(right)) return false;
   if (/(?:^|\s)(?:or|either|and|và|va|hoặc|hoac|hay)\s+(?:(?:the|in|git|kho)\s+)*$/u.test(left.trimEnd() + " ") ||
       /(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(left)) return false;
+  return projectContinuation(right, trailing !== null);
+}
+
+export function projectContinuation(right: string, followsMarker = true): boolean {
+  if (followsMarker && /^(?:please|nhé|nha)[.!]?$/u.test(right)) return true;
   if (!right || /^[.!?](?:\s|$)/u.test(right) || /^(?:nằm |nam )?(?:ở đâu|o dau)[.?!]?$/u.test(right)) return true;
   if (/^(?:on|in|at|for|to|with|locally|trên|tren|vào|vao|để|de|sau|lúc|luc)(?:\s|$)/u.test(right)) return true;
   return continuation.test(right.replace(/^[,;:]\s*/u, ""));

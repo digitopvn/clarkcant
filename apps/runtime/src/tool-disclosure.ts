@@ -1,6 +1,7 @@
 import type { AttachmentRef } from "@clarkcant/contracts";
 
 import { type DecideDeps, decideToolFamily } from "./jev-decider.ts";
+import { projectContinuation } from "./project-name.ts";
 
 /**
  * Progressive tool disclosure: which of the conversation's tools a turn is offered.
@@ -184,6 +185,26 @@ export function hintedFamilies(text: string): Set<string> {
   return families;
 }
 
+/** Detect a possible target before checking the index. An unknown name needs the same boundary. */
+function postfixEditTarget(line: string): boolean {
+  const suffix = / (?:project|repo|repository) /u.exec(line);
+  if (!suffix) return false;
+  const after = line.slice(suffix.index + suffix[0].length).trim();
+  if (after && !projectContinuation(after) && !/^(?:and|or|then|va|hoac|roi|after|today|tomorrow)(?: |$)/u.test(after)) return false;
+  // Work *in* a checkout names its location. An attachment or notes *for* a
+  // project are still the object of the edit, even if the project is indexed.
+  const before = line.slice(0, suffix.index).trim()
+    .replace(/^(?:(?:hey )?clark )?(?:(?:please|could you|can you|hay|giup minh|giup toi) )?/u, "")
+    .split(" ");
+  const boundary = before.findLastIndex((word) => /^(?:in|inside|under|trong|tai|for|of|from|on|cua|cho)$/u.test(word));
+  if (boundary >= 0) {
+    if (!/^(?:in|inside|under|trong|tai)$/u.test(before[boundary]!)) return false;
+  } else if (!/^(?:fix|edit|change|update|replace|modify|patch|sua)$/u.test(before[0]!)) return false;
+  const name = before.slice(boundary < 0 ? 1 : boundary + 1);
+  if (name[0] === "the" || name[0] === "my") name.shift();
+  return name.length > 0 && !/^(?:a|this|that)$/u.test(name[0]!);
+}
+
 /** Route explicit local lookups and named project timers before a provider chooses tools. */
 export function localProjectRequest(text: string): "lookup" | "timer" | undefined {
   const line = fold(text);
@@ -196,10 +217,7 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const atTime = / (?:at|luc|vao) \d+(?: \d+)?(?: am| pm)? /u.test(line);
   const local = / (?:local|locally|on (?:this|my) (?:computer|machine|pc)|tren may|cuc bo) /u.test(line);
   if (!local && / (?:github|gitlab|bitbucket|on the web|tren mang) /u.test(line)) return;
-  // Keep “in the Atlas project” on the same path as “in project Atlas”, including
-  // unknown names. Only projectTarget can bind an indexed name to an accepted turn.
-  const suffix = edit && / (?:project|repo|repository) (?=$|(?:and|then|or|on|in|under|with|at|for|to|after|today|tomorrow|locally|va|roi|hoac|tren|sau|luc|vao) )/u.exec(line);
-  const namedEdit = suffix && / (?:in|inside|of|under|trong|cua|tai|fix|edit|change|update|replace|modify|patch|sua|cap nhat) (?:the |my )?(?!(?:a|the|my|this|that) )[\p{L}\p{N}]+ /u.test(line.slice(0, suffix.index + 1));
+  const namedEdit = edit && postfixEditTarget(line);
   const targeted = local || namedEdit || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);

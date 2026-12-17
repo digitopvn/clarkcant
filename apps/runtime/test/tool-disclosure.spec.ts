@@ -500,6 +500,13 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(localProjectRequest("Fix the bug in the Aurora project.")).toBe("lookup");
     expect(localProjectRequest("Fix the bug in the North-East-Regional-Analytics-SDK-v2 project.")).toBe("lookup");
     expect(localProjectRequest("Update the Aurora project label on this canvas.")).toBeUndefined();
+    expect(localProjectRequest("Edit the attached photo for the Aurora project.")).toBeUndefined();
+    expect(localProjectRequest("Update the notes for the Aurora project.")).toBeUndefined();
+    expect(localProjectRequest("Change the title of the marketing project.")).toBeUndefined();
+    expect(localProjectRequest("Fix the bug in the Aurora project; check the logs.")).toBe("lookup");
+    expect(localProjectRequest("Fix the bug in the Aurora project please.")).toBe("lookup");
+    expect(localProjectRequest("Hey Clark, please update the Aurora repo.")).toBe("lookup");
+    expect(localProjectRequest("Can you fix the Aurora project?")).toBe("lookup");
     expect(localProjectRequest("Write a new project proposal.")).toBeUndefined();
     expect(localProjectRequest("Update the notes for the project manager.")).toBeUndefined();
     expect(localProjectRequest("Update the title on my project board.")).toBeUndefined();
