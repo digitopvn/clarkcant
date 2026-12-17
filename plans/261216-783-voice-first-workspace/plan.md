@@ -1,3 +1,7 @@
+---
+title: ClarkCant qua giọng nói
+---
+
 # ClarkCant qua giọng nói
 
 Cập nhật ngày 17/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
