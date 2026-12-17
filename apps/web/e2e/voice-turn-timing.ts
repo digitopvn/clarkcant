@@ -21,7 +21,7 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
   let receipts = 0;
   let decisions = 0;
   let opening = 0;
-  let connected = 0;
+  let authSent = 0;
   let ready = 0;
   let firstPcm = 0;
   let firstSpeechFrame = 0;
@@ -37,11 +37,16 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
       opening = performance.now();
     },
     observe(socket: WebSocket) {
-      connected = performance.now();
       sockets++;
       socket.on("framesent", ({ payload }) => {
-        if (!Buffer.isBuffer(payload)) return;
         const at = performance.now();
+        if (!Buffer.isBuffer(payload)) {
+          if ((JSON.parse(payload) as { type?: string }).type === "auth") {
+            if (authSent) ambiguous = true;
+            authSent = at;
+          }
+          return;
+        }
         firstPcm ||= at;
         const end = lastSignalSample(payload);
         if (end === undefined) return;
@@ -87,8 +92,8 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
       // Multiple turns could pair one request's answer with another's audio.
       expect({ sockets, requests, replies, ambiguous }).toEqual({ sockets: 1, requests: 1, replies: 1, ambiguous: false });
       expect(opening).toBeGreaterThan(0);
-      expect(connected).toBeGreaterThanOrEqual(opening);
-      expect(ready).toBeGreaterThanOrEqual(connected);
+      expect(authSent).toBeGreaterThanOrEqual(opening);
+      expect(ready).toBeGreaterThanOrEqual(authSent);
       expect(firstPcm).toBeGreaterThanOrEqual(ready);
       expect(firstSpeechFrame).toBeGreaterThanOrEqual(firstPcm);
       expect(inputEnd).toBeGreaterThan(0);
@@ -105,7 +110,7 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
         requestedRecognizer: process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() === "gemini-transcribe" ? "gemini-transcribe" : "live",
         requestedToolDisclosure: process.env.CLARKCANT_TOOL_DISCLOSURE?.trim().toLowerCase() === "progressive" ? "progressive" : "all",
         msFromOpenAttempt: {
-          voiceSocket: Math.round(connected - opening),
+          authSent: Math.round(authSent - opening),
           ready: Math.round(ready - opening),
           firstInputFrame: Math.round(firstPcm - opening),
           firstSignalFrame: Math.round(firstSpeechFrame - opening),
