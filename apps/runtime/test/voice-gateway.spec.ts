@@ -485,6 +485,33 @@ describe("one spoken turn with selected files", () => {
       },
     );
 
+    it.each(["Stop", "voice end"])("drops a queued named cancellation after %s", async (reason) => {
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      const command = "Cancel Private report.";
+      try {
+        sayFor(adapter, "Explain recursion.");
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        sayFor(adapter, command);
+        await client.waitFor((msg) => !msg.binary && msg.control["text"] === command && msg.control["final"] === true,
+          "queued named cancellation");
+        if (reason === "Stop") stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" });
+        else {
+          client.send({ type: "end" });
+          await client.closed;
+        }
+        release();
+        await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(requests).toEqual(["Explain recursion."]);
+        expect(nodeWork().list()).toHaveLength(2);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
     it("waits for a final number, keeps titles private and says the actual outcome once", async () => {
       gatewayOptions.utteranceSettleMs = 5;
       const { client, questions } = await openLookup("initial");

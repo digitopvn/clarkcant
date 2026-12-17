@@ -1101,15 +1101,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The action might already have started. Never re-dispatch on a routing error.
       send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice request could not be completed." });
     };
-    // A number can wait behind a recognizer retry before ask() registers it on the answer queue.
-    // Keep Stop effective across that wait. Work choices use the raw final and transfer synchronously.
+    // A job name or number can wait behind a recognizer retry. Keep Stop effective
+    // until ask() takes over, and never let vocabulary correction pick a different job.
     const queueWorkChoice = (text: string, at: Instant, onset: Onset, retryId?: string): boolean => {
-      if (!onset.workQuestionId || !conversationId) return false;
+      if (!conversationId || (!onset.workQuestionId && !isWorkStopRequest(text))) return false;
       const invocationId = "spoken-choice:" + randomUUID();
       const guard = beginActionRun({ invocationId, conversationId });
       if (guard) recognitionQueue = recognitionQueue.then(() => {
         endActionRun(invocationId);
-        if (!guard.signal.aborted) dispatchSentence(text, at, false, onset, retryId);
+        if (!guard.signal.aborted && currentSession()) dispatchSentence(text, at, false, onset, retryId);
       }).catch(dispatchFailed);
       return true;
     };
@@ -1182,7 +1182,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
       const onset = interim?.onset ?? playbackAtOnset();
-      if (onset.workQuestionId && utterance.settledBy === "session-end") return;
+      if (utterance.settledBy === "session-end" && (onset.workQuestionId || isWorkStopRequest(utterance.text))) return;
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
       // A revision can drop the path separator and still contain the private folder name.
       const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text);
@@ -1768,6 +1768,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         : opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
       if (editRun && !check) return;
       checkingSymbol = check ? { controller: check, kind: editRun ? "edit" : "lookup" } : undefined;
+      const workRun = isWorkStopRequest(text) ? "spoken-work:" + randomUUID() : undefined;
+      const stopRequest = workRun ? beginActionRun({ invocationId: workRun, conversationId: askIn }) : undefined;
+      if (workRun && !stopRequest) return;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -1813,8 +1816,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           // several rejected attempts; a different retry must not inherit this answer.
           if (correctionId && (!currentSession() || projectRetryId(text) !== correctionId)) return staleCorrection();
           // A replacement can have the same name as a job that finished while this sentence waited.
-          if (isWorkStopRequest(text) && onset.jobs !== workRevision(askIn)) {
-            if (!currentSession()) return;
+          if (stopRequest && (stopRequest.signal.aborted || !currentSession() || muted || epoch !== inputEpoch)) return;
+          if (stopRequest && onset.jobs !== workRevision(askIn)) {
             const changed = locale() === "en"
               ? "The job list changed. No stop was requested. Check which jobs are still running."
               : "Danh sách việc đã thay đổi. Chưa gửi yêu cầu dừng. Hãy kiểm tra những việc còn chạy.";
@@ -1890,6 +1893,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           } else if (reply) say(reply);
         },
       ).finally(() => {
+        if (workRun) endActionRun(workRun);
         if (editRun) endActionRun(editRun);
         if (check) checkingSymbol = undefined;
       }).catch((cause: unknown) => {
