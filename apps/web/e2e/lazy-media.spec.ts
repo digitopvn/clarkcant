@@ -86,6 +86,8 @@ async function say(page: Page, text: string): Promise<void> {
   const composer = page.locator("[data-composer='true']");
   await composer.waitFor();
   await composer.fill(text);
+  // A live assistant row can appear while Stop still occupies the Send button's place.
+  await expect(page.locator("[data-send='true']")).toBeEnabled({ timeout: 30_000 });
   await composer.press("Enter");
   await expect(replies).toHaveCount(before + 1, { timeout: 30_000 });
 }
