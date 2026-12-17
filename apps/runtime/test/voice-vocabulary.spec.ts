@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { type Instant, instantSchema, nodeIdSchema } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
@@ -12,8 +13,7 @@ import { conversationProject, languageHintsFor, voiceRecognitionContext } from "
 
 /**
  * The session vocabulary, from what the node actually holds: its projects, the active project's manifest and branch,
- * the conversation, its skills and its model. Only terms leave; the text that ranked them and any path to a project
- * never do.
+ * the conversation, its skills and its model. The local term list excludes absolute project paths and sentences.
  */
 
 const AT = instantSchema.parse("2026-10-06T03:00:00.000Z") as Instant;
@@ -25,9 +25,14 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function projectDir(): string {
+function temporaryDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "cc-vocabulary-"));
   made.push(dir);
+  return dir;
+}
+
+function projectDir(dir = temporaryDir()): string {
+  mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "@acme/voice-lab", dependencies: { zod: "4.0.0" }, devDependencies: { vitest: "5.0.0" } }),
@@ -46,7 +51,7 @@ function servicesWith(dir: string, extra: Partial<NodeServices> = {}, said = "tr
     nodeId: NODE,
     path: dir,
     name: "voice-lab",
-    aliases: ["phòng thí nghiệm giọng nói"],
+    aliases: ["phòng lab"],
     gitRemote: undefined,
     markers: ["package.json"],
     kind: "code",
@@ -55,8 +60,7 @@ function servicesWith(dir: string, extra: Partial<NodeServices> = {}, said = "tr
     indexedAt: AT,
   });
   // Used more recently than voice-lab, and not what this conversation is about.
-  const elsewhere = mkdtempSync(join(tmpdir(), "cc-vocabulary-other-"));
-  made.push(elsewhere);
+  const elsewhere = temporaryDir();
   writeFileSync(join(elsewhere, "package.json"), JSON.stringify({ name: "@acme/unrelated-shop", dependencies: { stripe: "1.0.0" } }));
   upsertProject(db, {
     projectId: "project_2",
@@ -84,10 +88,36 @@ function servicesWith(dir: string, extra: Partial<NodeServices> = {}, said = "tr
   return {
     runtime: { db, identity: { nodeId: NODE, ownerPrincipalId: "owner" } },
     conductor,
+    projects: { roots: () => [dir, elsewhere] },
     skills: { list: async () => [{ name: "code-review", description: "", source: "personal", revision: "1" }], body: async () => ({}) as never },
     currentModel: () => ({ provider: "anthropic", id: "claude-opus-5-5" }),
     ...extra,
   } as unknown as NodeServices;
+}
+
+async function vocabulary(services: NodeServices): Promise<string[]> {
+  const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi" });
+  return context.terms.map((term) => term.text);
+}
+
+function linkedProject(workspace: string) {
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: workspace,
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: workspace,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(workspace, "empty-config"),
+    },
+  });
+  git("init", "-q", "-b", "main", "main");
+  git("-C", "main", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "initial");
+  git("-C", "main", "worktree", "add", "-q", "-b", "feat/linked-worktree", "../checkout");
+  const dir = join(workspace, "checkout");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@acme/voice-lab" }));
+  const dotGit = join(dir, ".git");
+  const gitDir = join(workspace, "main", ".git", "worktrees", "checkout");
+  const services = servicesWith(dir);
+  services.projects.roots = () => [workspace];
+  return { services, dir, dotGit, gitDir };
 }
 
 describe("the session vocabulary", () => {
@@ -118,6 +148,128 @@ describe("the session vocabulary", () => {
     expect(texts).toEqual(expect.arrayContaining(["voice-lab", "unrelated-shop"]));
   });
 
+  it("drops a revoked project's name, alias, packages and branch but retains independent hints", async () => {
+    const dir = projectDir();
+    const services = servicesWith(dir, {}, "trong phòng lab, ");
+    const roots = services.projects.roots();
+    const hints = ["voice-lab", "phòng lab", "@acme/voice-lab", "zod", "feat/468-code-switching"];
+    expect(await vocabulary(services)).toEqual(expect.arrayContaining(hints));
+    services.projects.roots = () => roots.filter((root) => root !== dir);
+    const terms = await vocabulary(services);
+    for (const hint of hints) expect.soft(terms).not.toContain(hint);
+    expect(terms).toEqual(expect.arrayContaining(["unrelated-shop", "useVoiceSession", "#468", "code-review"]));
+    expect(terms).not.toContain("stripe");
+  });
+
+  it("withholds project hints if the configured roots cannot be read", async () => {
+    const services = servicesWith(projectDir(), {}, "trong voice-lab, fix/spoken-branch, ");
+    services.projects.roots = () => { throw new Error("roots unavailable"); };
+    const terms = await vocabulary(services);
+    expect(terms).toEqual(expect.arrayContaining(["fix/spoken-branch", "useVoiceSession"]));
+    for (const hint of ["voice-lab", "unrelated-shop", "@acme/voice-lab", "feat/468-code-switching"]) {
+      expect.soft(terms).not.toContain(hint);
+    }
+  });
+
+  it("drops a root released while the session vocabulary is being assembled", async () => {
+    const dir = projectDir();
+    const services = servicesWith(dir);
+    const roots = services.projects.roots();
+    const pending = vocabulary(services);
+    services.projects.roots = () => roots.filter((root) => root !== dir);
+    const terms = await pending;
+    expect(terms).not.toContain("voice-lab");
+    expect(terms).not.toContain("@acme/voice-lab");
+    expect(terms).toContain("unrelated-shop");
+  });
+
+  it("excludes missing directories and paths that are now files", async () => {
+    const dir = join(temporaryDir(), "missing");
+    const services = servicesWith(dir);
+    expect(await vocabulary(services)).not.toContain("voice-lab");
+    writeFileSync(dir, "no longer a directory");
+    const terms = await vocabulary(services);
+    expect(terms).not.toContain("phòng lab");
+    expect(terms).toContain("unrelated-shop");
+  });
+
+  it("rejects a project redirected through a junction even into a second approved root", async () => {
+    const root = temporaryDir();
+    const parent = join(root, "team");
+    const elsewhere = temporaryDir();
+    const services = servicesWith(projectDir(join(parent, "lab")));
+    services.projects.roots = () => [root, elsewhere];
+    renameSync(parent, join(elsewhere, "team"));
+    symlinkSync(join(elsewhere, "team"), parent, process.platform === "win32" ? "junction" : "dir");
+    const terms = await vocabulary(services);
+    for (const hint of ["voice-lab", "phòng lab", "@acme/voice-lab", "feat/468-code-switching"]) {
+      expect.soft(terms).not.toContain(hint);
+    }
+  });
+
+  it("does not follow a manifest or HEAD into another project, keeping the other source", async () => {
+    const dir = projectDir();
+    const services = servicesWith(dir);
+    const other = services.projects.roots()[1]!;
+    const manifest = join(dir, "package.json");
+    const head = join(dir, ".git", "HEAD");
+    renameSync(manifest, join(dir, "saved-manifest"));
+    symlinkSync(join(other, "package.json"), manifest, "file");
+    let terms = await vocabulary(services);
+    expect.soft(terms).not.toContain("stripe");
+    expect(terms).toContain("feat/468-code-switching");
+
+    rmSync(manifest);
+    renameSync(join(dir, "saved-manifest"), manifest);
+    writeFileSync(join(other, "HEAD"), "ref: refs/heads/feat/unrelated-head\n");
+    rmSync(head);
+    symlinkSync(join(other, "HEAD"), head, "file");
+    terms = await vocabulary(services);
+    expect(terms).not.toContain("feat/unrelated-head");
+    expect(terms).toContain("@acme/voice-lab");
+  });
+
+  it("does not use an unrelated .git directory linked within the same approved workspace", async () => {
+    const root = temporaryDir();
+    const dir = projectDir(join(root, "lab"));
+    const services = servicesWith(dir);
+    services.projects.roots = () => [root];
+    const other = join(root, "other");
+    renameSync(join(dir, ".git"), other);
+    symlinkSync(other, join(dir, ".git"), process.platform === "win32" ? "junction" : "dir");
+    const terms = await vocabulary(services);
+    expect(terms).not.toContain("feat/468-code-switching");
+    expect(terms).toContain("@acme/voice-lab");
+  });
+
+  it("requires worktree metadata to share the checkout's root and point back to that checkout", async () => {
+    const root = temporaryDir();
+    const { services, dir, dotGit, gitDir } = linkedProject(root);
+    expect(await vocabulary(services)).toContain("feat/linked-worktree");
+    // Git for Windows marks .git hidden, so opening it with a create flag can fail.
+    renameSync(dotGit, join(root, "original-pointer"));
+    writeFileSync(dotGit, `gitdir: ${relative(dir, gitDir)}\n`);
+    writeFileSync(join(gitDir, "gitdir"), `${relative(gitDir, dotGit)}\n`);
+    expect(await vocabulary(services)).toContain("feat/linked-worktree");
+    services.projects.roots = () => [dir, join(root, "main")];
+    expect.soft(await vocabulary(services)).not.toContain("feat/linked-worktree");
+    services.projects.roots = () => [root];
+    writeFileSync(join(gitDir, "gitdir"), `${join(root, "other", ".git")}\n`);
+    const terms = await vocabulary(services);
+    expect(terms).not.toContain("feat/linked-worktree");
+    expect(terms).toContain("@acme/voice-lab");
+  });
+
+  it("does not follow a worktree directory redirected out of its approved root", async () => {
+    const { services, gitDir } = linkedProject(temporaryDir());
+    const relocated = join(temporaryDir(), "relocated");
+    renameSync(gitDir, relocated);
+    symlinkSync(relocated, gitDir, process.platform === "win32" ? "junction" : "dir");
+    const terms = await vocabulary(services);
+    expect(terms).not.toContain("feat/linked-worktree");
+    expect(terms).toContain("voice-lab");
+  });
+
   it("finds a project by name or alias as a whole word, the newest mention winning", () => {
     const projects = [
       { name: "voice-lab", aliases: ["phòng lab"] },
@@ -125,8 +277,25 @@ describe("the session vocabulary", () => {
     ];
     expect(conversationProject(projects, ["mở voice-lab", "giờ qua shop"])?.name).toBe("shop");
     expect(conversationProject(projects, ["giờ qua shop", "quay lại phòng lab"])?.name).toBe("voice-lab");
+    expect(conversationProject(projects, ['"voice-lab", phòng lab, phòng lab'])?.name).toBe("voice-lab");
     expect(conversationProject(projects, ["voice-labs và workshop"])).toBeUndefined();
     expect(conversationProject(projects, [])).toBeUndefined();
+  });
+
+  it("abstains on an ambiguous latest mention instead of choosing by recency or a shorter name", () => {
+    const projects = [
+      { name: "voice", aliases: ["studio"] },
+      { name: "voice lab", aliases: ["studio"] },
+    ];
+    expect.soft(conversationProject(projects, ["voice", "mở studio"])).toBeUndefined();
+    expect(conversationProject(projects, ['mở "voice lab"'])).toBeUndefined();
+  });
+
+  it("keeps both projects' names but neither project's metadata when the conversation names both", async () => {
+    const services = servicesWith(projectDir(), {}, 'đổi từ "voice-lab" sang "unrelated-shop", ');
+    const terms = await vocabulary(services);
+    expect(terms).toEqual(expect.arrayContaining(["voice-lab", "unrelated-shop"]));
+    for (const hint of ["stripe", "zod", "@acme/voice-lab", "feat/468-code-switching"]) expect.soft(terms).not.toContain(hint);
   });
 
   it("never sends a secret, a project's absolute path, or the conversation text", async () => {
@@ -140,7 +309,7 @@ describe("the session vocabulary", () => {
   });
 
   it("still answers when a source is slow or broken: the glossary alone is a valid vocabulary", async () => {
-    const services = servicesWith(join(tmpdir(), "cc-vocabulary-missing-project"), {
+    const services = servicesWith(join(temporaryDir(), "missing-project"), {
       skills: { list: () => new Promise(() => undefined), body: async () => ({}) as never } as never,
       extensions: async () => {
         throw new Error("extensions unavailable");
