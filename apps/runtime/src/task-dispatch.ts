@@ -95,6 +95,7 @@ import { auditPackageInstructions } from "./application/package-instructions.ts"
 import { type ConditionalInstructions, taskInstructions } from "./conditional-instructions.ts";
 import { type ContextBundles, type ContextReader, reportContextBundle } from "./context-bundle.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
+import { recordWorkerUsage } from "./worker-usage.ts";
 import type { WorkView } from "./work-supervisor.ts";
 
 /**
@@ -1438,16 +1439,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       liveChildren.delete(runId);
 
+      const report = result.record;
+      const matchesRun = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
+        && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId;
+      // The worker has already spent these tokens, including on a turn refused for exceeding the budget.
+      if (matchesRun && launch && result.adapter === "real" && result.model === modelName(launch.model) &&
+          task.executionNodeId === job.executionNodeId) {
+        recordWorkerUsage(deps.conductor, task.conversationId, report, result.usage);
+      }
+
       let verifiedCheckout = false;
       // Pin what the host actually saw, separately from the worker's claims and the single observation
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
       if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
-        const report = result.record;
         const output = result.outputs?.length === 1 ? result.outputs[0] : undefined;
         const expectedEdit = edit && output ? { relativePath: edit.path, output } : undefined;
-        const matches = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
-          && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId &&
-          (!edit || expectedEdit !== undefined);
+        const matches = matchesRun && (!edit || expectedEdit !== undefined);
         const signal = AbortSignal.any([stopped, AbortSignal.timeout(15_000)]);
         const observations = [];
         if (matches && (!edit || stillAuthorized())) {

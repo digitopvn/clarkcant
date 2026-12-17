@@ -400,6 +400,29 @@ describe("settling is not succeeding", () => {
 });
 
 describe("the budget stops the run instead of being noticed afterwards", () => {
+  it("reports the same spend that stopped the run, with Pi's breakdown and price estimate only", async () => {
+    const adapter = new FakePiAdapter();
+    adapter.usage = () => ({
+      turns: 2, inputTokens: 11, outputTokens: 7, cacheReadTokens: 40, cacheWriteTokens: 2,
+      costUsd: 0.00012, contextTokens: 33, contextWindow: 8192,
+    });
+    const result = await runWorker(brief({ maxTokens: 59 }), deps(adapter, [stubTool()]));
+    expect(result.stopReason).toBe("token-budget");
+    expect(result.usage).toEqual({
+      turns: 2, tokens: 60, inputTokens: 11, outputTokens: 7, cacheReadTokens: 40, cacheWriteTokens: 2,
+      estimatedCostUsd: 0.00012,
+    });
+  });
+
+  it("does not report a price or a token count for an empty Pi stats block", async () => {
+    const adapter = new FakePiAdapter();
+    adapter.usage = () => ({
+      turns: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0,
+    });
+    const result = await runWorker(brief(), deps(adapter, []));
+    expect(result.usage).toEqual({ turns: 1 });
+  });
+
   it("stops a session that never settles and says the work is unfinished", async () => {
     const adapter = new FakePiAdapter();
 

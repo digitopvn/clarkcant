@@ -188,10 +188,17 @@ export interface WorkerDeps {
 
 export type WorkerStopReason = "settled" | "wall-clock-budget" | "token-budget" | "failed";
 
+const TOKEN_PARTS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const;
+
+/** Pi's session estimate is not a receipt. Context size is not part of what this run spent. */
+export type WorkerRunUsage = Pick<WorkerUsage, "turns" | "tokens" | (typeof TOKEN_PARTS)[number]> & {
+  estimatedCostUsd?: number;
+};
+
 export interface WorkerRunResult {
   record: RunRecord;
   sessionId: string;
-  usage: { turns: number; tokens?: number };
+  usage: WorkerRunUsage;
   stopReason: WorkerStopReason;
   /**
    * Capability refs the brief did not grant. Reported so a caller can see what the worker was
@@ -254,7 +261,7 @@ export function redactSecrets(text: string, secrets: readonly string[] = []): st
  */
 export function spentTokens(usage: WorkerUsage): number | undefined {
   if (usage.tokens !== undefined) return usage.tokens;
-  const parts = [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens].filter(
+  const parts = TOKEN_PARTS.map((name) => usage[name]).filter(
     (part): part is number => part !== undefined,
   );
   return parts.length === 0 ? undefined : parts.reduce((sum, part) => sum + part, 0);
@@ -496,7 +503,17 @@ export async function runWorker(
 
   const adapterUsage = deps.adapter.usage(handle.sessionId);
   const tokens = spentTokens(adapterUsage);
-  const usage = tokens === undefined ? { turns: adapterUsage.turns } : { turns: adapterUsage.turns, tokens };
+  const usage: WorkerRunUsage = { turns: adapterUsage.turns };
+  // Pi fills an unreported breakdown and an unpriced model with zeroes. Keep an explicit total from other adapters.
+  if (tokens !== undefined && (tokens !== 0 || adapterUsage.tokens !== undefined)) {
+    usage.tokens = tokens;
+    for (const name of TOKEN_PARTS) {
+      const part = adapterUsage[name];
+      if (part !== undefined) usage[name] = part;
+    }
+  }
+  const estimate = adapterUsage.costUsd;
+  if (estimate !== undefined && Number.isFinite(estimate) && estimate > 0) usage.estimatedCostUsd = estimate;
 
   // The last turn's spend is only known once it ends, so a session that settled past its budget is still stopped by it.
   if (stopReason === "settled" && envelope.maxTokens !== undefined && tokens !== undefined && tokens > envelope.maxTokens) {

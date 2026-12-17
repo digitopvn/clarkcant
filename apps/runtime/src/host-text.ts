@@ -70,6 +70,7 @@ export interface HostText {
   tasks: {
     gitTitle: string;
     gitSummary: string;
+    gitWorkerUsage: (tokens?: number, estimatedCostUsd?: number) => string;
     draftTitle: string;
     draftFiles: string;
     draftUndone: string;
@@ -471,6 +472,11 @@ const VI: HostText = {
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
     gitTitle: "Thay đổi trong Git",
+    gitWorkerUsage: (tokens, usd) => {
+      const count = tokens ? `dùng ${tokens.toLocaleString("vi-VN")} token` : "chưa có số token";
+      const cost = usd ? `chi phí mô hình ước tính ${usd.toLocaleString("vi-VN", { maximumSignificantDigits: 4 })} USD` : "chưa có ước tính chi phí mô hình";
+      return `Lần chạy Pi này ${count}, ${cost}.`;
+    },
     gitSummary: "Kiểm tra xem mã nguồn có thay đổi từ khi tác vụ kết thúc không. Kết quả đối chiếu không thay thế việc duyệt mã.",
     draftTitle: "Bản nháp README.md",
     draftFiles: "Các tệp đã thay đổi",
@@ -812,6 +818,11 @@ const EN: HostText = {
   },
   tasks: {
     gitTitle: "Git changes",
+    gitWorkerUsage: (tokens, usd) => {
+      const count = tokens ? `used ${tokens.toLocaleString("en-US")} ${tokens === 1 ? "token" : "tokens"}` : "has no token count";
+      const cost = usd ? `Estimated model cost is ${usd.toLocaleString("en-US", { maximumSignificantDigits: 4 })} USD.` : "No model cost estimate is available.";
+      return `This Pi run ${count}. ${cost}`;
+    },
     gitSummary: "Check whether the code has changed since the task ended. This comparison does not replace a code review.",
     draftTitle: "README.md draft",
     draftFiles: "Changed files",
