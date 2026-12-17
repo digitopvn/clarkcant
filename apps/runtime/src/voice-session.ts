@@ -732,7 +732,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let inputEpoch = 0;
     let lastActivity = 0;
     let dispatchedEpoch = 0;
-    type Onset = { epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string };
+    type Onset = { epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true };
     const workId = (card?: PendingVoiceInteraction) =>
       card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
     const currentWorkId = () => conversationId && options.answerQuestion
@@ -830,6 +830,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** Keep the latest hypothesis and its own binding together through revisions, failover and close. */
     let pendingInterim: { id: string; text: string; onset: Onset; pathRetryId: string | undefined } | undefined;
     let liveText = "";
+    let livePrefixDispatched = false;
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
@@ -1077,7 +1078,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // A partial path, job name or number may be followed by a correction. Wait for the provider's final.
         if (livePathRetryId || livePlayback?.workQuestionId || isWorkStopRequest(liveText)) return;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
+        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now(), false);
       }, options.utteranceSettleMs ?? 400);
     };
 
@@ -1121,13 +1122,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * in-progress line with it, so the person reads what was answered, once, rather than the raw reading and then a
      * second, corrected copy of it.
      */
-    const askLive = (at: Instant): void => {
+    const askLive = (at: Instant, final = true): void => {
+      // A silence timer can drain “do not” before the provider sends “cancel <name>”.
+      // Only a provider boundary, including an empty final, clears that ambiguity.
+      const split = livePrefixDispatched;
+      livePrefixDispatched = !final;
       const heard = liveText.trim();
       if (!heard || closing) return;
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
+      if (split) onset.split = true;
       const playbackOnly = silencePlayback(heard, onset.reply);
       const retryId = livePathRetryId ?? projectRetryId(heard);
       livePathRetryId = undefined;
@@ -1473,6 +1479,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
+      if (onset.split && (onset.workQuestionId || isWorkStopRequest(text))) {
+        const said = locale() === "en"
+          ? "I heard only part of that request. No stop was requested. Please repeat the whole sentence."
+          : "Mình chỉ nghe được một phần câu nói. Chưa gửi yêu cầu dừng. Hãy nói lại cả câu.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+        return;
+      }
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;

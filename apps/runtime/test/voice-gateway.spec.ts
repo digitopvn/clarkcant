@@ -485,6 +485,27 @@ describe("one spoken turn with selected files", () => {
       },
     );
 
+    it("never treats a negated suffix as a fresh cancellation after a pause", async () => {
+      gatewayOptions.utteranceSettleMs = 5;
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        adapter.emitTranscript("Do not", "user");
+        await expect.poll(() => requests).toEqual(["Do not"]);
+        adapter.emitTranscript(" cancel Private report.", "user", true);
+        release();
+        await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
+        expect(requests).toEqual(["Do not"]);
+        expect(nodeWork().list()).toHaveLength(2);
+        sayFor(adapter, "Cancel Private report.");
+        await expect.poll(() => requests).toEqual(["Do not", "Cancel Private report."]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
     it("waits for a late negation before dispatching a spoken job name", async () => {
       gatewayOptions.utteranceSettleMs = 5;
       const { client } = await openLookup("initial");
