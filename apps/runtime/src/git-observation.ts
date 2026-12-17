@@ -15,6 +15,7 @@ import { readableDraftRepository } from "./readme-review.ts";
 import type { NodeServices } from "./services.ts";
 import { validSymbolEdit } from "./symbol-edit-scope.ts";
 import { readTaskDiff } from "./task-dispatch.ts";
+import { readWorkerUsage } from "./worker-usage.ts";
 
 type Services = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
@@ -57,18 +58,20 @@ function recordedRun({ runtime, conductor, projects }: Services, task: TaskRecor
     bindings.push(binding.data);
   }
   if (!bindings.length || (edit && (bindings.length !== 1 || bindings[0]?.baseSha !== edit.head))) return;
-  return { bindings, startedAt: run.startedAt, endedAt: run.endedAt, runId: run.runId };
+  return { bindings, record: run, endedAt: run.endedAt };
 }
 
 export function gitObservationCard(services: Services, task: TaskRecord, conversationId: string) {
   const run = recordedRun(services, task, conversationId);
   if (!run) return;
   const copy = ownerHostText(services.runtime).tasks;
+  const usage = readWorkerUsage(services.runtime.db, conversationId, run.record);
+  const summary = usage ? `${copy.gitSummary} ${copy.gitWorkerUsage(usage.tokens, usage.estimatedCostUsd)}` : copy.gitSummary;
   return taskSummaryCardSchema.safeParse({
-    type: "task-summary-card", owner: "host", taskId: task.taskId, cardId: run.runId,
-    goal: copy.gitTitle, summary: copy.gitSummary, changes: [], gitObservations: run.bindings,
+    type: "task-summary-card", owner: "host", taskId: task.taskId, cardId: run.record.runId,
+    goal: copy.gitTitle, summary, changes: [], gitObservations: run.bindings,
     outcome: task.state, evidence: task.state === "succeeded" ? "verified" : "not-verified",
-    durationMs: Date.parse(run.endedAt) - Date.parse(run.startedAt), updatedAt: run.endedAt,
+    durationMs: Date.parse(run.endedAt) - Date.parse(run.record.startedAt), updatedAt: run.endedAt,
   }).data;
 }
 

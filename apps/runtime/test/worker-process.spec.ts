@@ -8,6 +8,7 @@ import type { WorkerBriefEnvelope } from "@clarkcant/app-worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { runWorkerProcess, workerEnvironment } from "../src/worker-process.ts";
+import { parseWorkerUsage } from "../src/worker-usage.ts";
 import { holdDirectory, type DirectoryHold } from "./hold-directory.ts";
 
 /**
@@ -83,6 +84,23 @@ function brief(overrides: Partial<WorkerBriefEnvelope> = {}): WorkerBriefEnvelop
 }
 
 describe("the runtime starts a worker of its own", () => {
+  it("keeps the budget total when other usage fields are malformed and strips unrelated output", () => {
+    expect(parseWorkerUsage({
+      turns: -1, tokens: 120, inputTokens: 108, outputTokens: 12.5, cacheReadTokens: Number.MAX_SAFE_INTEGER + 1,
+      cacheWriteTokens: "3", estimatedCostUsd: Infinity, prompt: "private", costUsd: 100,
+    }, 100)).toEqual({ turns: 0, tokens: 120, inputTokens: 108 });
+    expect(parseWorkerUsage({ turns: 1, tokens: -1, estimatedCostUsd: 0 })).toEqual({ turns: 1 });
+    expect(parseWorkerUsage({ turns: 2, estimatedCostUsd: -1 })).toEqual({ turns: 2 });
+    expect(parseWorkerUsage(undefined)).toEqual({ turns: 0 });
+  });
+
+  it("cannot drop an unsafe token total that would have refused the worker at its ceiling", async () => {
+    const workerEntry = join(root, "unsafe-count.mjs");
+    writeFileSync(workerEntry, `console.log(JSON.stringify({ record: {}, usage: { turns: 1, tokens: 1e25 } }));`);
+    await expect(runWorkerProcess({ nodeId: "node_test", brief: brief({ maxTokens: 100 }), workerEntry }))
+      .rejects.toThrow(/above its token budget/);
+  });
+
   it("runs it in a separate process and returns the record it produced", async () => {
     const result = await runWorkerProcess({ nodeId: "node_test", brief: brief() });
 

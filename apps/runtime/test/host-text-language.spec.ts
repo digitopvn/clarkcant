@@ -376,6 +376,17 @@ describe("an inbox notice the node records follows its owner's interface languag
 });
 
 describe("the host's catalog", () => {
+  it("distinguishes one Pi run's estimated model cost from an unpriced run in both languages", () => {
+    const en = hostText("en").tasks;
+    const vi = hostText("vi").tasks;
+    expect(en.gitWorkerUsage(7641, 0.00000012481)).toContain("7,641 tokens. Estimated model cost is 0.0000001248 USD");
+    expect(vi.gitWorkerUsage(7641, 0.00000012481)).toContain("7.641 token, chi phí mô hình ước tính 0,0000001248 USD");
+    expect(en.gitWorkerUsage(1)).toContain("1 token. No model cost estimate");
+    expect(vi.gitWorkerUsage(135, 0)).toContain("135 token, chưa có ước tính");
+    expect(vi.gitWorkerUsage(undefined, 0.01)).toContain("chưa có số token");
+    expect(en.gitWorkerUsage(undefined, 0.01)).toContain("no token count");
+  });
+
   it("has English words with no Vietnamese in them for every report the node writes outside a turn", () => {
     const en = hostText("en");
     const samples = [

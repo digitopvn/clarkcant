@@ -7,13 +7,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ConversationId, Instant, Principal, TaskRecord } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, type ConductorDeps } from "@clarkcant/core";
-import { getTask } from "@clarkcant/storage";
+import { appendEvent, getTask, taskEventDocuments } from "@clarkcant/storage";
 
 import { validateArgs } from "../src/application/capability-invoke.ts";
 import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { createTaskDispatcher, settlingEvidence } from "../src/task-dispatch.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "../src/worker-process.ts";
+import { readWorkerUsage } from "../src/worker-usage.ts";
 import { createWorkSupervisor } from "../src/work-supervisor.ts";
 import { createWorkTools } from "../src/work-tools.ts";
 
@@ -116,6 +117,74 @@ let node: TestNode | undefined;
 afterEach(() => {
   node?.close();
   node = undefined;
+});
+
+describe("a local worker's reported usage", () => {
+  const usage = {
+    turns: 2, tokens: 45, inputTokens: 12, outputTokens: 8,
+    cacheReadTokens: 20, cacheWriteTokens: 5, estimatedCostUsd: 0.000213,
+  };
+
+  async function dispatch({ conductor }: TestNode, change?: (result: WorkerProcessResult) => void) {
+    const { nodeId, db } = conductor;
+    const { taskId } = dispatchedTask(conductor, nodeId);
+    const result = fakeWorkerResult([{ kind: "file-diff", summary: "private evidence", verdict: "verified", observedAt: AT }], usage);
+    const outcomes: string[] = [];
+    const dispatcher = createTaskDispatcher({
+      conductor, projectRoots: () => [], ownedRoots: () => [],
+      onSettled: ({ outcome }) => outcomes.push(outcome),
+      workerModel: {
+        available: () => true,
+        launch: async () => ({
+          model: { provider: "local", id: "test" }, via: "configured", credential: "private", credentialSource: "stored",
+        }),
+      },
+      runWorker: async ({ brief }) => {
+        const { runId, taskRevision, leaseEpoch } = brief;
+        result.record = { ...result.record, taskId, runId, taskRevision, leaseEpoch, executionNodeId: nodeId };
+        result.adapter = "real";
+        result.model = "local/test";
+        change?.(result);
+        return result;
+      },
+    });
+    dispatcher.dispatch({ taskId, capabilityRef: "project.file.read@1", executionNodeId: nodeId });
+    expect(await dispatcher.drain(2_000)).toBe(true);
+    expect(outcomes).toEqual(["succeeded"]);
+    expect(getTask(db, taskId)?.state).toBe("succeeded");
+    return { db, run: result.record, documents: taskEventDocuments(db, { taskId, kind: "worker.usage" }) };
+  }
+
+  it("stores only the measured numbers and their run binding and rejects ambiguous readback", async () => {
+    node = testNode();
+    const { run, documents, db } = await dispatch(node);
+    const { runId, taskId, taskRevision, executionNodeId, leaseEpoch } = run;
+    expect(documents).toEqual([{ version: 1, runId, taskId, taskRevision, executionNodeId, leaseEpoch, ...usage }]);
+    expect(readWorkerUsage(db, CONVERSATION_ID, run)).toEqual(usage);
+    expect(readWorkerUsage(db, "conv_other", run)).toBeUndefined();
+    expect(readWorkerUsage(db, CONVERSATION_ID, { ...run, runId: "run_other" })).toBeUndefined();
+    expect(readWorkerUsage(db, CONVERSATION_ID, { ...run, leaseEpoch: leaseEpoch + 1 })).toBeUndefined();
+    expect(readWorkerUsage(db, CONVERSATION_ID, { ...run, taskRevision: taskRevision + 1 })).toBeUndefined();
+    appendEvent(db, {
+      eventId: node.conductor.newId("evt"), nodeId: executionNodeId, conversationId: CONVERSATION_ID,
+      kind: "worker.usage", stream: "task", taskId, runId, document: documents[0], occurredAt: AT,
+    });
+    expect(readWorkerUsage(db, CONVERSATION_ID, run)).toBeUndefined();
+  });
+
+  it.each([
+    { runId: "run_other" }, { taskId: "task_other" }, { taskRevision: 99 }, { leaseEpoch: 99 }, { executionNodeId: "node_other" },
+  ])("does not attribute a mismatched report %j to the admitted run", async (mismatch) => {
+    node = testNode();
+    const { documents } = await dispatch(node, (result) => Object.assign(result.record, mismatch));
+    expect(documents).toEqual([]);
+  });
+
+  it("leaves unmeasured work without a usage event", async () => {
+    node = testNode();
+    const { documents } = await dispatch(node, (result) => { delete result.usage; });
+    expect(documents).toEqual([]);
+  });
 });
 
 describe("dispatching a task runs a worker", () => {

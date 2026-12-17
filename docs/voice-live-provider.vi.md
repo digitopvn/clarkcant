@@ -73,6 +73,8 @@ Pi cần mô hình đã cấu hình cho tác vụ và quyền làm việc với 
 
 Sau khi khởi động lại, Clark kiểm tra lại quyền sở hữu trước khi báo vị trí bản sao còn thiếu trong hội thoại. Nếu chưa rõ kết quả vì bị gián đoạn, Clark giữ nguyên bản sao và không tự sửa lại. Nếu câu nói tiếp theo làm gián đoạn bước chuẩn bị, hãy kiểm tra xem Pi đã bắt đầu chưa trước khi chọn lại.
 
+Khi Pi trả về số liệu, mục **Thay đổi trong Git** hiển thị số token và chi phí mô hình ước tính của lần chạy đó nếu có. Tải lại hội thoại hay đối chiếu lại không chạy Pi lần nữa. Số liệu chưa gồm chi phí nhận dạng và phát giọng nói. Nếu thiếu ước tính thì chưa rõ chi phí. Hãy kiểm tra số tiền thực tế với nhà cung cấp.
+
 Giữ nguyên nhánh `main` đang mở khi chọn `dev`. Kiểm tra bản sao ghi trong báo cáo, nội dung sửa thực tế và thư mục gốc còn nguyên. Đối chiếu kết quả Git trong hội thoại rồi sửa tiếp tệp ở bản sao và đối chiếu lại. Kết quả cũ phải được đánh dấu không còn khớp. Xác minh thay đổi tệp chưa chứng minh mã chạy đúng. Hãy chạy riêng các kiểm thử của dự án trong bản sao đó.
 
 ## Kiểm tra câu trả lời đến sớm
