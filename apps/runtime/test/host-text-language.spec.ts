@@ -394,6 +394,7 @@ describe("the host's catalog", () => {
       en.tasks.settled("uncertain", "task_1", "ok"),
       en.tasks.waitingApproval("task_1", "ok"),
       en.tasks.worktreeKept("task_1", [{ path: "/tmp/w", branch: "work/1" }]),
+      en.tasks.retainedCheckout("task_1", "/tmp/w", "work/1"),
       en.tasks.worktreeKeptNoticeTitle,
       en.tasks.worktreeKeptNoticeBody("task_1"),
       en.tasks.capabilityReady("project.work", "task_1", "node_a"),

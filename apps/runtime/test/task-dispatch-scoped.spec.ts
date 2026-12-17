@@ -115,7 +115,7 @@ function testNode(): { runtime: Runtime; conductor: ConductorDeps } {
 function dispatchedTask(
   conductor: ConductorDeps,
   executionNodeId: string,
-  input: { origin?: IntentOrigin; resources?: TaskResource[]; budget?: NonNullable<TaskRecord["budget"]> },
+  input: { taskId?: string; origin?: IntentOrigin; resources?: TaskResource[]; budget?: NonNullable<TaskRecord["budget"]> },
 ): TaskRecord {
   const task = createTask(conductor, {
     conversationId: CONVERSATION_ID,
@@ -191,6 +191,40 @@ function dispatcherFor(deps: TaskDispatcherDeps): TaskDispatcher {
 }
 
 describe("work nobody asked for in the conversation names what it may touch", () => {
+  it("never routes a damaged symbol edit as a general task with the owner's roots or command access", async () => {
+    const { conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    const routes: string[] = [];
+    const refusals: string[] = [];
+    const dispatcher = dispatcherFor({
+      conductor,
+      projectRoots: () => { routes.push("default roots"); return [owned]; },
+      ownedRoots: () => [owned],
+      workerModel: { available: () => true, launch: async () => { routes.push("model"); return undefined; } },
+      commandDeps: () => { routes.push("commands"); return commandDeps(owned); },
+      onSettled: (input) => {
+        if (input.outcome === "failed" && input.ran === false) refusals.push(input.taskId);
+      },
+    });
+    const origin = { kind: "interactive", principalId: PRINCIPAL.principalId, turnOrigin: "person" };
+    const damaged = [
+      { taskId: "task_symbol_missing", origin: null },
+      { taskId: "task_symbol_dropped", origin },
+      { taskId: "task_other", origin: { ...origin, symbolEdit: null } },
+      { taskId: "task_mixed", origin: { ...AUTOMATION, symbolEdit: {} } },
+    ];
+    for (const entry of damaged) {
+      const { taskId } = dispatchedTask(conductor, conductor.nodeId, { taskId: entry.taskId });
+      conductor.db.prepare("UPDATE tasks SET origin=? WHERE task_id=?").run(
+        entry.origin === null ? null : JSON.stringify(entry.origin), taskId,
+      );
+      dispatcher.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: conductor.nodeId });
+      expect(await dispatcher.drain(5_000)).toBe(true);
+    }
+    expect(routes).toEqual([]);
+    expect(refusals).toEqual(damaged.map((entry) => entry.taskId));
+  });
+
   it("refuses an automation's task that named no folder, before any worker exists", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");

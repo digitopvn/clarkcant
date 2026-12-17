@@ -48,6 +48,8 @@ import { accumulateAnswerText } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { symbolEditAttempt } from "../symbol-edit-scope.ts";
+import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
@@ -357,7 +359,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
@@ -380,6 +382,8 @@ export async function answerSpokenSentence(
     ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
     ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
       ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
+    ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
+      symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>

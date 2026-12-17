@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, symlink } from "node:fs/promises";
+import { link, lstat, rename, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,6 +25,7 @@ import {
   createCodeChangeTools,
   createCommandTools,
   createContextTool,
+  createPinnedFileTools,
   LIST_PROJECT_FILES_TOOL,
   READ_CONTEXT_TOOL,
   READ_PROJECT_FILE_TOOL,
@@ -467,11 +468,161 @@ describe("file tools stay inside the approved roots", () => {
       },
     });
     git("init", "--initial-branch=main");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "src", "Exact.ts"), "export const Exact = 1;");
+    git("add", "src/Exact.ts");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial");
     // Make the marker writable even on Windows, where Git normally gives it the hidden attribute.
     git("-c", "core.hideDotFiles=false", "worktree", "add", "--quiet", "--detach", checkout);
     return { repo, checkout };
   }
+
+  it("restricts a selected file run to the exact tracked spelling and reports its last verified write", async () => {
+    const { repo, checkout } = isolatedCheckout();
+    const scratch = mkdtempSync(join(root, "scratch-"));
+    const probe = await inspectWorkerPrompt(scratch, mkdtempSync(join(root, "agent-")));
+    const writableFile = "src/Exact.ts";
+    const target = join(checkout, writableFile);
+    const sibling = join(checkout, "src", "Other.ts");
+    writeFileSync(sibling, "unrelated");
+    writeFileSync(join(checkout, "AGENTS.md"), "HIDDEN-GUIDANCE");
+    writeFileSync(join(scratch, "AGENTS.md"), "HIDDEN-GUIDANCE");
+    const final = "/* Đã sửa */";
+    const result = await runWorker(brief({
+      taskId: "task_symbol_example", projectRoots: [checkout], writableRoots: [checkout], writableFile,
+      allowedCapabilityRefs: [CAPABILITY_PROJECT_CODE_CHANGE, CAPABILITY_READ],
+    }), {
+      adapter: probe.adapter, nodeId: "node_test",
+      availableTools: [...allWorkerTools([checkout, repo]), stubTool({ name: RUN_COMMAND_TOOL })],
+      contextTools: [stubTool({ name: READ_CONTEXT_TOOL })],
+      drive: async (_, goal) => {
+        const view = await probe.inspect(goal);
+        expect(view.tools).toEqual([READ_PROJECT_FILE_TOOL, LIST_PROJECT_FILES_TOOL, WRITE_PROJECT_FILE_TOOL]);
+        expect(view.prompt).not.toContain("HIDDEN-GUIDANCE");
+        expect(view.prompt).toContain(writableFile);
+        await probe.call(READ_PROJECT_FILE_TOOL, { path: writableFile });
+        for (const path of [target, "src/Other.ts", "src/exact.ts", "SRC/Exact.ts", "./src/Exact.ts",
+          "src/../src/Exact.ts", "src\\Exact.ts", "new/file.ts", ".git"]) {
+          await expect(probe.call(WRITE_PROJECT_FILE_TOOL, { path, contents: "wrong" })).rejects.toThrow(/refused/);
+        }
+        await probe.call(WRITE_PROJECT_FILE_TOOL, { path: writableFile, contents: "export const Exact = 22222;" });
+        await probe.call(WRITE_PROJECT_FILE_TOOL, { path: writableFile, contents: final });
+      },
+    });
+    expect(result.stopReason, JSON.stringify(result.record.evidence)).toBe("settled");
+    expect(result.record.evidence.filter((item) => item.kind === "read-after-write" && item.verdict === "verified")).toHaveLength(2);
+    expect(result.outputs).toEqual([{ path: realpathSync.native(target), sha256: createHash("sha256").update(final).digest("hex") }]);
+    expect(readFileSync(target, "utf8")).toBe(final);
+    expect(readFileSync(sibling, "utf8")).toBe("unrelated");
+    expect(readFileSync(join(repo, writableFile), "utf8")).toBe("export const Exact = 1;");
+    await expect(lstat(join(checkout, "new"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps selected-file reads and listings inside the checkout without disclosing other paths", async () => {
+    const { checkout } = isolatedCheckout();
+    const selected = "src/Exact.ts";
+    const tools = await createPinnedFileTools(checkout, selected);
+    const read = tools.find((tool) => tool.name === READ_PROJECT_FILE_TOOL)!;
+    const list = tools.find((tool) => tool.name === LIST_PROJECT_FILES_TOOL)!;
+    const outside = join(elsewhere, "secret.txt");
+    writeFileSync(join(checkout, "src", "Other.ts"), "local dependency");
+    writeFileSync(join(checkout, ".gitignore"), "dist/");
+    await symlink(elsewhere, join(checkout, "external"), "junction");
+    await symlink(join(checkout, "src"), join(checkout, "internal"), "junction");
+    await link(outside, join(checkout, "linked.txt"));
+
+    expect((await read.execute({ path: selected })).text).toContain("export const Exact = 1;");
+    expect((await read.execute({ path: "./src/Other.ts" })).text).toContain("local dependency");
+    expect((await read.execute({ path: realpathSync.native(join(checkout, ".gitignore")) })).text).toContain("dist/");
+    const listing = (await list.execute({ path: "." })).text.split("\n");
+    expect(listing).toContain("d src");
+    expect(listing).toContain("f .gitignore");
+    expect(listing).not.toContain("f .git");
+    expect(listing.join("\n")).not.toMatch(/internal|external/);
+    expect((await list.execute({ path: "src" })).text).toContain("f Other.ts");
+
+    const refusal = /^refused: use an existing, unlinked path in the selected checkout outside Git metadata$/;
+    for (const tool of [read, list]) {
+      for (const path of [
+        outside, join(outside, "child"), relative(checkout, outside), relative(checkout, join(outside, "child")),
+        "src/../src/Exact.ts", "external", "external/secret.txt", "internal", "internal/Exact.ts",
+        ".git", ".GIT/config", "git~1", ".git::$DATA", "linked.txt", "missing",
+      ]) {
+        await expect(tool.execute({ path })).rejects.toThrow(refusal);
+      }
+    }
+  });
+
+  it("refuses a replaced selected checkout for both reads and directory listings", async () => {
+    const { checkout } = isolatedCheckout();
+    const path = "src/Exact.ts";
+    const tools = await createPinnedFileTools(checkout, path);
+    await rename(checkout, checkout + "-saved");
+    mkdirSync(join(checkout, "src"), { recursive: true });
+    writeFileSync(join(checkout, path), "replacement");
+    for (const tool of tools.filter((tool) => tool.capabilityRef === CAPABILITY_READ)) {
+      const requested = tool.name === READ_PROJECT_FILE_TOOL ? path : ".";
+      await expect(tool.execute({ path: requested })).rejects.toThrow(/^refused/);
+    }
+  });
+
+  it("rejects missing, wrongly cased, linked and replaced selected files without creating or truncating anything", async () => {
+    const { checkout } = isolatedCheckout();
+    const path = "src/Exact.ts";
+    const target = join(checkout, path);
+    for (const wrong of ["SRC/Exact.ts", "src/exact.ts", "src", "missing/file.ts"]) {
+      await expect(createPinnedFileTools(checkout, wrong)).rejects.toThrow(/refused/);
+    }
+    const write = (await createPinnedFileTools(checkout, path)).find((tool) => tool.name === WRITE_PROJECT_FILE_TOOL)!;
+    const attempt = () => expect(write.execute({ path, contents: "wrong" })).rejects.toThrow();
+    const saved = join(checkout, "saved");
+    await rename(join(checkout, "src"), saved);
+    await attempt();
+    await expect(lstat(join(checkout, "src"))).rejects.toMatchObject({ code: "ENOENT" });
+    const outside = join(elsewhere, "Exact.ts");
+    writeFileSync(outside, "private");
+    await symlink(elsewhere, join(checkout, "src"), "junction");
+    await expect(write.execute({ path, contents: "wrong" })).rejects.toThrow(/^refused: use an existing, unlinked path/);
+    expect(readFileSync(outside, "utf8")).toBe("private");
+    await unlink(join(checkout, "src"));
+    await symlink(saved, join(checkout, "src"), "junction");
+    await attempt();
+    await expect(createPinnedFileTools(checkout, path)).rejects.toThrow(/refused/);
+    await unlink(join(checkout, "src"));
+    mkdirSync(join(checkout, "src"));
+    await link(join(saved, "Exact.ts"), target);
+    await attempt();
+    await expect(createPinnedFileTools(checkout, path)).rejects.toThrow(/refused/);
+    await unlink(target);
+    await attempt();
+    await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" });
+    writeFileSync(target, "replacement");
+    await attempt();
+    expect(readFileSync(target, "utf8")).toBe("replacement");
+    expect(readFileSync(join(saved, "Exact.ts"), "utf8")).toBe("export const Exact = 1;");
+  });
+
+  it("bounds selected-file reads before allocation and still returns multibyte text within the limit", async () => {
+    const checkout = mkdtempSync(join(root, "bounded-"));
+    const selected = "selected.ts";
+    const text = "ế".repeat(64 * 1024);
+    writeFileSync(join(checkout, selected), text);
+    writeFileSync(join(checkout, "large.txt"), Buffer.alloc(4 * 64 * 1024 + 1));
+    const tools = await createPinnedFileTools(checkout, selected);
+    const read = tools.find((tool) => tool.name === READ_PROJECT_FILE_TOOL)!;
+    expect((await read.execute({ path: selected })).text.endsWith(text)).toBe(true);
+    await expect(read.execute({ path: "large.txt" })).rejects.toThrow(/read limit/);
+  });
+
+  it("preserves a selected file too long for the worker to read in full", async () => {
+    const checkout = mkdtempSync(join(root, "large-"));
+    const path = "Large.ts";
+    const contents = "a".repeat(64 * 1024 + 1);
+    writeFileSync(join(checkout, path), contents);
+    const write = (await createPinnedFileTools(checkout, path)).find((tool) => tool.name === WRITE_PROJECT_FILE_TOOL)!;
+    await expect(write.execute({ path, contents: "partial" })).rejects.toThrow(/read limit/);
+    expect(readFileSync(join(checkout, path), "utf8")).toBe(contents);
+  });
 
   it("shows the checkout as . for file-only work while keeping Pi in scratch", async () => {
     const { checkout } = isolatedCheckout();
@@ -687,6 +838,25 @@ describe("the files a run wrote are reported to the host", () => {
 });
 
 describe("the brief is validated at the process boundary", () => {
+  it("never falls back from a selected file to general writes, another checkout or host tools", () => {
+    const selected = brief({
+      taskId: "task_symbol_example", writableFile: "src/Exact.ts", writableRoots: [root],
+      allowedCapabilityRefs: [CAPABILITY_PROJECT_CODE_CHANGE, CAPABILITY_READ],
+    });
+    expect(workerBriefEnvelopeSchema.safeParse(selected).success).toBe(true);
+    for (const writableFile of [undefined, "", "/a", "c:a", "src\\a", "../a", "src//a", ".git/config",
+      "a:stream", "a.", "src/NUL.ts", "a\nb"]) {
+      expect(workerBriefEnvelopeSchema.safeParse({ ...selected, writableFile }).success).toBe(false);
+    }
+    for (const invalid of [
+      { writableRoots: undefined }, { writableRoots: [] }, { writableRoots: [elsewhere] },
+      { projectRoots: [root, elsewhere] }, { writableRoots: [root, root] }, { instructions: "unrelated" },
+      { hostChannels: ["command"] }, { hostChannels: ["browser"] }, { contextItems: 1 },
+      { allowedCapabilityRefs: [...selected.allowedCapabilityRefs, CAPABILITY_PROJECT_COMMAND] },
+      { allowedCapabilityRefs: [...selected.allowedCapabilityRefs, "browser.playwright@1"] },
+    ]) expect(workerBriefEnvelopeSchema.safeParse({ ...selected, ...invalid }).success).toBe(false);
+  });
+
   it("rejects a brief missing its revision", () => {
     const { taskRevision: _dropped, ...incomplete } = brief();
     const parsed = workerBriefEnvelopeSchema.safeParse(incomplete);

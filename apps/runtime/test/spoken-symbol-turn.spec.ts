@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,7 +9,8 @@ import { join } from "node:path";
 
 import { conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, MACHINE_SURFACE_HEADER } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
-import { allRows, createConversation, listProjects, messagesSince } from "@clarkcant/storage";
+import { ensureManagedWorktree } from "@clarkcant/project-work";
+import { allRows, createConversation, getTask, listProjects, messagesSince } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -25,6 +26,11 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
 import { prepareVoiceProject } from "../src/voice-project.ts";
+import { recoverUnfinishedWork } from "../src/work-recovery.ts";
+import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
+import { createTaskDispatcher } from "../src/task-dispatch.ts";
+import { validSymbolEdit, symbolEditAttempt, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
 const { it, settled } = trackedTests(30_000);
@@ -64,6 +70,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await settled();
+  await services.taskDispatch?.drain(30_000);
+  services.taskDispatch?.close();
   services.runtime.close();
   await removeTestDirectory(dir);
 });
@@ -288,6 +296,167 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
     }
   });
 }
+
+it("accepts ordinary prepositions but declines another branch or project in an edit", () => {
+  expect(symbolEditInstruction("Ask Pi to edit the selected file to return null on failure")).toMatchObject({
+    detail: "to return null on failure",
+  });
+  expect(symbolEditInstruction("Giao Pi sửa tệp vừa chọn để hiển thị kết quả trên màn hình")).toMatchObject({
+    detail: "để hiển thị kết quả trên màn hình",
+  });
+  for (const suffix of ["on branch other", "on main", "in project West", "on the dev branch", "trên nhánh dev", "trên main"]) {
+    expect(symbolEditInstruction("Ask Pi to edit the selected file " + suffix)).toEqual({});
+  }
+});
+
+const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
+async function selectForEdit(maxConcurrent = 1) {
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  const result = await answerSpokenSentence(services, { conversationId, text: selectedEdit, voiceProject, at: services.conductor.now() });
+  const card = result.pendingInteraction;
+  if (card?.kind !== "question") throw new Error("Expected a project choice");
+  expect((await choose(card.questionId, card.options[1]!.id)).ok).toBe(true);
+  noWork();
+  const { conductor, projects } = services;
+  services.taskDispatch = createTaskDispatcher({
+    conductor, maxConcurrent, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots, ownedRoots: projects.roots,
+    ownerPrincipalId: () => services.runtime.identity.ownerPrincipalId, worktreesDir: () => join(dir, "worktrees"),
+  });
+}
+
+function edit(text = piRequest) {
+  return answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
+}
+
+it("binds a separate Pi instruction to the exact selected spelling, file and other branch, refusing a missing model", async () => {
+  await selectForEdit();
+  const reply = await edit();
+  expect(reply.reply).toContain("Đã xếp hàng cho Pi");
+  expect(reply.reply).not.toContain("legacy.ts");
+  const { runtime: { db, identity: { ownerPrincipalId } }, conductor, projects, taskDispatch } = services;
+  expect(await taskDispatch!.drain(30_000)).toBe(true);
+  const [row] = allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks");
+  const task = getTask(db, row!.task_id)!;
+  expect(task.state).toBe("failed");
+  expect(task.origin).toMatchObject({ kind: "interactive", symbolEdit: {
+    symbol: "getUserID", path: "legacy.ts", head: git("rev-parse", "dev"),
+    pinnedBranch: { branch: "dev", sourceBranch: "main", sourceHead: git("rev-parse", "main") },
+  } });
+  expect(task.goal).toContain("để trả về số ba");
+  expect(task.goal).not.toContain(dir);
+  expect(validSymbolEdit(conductor, projects, ownerPrincipalId, task)).toBe(true);
+  expect(validSymbolEdit(conductor, projects, ownerPrincipalId, { ...task, goal: "Overwrite account.ts" })).toBe(false);
+  expect((await edit()).reply).not.toContain("legacy.ts");
+  expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(1);
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(git("branch", "--show-current")).toBe("main");
+  expect(git("status", "--porcelain")).toBe("");
+});
+
+it("recovers the pinned checkout once after a restart without deleting normalized edits or claiming another branch", async () => {
+  git("checkout", "-q", "dev");
+  writeFileSync(join(path, ".gitattributes"), "*.ts text eol=lf\n");
+  git("add", ".gitattributes");
+  git("commit", "-qm", "normalize TypeScript");
+  git("checkout", "-q", "main");
+  // Keep the admitted task running while preparing the checkout left by an interrupted worker.
+  await selectForEdit(0);
+  await edit();
+  services.taskDispatch!.close();
+  const [row] = allRows<{ task_id: string }>(services.runtime.db, "SELECT task_id FROM tasks");
+  const task = getTask(services.runtime.db, row!.task_id)!;
+  if (task.state !== "running" || task.origin?.kind !== "interactive" || !task.origin.symbolEdit) throw new Error("Missing edit");
+  const { pinnedBranch, head } = task.origin.symbolEdit;
+  const worktreesDir = join(dir, "worktrees");
+  const made = await ensureManagedWorktree({ repoPath: path, taskId: task.taskId, worktreesDir, pinnedBranch, freshAt: head });
+  if (!made.ok) throw new Error(made.message);
+  const tree = made.worktree;
+  const file = join(tree.path, "legacy.ts");
+  const bytes = readFileSync(file, "utf8").replaceAll(/\r?\n/g, "\r\n");
+  writeFileSync(file, bytes);
+  // Refresh the stat cache after conversion. Git still has exactly the original LF blob.
+  git("-C", tree.path, "add", "legacy.ts");
+  expect(git("-C", tree.path, "status", "--porcelain")).toBe("");
+  services.runtime.close();
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "spoken symbol" });
+  services.projects = { ...services.conductor, home: () => dir, roots: () => [join(dir, "projects")], ignore: () => [] };
+  const { db, nodeId, newId, now } = services.conductor;
+  const reports: string[] = [];
+  const recovery = recoverUnfinishedWork({
+    db, nodeId, newId, now, nodeBootId: randomUUID(), machineBootId: undefined,
+    policyMode: () => "autonomous", report: (_, text) => reports.push(text),
+    rerun: () => { throw new Error("An interrupted edit must not run again"); },
+  });
+  expect(recovery.uncertainTasks).toBe(1);
+  expect(reports).toHaveLength(1);
+  const sweep = () => sweepTaskWorktrees(services, { worktreesDir });
+  const mentions = () => messagesSince(db, conversationId, 0).flatMap(m => m.blocks)
+    .filter(b => b.type === "text" && b.content.includes(tree.path));
+  const location = { taskId: task.taskId, path: tree.path, branch: tree.branch };
+  expect(await sweep()).toEqual({ removed: [], kept: [location] });
+  expect(readFileSync(file, "utf8")).toBe(bytes);
+  await sweep();
+  expect(mentions()).toHaveLength(1);
+  // Losing the binding must never turn a retained edit into a disposable, Git-clean checkout.
+  db.exec("SAVEPOINT damaged_binding");
+  for (const origin of [null, JSON.stringify({ ...task.origin, symbolEdit: undefined })]) {
+    db.prepare("UPDATE tasks SET state='failed', origin=? WHERE task_id=?").run(origin, task.taskId);
+    expect(await sweep()).toEqual({ removed: [], kept: [] });
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    expect(mentions()).toHaveLength(1);
+  }
+  db.exec("ROLLBACK TO damaged_binding; RELEASE damaged_binding");
+  git("-C", tree.path, "switch", "-qc", "other-owner");
+  expect(await sweep()).toEqual({ removed: [], kept: [] });
+  expect(existsSync(file)).toBe(true);
+  writeFileSync(file, "someone else's work");
+  expect(await sweep()).toEqual({ removed: [], kept: [] });
+  expect(mentions()).toHaveLength(1);
+  expect(readFileSync(file, "utf8")).toBe("someone else's work");
+  expect(getTask(db, task.taskId)?.state).toBe("uncertain");
+  expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(1);
+});
+
+it("leaves unrelated Pi questions alone after a selection and protects incomplete edits", async () => {
+  await selectForEdit();
+  const attempt = (text: string) => symbolEditAttempt(services.conductor, conversationId, text);
+  for (const text of ["Ask Pi to explain recursion.", "Nhờ Pi giải thích đệ quy.", "Have Pi count to ten."]) {
+    expect(attempt(text)).toBeUndefined();
+  }
+  for (const text of ["Ask Pi to edit it.", "Nhờ Pi sửa.", "Ask Pie to modify the chosen file.", "Giao diện sửa tệp vừa chọn."]) {
+    expect(attempt(text)?.selectionId).toBeDefined();
+  }
+  noWork();
+});
+
+it("rejects a moved selected branch before queuing Pi and never retargets to the open project branch", async () => {
+  await selectForEdit();
+  git("branch", "-f", "dev", "main");
+  expect((await edit("Ask Pi to edit the selected file to return 3.")).reply).toContain("Chưa");
+  noWork();
+});
+
+it("rejects an incomplete Pi instruction, a different branch, and an answer separated by another turn", async () => {
+  await selectForEdit();
+  expect(symbolEditInstruction("Ask Claude to edit the selected file to return 4")).toBeUndefined();
+  expect(symbolEditInstruction("Ask Pi to edit the selected file on branch other")).toEqual({});
+  expect((await edit("Ask Pi to edit the selected file.")).reply).toContain("Chưa");
+  expect((await edit()).reply).toContain("Chưa");
+  noWork();
+});
+
+for (const text of [
+  "Dao Pi sửa tệp vừa chọn để trả về số ba.",
+  "Giao Pi sửa tệp vừa chọn, à không, đừng sửa.",
+  "Ask Pi to edit the selected file to return 3. No, don't edit it.",
+  "Ask Claude to edit the selected file to return 3.",
+  "Ask Pi to edit the selected file to return 3 on main.",
+]) it("does not redirect an uncertain, corrected or different agent request to a general tool: " + text, async () => {
+  await selectForEdit();
+  expect((await edit(text)).reply).toContain("Chưa bắt đầu sửa");
+  noWork();
+});
 
 it("declines additional locations even when the selected project is named first", async () => {
   const selection = projectSelection();

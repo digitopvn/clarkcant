@@ -2,7 +2,7 @@
  * A task's own worktree, kept by the node.
  *
  * A task that changes a repository never works in the tree a person is editing. The node makes a worktree of the
- * repository's current commit under its own data directory, on a branch named for the task, and the worker is given
+ * repository's selected commit under its own data directory, on a branch named for the task, and the worker is given
  * that and nothing else. What the person has uncommitted stays exactly where it is, because nothing here reads or
  * writes their tree beyond asking git what it is.
  *
@@ -12,13 +12,17 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { draftLinks } from "./draft-links.ts";
-import { readRepoIdentity, type RepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
+import { canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer } from "./managed-git.ts";
+import { verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
+import { readRepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
+
+export { inspectionGit, managedGitBytes, managedRepositoryId } from "./managed-git.ts";
 
 const run = promisify(execFile);
 
@@ -26,53 +30,6 @@ const run = promisify(execFile);
 async function admissionGit(args: readonly string[], cwd: string): Promise<string> {
   const { stdout } = await run("git", [...args], { cwd, encoding: "utf8", windowsHide: true });
   return stdout.trim();
-}
-
-const isolatedOptions = [
-  "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-  ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
-];
-
-function gitEnvironment() {
-  return {
-    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
-    GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "",
-  };
-}
-
-// Git for Windows can enable real links in system config. Only this fixed, read-only query may
-// see host settings. The checkout itself receives a boolean and never inherits hooks or filters.
-async function effectiveSymlinks(cwd: string, signal?: AbortSignal) {
-  const { stdout } = await run("git", [
-    ...isolatedOptions, "-C", cwd, "config", "--type=bool", "--default=" + (process.platform !== "win32"), "--get", "core.symlinks",
-  ], {
-    cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "utf8",
-    env: {
-      ...gitEnvironment(), HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
-      HOMEDRIVE: process.env.HOMEDRIVE, HOMEPATH: process.env.HOMEPATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
-    },
-  });
-  const value = stdout.trim();
-  if (value !== "true" && value !== "false") throw new Error("Unknown Git link setting.");
-  return value === "true";
-}
-
-/** Start Git outside the checkout and give it neither host credentials nor inherited Git overrides. */
-export async function managedGitBytes(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
-  signal?.throwIfAborted();
-  const { stdout } = await run("git", [
-    ...isolatedOptions,
-    // The status check inside worktree removal must also see a new file hidden by repository preferences.
-    "-c", "status.showUntrackedFiles=all", "-C", cwd, ...args,
-  ], {
-    cwd: dirname(process.execPath), signal, windowsHide: true, encoding: "buffer", maxBuffer: 16 * 1024 * 1024,
-    env: { ...gitEnvironment(), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-  });
-  return stdout;
-}
-
-export async function inspectionGit(args: readonly string[], cwd: string, signal?: AbortSignal): Promise<string> {
-  return (await managedGitBytes(cwd, args, signal)).toString("utf8").trim();
 }
 
 /** Git's external-diff switch does not disable attribute filters. Never run those in a host inspection. */
@@ -111,39 +68,19 @@ export async function inspectReadmeSource(root: string, taskId: string, signal: 
   return { repositoryId, head, branch, text };
 }
 
-function pointer(path: string): string {
-  const info = lstatSync(path);
-  if (!info.isFile() || info.size > 8192) throw new Error("Invalid Git metadata");
-  return readFileSync(path, "utf8").trimEnd();
-}
-
-/** Resolve a linked checkout from its files before running Git there. Validate both directions of the link. */
-function gitDirectories(path: string, expectedCommon?: string): { gitDir: string; commonDir: string } {
-  const dotGit = join(path, ".git");
-  if (lstatSync(dotGit).isDirectory()) {
-    const gitDir = realpathSync.native(dotGit);
-    return { gitDir, commonDir: gitDir };
-  }
-  const link = pointer(dotGit);
-  if (!link.startsWith("gitdir: ")) throw new Error("Unexpected Git checkout");
-  const gitDir = realpathSync.native(resolve(path, link.slice(8)));
-  if (expectedCommon && dirname(gitDir) !== join(expectedCommon, "worktrees")) throw new Error("Unexpected Git directory");
-  const commonDir = realpathSync.native(resolve(gitDir, pointer(join(gitDir, "commondir"))));
-  const back = realpathSync.native(resolve(gitDir, pointer(join(gitDir, "gitdir"))));
-  if (dirname(gitDir) !== join(commonDir, "worktrees") || back !== realpathSync.native(dotGit)) {
-    throw new Error("Unexpected Git checkout");
-  }
-  return { gitDir, commonDir };
-}
-
-/** Hidden entries make a clean Git status unsafe both for review and for removal. */
-export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
-  if (lstatSync(path).isSymbolicLink()) throw new Error("Checkout moved");
+function checkoutGitDirectory(repoPath: string, path: string): string {
+  if (!lstatSync(path).isDirectory()) throw new Error("Checkout moved");
   const source = gitDirectories(repoPath);
   const checkout = gitDirectories(path, source.commonDir);
   if (checkout.commonDir !== source.commonDir || checkout.gitDir === source.gitDir) {
     throw new Error("Checkout changed");
   }
+  return checkout.gitDir;
+}
+
+/** Hidden entries make a clean Git status unsafe both for review and for removal. */
+export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
+  checkoutGitDirectory(repoPath, path);
   await checkConfig(path, signal);
   const index = await managedGitBytes(path, ["ls-files", "--stage", "-v", "--sparse", "-z"], signal);
   // Only ordinary tracked files and symlinks at stage zero. Lowercase flags mean assume-unchanged,
@@ -168,9 +105,11 @@ export interface ManagedWorktree {
   reused: boolean;
 }
 
+type RecoveryLocation = { retained?: Pick<ManagedWorktree, "path" | "branch"> };
+
 export type ManagedWorktreeOutcome =
   | { ok: true; worktree: ManagedWorktree }
-  | { ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string; unverifiedLinks?: true };
+  | ({ ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string; unverifiedLinks?: true } & RecoveryLocation);
 
 /** A task id as a directory and branch name: nothing a shell or git would read as syntax. */
 function safeName(taskId: string): string {
@@ -179,16 +118,6 @@ function safeName(taskId: string): string {
 
 export function managedBranchFor(taskId: string): string {
   return `clarkcant/task-${safeName(taskId)}`;
-}
-
-/** A stable repository identifier for a task. Avoid disclosing local paths in run evidence. */
-export function managedRepositoryId(taskId: string, repoPath: string): string {
-  const { commonDir } = gitDirectories(repoPath);
-  const identities = [repoPath, commonDir].map((path) => {
-    const { dev, ino } = statSync(path, { bigint: true });
-    return [canonical(path), String(dev), String(ino)];
-  });
-  return createHash("sha256").update(JSON.stringify([taskId, identities])).digest("hex");
 }
 
 // A worker can change HEAD and every file in its checkout. Keep the original revision in the node's
@@ -257,19 +186,61 @@ async function isRegisteredWorktree(
     .some((line) => canonical(line.slice("worktree ".length).trim()) === wanted);
 }
 
-/**
- * One spelling of a path, so git's (forward slashes, long names) and ours compare equal. Case-folded on Windows and
- * macOS, whose default filesystems do not tell the cases apart.
- */
-function canonical(path: string): string {
-  let real: string;
-  try {
-    real = realpathSync.native(path);
-  } catch {
-    real = resolve(path);
+/** A pinned edit always starts outside the original tree, in the task's own directory. */
+function checkDestination(repo: string, worktreesDir: string, taskId: string) {
+  // A missing directory can still have a junction back into the project above it. Resolve that parent before mkdir.
+  let parent = resolve(worktreesDir);
+  while (!lstatSync(parent, { throwIfNoEntry: false })) {
+    if (dirname(parent) === parent) throw new Error("Unknown task folder.");
+    parent = dirname(parent);
   }
-  return process.platform === "linux" ? real : real.toLowerCase();
+  const root = canonical(parent);
+  const source = canonical(repo);
+  if (root === source || root.startsWith(source + sep) ||
+    [worktreesDir, taskFolder(worktreesDir, taskId)].some((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())) {
+    throw new Error("Unsafe task folder.");
+  }
 }
+
+/** Even after Stop, bounded metadata reads can identify the checkout without running Git. */
+function recoveryLocation(tree: ManagedWorktree): RecoveryLocation {
+  const { repoPath, taskId, path, branch } = tree;
+  try {
+    checkDestination(repoPath, dirname(dirname(path)), taskId);
+    if (!lstatSync(repoPath).isDirectory() || managedRepositoryId(taskId, repoPath) !== tree.repositoryId) return {};
+    const gitDir = checkoutGitDirectory(repoPath, path);
+    if (pointer(join(gitDir, "HEAD")) === "ref: refs/heads/" + branch) return { retained: { path, branch } };
+  } catch {
+    // A missing or redirected checkout cannot supply a recovery location.
+  }
+  return {};
+}
+
+/** Verify the host's saved base, registered checkout, branch and all file changes immediately before handoff. */
+export async function verifyFreshManagedWorktree(tree: ManagedWorktree, signal?: AbortSignal): Promise<void> {
+  const { repoPath, path, taskId, branch, baseSha } = tree;
+  const worktreesDir = dirname(dirname(path));
+  try {
+    signal?.throwIfAborted();
+    checkDestination(repoPath, worktreesDir, taskId);
+    if (tree.reused || !baseSha || branch !== managedBranchFor(taskId) || !lstatSync(repoPath).isDirectory() ||
+      managedRepositoryId(taskId, repoPath) !== tree.repositoryId || path !== managedWorktreePath(worktreesDir, taskId, repoPath) ||
+      !lstatSync(baseFile(worktreesDir, taskId, repoPath)).isFile() ||
+      await managedBaseSha(worktreesDir, taskId, repoPath) !== baseSha) throw new Error("Unrecognized checkout.");
+    await checkManagedCheckout(repoPath, path, signal);
+    // A clean porcelain record has only the two branch headers. Count even ignored files as unexpected input.
+    const status = await managedGitBytes(path, [
+      "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+    ], signal);
+    if (status.toString() !== `# branch.oid ${baseSha}\0# branch.head ${branch}\0`) throw new Error("Checkout changed.");
+    signal?.throwIfAborted();
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error("The task checkout is no longer fresh.");
+  }
+}
+
+type CheckoutRevision = { freshAt?: string; pinnedBranch?: never } | { freshAt: string; pinnedBranch: PinnedProjectBranch };
 
 /**
  * Give a task its own worktree of a repository, or the one it already has.
@@ -278,15 +249,26 @@ function canonical(path: string): string {
  * after a restart, continues from what it already did instead of losing it.
  */
 export async function ensureManagedWorktree(
-  input: { repoPath: string; worktreesDir: string; taskId: string; freshAt?: string; signal?: AbortSignal } & RepoSafetyOptions,
+  input: { repoPath: string; worktreesDir: string; taskId: string; signal?: AbortSignal } & CheckoutRevision & RepoSafetyOptions,
 ): Promise<ManagedWorktreeOutcome> {
   const gitRun: NonNullable<RepoSafetyOptions["git"]> = input.git ?? (input.freshAt !== undefined
     ? (args, cwd) => inspectionGit(args, cwd, input.signal)
     : admissionGit);
-  let identity: RepoIdentity;
+  const repo = resolve(input.repoPath);
+  const pin = input.pinnedBranch === undefined ? undefined : {
+    root: input.repoPath, pinnedBranch: input.pinnedBranch, expectedHead: input.freshAt, signal: input.signal,
+  };
+  let start: string;
   try {
-    identity = await readRepoIdentity(input.repoPath, { git: gitRun });
+    if (pin) {
+      await verifyProjectRevision(pin);
+      checkDestination(repo, input.worktreesDir, input.taskId);
+      start = pin.expectedHead;
+    } else {
+      start = (await readRepoIdentity(input.repoPath, { git: gitRun })).headSha;
+    }
   } catch (cause) {
+    if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "The pinned project revision could not be verified." };
     return {
       ok: false,
       code: "NOT_A_REPOSITORY",
@@ -294,7 +276,6 @@ export async function ensureManagedWorktree(
     };
   }
 
-  const repo = identity.worktree;
   const branch = managedBranchFor(input.taskId);
   const path = managedWorktreePath(input.worktreesDir, input.taskId, repo);
   // A task started before tasks could name several repositories has its worktree at the task's folder itself. It
@@ -303,7 +284,7 @@ export async function ensureManagedWorktree(
 
   try {
     const repositoryId = managedRepositoryId(input.taskId, repo);
-    if (input.freshAt !== undefined && (identity.headSha !== input.freshAt ||
+    if (input.freshAt !== undefined && (start !== input.freshAt ||
       lstatSync(earlier, { throwIfNoEntry: false })?.isSymbolicLink() || lstatSync(path, { throwIfNoEntry: false }))) {
       throw new Error("A fresh checkout is required.");
     }
@@ -321,8 +302,9 @@ export async function ensureManagedWorktree(
     await mkdir(dirname(path), { recursive: true });
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
-    let baseSha = await managedBaseSha(input.worktreesDir, input.taskId, repo);
+    const baseSha = pin ? undefined : await managedBaseSha(input.worktreesDir, input.taskId, repo);
     if (input.freshAt && baseSha !== undefined) throw new Error("This task was already admitted.");
+    const worktree = { taskId: input.taskId, repoPath: repo, repositoryId, path, branch, baseSha, reused: false };
     if (await branchExists(gitRun, repo, branch)) {
       if (input.freshAt) throw new Error("This task branch already exists.");
       await gitRun(["worktree", "prune"], repo);
@@ -338,34 +320,73 @@ export async function ensureManagedWorktree(
         throw new Error("Isolated Git cannot verify this checkout's placeholder setting.");
       }
       const settings = enabled === undefined ? [] : ["-c", "core.symlinks=" + enabled];
-      if (baseSha === undefined) {
-        baseSha = identity.headSha;
-        await writeFile(baseFile(input.worktreesDir, input.taskId, repo), baseSha, { mode: 0o600, flag: "wx" });
+      if (pin) {
+        await verifyProjectRevision(pin);
+        checkDestination(repo, input.worktreesDir, input.taskId);
+        if (lstatSync(path, { throwIfNoEntry: false })) throw new Error("This task already has a checkout.");
       }
-      await gitRun([...settings, "worktree", "add", "-b", branch, path, baseSha], repo);
+      if (worktree.baseSha === undefined) {
+        worktree.baseSha = start;
+        await writeFile(baseFile(input.worktreesDir, input.taskId, repo), start, { mode: 0o600, flag: "wx" });
+      }
+      try {
+        await gitRun([...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
+      } catch (cause) {
+        // Git may already have registered the checkout by the time it receives Stop.
+        if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "Git did not finish creating the checkout.", ...recoveryLocation(worktree) };
+        throw cause;
+      }
       if (verifyLinks && enabled !== undefined) {
         try {
           verifyLinks(path, enabled);
           // Conditional includes can select another setting on the new branch.
           if (await effectiveSymlinks(path, input.signal) !== enabled) throw new Error("Git link settings changed.");
         } catch {
+          const recovery = recoveryLocation(worktree);
           return {
-            ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true,
-            message: "Git links could not be verified. The new task checkout was kept. No README edit was made.",
+            ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true, ...recovery,
+            message: "Git links could not be verified." + (recovery.retained ? " The new task checkout was kept." : "") +
+              (pin ? "" : " No README edit was made."),
           };
         }
       }
+      if (pin) {
+        try {
+          await verifyProjectRevision(pin);
+          await verifyFreshManagedWorktree(worktree, input.signal);
+        } catch {
+          return { ok: false, code: "WORKTREE_FAILED", message: "The task checkout could not be verified.", ...recoveryLocation(worktree) };
+        }
+      }
     }
-    return {
-      ok: true,
-      worktree: { taskId: input.taskId, repoPath: repo, repositoryId, path, branch, baseSha, reused: false },
-    };
+    return { ok: true, worktree };
   } catch (cause) {
+    if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "The task checkout could not be verified." };
     return {
       ok: false,
       code: "WORKTREE_FAILED",
       message: `git could not make a worktree of ${repo} for this task (${cause instanceof Error ? cause.message : String(cause)})`,
     };
+  }
+}
+
+/** Git can normalize real edits away. Keep selected-file checkouts even when Git reports them clean.
+ * Reconstruct the location from the admitted task at settlement and on restart, never from a listing. */
+export function pinnedCheckoutLocation(input: {
+  repoPath: string; taskId: string; worktreesDir: string; pinnedBranch: PinnedProjectBranch; freshAt: string;
+}) {
+  const { repoPath, taskId, worktreesDir, pinnedBranch, freshAt } = input;
+  try {
+    checkDestination(repoPath, worktreesDir, taskId);
+    if (managedRepositoryId(pinnedBranch.projectId, repoPath) !== pinnedBranch.repositoryId ||
+        pointer(baseFile(worktreesDir, taskId, repoPath)) !== freshAt) return;
+    return recoveryLocation({
+      taskId, repoPath, repositoryId: managedRepositoryId(taskId, repoPath),
+      path: managedWorktreePath(worktreesDir, taskId, repoPath), branch: managedBranchFor(taskId),
+      baseSha: freshAt, reused: false,
+    }).retained;
+  } catch {
+    return;
   }
 }
 

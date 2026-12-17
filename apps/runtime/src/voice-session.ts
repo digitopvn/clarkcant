@@ -68,6 +68,8 @@ import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { SYMBOL_QUESTION } from "./interactions.ts";
+import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
 
@@ -200,6 +202,7 @@ export interface VoiceGatewayOptions {
     websiteReview?: WebsiteReview;
     symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
     voiceProject?: VoiceProject;
+    symbolEdit?: { selectionId?: string };
     symbolSignal?: AbortSignal;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
@@ -810,7 +813,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** What the agent asked for and is waiting on, if the person has not answered yet. */
     let waiting: PendingVoiceInteraction | undefined;
     // Reserve the whole exchange before another final can become an unrelated agent or widget turn.
-    let checkingSymbol: AbortController | undefined;
+    let checkingSymbol: { controller: AbortController; kind: "lookup" | "edit" } | undefined;
     /**
      * A token for a command that asked a question first.
      *
@@ -859,7 +862,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const rejectProject = () => {
       if (closing) return;
-      checkingSymbol?.abort();
+      checkingSymbol?.controller.abort();
       deny("VOICE_PROJECT_UNAVAILABLE", locale() === "en"
         ? "I couldn't verify this project lookup. Your draft is unchanged. Select the project again to retry."
         : "Chưa xác minh được lần tra tên này. Bản nháp vẫn còn. Hãy chọn lại dự án để thử lại.");
@@ -1307,12 +1310,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const forbidden = forbidsCommands(text);
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
       if (checkingSymbol) {
-        checkingSymbol.abort();
-        const stopped = projectMode ? voiceProjectRetry(locale() === "en") : locale() === "en"
-          ? "Stopped checking the name. Repeat the request to start again."
-          : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
-        send({ type: "transcript", role: "assistant", text: stopped, final: true });
-        say(stopped);
+        checkingSymbol.controller.abort();
+        const english = locale() === "en";
+        // Aborting the check cannot recall a task that Pi already received.
+        const notice = checkingSymbol.kind === "edit"
+          ? english
+            ? "I skipped the new request. Check the conversation to see if Pi's edit was queued. If it wasn't, choose the code name again and retry."
+            : "Đã bỏ qua yêu cầu mới. Hãy xem trong cuộc trò chuyện yêu cầu Pi sửa tệp đã được xếp hàng chưa. Nếu chưa, hãy chọn lại tên mã rồi thử lại."
+          : projectMode ? voiceProjectRetry(english) : english
+            ? "Stopped checking the name. Repeat the request to start again."
+            : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
+        send({ type: "transcript", role: "assistant", text: notice, final: true });
+        say(notice);
         return;
       }
 
@@ -1486,7 +1495,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
         waiting = undefined;
         const check = symbolChoice && !cancel ? new AbortController() : undefined;
-        checkingSymbol = check;
+        checkingSymbol = check ? { controller: check, kind: "lookup" } : undefined;
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           const recorded = await record({
             conversationId: askIn,
@@ -1527,7 +1536,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (reviewIntent && pickContextCurrent) return discardPicks();
       const symbolCollisions = vocabulary && !pickContextCurrent && !reviewIntent && isSymbolEdit(text)
         ? spokenSymbolCollisions(text, vocabulary) : [];
-      const resolveIntent = projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
+      const symbolEdit = projectMode ? undefined : symbolEditAttempt(options.services.conductor, askIn, text);
+      const resolveIntent = symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1556,7 +1566,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (!projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
+      if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1611,12 +1621,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
-      const check = opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
-      checkingSymbol = check;
+      // A file edit can wait behind another answer. Stop and closing the mic must reach it while queued.
+      const editRun = symbolEdit ? "spoken-edit:" + randomUUID() : undefined;
+      const check = editRun ? beginActionRun({ invocationId: editRun, conversationId: askIn })
+        : opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
+      if (editRun && !check) return;
+      checkingSymbol = check ? { controller: check, kind: editRun ? "edit" : "lookup" } : undefined;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
-          if (selectionFailed) return;
+          if (selectionFailed || (symbolEdit && (check?.signal.aborted || !currentSession()))) return;
           if (opening && (!opening.current() || !await reviewExchange({
             type: "check-voice-project", requestId: randomUUID(), revision: opening.revision,
           }) || !opening.current() || check?.signal.aborted || !currentSession())) return rejectProject();
@@ -1659,8 +1673,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           let draft = "";
           const result = await answer({
             conversationId: askIn,
-            ...(check ? { symbolCollisions, symbolSignal: check.signal } : {}),
+            ...(check ? { symbolCollisions, symbolSignal: symbolEdit
+              ? AbortSignal.any([check.signal, selectionLifetime.signal]) : check.signal } : {}),
             ...(opening ? { voiceProject: opening.pinned } : {}),
+            ...(symbolEdit ? { symbolEdit } : {}),
             text,
             at,
             commandLimit,
@@ -1720,7 +1736,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               ? symbolSpeech(proposed.options, locale() === "en") : question);
           } else if (reply) say(reply);
         },
-      ).finally(() => { if (check) checkingSymbol = undefined; }).catch((cause: unknown) => {
+      ).finally(() => {
+        if (editRun) endActionRun(editRun);
+        if (check) checkingSymbol = undefined;
+      }).catch((cause: unknown) => {
         if (reserved !== undefined && !accepted) {
           rejectSelection();
           return;
@@ -1741,7 +1760,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       finishing = true;
       closing = true;
       cancelRecognizerStart?.();
-      if (projectMode) checkingSymbol?.abort();
+      if (projectMode) checkingSymbol?.controller.abort();
       forgetReview();
       picks?.cancel();
       selectionLifetime.abort();

@@ -93,6 +93,7 @@ export interface HostText {
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
     waitingApproval: (taskId: string, message: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
+    retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
     worktreeKeptNoticeBody: (taskId: string) => string;
     capabilityReady: (capabilityRef: string, taskId: string, executionNodeId: string) => string;
@@ -502,6 +503,8 @@ const VI: HostText = {
     waitingApproval: (taskId, message) => `Đang chờ bạn duyệt (task ${taskId}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
+    retainedCheckout: (taskId, path, branch) =>
+      `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
@@ -841,6 +844,8 @@ const EN: HostText = {
     waitingApproval: (taskId, message) => `Waiting for your approval (task ${taskId}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
+    retainedCheckout: (taskId, path, branch) =>
+      `Clark kept the checkout for task ${taskId} at ${path} (branch ${branch}). Check its contents before using it.`,
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,

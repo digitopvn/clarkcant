@@ -350,6 +350,23 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       taskRevision: z.int().nonnegative(),
       digest: digestSchema,
     }).optional(),
+    /** A person's separate instruction to Pi, bound to a single answered code-name question. */
+    symbolEdit: z.strictObject({
+      version: z.literal(1),
+      messageId: z.string().min(1).max(128),
+      selectionId: z.string().min(1).max(128),
+      optionId: z.string().regex(/^[\w-]{43}_[0-7]$/),
+      symbol: z.string().regex(/^[a-z_][a-z0-9_]{2,79}$/i),
+      path: z.string().min(1).max(240),
+      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      pinnedBranch: z.strictObject({
+        projectId: z.string().min(1).max(128),
+        repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+        branch: z.string().min(1).max(255),
+        sourceBranch: z.string().min(1).max(255),
+        sourceHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      }),
+    }).optional(),
     /** A local README draft. Ordered attachment references remain on the person's message. */
     readmeImages: z.strictObject({
       version: z.literal(1),

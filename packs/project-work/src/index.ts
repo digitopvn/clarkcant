@@ -144,13 +144,16 @@ export {
   managedBranchFor,
   managedRepositoryId,
   managedWorktreePath,
+  pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
+  verifyFreshManagedWorktree,
   type FoundWorktree,
   type ManagedWorktree,
   type ManagedWorktreeOutcome,
   type RemoveOutcome,
 } from "./managed-worktree.ts";
+export { captureProjectRevision, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
 export * from "./readme-gallery.ts";
 export { planReadmeImages } from "./readme-placement.ts";

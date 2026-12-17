@@ -13,14 +13,18 @@ import { ownerHostText } from "./host-text.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { readableDraftRepository } from "./readme-review.ts";
 import type { NodeServices } from "./services.ts";
+import { validSymbolEdit } from "./symbol-edit-scope.ts";
 import { readTaskDiff } from "./task-dispatch.ts";
 
 type Services = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
-/** Only the local dispatcher records Git evidence for the owner's automation. No Git I/O at settlement. */
-function recordedRun({ runtime, conductor }: Services, task: TaskRecord, conversationId: string) {
+/** Only the local dispatcher records Git evidence for a bound project task. No Git commands at settlement. */
+function recordedRun({ runtime, conductor, projects }: Services, task: TaskRecord, conversationId: string) {
   const { nodeId } = conductor;
-  if (task.origin?.kind !== "persistent" || task.origin.principalId !== runtime.identity.ownerPrincipalId ||
+  const edit = task.origin?.kind === "interactive" && task.origin.symbolEdit;
+  if ((task.origin?.kind !== "persistent" && task.origin?.kind !== "interactive") ||
+      (task.origin.kind === "interactive" && (!edit || !validSymbolEdit(conductor, projects, runtime.identity.ownerPrincipalId, task))) ||
+      task.origin.principalId !== runtime.identity.ownerPrincipalId ||
       task.homeNodeId !== nodeId || task.executionNodeId !== nodeId || task.conversationId !== conversationId ||
       (task.state !== "succeeded" && task.state !== "failed") ||
       !task.resources?.some((resource) => resource.kind === "repository")) return;
@@ -52,7 +56,7 @@ function recordedRun({ runtime, conductor }: Services, task: TaskRecord, convers
     if (!binding.success || bindings.some((b) => b.repositoryId === binding.data.repositoryId)) return;
     bindings.push(binding.data);
   }
-  if (!bindings.length) return;
+  if (!bindings.length || (edit && (bindings.length !== 1 || bindings[0]?.baseSha !== edit.head))) return;
   return { bindings, startedAt: run.startedAt, endedAt: run.endedAt, runId: run.runId };
 }
 
@@ -71,7 +75,7 @@ export function gitObservationCard(services: Services, task: TaskRecord, convers
 function authorizedRepository(services: Services, taskId: string, binding: GitObservationBinding) {
   const { runtime, projects, conductor } = services;
   const task = getTask(runtime.db, taskId);
-  if (task?.origin?.kind === "interactive") return readableDraftRepository(services, taskId, binding);
+  if (task?.origin?.kind === "interactive" && !task.origin.symbolEdit) return readableDraftRepository(services, taskId, binding);
   const run = task && recordedRun(services, task, binding.conversationId);
   if (!task || !run?.bindings.some((item) => isDeepStrictEqual(binding, item))) return;
   const decision = decideExecution({

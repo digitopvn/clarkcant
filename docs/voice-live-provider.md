@@ -65,6 +65,16 @@ With both variants in the session vocabulary, the [local lookup](../apps/runtime
 
 Repeat the test, move the branch before answering, and verify the old answer is refused. Missing project or branch information, denied reads and incomplete scans must leave the request unassigned. The [Git reader](../packs/project-work/src/symbol-locations.ts) defines which files and repository sizes it supports. For the checked-out branch, even a line ending conversion in a candidate file can prevent an exact match. A second utterance during inspection stops the check. Repeat the request once the check has stopped. Track live recognition and speaker accuracy separately from a scripted transcript.
 
+### Give Pi a separate instruction
+
+After choosing a spelling through **Check code name by voice**, end that session. Use the regular microphone or send a new message without attachments or reference chips. If the function in the selected file returns a number, try “Ask Pi to edit the selected file to return three.” This must be the very next message. An earlier mention of Claude or Codex does not start either one.
+
+Pi needs a configured worker model and permission to work on the project. It can read the isolated project copy and write only the selected file. The file tools reject linked paths, Git metadata and files over 256 KiB. Its model can receive the goal and permitted project data. The worker cannot run commands, create files, commit or push in this mode. If Clark cannot verify the selection or the branch, select again. If the task fails, check its report for a retained copy before retrying. Clark keeps the copy even if Git reports no changes, since line ending differences can be invisible to Git.
+
+After a restart, Clark checks ownership before reporting a copy missing from the conversation. An interrupted edit may have an unknown outcome. Clark leaves the copy in place and does not repeat the edit. If a second sentence interrupts preparation, check whether Pi already started before selecting again.
+
+Keep `main` checked out while selecting `dev`. Check the reported copy, the actual change and the unchanged original. Compare the recorded Git result in the conversation, then edit the isolated file again and repeat the comparison. Expect the recorded result to become stale. A verified file change does not establish that the code works. Run the project's checks separately in the isolated copy.
+
 ## Check a quick reply
 
 The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.

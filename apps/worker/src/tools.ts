@@ -9,21 +9,24 @@
  * the operation rather than by inspecting the model's arguments afterwards. A worker that
  * refuses to read outside its approved roots is that wrapper.
  *
- * Containment is delegated to `@clarkcant/pi-adapter`'s `scoped-fs` primitive rather than
- * reimplemented here: that module canonicalises both the root and the candidate with
+ * Ordinary project tools use `@clarkcant/pi-adapter`'s `scoped-fs` primitive. Selected-file
+ * runs also forbid probing paths outside the checkout or following links within it, so those
+ * tools use `pinned-file-reader`. The general resolver canonicalises both root and candidate with
  * `fs.realpath` and walks the path component by component, so a symlink inside an approved
  * root cannot resolve to a target outside it. A lexical `path.relative` comparison, which this
  * module used before, cannot see through a symlink and would admit that escape.
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, sep } from "node:path";
 
 import { READ_CONTEXT_PARAMETERS, READ_CONTEXT_TOOL, readContextDescription } from "@clarkcant/contracts";
 import { canonicalRoots, resolveInsideRoots, type ApprovedRoot, type ToolDefinition } from "@clarkcant/pi-adapter";
 
 import type { WorkerTool } from "./index.ts";
+import { pinWritableFile } from "./pinned-file.ts";
+import { listPinnedDirectory, pinnedFilePath, readPinnedFile, type PinnedCheckout } from "./pinned-file-reader.ts";
 
 /**
  * Capability refs granted to this worker, matching the refs `packs/project-work` declares
@@ -50,8 +53,8 @@ const MAX_WRITE_CHARS = 64 * 1024;
 // Windows also accepts short names, trailing dots or spaces, and alternate data streams.
 const gitMetadataName = process.platform === "win32" ? /^(?:\.git|git~1)[. ]*(?::|$)/i : /^\.git$/i;
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+function sha256(text: string | Buffer): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 
 /**
@@ -110,7 +113,10 @@ function stringParameter(
  * module-level tool would carry one run's roots into another's.
  */
 export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
-  const getRoots = approvedRootsOf(projectRoots);
+  return readTools(approvedRootsOf(projectRoots));
+}
+
+function readTools(getRoots: ReturnType<typeof approvedRootsOf>, pinned?: PinnedCheckout): WorkerTool[] {
   return [
     {
       name: READ_PROJECT_FILE_TOOL,
@@ -132,8 +138,9 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
         additionalProperties: false,
       },
       async execute(params: Record<string, unknown>) {
-        const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
-        const contents = await readFile(target, "utf8");
+        const path = stringParameter(params, "path");
+        const target = pinned ? path : await resolveWithinRoots(path, getRoots);
+        const contents = pinned ? await readPinnedFile(pinned, path, MAX_READ_BYTES) : await readFile(target, "utf8");
         // Bounded so one large file cannot consume the run's whole context. The truncation is
         // stated in the output rather than applied silently.
         const exceeded = contents.length > MAX_READ_BYTES;
@@ -163,9 +170,9 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
         additionalProperties: false,
       },
       async execute(params: Record<string, unknown>) {
-        const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
-        const { readdir } = await import("node:fs/promises");
-        const entries = await readdir(target, { withFileTypes: true });
+        const path = stringParameter(params, "path");
+        const target = pinned ? path : await resolveWithinRoots(path, getRoots);
+        const entries = pinned ? await listPinnedDirectory(pinned, path) : await readdir(target, { withFileTypes: true });
         const names = entries.map((entry) => `${entry.isDirectory() ? "d" : "f"} ${entry.name}`);
         return { text: `${target} contains ${names.length} entries\n${names.join("\n")}` };
       },
@@ -187,13 +194,38 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
  * what changed, so the dispatcher's `file-diff` evidence is not merely "the tool returned success".
  */
 export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTool[] {
-  const getRoots = approvedRootsOf(projectRoots);
+  return writeTools(approvedRootsOf(projectRoots));
+}
+
+/** Both readers and the writer use the checkout identity captured before this session starts. */
+export async function createPinnedFileTools(root: string, path: string): Promise<WorkerTool[]> {
+  const identity = await lstat(root, { bigint: true });
+  if (!identity.isDirectory()) throw new Error("refused: the selected checkout is not a directory");
+  const getRoots = approvedRootsOf([root]);
+  const [approved] = await getRoots();
+  const checkout = { path: approved!.path, identity };
+  const pin = await pinWritableFile(checkout.path, path, MAX_READ_BYTES);
+  return [...readTools(getRoots, checkout), ...writeTools(getRoots, { ...pin, checkout })];
+}
+
+async function writeInsideRoot(target: string, contents: string) {
+  const before = await readFile(target, "utf8").then(sha256, () => undefined);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, contents, "utf8");
+  return before;
+}
+
+function writeTools(
+  getRoots: ReturnType<typeof approvedRootsOf>,
+  pin?: Awaited<ReturnType<typeof pinWritableFile>> & { checkout: PinnedCheckout },
+): WorkerTool[] {
+  const restriction = pin && `Overwrite only the selected file using its exact relative path: ${pin.path}`;
   return [
     {
       name: WRITE_PROJECT_FILE_TOOL,
       label: "Write project file",
-      promptSnippet: "Write a complete text file relative to the first writable project root.",
-      description:
+      promptSnippet: restriction ?? "Write a complete text file relative to the first writable project root.",
+      description: restriction ??
         "Overwrite a text file inside an approved project root with new contents. Creates the file " +
         "(and any missing parent directories inside the root) if it does not already exist. Git metadata is reserved.",
       capabilityRef: CAPABILITY_PROJECT_CODE_CHANGE,
@@ -205,7 +237,7 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
         properties: {
           path: {
             type: "string",
-            description: "Prefer a path relative to the first writable project root. Absolute paths must stay inside a writable root.",
+            description: restriction ?? "Prefer a path relative to the first writable project root. Absolute paths must stay inside a writable root.",
           },
           contents: { type: "string", description: "The file's new, complete contents." },
         },
@@ -217,23 +249,20 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
         if (contents.length > MAX_WRITE_CHARS) {
           throw new Error(`refused: contents exceed the ${MAX_WRITE_CHARS}-character limit for one write`);
         }
-        const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
+        const path = stringParameter(params, "path");
+        if (pin && path !== pin.path) throw new Error("refused: only the exact selected path can be written");
+        const target = pin ? await pinnedFilePath(pin.checkout, path) : await resolveWithinRoots(path, getRoots);
         // A linked checkout's .git is itself a writable file. Check the resolved path so an in-root link cannot hide it.
         if (target.split(sep).some((part) => gitMetadataName.test(part))) {
           throw new Error("refused: project file writes cannot change Git metadata");
         }
-        const before = await readFile(target, "utf8").then(
-          (text) => ({ existed: true, digest: sha256(text) }),
-          () => ({ existed: false, digest: undefined as string | undefined }),
-        );
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, contents, "utf8");
+        const before = pin ? sha256(await pin.overwrite(target, contents)) : await writeInsideRoot(target, contents);
         const after = sha256(contents);
-        const verb = before.existed ? "overwrote" : "created";
+        const verb = before === undefined ? "created" : "overwrote";
         return {
           text:
             `${verb} ${target} (${contents.length} characters)\n` +
-            `before: ${before.digest ?? "absent"}\n` +
+            `before: ${before ?? "absent"}\n` +
             `after: ${after}`,
           wrote: { path: target, sha256: after },
         };

@@ -287,6 +287,15 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
     expect(demoGit("branch", "--show-current")).toBe("main");
     expect(demoGit("status", "--porcelain")).toBe("");
     expect(demoGit("rev-parse", "dev")).toBe(revision);
+
+    // A later instruction can never silently switch back to main when dev has advanced.
+    demoGit("branch", "-f", "dev", "main");
+    await page.locator('[data-reference-remove="demo-app"]').click();
+    await composer(page).fill("Giao Pi sửa tệp vừa chọn để trả về số ba.");
+    await composer(page).press("Enter");
+    await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Chưa bắt đầu sửa", { timeout: 15_000 });
+    expect(demoGit("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(demoGit("status", "--porcelain")).toBe("");
   } finally {
     await Promise.all(created.map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
   }

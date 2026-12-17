@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Instant, MessageBlock, MessageRecord } from "@clarkcant/contracts";
 
 import { getTask, messageById } from "@clarkcant/storage";
@@ -32,6 +34,21 @@ export function hasDraftLocation(message: MessageRecord | undefined, location: {
     path?.type === "text" && path.content === location.path && branch?.type === "text" && branch.content === location.branch;
 }
 
+/** Share a receipt across settlement and crash recovery so a restart does not repeat it. */
+export function reportPinnedLocation(
+  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  location: { taskId: string; conversationId: string; path: string; branch: string },
+) {
+  const { taskId, conversationId, path, branch } = location;
+  const messageId = "msg_" + createHash("sha256").update("pinned-location:1:" + taskId).digest("hex");
+  if (messageById(services.runtime.db, conversationId, messageId)) return;
+  appendHostReply(services, {
+    messageId, conversationId,
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+    at: services.conductor.now(),
+  });
+}
+
 /**
  * How a dispatched task is reported, where the person asked for it.
  *
@@ -44,13 +61,16 @@ export function taskDispatchReports(
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
       const task = getTask(services.runtime.db, taskId);
+      if (task?.origin?.kind === "interactive" && task.origin.symbolEdit) {
+        return reportPinnedLocation(services, { taskId, conversationId, path, branch });
+      }
       const id = task?.origin?.kind === "interactive" && task.origin.readmeImages ? draftLocationMessageId(taskId) : undefined;
       const saved = id ? messageById(services.runtime.db, conversationId, id) : undefined;
       if (task?.state === "succeeded" && hasDraftLocation(saved, { taskId, path, branch })) return;
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.worktreeKept(taskId, [{ path, branch }]),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
         at: new Date().toISOString() as Instant,
       });
     },

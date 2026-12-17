@@ -21,6 +21,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 import {
   type DataClass,
@@ -40,7 +41,15 @@ import type {
   WorkerUsage,
 } from "@clarkcant/pi-adapter";
 import { z } from "zod";
-import { LIST_PROJECT_FILES_TOOL, READ_PROJECT_FILE_TOOL, WRITE_PROJECT_FILE_TOOL } from "./tools.ts";
+import { writableFileSchema } from "./pinned-file.ts";
+import {
+  CAPABILITY_PROJECT_CODE_CHANGE,
+  CAPABILITY_PROJECT_READ,
+  createPinnedFileTools,
+  LIST_PROJECT_FILES_TOOL,
+  READ_PROJECT_FILE_TOOL,
+  WRITE_PROJECT_FILE_TOOL,
+} from "./tools.ts";
 
 /** Evidence is capped by the contract; one slot is reserved for a truncation note. */
 const MAX_EVIDENCE = 64;
@@ -69,6 +78,8 @@ export const workerBriefEnvelopeSchema = z.strictObject({
    * what a person's request in the conversation has always been given.
    */
   writableRoots: z.array(z.string().min(1).max(1000)).max(64).optional(),
+  /** When present, only this existing file in the single checkout can be overwritten. */
+  writableFile: writableFileSchema.optional(),
   allowedCapabilityRefs: z.array(z.string().min(1).max(200)).max(256),
   maxWallClockMs: z.int().positive().optional(),
   maxTokens: z.int().positive().optional(),
@@ -109,7 +120,14 @@ export const workerBriefEnvelopeSchema = z.strictObject({
    * folders it was given. Guidance only — it grants nothing the rest of this brief does not.
    */
   instructions: z.string().min(1).max(8000).optional(),
-});
+}).refine((brief) => {
+  if (brief.writableFile === undefined) return !brief.taskId.startsWith("task_symbol_");
+  return brief.projectRoots.length === 1 && isAbsolute(brief.projectRoots[0]!) &&
+    brief.writableRoots?.length === 1 && brief.writableRoots[0] === brief.projectRoots[0] &&
+    brief.allowedCapabilityRefs.includes(CAPABILITY_PROJECT_CODE_CHANGE) &&
+    brief.allowedCapabilityRefs.every((ref) => ref === CAPABILITY_PROJECT_READ || ref === CAPABILITY_PROJECT_CODE_CHANGE) &&
+    !brief.hostChannels?.length && !brief.contextItems && brief.instructions === undefined;
+}, { path: ["writableFile"], error: "a selected file requires one matching checkout and file tools only" });
 
 // Derived from the schema rather than declared alongside it. Two declarations of the same shape
 // drift, and the drift only shows up as a run that misreports a field it read wrong.
@@ -256,9 +274,17 @@ export async function runWorker(
   const startedAt = now();
 
   // Rule 1: the brief reduces the tool set before anything is registered.
-  const permitted = deps.availableTools.filter((tool) =>
+  // Direct callers must enforce the same scope as the process entry point, even if given an ordinary root-wide writer.
+  if (envelope.writableFile !== undefined || envelope.taskId.startsWith("task_symbol_")) {
+    envelope = workerBriefEnvelopeSchema.parse(envelope);
+  }
+  const offered = deps.availableTools.filter((tool) =>
     envelope.allowedCapabilityRefs.includes(tool.capabilityRef),
   );
+  const permitted = envelope.writableFile === undefined ? offered :
+    (await createPinnedFileTools(envelope.projectRoots[0]!, envelope.writableFile)).filter(
+      ({ name, capabilityRef }) => offered.some((tool) => tool.name === name && tool.capabilityRef === capabilityRef),
+    );
   const withheld = new Set<string>();
   for (const tool of deps.availableTools) {
     if (!envelope.allowedCapabilityRefs.includes(tool.capabilityRef)) withheld.add(tool.capabilityRef);
@@ -351,7 +377,8 @@ export async function runWorker(
     },
   }));
   // The host narrows what these read to the model's ceiling; the brief's guard holds them to the boundary as well.
-  const contextTools = (deps.contextTools ?? []).filter((tool) => !permittedNames.has(tool.name));
+  const contextTools = envelope.writableFile === undefined
+    ? (deps.contextTools ?? []).filter((tool) => !permittedNames.has(tool.name)) : [];
   customTools.push(...contextTools);
 
   // A single "." describes the whole run only when every active tool uses the same project folder.

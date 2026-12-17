@@ -1,29 +1,17 @@
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { lstat, open, opendir, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { constants, realpathSync } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { join } from "node:path";
 
 import { containsSecretShape } from "@clarkcant/contracts";
 
-import { managedGitBytes, managedRepositoryId } from "./managed-worktree.ts";
+import { managedRepositoryId } from "./managed-git.ts";
+import { identity, inspection, localHeads, repository, safeBranch, type Git } from "./project-revision.ts";
 
-type Git = (...args: string[]) => Promise<Buffer>;
 type Location = { symbol: string; path: string };
 type Target = { root: string; projectId: string; branch?: string; expectedHead?: string; signal: AbortSignal };
 type Observation = { repositoryId: string; branch: string; head: string; matches: Location[] };
 type Search = { spellings: readonly string[] } | { folded: string };
 const decode = (bytes: Buffer) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-
-function inspection(root: string, stop: AbortSignal) {
-  const signal = AbortSignal.any([stop, AbortSignal.timeout(10_000)]);
-  const git: Git = (...args) => managedGitBytes(root, ["--git-dir=.git", ...args], signal);
-  return { signal, git };
-}
-
-function safeBranch(name: string) {
-  return name.length <= 128 && !/^(?:HEAD$|refs\/|[a-f0-9]{40}$|[a-f0-9]{64}$)/i.test(name) &&
-    !name.includes("..") && !containsSecretShape(name) &&
-    name.split("/").every((part) => /^[a-z0-9_][a-z0-9_.-]*$/i.test(part) && !/(?:\.|\.lock)$/i.test(part));
-}
 
 function source(path: string) {
   return path.length <= 240 && /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|swift|php|cs|c|cpp|h|hpp)$/i.test(path) &&
@@ -32,61 +20,6 @@ function source(path: string) {
       !/^(?:node_modules|vendor|con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part) &&
       !/(?:^|[ @._-])(?:private|secrets?|credentials?|passwords?)(?:[ @._-]|$)/i.test(part)) &&
     !containsSecretShape("/" + path);
-}
-
-/** Git follows links inside loose object buckets, packs and ref namespaces. Check them before starting Git. */
-async function identity(root: string, projectId: string, signal: AbortSignal) {
-  const dir = join(root, ".git");
-  const entry = (file: string) => lstatSync(join(dir, file), { throwIfNoEntry: false });
-  if (!isAbsolute(root) || !lstatSync(root).isDirectory() || !lstatSync(dir).isDirectory() || entry("commondir") ||
-    ["HEAD", "config", "config.worktree", "index", "packed-refs"].some((file) => entry(file)?.isFile() === false) ||
-    !entry("objects")?.isDirectory() || !entry("refs")?.isDirectory()) return;
-  const folders = [dir];
-  let seen = 0;
-  for (const folder of folders) {
-    signal.throwIfAborted();
-    if (!(await lstat(folder)).isDirectory()) return;
-    for await (const child of await opendir(folder, { bufferSize: 128 })) {
-      signal.throwIfAborted();
-      if (++seen > 16_384 || child.name.includes("\ufffd") || (!child.isDirectory() && !child.isFile())) return;
-      if (!child.isDirectory() || (folder === dir && !/^(?:objects|refs|info|reftable)$/i.test(child.name))) continue;
-      if (folders.length >= 1024) return;
-      folders.push(join(folder, child.name));
-    }
-  }
-  if (entry("objects/info/alternates")) return;
-  return managedRepositoryId(projectId, root);
-}
-
-async function repository(git: Git, root: string) {
-  // Configuration can change between processes. Never ask Git to convert working files, even after this check.
-  const config = decode(await git("config", "--no-includes", "--list", "--name-only", "-z"));
-  if (config.split("\0").some((key) => /^(?:filter\.|include(?:if)?\.|core\.(?:worktree|attributesfile|excludesfile)$)/i.test(key))) return;
-  const [top, dir, common, current] = decode(await git("rev-parse", "--show-toplevel", "--absolute-git-dir",
-    "--path-format=absolute", "--git-common-dir", "--symbolic-full-name", "HEAD")).trimEnd().split(/\r?\n/);
-  if (!top || !dir || !common || realpathSync.native(top) !== realpathSync.native(root) ||
-    realpathSync.native(dir) !== realpathSync.native(join(root, ".git")) || dir !== common) return;
-  return { current };
-}
-
-/** Strict shortening excludes a name that could also mean a tag. Never return a truncated set of refs. */
-async function localHeads(git: Git, ref: string, limit: number) {
-  const bytes = await git("-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--ignore-case", "--count=" + (limit + 1),
-    "--format=%(refname)%00%(refname:short)%00%(objecttype)%00%(symref)%00%(objectname)", ref);
-  if (bytes.length > 256 * 1024) return;
-  const records = decode(bytes).trimEnd().split(/\r?\n/);
-  if (records.length > limit) return;
-  const heads = new Map<string, string>();
-  const names = new Set<string>();
-  for (const record of records) {
-    const [full, branch, type, alias, head] = record.split("\0");
-    if (!branch || !safeBranch(branch) || full !== "refs/heads/" + branch || type !== "commit" || alias !== "" ||
-      !head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) continue;
-    if (names.has(branch.toLowerCase())) return;
-    names.add(branch.toLowerCase());
-    heads.set(branch, head);
-  }
-  return heads;
 }
 
 /** Pin local tips before the speaker names a branch. This is transient context, never authority to use one. */
@@ -99,7 +32,7 @@ export async function snapshotSymbolBranches(input: {
     const { signal, git } = inspection(root, input.signal);
     const repositoryId = await identity(root, projectId, signal);
     if (!repositoryId || !await repository(git, root)) return;
-    const heads = await localHeads(git, "refs/heads/", 512);
+    const heads = await localHeads(git, 512, "refs/heads/");
     if (!heads?.size || await identity(root, projectId, signal) !== repositoryId || signal.aborted) return;
     return { repositoryId, heads };
   } catch {
@@ -115,7 +48,7 @@ async function revision(git: Git, root: string, requested?: string) {
   const branch = requested ?? current?.match(/^refs\/heads\/(.+)$/)?.[1];
   if (!branch || !safeBranch(branch)) return;
   const ref = "refs/heads/" + branch;
-  const head = (await localHeads(git, ref, 1))?.get(branch);
+  const head = (await localHeads(git, 1, ref))?.get(branch);
   if (!head) return;
   if (current === ref) {
     const index = await git("ls-files", "--cached", "--sparse", "-v", "-z");
