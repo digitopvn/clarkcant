@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { allRows } from "@clarkcant/storage";
 
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
+import { indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /**
@@ -142,7 +143,7 @@ describe("the command tool obeys the execution policy", () => {
     ledger?: boolean;
     commandsForbidden?: () => boolean;
     beginProjectLookup?: () => () => void;
-    resolveFolder?: () => Promise<{ status: "resolved"; cwd: string; relPath: string }>;
+    resolveFolder?: (intent: string) => ReturnType<typeof resolveCommandFolder>;
   } = {}): ToolDefinition {
     const deps = {
       db: services.runtime.db,
@@ -224,6 +225,21 @@ describe("the command tool obeys the execution policy", () => {
     const result = await tool.execute({ command, where: "the approved checkout" });
     expect(result.text).toContain(RAN);
     expect(pending).toBe(0);
+    expect(executedEffects()).toEqual(["effect.executed"]);
+  });
+
+  it("runs only in the named project after a similar name was refused", async () => {
+    const projects = { ...services.projects, roots: () => [dir] };
+    const path = join(dir, "Cedar-team");
+    mkdirSync(path);
+    expect(indexDirectoryPath(projects, path).ok).toBe(true);
+    const tool = commandTool({ ledger: true, resolveFolder: (intent) => resolveCommandFolder(projects, intent) });
+    const print = `node -e "process.stdout.write('working-in-' + require('node:path').basename(process.cwd()))"`;
+    const unsure = await tool.execute({ command: print, where: "Cedar" });
+    expect(unsure.text).not.toContain("working-in-");
+    expect(executedEffects()).toEqual([]);
+    const chosen = await tool.execute({ command: print, where: "~/Cedar-team" });
+    expect(chosen.text).toContain("working-in-Cedar-team");
     expect(executedEffects()).toEqual(["effect.executed"]);
   });
 

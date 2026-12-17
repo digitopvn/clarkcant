@@ -45,7 +45,7 @@ import { type BackgroundRoute, type ModelTurn, type ViewDescriptor, createModelT
 import type { Runtime } from "../node.ts";
 import { createNodeTools, type CommandToolDeps } from "../node-tools.ts";
 import { askPeerCapabilities } from "../peer-capabilities.ts";
-import { type ProjectFinderDeps, resolveProject } from "../project-finder.ts";
+import { type ProjectFinderDeps, resolveCommandFolder } from "../project-finder.ts";
 import { ownedResources } from "../preflight.ts";
 import type { RequestSecretDeps } from "../request-secret.ts";
 import type { SessionSearchDeps } from "../session-search.ts";
@@ -676,23 +676,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
           channel: turn.channel,
         },
-        // "Where should this go?" goes through the finder, which is where Jev decides when several folders
-        // could be meant. The model is told to look before it proposes, and an ambiguous answer comes back
-        // as a question rather than as a guess.
-        resolveFolder: async (intent) => {
-          const resolution = await resolveProject(projects, { intent });
-          if (resolution.status === "resolved") {
-            return { status: "resolved", cwd: resolution.project.path, relPath: resolution.relPath };
-          }
-          if (resolution.status === "clarify") {
-            return { status: "ask", message: resolution.question, options: resolution.options };
-          }
-          return {
-            status: "ask",
-            message: resolution.status === "rejected" ? resolution.message : resolution.question,
-            options: [],
-          };
-        },
+        resolveFolder: (intent) => resolveCommandFolder(projects, intent),
       });
       // Published for the Tools tab, from the same call that hands them to the model: a tab that built its own list
       // would be a second source of truth for what this node can do, and the first thing to drift from it.

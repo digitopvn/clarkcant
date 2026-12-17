@@ -10,7 +10,7 @@ import { disambiguate } from "@clarkcant/core";
 import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
-import { mentionsProject, projectNameMatcher } from "./project-name.ts";
+import { mentionsProject, projectNameMatcher, projectTarget } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
@@ -884,7 +884,7 @@ export function indexDirectoryPath(
  */
 export async function resolveProject(
   deps: ProjectFinderDeps,
-  input: { intent: string; kind?: ProjectKind },
+  input: { intent: string; kind?: ProjectKind; forCommand?: boolean },
 ): Promise<ProjectResolution> {
   // The path is read from the user's own words, *before* redaction, and everything that travels keeps
   // using the redacted form below. Two reasons, and the first one was a live defect: the redactor
@@ -893,14 +893,20 @@ export async function resolveProject(
   // forever. The second is that this is the answer to a question the node asked: it is used locally to
   // open a directory, never sent to a provider, and Phase 11 requires the selector's state to carry no
   // absolute home path at all.
-  const typedPath = pathFromIntent(input.intent.slice(0, 500));
+  const ask = { status: "ask-for-directory", question: "Bạn muốn dùng thư mục được phép nào?" } as const;
+  const location = input.intent.trim().replace(/^(["'])(.+)\1$/u, "$2");
+  const typedPath = input.forCommand && looksLikePath(location) ? location : pathFromIntent(input.intent.slice(0, 500));
   const usableIntent = redactSecrets(input.intent).slice(0, 300);
+  if (input.forCommand && (typedPath ? typedPath !== location : usableIntent !== input.intent)) return ask;
 
   // A path is checked first, and deliberately: searching on the words of a path returns whatever else
   // happens to share them, and then the user is asked for the directory they just gave.
   if (typedPath !== undefined) {
-    const indexed = indexDirectoryPath(deps, typedPath);
-    if (!indexed.ok) return { status: "rejected", code: indexed.code, message: indexed.message };
+    // The model sees ~/ as the finder's approved-root label, including when home is also a root.
+    const fromIndex = input.forCommand && typedPath.startsWith("~");
+    const indexed = fromIndex ? indexedFolder(deps, typedPath, false) : indexDirectoryPath(deps, typedPath);
+    if (!indexed) return ask;
+    if ("ok" in indexed && !indexed.ok) return { status: "rejected", code: indexed.code, message: indexed.message };
     const verified = verifyProject(deps, indexed.projectId);
     if (!verified.ok) return { status: "rejected", code: verified.code, message: verified.message };
     return {
@@ -918,7 +924,8 @@ export async function resolveProject(
   // A miss on a cold index is a scan, not a failure. The scan is awaited here because the caller is
   // about to answer the user; the *background* refresh on mount is the one that must not block.
   if (!result.recovery && result.candidates.length === 0) {
-    await refreshProjectIndex(deps, { full: false });
+    const scan = await refreshProjectIndex(deps, { full: false });
+    if (input.forCommand && (scan.truncated || scan.stoppedEarly)) return ask;
     result = currentProjectCandidates(deps, query);
   }
 
@@ -995,6 +1002,15 @@ export async function resolveProject(
     candidate.how === "recent" ? offerRecent(candidate) : pick(candidate.id, mode);
 
   const single = candidates[0];
+  // A search suggestion can help someone choose a session. It cannot authorize a command in that directory.
+  if (input.forCommand && single) {
+    if (candidates.length === 1 && single.how !== "recent") {
+      const choice = pick(single.id, single.how === "alias" ? "alias" : "rank");
+      if (choice.status !== "resolved" || single.how === "alias" ||
+          projectTarget(usableIntent.normalize().toLowerCase(), [choice.project])) return choice;
+    }
+    return { status: "clarify", question: ask.question, options: candidates.slice(0, 5).map((item) => item.relPath) };
+  }
   if (candidates.length === 1 && single !== undefined) {
     return resolve(single, single.how === "alias" ? "alias" : "rank");
   }
@@ -1034,6 +1050,24 @@ export async function resolveProject(
     return chosen === undefined ? pick(asked.id, "rank") : resolve(chosen, "rank");
   }
   return { status: "clarify", question: asked.question, options: asked.options };
+}
+
+/** Resolve the working folder for run_command and terminal_open using the same host checks. */
+export async function resolveCommandFolder(projects: ProjectFinderDeps, intent: string) {
+  const resolution = await resolveProject(projects, { intent, forCommand: true });
+  if (resolution.status === "resolved") {
+    return { status: "resolved", cwd: resolution.project.path, relPath: resolution.relPath } as const;
+  }
+  // Different approved roots can show the same relative label. A reply could not bind it to one folder.
+  const options = resolution.status === "clarify" ? resolution.options : [];
+  if (options.some((label) => !indexedFolderOption(projects, label))) {
+    return { status: "ask", message: "Bạn cho biết đường dẫn chính xác đến thư mục cần dùng nhé.", options: [] } as const;
+  }
+  return {
+    status: "ask",
+    message: resolution.status === "rejected" ? resolution.message : resolution.question,
+    options,
+  } as const;
 }
 
 /** Record a use, which is what makes recent-use a real signal on the next question. */

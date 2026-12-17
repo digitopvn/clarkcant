@@ -190,7 +190,7 @@ export function createTerminalTools(
       additionalProperties: false,
       properties: {
         cwd: { type: "string", description: "An exact directory, when you know it." },
-        where: { type: "string", description: "Where to open it, in your own words; sent to the project finder." },
+        where: { type: "string", description: "Exact project name, alias or ~/ location from find_project. The prefix is relative to an approved root." },
         title: { type: "string", description: "A short title for the card." },
         command: { type: "string", description: "A command to put on the prompt." },
         run: { type: "boolean", description: "Run `command` instead of only prefilling it. Defaults to false." },

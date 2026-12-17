@@ -150,7 +150,7 @@ export function createNodeTools(input: {
    * recovery, and the trail above answers who asked for what and how it ended.
    */
   effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string };
-  /** Resolve a folder from the model's words, through the finder and its decider. */
+  /** Resolve a command folder from an exact name or a checked project location. */
   resolveFolder?: (intent: string) => Promise<
     | { status: "resolved"; cwd: string; relPath: string }
     | { status: "ask"; message: string; options: readonly string[] }
@@ -1019,7 +1019,7 @@ const APPROVAL_PAYLOAD_MAX = 4000;
 export function createRunCommandTool(
   input: CommandToolDeps & {
     /**
-     * Resolve a folder from the model's words, through the finder and its decider.
+     * Resolve a command folder from an exact name or a checked project location.
      *
      * Injected rather than imported so the tool stays independent of the finder's machinery, and so a test
      * can drive the ambiguous case without a project index.
@@ -1036,9 +1036,9 @@ export function createRunCommandTool(
     description:
       "Run one shell command. Whether it runs immediately or waits for the user to approve the exact " +
       "command and folder depends on this node's execution policy, and the result of this call says which " +
-      "happened — read it before telling the user anything ran. Pass `where` with the " +
-      "place you intend in your own words — look for it first with find_project or search_files, because the " +
-      "folder is decided from what you find and the user sees it in the card. Pass `cwd` only when you " +
+      "happened — read it before telling the user anything ran. For a named project, use find_project first. " +
+      "Pass its exact name, alias or displayed ~/ location in `where`. If unclear, ask which approved folder " +
+      "to use and wait for a new message. Pass `cwd` only when you " +
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run.",
     parameters: {
       type: "object",
@@ -1049,7 +1049,7 @@ export function createRunCommandTool(
         where: {
           type: "string",
           description:
-            "Where to run it, in your own words, e.g. 'canh các dự án khác' or 'trong dự án vừa tìm thấy'. Sent to the project finder.",
+            "Exact project name, alias or ~/ location from find_project. The prefix is relative to an approved root.",
         },
         cwd: { type: "string", description: "An exact directory, when you already know one." },
         why: { type: "string", description: "One sentence for the card: what this is for." },

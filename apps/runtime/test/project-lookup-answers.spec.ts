@@ -17,7 +17,7 @@ import { askQuestionAgain, createQuestion, pendingForConversation } from "../src
 import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
-import { bindProjectOption, indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
+import { bindProjectOption, indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { appendHostReply, handleConversationRoutes, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -81,11 +81,7 @@ async function model(...script: ScriptedTurn[]) {
         autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
         fallbackCwd: () => approved, newId: () => conductor.newId("run"),
       },
-      resolveFolder: async (intent) => {
-        const result = await resolveProject(projects, { intent });
-        if (result.status !== "clarify") throw new Error("Expected more than one folder");
-        return { status: "ask", message: result.question, options: result.options };
-      },
+      resolveFolder: (intent) => resolveCommandFolder(projects, intent),
     }),
   });
   if (!turn) throw new Error("No model turn");

@@ -17,7 +17,7 @@ import { type JevConfig, type JevTransport, createJevBudget } from "../src/jev-s
 import { createModelTurn, SHOW_VIEW_TOOL } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
-import { indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
+import { indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
@@ -532,7 +532,48 @@ describe("the model turn applies the plan through the adapter", () => {
     }
   });
 
-  it.each(["run_command", "terminal_open"])("keeps a pending or missing %s folder inside the approved lookup", async (name) => {
+  it("does not choose an approximate command folder or reinterpret a displayed location under home", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clark-command-folder-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "command folders" });
+    try {
+      const home = join(root, "home");
+      const approved = join(root, "approved");
+      const archive = join(approved, "Archive-notes");
+      const projects = { ...services.projects, roots: () => [home, approved], home: () => home };
+      mkdirSync(home);
+      mkdirSync(archive, { recursive: true });
+      writeFileSync(join(archive, "package.json"), "{}");
+      expect.soft(await resolveCommandFolder(projects, "Archive")).toMatchObject({
+        status: "ask", options: ["Archive-notes"],
+      });
+      expect(await resolveCommandFolder(projects, "Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, archive)).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, "dự án Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, "Archive-notes or Missing")).toMatchObject({ status: "ask" });
+      expect(await resolveCommandFolder(projects, "in Archive-notes or Missing")).toMatchObject({ status: "ask" });
+      expect.soft(await resolveCommandFolder(projects, "~/Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      const spaced = join(approved, "Cedar team");
+      mkdirSync(spaced);
+      expect(indexDirectoryPath(projects, spaced).ok).toBe(true);
+      for (const where of ["~/Cedar team", '"~/Cedar team"', spaced]) {
+        expect(await resolveCommandFolder(projects, where)).toMatchObject({ status: "resolved", cwd: spaced });
+      }
+      const second = join(home, "Archive-notes");
+      mkdirSync(second);
+      expect(indexDirectoryPath(projects, second).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "~/Archive-notes")).toMatchObject({ status: "ask" });
+      expect(await resolveCommandFolder(projects, "Archive-notes")).toMatchObject({ status: "ask", options: [] });
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["run_command", "terminal_open"].flatMap((name) => [
+    { name, where: "UnknownCheckout", channel: "voice" as const },
+    { name, where: "Archive", channel: "voice" as const },
+    { name, where: "Archive", channel: "chat" as const },
+  ]))("keeps an unresolved $name folder $where inside the approved lookup on $channel", async ({ name, where, channel }) => {
     const root = mkdtempSync(join(tmpdir(), "clark-where-"));
     const services = bootNodeServices({ dataDir: join(root, "node"), label: "folder scope" });
     try {
@@ -541,6 +582,10 @@ describe("the model turn applies the plan through the adapter", () => {
       mkdirSync(approved);
       mkdirSync(other);
       writeFileSync(join(other, "outside-marker.txt"), "marker");
+      if (where === "Archive") {
+        mkdirSync(join(approved, "Archive-notes"));
+        writeFileSync(join(approved, "Archive-notes", "package.json"), "{}");
+      }
       const projects = { ...services.projects, roots: () => [approved] };
       const scan = { name: "search_files", params: { query: "outside-marker", namesOnly: true } };
       const { search, conductor, terminals } = services;
@@ -549,7 +594,7 @@ describe("the model turn applies the plan through the adapter", () => {
         override async prompt(sessionId: string, text: string) {
           if (!this.promptsFor(sessionId).length) {
             await Promise.all([
-              this.callTool(sessionId, name, { where: "UnknownCheckout", command: "git status" }),
+              this.callTool(sessionId, name, { where, command: "git status" }),
               this.callTool(sessionId, scan.name, scan.params),
             ]);
           }
@@ -568,11 +613,7 @@ describe("the model turn applies the plan through the adapter", () => {
             autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
             fallbackCwd: () => approved, newId: () => conductor.newId("run"),
           },
-          resolveFolder: async (intent) => {
-            const result = await resolveProject(projects, { intent });
-            if (result.status !== "ask-for-directory") throw new Error("Expected an empty project index");
-            return { status: "ask", message: result.question, options: [] };
-          },
+          resolveFolder: (intent) => resolveCommandFolder(projects, intent),
           terminals: { registry: terminals, newId: conductor.newId, conversationId: message.conversationId },
         }),
       });
@@ -582,7 +623,7 @@ describe("the model turn applies the plan through the adapter", () => {
         if (event.type === "tool-start") started.push(event.name);
         if (event.type === "tool-end") results.push(event.result);
       };
-      await turn!.answer({ ...message, text: "Check status in UnknownCheckout", channel: "voice", messageId: "m1", onEvent });
+      await turn!.answer({ ...message, text: "Check status in " + where, channel, messageId: "m1", onEvent });
       expect(scans).toBe(0);
       expect(started).toEqual([name]);
       expect(results[0]).toMatch(/thư mục|Không mở được terminal/u);
