@@ -64,10 +64,25 @@ function directCapture(text: string, name: string) {
   return valid && { multiple, dashboard: sharedDashboard || subject !== target, readme: target !== requested };
 }
 
+/** Resolve the person's own wording against the local index. Do not choose between projects. */
+export function captureTarget(deps: Pick<TaskServiceDeps, "db" | "nodeId">, input: string) {
+  const text = input.normalize().toLowerCase().trim().replace(/ +/gu, " ");
+  if (text.length > 512 || text.includes("@")) return;
+  let selected: { projectId: string; name: string } | undefined;
+  for (const project of listProjects(deps.db, deps.nodeId, -1)) {
+    const name = [project.name, ...project.aliases].find((word) => directCapture(text, word.normalize().toLowerCase()));
+    if (!name) continue;
+    if (selected) return;
+    selected = { projectId: project.projectId, name };
+  }
+  return selected;
+}
+
 /** Re-read this exact accepted message, including on replay after an approval. Neither the model
  * nor a prior turn may supply a missing name, resolve an ambiguous one, or pick a URL. */
 export function captureRequest(
   deps: Pick<TaskServiceDeps, "db" | "nodeId">, conversationId: string, principalId: string, messageId: string, name: string,
+  expectedProjectId?: string,
 ) {
   const record = messageById(deps.db, conversationId, messageId);
   if (!record || record.hostWritten || record.delivery !== "accepted" || record.origin !== "person" ||
@@ -77,9 +92,9 @@ export function captureRequest(
   if (text.length > 512 || text.includes("@")) return;
   const steps = directCapture(text, exact);
   if (!steps) return;
-  const [project, other] = listProjects(deps.db, deps.nodeId, -1).filter((entry) =>
-    [entry.name, ...entry.aliases].some((word) => directCapture(text, word.normalize().toLowerCase())));
-  if (!project || other || ![project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === exact)) return;
+  const selected = captureTarget(deps, text);
+  if (!selected || selected.name.normalize().toLowerCase() !== exact ||
+      (expectedProjectId !== undefined && selected.projectId !== expectedProjectId)) return;
   const key = [deps.nodeId, principalId, conversationId, messageId, WEBSITE_CAPTURE_CAPABILITY];
   const taskId = taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
   return { taskId, ...steps };
@@ -153,67 +168,77 @@ export function createWebsiteCaptureTool(deps: ReadmeImagesToolDeps, lookup = lo
       properties: { project: { type: "string", minLength: 1, maxLength: 100 } },
     },
     async execute(params) {
-      const { tasks, conversationId, principalId } = deps;
-      const locale = preferredAppIntentLocale(tasks, principalId);
-      const reply = (vi: string, en: string) => ({ text: locale === "en" ? en : vi });
-      const missing = reply(
-        "Chưa bắt đầu chụp. Hãy nêu rõ tên một dự án đã được phép và yêu cầu chụp trang chủ công khai của dự án đó.",
-        "No capture started. Ask for a direct request to screenshot the public homepage of one approved project by name.",
-      );
-      const blocked = reply(
-        "Quyền hiện tại không cho phép tra cứu trang chủ hoặc chụp ảnh. Chưa bắt đầu chụp.",
-        "The current permissions do not allow this homepage lookup or capture. No capture started.",
-      );
-      const messageId = deps.userMessageId();
-      const dispatcher = deps.dispatcher();
-      const signal = deps.signal();
-      if (!dispatcher || !messageId || !signal || signal.aborted || deps.origin() !== "person" ||
-        Object.keys(params).length !== 1 || typeof params.project !== "string") return missing;
-      const name = params.project.trim().normalize();
-      try {
-        const request = () => captureRequest(tasks, conversationId, principalId, messageId, name);
-        const selected = request();
-        if (!selected) return missing;
-        const { taskId, dashboard, readme } = selected;
-        const pending = dashboard && readme
-          ? reply(" Chưa chụp dashboard hoặc sửa README.", " Dashboard and README work is still pending.").text
-          : dashboard ? reply(" Chưa chụp dashboard.", " No dashboard capture started.").text
-          : readme ? reply(" Chưa sửa README.", " No README edit started.").text : "";
-        const prior = reply(
-          "Tin nhắn này đã có tác vụ chụp trang chủ. Không tạo thêm tác vụ." + pending,
-          "This message already has a homepage capture task. No duplicate started." + pending,
-        );
-        if (getTask(tasks.db, taskId)) return prior;
-        if (!mayResolve(tasks, principalId, taskId)) return blocked;
-        const current = () => !signal.aborted && messageId === deps.userMessageId() && deps.origin() === "person" && request()?.taskId === taskId;
-        const site = await resolveProjectHomepage({
-          projects: deps.projects,
-          lookupPublicWebsite: (repository, stop) => current() && mayResolve(tasks, principalId, taskId)
-            ? lookup(repository, stop) : Promise.resolve(undefined),
-        }, name, taskId, signal, selected.multiple);
-        if (getTask(tasks.db, taskId)) return prior;
-        if (!current()) return missing;
-        if (!mayResolve(tasks, principalId, taskId)) return blocked;
-        if (!site) return reply(
-          "Chưa bắt đầu chụp. Không xác minh được trang chủ công khai. Hãy kiểm tra dự án, thông tin GitHub và README.md.",
-          "No capture started. The public homepage could not be verified. Check the project, GitHub metadata and README.md.",
-        );
-        const queued = queueWebsiteCapture(tasks, dispatcher, principalId, conversationId, taskId, { version: 1, messageId, name, ...site });
-        if (!queued) return reply(
-          "Không thể chạy tác vụ chụp trang chủ. Hãy xem báo cáo trong cuộc trò chuyện.",
-          "The homepage capture could not run. Check the report in this conversation.",
-        );
-        if (site.guidePath) return reply(
-          "Đã xếp hàng chụp trang chủ và trang hướng dẫn công khai của " + name + " để xem trước tại đây." + pending,
-          "Queued the public homepage and guide of " + name + " for review here." + pending,
-        );
-        return reply(
-          "Đã xếp hàng chụp trang chủ công khai của " + name + " để xem trước tại đây." + pending,
-          "Queued one public homepage capture for " + name + " for review here." + pending,
-        );
-      } catch {
-        return reply("Chưa xác nhận được tác vụ chụp trang chủ. Hãy kiểm tra lại dự án.", "No homepage capture confirmed. Check the project.");
-      }
+      const name = Object.keys(params).length === 1 && typeof params.project === "string" ? params.project : undefined;
+      const { text } = await startWebsiteCapture(deps, name, lookup);
+      return { text };
     },
   };
+}
+
+/** A direct turn and the model tool must agree on one accepted message, target and policy. */
+export async function startWebsiteCapture(
+  deps: ReadmeImagesToolDeps, project: string | undefined, lookup = lookupPublicWebsite, expectedProjectId?: string,
+): Promise<{ text: string; taskId?: string }> {
+  const { tasks, conversationId, principalId } = deps;
+  const locale = preferredAppIntentLocale(tasks, principalId);
+  const reply = (vi: string, en: string) => ({ text: locale === "en" ? en : vi });
+  const missing = reply(
+    "Chưa bắt đầu chụp. Hãy nêu rõ tên một dự án đã được phép và yêu cầu chụp trang chủ công khai của dự án đó.",
+    "No capture started. Name one approved project and ask for a screenshot of its public homepage.",
+  );
+  const blocked = reply(
+    "Quyền hiện tại không cho phép tra cứu trang chủ hoặc chụp ảnh. Chưa bắt đầu chụp.",
+    "The current permissions do not allow this homepage lookup or capture. No capture started.",
+  );
+  const messageId = deps.userMessageId();
+  const dispatcher = deps.dispatcher();
+  const signal = deps.signal();
+  if (!dispatcher || !messageId || !signal || signal.aborted || deps.origin() !== "person" ||
+    !project) return missing;
+  const name = project.trim().normalize();
+  try {
+    const request = () => captureRequest(tasks, conversationId, principalId, messageId, name, expectedProjectId);
+    const selected = request();
+    if (!selected) return missing;
+    const { taskId, dashboard, readme } = selected;
+    const pending = dashboard && readme
+      ? reply(" Chưa chụp dashboard hoặc sửa README.", " Dashboard and README work is still pending.").text
+      : dashboard ? reply(" Chưa chụp dashboard.", " No dashboard capture started.").text
+      : readme ? reply(" Chưa sửa README.", " No README edit started.").text : "";
+    const prior = reply(
+      "Tin nhắn này đã có tác vụ chụp trang chủ. Không tạo thêm tác vụ." + pending,
+      "This message already has a homepage capture task. No duplicate started." + pending,
+    );
+    if (getTask(tasks.db, taskId)) return prior;
+    if (!mayResolve(tasks, principalId, taskId)) return blocked;
+    const current = () => !signal.aborted && messageId === deps.userMessageId() && deps.origin() === "person" && request()?.taskId === taskId;
+    const site = await resolveProjectHomepage({
+      projects: deps.projects,
+      lookupPublicWebsite: (repository, stop) => current() && mayResolve(tasks, principalId, taskId)
+        ? lookup(repository, stop) : Promise.resolve(undefined),
+    }, name, taskId, signal, selected.multiple);
+    if (getTask(tasks.db, taskId)) return prior;
+    if (!current()) return missing;
+    if (!mayResolve(tasks, principalId, taskId)) return blocked;
+    if (!site) return reply(
+      "Chưa bắt đầu chụp. Không xác minh được trang chủ công khai. Hãy kiểm tra dự án, thông tin GitHub và README.md.",
+      "No capture started. The public homepage could not be verified. Check the project, GitHub metadata and README.md.",
+    );
+    const queued = queueWebsiteCapture(tasks, dispatcher, principalId, conversationId, taskId, { version: 1, messageId, name, ...site });
+    if (!queued) return reply(
+      "Không thể chạy tác vụ chụp trang chủ. Hãy xem báo cáo trong cuộc trò chuyện.",
+      "The homepage capture could not run. Check the report in this conversation.",
+    );
+    const started = (vi: string, en: string) => ({ ...reply(vi, en), taskId });
+    if (site.guidePath) return started(
+      "Đã xếp hàng chụp trang chủ và trang hướng dẫn công khai của " + name + " để xem trước tại đây." + pending,
+      "Queued the public homepage and guide of " + name + " for review here." + pending,
+    );
+    return started(
+      "Đã xếp hàng chụp trang chủ công khai của " + name + " để xem trước tại đây." + pending,
+      "Queued one public homepage capture for " + name + " for review here." + pending,
+    );
+  } catch {
+    return reply("Chưa xác nhận được tác vụ chụp trang chủ. Hãy kiểm tra lại dự án.", "No homepage capture confirmed. Check the project.");
+  }
 }

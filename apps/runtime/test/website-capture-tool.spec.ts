@@ -147,6 +147,34 @@ it("reports one outcome per dashboard attempt even if the same completion is del
   expect(listNotifications(projects.db, principalId)).toHaveLength(2);
 });
 
+for (const surface of ["composer", "stream", "voice"] as const) {
+  it("enforces capture denial before discovery without a chat model on " + surface, async () => {
+    services.taskDispatch = dispatcher;
+    services.projects.roots = projects.roots;
+    index("Multix", "first", true);
+    policy("media-capture", "deny");
+    const denied = "Quyền hiện tại không cho phép tra cứu trang chủ hoặc chụp ảnh";
+    expect(services.conductor.respondWithModel).toBeUndefined();
+    if (surface === "voice") {
+      const answer = await answerSpokenSentence(services, { conversationId, text: request, at: services.conductor.now() });
+      expect(answer.reply).toContain(denied);
+    } else {
+      const response = await handleRequest({ services }, {
+        method: "POST", path: `/conversations/${conversationId}/messages${surface === "stream" ? "/stream" : ""}`, query: {},
+        body: JSON.stringify({ text: request }),
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: "composer" },
+      });
+      if (surface === "stream") {
+        const chunks: string[] = [];
+        await response.stream?.run((chunk) => chunks.push(chunk));
+        expect(chunks.join("")).toContain(denied);
+      } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
+    }
+    expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+    expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+  });
+}
+
 it("keeps dashboard retries on both message routes and voice out of the model without a live original pair", async () => {
   services.taskDispatch = dispatcher;
   for (const [stream, binding] of [[false, undefined], [true, review], [false, { ...review, granted: true }]] as const) {
