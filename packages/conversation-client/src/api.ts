@@ -2176,9 +2176,15 @@ export class GatewayClient {
   async reviewReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeReviewResponse> {
     const recorded = readmeReviewBindingSchema.parse(binding);
     const answer = readmeReviewResponseSchema.parse(
-      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review`, recorded, signal === undefined ? {} : { signal }),
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review?includeGitObservation=1`, recorded, signal === undefined ? {} : { signal }),
     );
     if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    if (answer.status === "stale" && answer.gitObservation) {
+      const git = answer.gitObservation;
+      if (git.conversationId !== recorded.conversationId || git.runId !== recorded.runId ||
+          git.taskRevision !== recorded.taskRevision || git.digest !== recorded.digest ||
+          git.baseSha !== git.headSha) return { status: "unavailable" };
+    }
     return answer;
   }
 

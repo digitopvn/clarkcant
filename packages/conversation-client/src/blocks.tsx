@@ -51,7 +51,7 @@ import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
 import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
-import { GitObservations, type GitObservationActions } from "./git-observations.tsx";
+import { GitObservation, GitObservations, type GitObservationActions } from "./git-observations.tsx";
 import { ReadmePreview, type ReadmePreviewReader } from "./readme-preview.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "./i18n/messages.ts";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
@@ -1650,8 +1650,7 @@ export function TaskSummaryCardBlock({
   const phase = isTaskOutcome(outcome) && isTaskEvidence(evidence) ? taskSummaryPhase(outcome, evidence) : undefined;
   const recorded = block.readmeReview === undefined ? undefined : taskSummaryCardSchema.safeParse(block).data;
   const review = actions?.readmeReview;
-  const git = block.gitObservations !== undefined && actions?.gitObservation
-    ? <GitObservations block={block} actions={actions.gitObservation} t={t} locale={locale} /> : null;
+  const git = actions?.gitObservation;
 
   return (
     <section
@@ -1694,14 +1693,16 @@ export function TaskSummaryCardBlock({
             ))}
           </ul>
         )}
-        {recorded?.readmeReview === undefined && git}
+        {block.readmeReview === undefined && block.gitObservations !== undefined && git &&
+          <GitObservations block={block} actions={git} t={t} locale={locale} />}
         {recorded?.readmeReview !== undefined && review?.conversationId === recorded.readmeReview.conversationId &&
           taskIdSchema.safeParse(recorded.taskId).success && (
             <ReadmeReview
               key={JSON.stringify([recorded.cardId, recorded.taskId, recorded.readmeReview])}
               taskId={recorded.taskId}
               binding={recorded.readmeReview}
-              comparison={git}
+              comparison={git?.conversationId === recorded.readmeReview.conversationId &&
+                recorded.cardId === recorded.readmeReview.runId && git.contains(block) ? git.read : undefined}
               actions={review}
               t={t}
               locale={locale}
@@ -1736,7 +1737,7 @@ function ReadmeReview({
   taskId, binding, actions, comparison, t, locale,
 }: {
   taskId: string;
-  comparison: ReactElement | null;
+  comparison: GitObservationActions["read"] | undefined;
   binding: ReadmeReviewBinding;
   actions: NonNullable<BlockActions["readmeReview"]>;
   t: (key: MessageKey) => string;
@@ -1776,7 +1777,10 @@ function ReadmeReview({
         t={t}
         locale={locale}
       />
-      {review.status === "stale" && comparison}
+      {review.status === "stale" && review.gitObservation && comparison && (
+        <GitObservation taskId={taskId} binding={review.gitObservation} ordinal={1}
+          multiple={false} read={comparison} t={t} locale={locale} />
+      )}
     </>
   );
 }

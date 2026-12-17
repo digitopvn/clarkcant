@@ -124,7 +124,7 @@ describe("reviewing a recorded README draft", () => {
     await action.read(summary.taskId, binding);
     expect(requests).toHaveLength(2);
     for (const request of requests) {
-      expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_draft/readme-review");
+      expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_draft/readme-review?includeGitObservation=1");
       expect(request.method).toBe("POST");
       expect(request.headers.get("authorization")).toBe("Bearer test");
       expect(await request.json()).toEqual(binding);
@@ -147,6 +147,18 @@ describe("reviewing a recorded README draft", () => {
     expect(html).toContain(`>${added} </span><code>&lt;img`);
     expect(html).toContain(`<code>images/screen.png</code><span class="cc-freshness">${created}</span>`);
     expect(html).not.toMatch(/data-diff-(?:additions|deletions)="0"|\+0|−0/u);
+  });
+
+  it("only offers the saved Git reference for this draft and this exact review", async () => {
+    const git = { ...binding, repositoryId: "a".repeat(64), baseSha: current.baseSha,
+      headSha: current.baseSha, observedAt: summary.updatedAt };
+    const read = (gitObservation: unknown) => session({ status: "stale", digest: binding.digest, gitObservation })
+      .client.reviewReadme(summary.taskId, binding);
+    expect(await read(git)).toEqual({ status: "stale", digest: binding.digest, gitObservation: git });
+    for (const change of [
+      { conversationId: "conv_two" }, { runId: "run_other" }, { taskRevision: 5 },
+      { digest: `sha256:${"c".repeat(64)}` }, { baseSha: "c".repeat(40) },
+    ]) expect(await read({ ...git, ...change })).toEqual({ status: "unavailable" });
   });
 
   it("shows no patch for a mismatched digest, stale result, unavailable draft or malformed answer", async () => {
@@ -268,7 +280,7 @@ describe("reviewing a recorded README draft", () => {
       expect(await action.read(summary.taskId, binding)).toEqual(answer);
       expect(requests.map((request) => request.url)).toEqual([
         "http://127.0.0.1:8765/tasks/task_draft/readme-undo",
-        "http://127.0.0.1:8765/tasks/task_draft/readme-review",
+        "http://127.0.0.1:8765/tasks/task_draft/readme-review?includeGitObservation=1",
       ]);
       for (const request of requests) {
         expect(request.method).toBe("POST");

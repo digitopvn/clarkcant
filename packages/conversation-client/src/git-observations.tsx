@@ -70,7 +70,7 @@ function displayHash(hash: string, other?: string): string {
 }
 
 /** The check belongs only to this view. Returning to a hidden page starts with the saved snapshot. */
-function GitObservation({ taskId, read, ...props }: ObservationProps & {
+export function GitObservation({ taskId, read, ...props }: ObservationProps & {
   taskId: string;
   read: GitObservationActions["read"];
 }): ReactElement {

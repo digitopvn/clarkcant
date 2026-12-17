@@ -273,10 +273,13 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
   để xem cả hai ảnh. Ảnh PNG còn lại, thứ tự hiển thị và hạn xem ban đầu đều được giữ nguyên.
 - Kết quả tác vụ do máy chủ ghi có thể kèm một [mốc Git](../packages/contracts/src/surfaces.ts) cho mỗi kho
-  trong `task-summary-card.gitObservations`. Để đối chiếu, gửi nguyên một mục đến API dành riêng cho người dùng
+  trong `task-summary-card.gitObservations`. Bản nháp có ảnh giữ nguyên thẻ cũ. Gửi tham chiếu xem lại đến
+  `POST /tasks/{taskId}/readme-review?includeGitObservation=1` để nhận `gitObservation` khi bản nháp
+  đã thay đổi và vẫn còn đủ bằng chứng. Nếu bỏ tùy chọn này, phản hồi giữ nguyên định dạng cũ.
+  Để đối chiếu, gửi nguyên một mốc từ một trong hai nguồn đến API dành riêng cho người dùng
   `POST /tasks/{taskId}/diff-status`. Mục này xác định cuộc trò chuyện, lần chạy cục bộ, phiên bản tác vụ khi
-  được nhận, kho, commit gốc, HEAD, mã băm thay đổi và thời điểm ghi nhận. Trường thừa trả `400`. Các giao diện
-  máy, kể cả relay, nhận `403`. Phản hồi dùng `Cache-Control: no-store`.
+  được nhận, kho, commit gốc, HEAD, mã băm thay đổi và thời điểm ghi nhận. Trường thừa trả `400`. Yêu cầu có
+  dấu `cli-api`, `mcp` hoặc `relay` nhận `403`. Phản hồi dùng `Cache-Control: no-store`.
   `current` và `stale` kèm `headSha`, `digest` và `observedAt` tại lần kiểm tra. Commit mới, thay đổi đã hoặc
   chưa đưa vào vùng chờ và tệp Git chưa theo dõi đều có thể làm kết quả cũ mất hiệu lực. Khi mất tham chiếu,
   thiếu quyền hoặc không đọc đủ, chỉ trả `unavailable`. Không suy ra mã đã được duyệt, kiểm thử đã qua hoặc

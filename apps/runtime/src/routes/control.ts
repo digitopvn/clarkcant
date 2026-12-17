@@ -187,8 +187,9 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (segments[2] === "readme-preview") {
       return { status: 200, cache: "no-store", body: await previewReadmeDraft(services, segments[1] ?? "", binding.data) };
     }
-    const handle = segments[2] === "readme-undo" ? undoReadmeDraft : reviewReadmeDraft;
-    return json(200, await handle(services, segments[1] ?? "", binding.data));
+    if (segments[2] === "readme-undo") return json(200, await undoReadmeDraft(services, segments[1] ?? "", binding.data));
+    const review = await reviewReadmeDraft(services, segments[1] ?? "", binding.data, request.query.includeGitObservation === "1");
+    return { status: 200, cache: "no-store", body: review };
   }
 
   /*

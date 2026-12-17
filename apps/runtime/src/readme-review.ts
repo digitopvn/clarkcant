@@ -80,7 +80,7 @@ export function readmeTaskCard(services: ReviewServices, taskId: string, convers
     goal: project ? `${copy.draftTitle} · ${project.name}` : copy.draftTitle,
     summary: copy.draftSummary(draft.request.count),
     outcome: "succeeded", evidence: "verified", durationMs: Date.parse(endedAt) - Date.parse(run.startedAt),
-    changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding, gitObservations: [draftObservation(draft)],
+    changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding,
   });
   return card.success ? card.data : undefined;
 }
@@ -141,7 +141,7 @@ export function readableDraftRepository(services: ReviewServices, taskId: string
 
 /** A fresh, private read each time. Neither patch text nor checkout paths enter the conversation. */
 export async function reviewReadmeDraft(
-  services: ReviewServices, taskId: string, binding: ReadmeReviewBinding,
+  services: ReviewServices, taskId: string, binding: ReadmeReviewBinding, includeGitObservation = false,
 ): Promise<ReadmeReviewResponse> {
   const unavailable = { status: "unavailable" } as const;
   const { runtime, conductor, projects } = services;
@@ -167,7 +167,11 @@ export async function reviewReadmeDraft(
     if (readableDraft(services, taskId, binding)?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
     const settled = previousUndo(services, taskId, binding);
     if (settled && settled.status !== "unavailable") return settled;
-    if (result.status === "stale") return { status: "stale", digest: binding.digest };
+    if (result.status === "stale") {
+      // Keep the persisted card and the default response readable by older clients with strict decoders.
+      return { status: "stale", digest: binding.digest,
+        ...(includeGitObservation && !settled ? { gitObservation: draftObservation(draft) } : {}) };
+    }
     if (result.files.length !== request.count + 1) return unavailable;
     const recovery = eligible && !settled ? readReadmeRecovery(runtime.db, taskId) : undefined;
     return readmeReviewResponseSchema.parse({
