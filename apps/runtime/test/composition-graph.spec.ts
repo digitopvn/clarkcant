@@ -252,6 +252,40 @@ describe("a person changing a linked surface", () => {
     expect(stale.status).toBe(409);
   });
 
+  it("accepts only a feature from the bound map, restores it on reload and lets the person clear it", async () => {
+    const map = (id: string, key: string) => leaf("canvas.map@1", {
+      features: [{ id, label: id, geometry: { type: "Point", coordinates: [105.85, 21.03] } }],
+    }, { on: [{ event: "map.select", steps: [{ op: "select-field", key, field: "selectedId" }] }] });
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION, messageId: "msg_places", principalId: owner, intent: "",
+      layout: { kind: "stack", children: [map("station", "first"), map("museum", "second")] },
+      state: { first: { type: "string", initial: "" }, second: { type: "string", initial: "" } },
+    });
+    expect(outcome.ok).toBe(true);
+    const spec = findCompositionByMessage(db(), "msg_places", owner);
+    if (!spec) throw new Error("no map composition stored");
+    const { instanceId } = spec;
+    const path = `/conversations/${CONVERSATION}/widgets/${instanceId}`;
+    const read = async () => (await call("GET", path + "/live")).body as Live;
+    const select = (live: Live, invocationId: string, payload: unknown) => {
+      const binding = eventBinding(live, "map-1");
+      return call("POST", path + "/actions", {
+        instanceId, invocationId, actionBindingId: binding.actionBindingId, expectedRevision: live.revision,
+        expectedBindingDigest: binding.bindingDigest, input: { event: "map.select", payload },
+      });
+    };
+    const initial = await read();
+    expect((await select(initial, "inv_foreign", { selectedId: "museum" })).status).toBe(400);
+    expect((await select(initial, "inv_extra_camera", { selectedId: "station", zoom: 10 })).status).toBe(400);
+    expect((await read()).revision).toBe(initial.revision);
+    expect((await select(initial, "inv_select", { selectedId: "station" })).status).toBe(200);
+    const reloaded = await read();
+    expect(reloaded.state.graph).toEqual({ first: "station", second: "" });
+    expect((await select(initial, "inv_stale_clear", { selectedId: "" })).status).toBe(409);
+    expect((await select(reloaded, "inv_clear", { selectedId: "" })).status).toBe(200);
+    expect((await read()).state.graph).toEqual({ first: "", second: "" });
+  });
+
   it("keeps the picture a composed gallery picked, gives it to the carousel beside it, and says it to the model", async () => {
     for (const [index, altText] of ["Bến cảng", "Cánh đồng", "Ngọn hải đăng"].entries()) {
       insertLocalImage(db(), {

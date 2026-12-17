@@ -78,7 +78,7 @@ export const GRAPH_EVENTS: Readonly<Record<string, Readonly<Record<string, Graph
     "board.move": { fields: { cardId: "string", fromColumnId: "string", toColumnId: "string", position: "value" } },
   },
   // The feature chosen on a map, by its id; empty when the selection was cleared.
-  "canvas.map@1": { "map.select": { fields: { selectedId: "string" } } },
+  "canvas.map@1": { "map.select": { fields: { selectedId: "string" }, echo: "selectedId" } },
 };
 
 interface GraphFeedSpec {
@@ -518,7 +518,17 @@ export function graphFeedState(
     const echo = GRAPH_EVENTS[section.definitionId]?.[rule.event]?.echo;
     if (echo === undefined) continue;
     const step = rule.steps.find((candidate) => candidate.op === "select-field" && candidate.field === echo);
-    if (step !== undefined) state[echo] = values[step.key];
+    if (step !== undefined) {
+      state[echo] = values[step.key];
+    } else if (rule.event === "map.select") {
+      // A map can store a display label for a linked list. Only a unique mapping identifies the point on reopen.
+      const mapped = rule.steps.find((candidate) => candidate.op === "map-field" && candidate.field === echo);
+      if (mapped?.op !== "map-field") continue;
+      const value = values[mapped.key];
+      if (!filters(value) || value === mapped.fallback) continue;
+      const matches = Object.keys(mapped.map).filter((id) => mapped.map[id] === value);
+      if (matches.length === 1) state[echo] = matches[0];
+    }
   }
   return state;
 }

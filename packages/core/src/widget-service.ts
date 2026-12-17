@@ -2191,10 +2191,15 @@ function applyStateEvent(
   const sectionId = composition.actions.find((action) => action.actionBindingId === input.actionBindingId)?.sectionId;
   const section = composition.sections.find((candidate) => candidate.sectionId === sectionId);
   if (section === undefined) return { ok: false, problem: "the binding is not attached to a section of this surface" };
+  const event = String(input.input.event);
+  if (section.definitionRef.id === MAP_ID && event === "map.select") {
+    const problem = mapSelectionProblem(section.props, input.input.payload);
+    if (problem) return { ok: false, problem };
+  }
   const applied = applyGraphEvent(graph, graphValues(graph, input.stored), {
     sectionId: section.sectionId,
     definitionId: section.definitionRef.id,
-    event: String(input.input.event),
+    event,
     payload: input.input.payload,
   });
   return applied.ok ? { ok: true, values: applied.values } : { ok: false, problem: applied.problem };
@@ -2331,16 +2336,18 @@ function diagramSelectPatch(instance: WidgetInstance, input: Record<string, unkn
   return { ok: true, patch: typeof selectedId === "string" && selectedId !== "" ? { selectedId } : {} };
 }
 
-/**
- * The selection a map holds, checked against the features it was placed with. An empty id clears it; the view the map
- * shows is kept, because a selection merges into what was stored.
- */
+/** Both standalone and composed maps accept only their own feature ids or an empty id to clear. */
+function mapSelectionProblem(props: Record<string, unknown>, input: unknown): string | undefined {
+  const map = readMap(props);
+  if (map === undefined) return "the map selection was refused: the map's props do not describe a map";
+  const problems = mapSelectProblems(map, input);
+  return problems.length ? `the map selection was refused: ${problems.join("; ")}` : undefined;
+}
+
 function mapSelectPatch(instance: WidgetInstance, input: Record<string, unknown>): InputValidation {
   if (instance.definitionRef.id !== MAP_ID) return { ok: false, message: "only a map holds a map selection" };
-  const map = readMap(instance.props);
-  if (map === undefined) return { ok: false, message: "the map selection was refused: the map's props do not describe a map" };
-  const problems = mapSelectProblems(map, input);
-  if (problems.length > 0) return { ok: false, message: `the map selection was refused: ${problems.join("; ")}` };
+  const message = mapSelectionProblem(instance.props, input);
+  if (message) return { ok: false, message };
   const selectedId = input.selectedId as string;
   return { ok: true, patch: selectedId === "" ? {} : { selectedId } };
 }

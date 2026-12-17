@@ -287,6 +287,45 @@ describe("applying an event", () => {
     expect(toggled).toMatchObject({ ok: true, values: { toggledNode: "node-1", branchOpen: true } });
   });
 
+  it("echoes a selected map feature and clears the linked list filter with it", () => {
+    const map = { sectionId: "map-1", definitionId: "canvas.map@1" };
+    const list = { sectionId: "list-1", definitionId: "canvas.list@1" };
+    const graph: CompositionGraph = {
+      ...GRAPH,
+      on: [{ sectionId: map.sectionId, event: "map.select", steps: [{ op: "select-field", key: "query", field: "selectedId" }] }],
+      feed: [{ sectionId: list.sectionId, op: "filter-equals", key: "query", field: "meta" }],
+    };
+    for (const selectedId of ["station", ""]) {
+      const result = applyGraphEvent(graph, graphValues(graph), { ...map, event: "map.select", payload: { selectedId } });
+      if (!result.ok) throw new Error(result.problem);
+      expect(graphFeedState(graph, result.values, map)).toEqual({ selectedId });
+      expect(graphFeedState(graph, result.values, list)).toEqual({ filters: selectedId ? { meta: selectedId } : {} });
+    }
+  });
+
+  it("restores a map point from a unique label without guessing from a shared label or a fallback", () => {
+    const map = { sectionId: "map-1", definitionId: "canvas.map@1" };
+    const graph: CompositionGraph = {
+      ...GRAPH,
+      on: [{
+        sectionId: map.sectionId,
+        event: "map.select",
+        steps: [{
+          op: "map-field", key: "query", field: "selectedId", fallback: "Other",
+          map: { "ha-noi": "Hà Nội", quay: "Đà Nẵng", bridge: "Đà Nẵng", airport: "Other", cleared: "" },
+        }],
+      }],
+    };
+    const result = applyGraphEvent(graph, graphValues(graph), { ...map, event: "map.select", payload: { selectedId: "ha-noi" } });
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.values.query).toBe("Hà Nội");
+    expect(graphFeedState(graph, result.values, map)).toEqual({ selectedId: "ha-noi" });
+    for (const query of ["Đà Nẵng", "Other", "", "unknown", ["Hà Nội"]]) {
+      expect(graphFeedState(graph, { query }, map)).toEqual({});
+    }
+    expect(graphFeedState(graph, {}, map)).toEqual({});
+  });
+
   it("accepts a diagram's selected node and refuses a field the event does not carry", () => {
     expect(run("diagram-1", "diagram.select", { selectedId: "build" })).toMatchObject({ ok: true, values: { diagramNode: "build" } });
     expect(run("diagram-1", "diagram.select", { selectedId: 3 }).ok).toBe(false);
