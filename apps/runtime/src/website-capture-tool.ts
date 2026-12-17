@@ -68,12 +68,13 @@ function directCapture(text: string, name: string) {
 export function captureTarget(deps: Pick<TaskServiceDeps, "db" | "nodeId">, input: string) {
   const text = input.normalize().toLowerCase().trim().replace(/ +/gu, " ");
   if (text.length > 512 || text.includes("@")) return;
-  let selected: { projectId: string; name: string } | undefined;
+  let selected: { projectId: string; name: string; names: string[] } | undefined;
   for (const project of listProjects(deps.db, deps.nodeId, -1)) {
-    const name = [project.name, ...project.aliases].find((word) => directCapture(text, word.normalize().toLowerCase()));
+    const names = [project.name, ...project.aliases];
+    const name = names.find((word) => directCapture(text, word.normalize().toLowerCase()));
     if (!name) continue;
     if (selected) return;
-    selected = { projectId: project.projectId, name };
+    selected = { projectId: project.projectId, name, names };
   }
   return selected;
 }
@@ -93,7 +94,7 @@ export function captureRequest(
   const steps = directCapture(text, exact);
   if (!steps) return;
   const selected = captureTarget(deps, text);
-  if (!selected || selected.name.normalize().toLowerCase() !== exact ||
+  if (!selected || !selected.names.some((word) => word.normalize().toLowerCase() === exact) ||
       (expectedProjectId !== undefined && selected.projectId !== expectedProjectId)) return;
   const key = [deps.nodeId, principalId, conversationId, messageId, WEBSITE_CAPTURE_CAPABILITY];
   const taskId = taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
