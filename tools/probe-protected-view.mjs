@@ -39,7 +39,7 @@ async function saveReviewed(output, image, signal) {
   // The writer sees only the approved revision, with no inherited provider or debug configuration.
   const writer = fork(new URL("./save-reviewed-png.mjs", import.meta.url), [], {
     cwd: output.path, env: { SystemRoot: process.env.SystemRoot, NODE_V8_COVERAGE: "" }, execArgv: [],
-    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", windowsHide: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced",
   });
   const name = await new Promise((resolve, reject) => {
     let committed = false;

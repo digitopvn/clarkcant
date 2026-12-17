@@ -33,7 +33,7 @@ it.each(["edit", "cancel"])("discards a staged PNG on %s before publication", as
   const grant = await grantOutputDirectory(dir);
   const child = fork(new URL("../save-reviewed-png.mjs", import.meta.url), [], {
     cwd: dir, env: { SystemRoot: process.env.SystemRoot, NODE_V8_COVERAGE: "" }, execArgv: [],
-    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", windowsHide: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced",
   });
   const exited = once(child, "exit");
   try {
