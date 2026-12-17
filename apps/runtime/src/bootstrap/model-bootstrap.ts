@@ -511,6 +511,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         command,
         // Who asked for the turn, read per call: the command and terminal tools hand it to the execution policy.
         origin: turn.origin,
+        commandsForbidden: turn.commandsForbidden,
         // The main agent's app-control channel: the same contract and audit trail a click or a typed
         // command uses, with `source: "agent"` on the record so the two are never indistinguishable
         // after the fact. `onEvent` is read lazily because this tool list is built once per session, not
@@ -585,6 +586,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         automations: {
           origin: turn.origin,
           ...(turn.userMessageId && { userMessageId: turn.userMessageId }),
+          commandsForbidden: turn.commandsForbidden,
           db: deps.services().runtime.db,
           nodeId: deps.services().runtime.identity.nodeId,
           principalId: search.principalId,

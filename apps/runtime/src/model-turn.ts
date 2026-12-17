@@ -66,6 +66,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { type ImageToolScope, imageToolScope, withheldForImages } from "./tool-disclosure.ts";
+import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
 import { channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
@@ -422,6 +423,8 @@ interface Turn {
   /** The session's progressive plan before any restriction specific to this message. */
   plannedTools: readonly string[] | undefined;
   imageScope: ImageToolScope | undefined;
+  /** Shared across retries of one message, never across messages on the same session. */
+  commandLimit: { forbidden: boolean };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -778,8 +781,12 @@ function withActivity(
   return {
     ...tool,
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      // The adapter can propose a tool synchronously as the prompt starts. Steers
+      // already waiting for that prompt must narrow the turn before its first call.
+      if (turn.preparing) await turn.preparing;
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
+      if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
       if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
         if (turn.imageScope === "website") return { text: "Only the project's verified public homepage and an eligible same-site guide can be captured. Ask for clarification. Do not run another tool." };
         return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
@@ -1115,6 +1122,8 @@ export async function createModelTurn(options: {
     signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
+    /** Recheck after asynchronous preflight, including requests already underway when steered. */
+    commandsForbidden: () => boolean;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
   }) => readonly ToolDefinition[];
@@ -1304,6 +1313,7 @@ export async function createModelTurn(options: {
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
+      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden,
       allowed: () => turn.allowed,
     }) ?? [];
   /*
@@ -1360,7 +1370,13 @@ export async function createModelTurn(options: {
     // Keep the session's plan intact. A temporary restriction ends at the next message, including
     // when progressive disclosure is off or its planner returns no change.
     const scope = turn.imageScope;
-    const baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
+    let baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
+    if (turn.commandLimit.forbidden) {
+      // A mention of commands may have selected only the terminal family. Keep the
+      // safe setup path available, still subject to image and execution restrictions.
+      baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
+        (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
+    }
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
     if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
@@ -1837,6 +1853,7 @@ export async function createModelTurn(options: {
       activeTools: undefined,
       plannedTools: undefined,
       imageScope: undefined,
+      commandLimit: { forbidden: false },
       toolsUsed: new Set(),
       preparing: undefined,
       touched: [],
@@ -2199,12 +2216,12 @@ export async function createModelTurn(options: {
    * meanwhile or its run has already settled. A steer on its way is recorded on the turn, so the turn does not end until
    * it has landed and been answered.
    */
-  async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined): Promise<boolean> {
+  async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined, restrict = forbidsCommands(text)): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
     if (imageToolScope(text, "chat", []) === "website") return false;
-    await turn.preparing;
+    if (turn.preparing) await turn.preparing;
     if (!turn.inFlight || turn.stopped || !turn.streaming) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
     // preparation, which is when the turn's channel is set.
@@ -2213,9 +2230,13 @@ export async function createModelTurn(options: {
     // with the reason rather than sending it. `turn.allowed` is the ceiling this turn's preparation read for the model it
     // runs, and it still holds: a session's model cannot change mid-turn, only at the next turn boundary.
     const model = runningModel(turn.conversationId);
-    if (!enforceSendBoundary({ path: "steer", model, allowed: turn.allowed, texts: [text] }).ok) return false;
+    const sentence = restrict ? promptForTurn({ text, note: commandLimitNote() }) : text;
+    if (!enforceSendBoundary({ path: "steer", model, allowed: turn.allowed, texts: [sentence] }).ok) return false;
+    // Close dispatch before the adapter sees the steer. A subsequent sentence can
+    // never reopen it, even while the adapter is draining queued prompts.
+    turn.commandLimit.forbidden ||= restrict;
     // Recorded in the same tick as the check above, so the turn's last look for queued steers cannot miss it.
-    const sending = adapter.steer(turn.sessionId, text);
+    const sending = adapter.steer(turn.sessionId, sentence);
     turn.steersPending.add(sending);
     try {
       await sending;
@@ -2365,7 +2386,7 @@ export async function createModelTurn(options: {
   }
 
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
-  const answerHeld = async (received: ModelTurnInput): Promise<ModelTurnReply> => {
+  const answerHeld = async (received: ModelTurnInput, commandLimit: Turn["commandLimit"]): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
       throw new Error(
@@ -2416,7 +2437,7 @@ export async function createModelTurn(options: {
     while (claimed.kind !== "claimed") {
       if (claimed.kind === "stopped") return stoppedBeforeStart();
       const running = claimed.turn;
-      if (steerable && (await steerInto(running, input.text, input.origin))) {
+      if (steerable && (await steerInto(running, input.text, input.origin, commandLimit.forbidden))) {
         return {
           text: "",
           segments: [],
@@ -2459,6 +2480,7 @@ export async function createModelTurn(options: {
       turn.onEvent = input.onEvent;
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
+      turn.commandLimit = commandLimit;
       turn.channelAuthority = input.channelAuthority;
       turn.toolSequence = 0;
       turn.abort = new AbortController();
@@ -2572,9 +2594,6 @@ export async function createModelTurn(options: {
           // The prompt was never sent.
           stoppedDetail: notStarted(),
         };
-      } finally {
-        preparedResolve();
-        turn.preparing = undefined;
       }
       // Built here rather than at the call, because `note` is optional under exactOptionalPropertyTypes: a
       // present key holding undefined is a different type from an absent key, and only one of them means
@@ -2592,7 +2611,8 @@ export async function createModelTurn(options: {
             "If queued, acknowledge the background task immediately without polling. If refused, ask for clarification. Never guess another checkout."
           : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
-        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote].filter((part) => part !== "").join("\n\n"),
+        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
+          commandLimit.forbidden ? commandLimitNote() : ""].filter((part) => part !== "").join("\n\n"),
         input.note,
       );
       // What the session had been told before this prompt was put together, so a prompt that is not sent leaves the
@@ -2736,6 +2756,8 @@ export async function createModelTurn(options: {
       // A Stop that arrived while the prompt was being prepared means the prompt is never sent.
       if (!turn.stopped) turn.streaming = true;
       const prompted = turn.stopped ? Promise.resolve() : runAndDrain();
+      preparedResolve();
+      turn.preparing = undefined;
       // A stop settles the race before the provider does, and whatever the provider says afterwards is already
       // answered; left unobserved, its rejection would surface as an unhandled one.
       prompted.catch(() => undefined);
@@ -2861,6 +2883,7 @@ export async function createModelTurn(options: {
       if (timer !== undefined) clearTimeout(timer);
       endRun();
       preparedResolve();
+      turn.preparing = undefined;
       turn.settleStop = undefined;
       turn.onEvent = undefined;
     }
@@ -3138,10 +3161,11 @@ export async function createModelTurn(options: {
       const release = holdStopScope(input.conversationId);
       try {
         const tried: { model: string; reason: string }[] = [];
+        const commandLimit = { forbidden: forbidsCommands(input.text) };
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input);
+            reply = await answerHeld(input, commandLimit);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a

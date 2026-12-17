@@ -115,6 +115,33 @@ describe("a turn the provider refused", () => {
 });
 
 describe("falling back when the chosen model refuses", () => {
+  it("keeps a command restriction from an accepted steer through a provider retry", async () => {
+    let restrict: () => Promise<boolean>;
+    class SteeredRefusal extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string): Promise<void> {
+        if (this.prompted.length === 0) expect(await restrict()).toBe(true);
+        await super.prompt(sessionId, text);
+      }
+      override async steer(): Promise<void> {
+        // The provider accepted the steer before refusing the whole run.
+      }
+    }
+    const adapter = new SteeredRefusal({ script: ["OK"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: () => [{
+        name: "run_command", label: "Run command", description: "Run command", parameters: { type: "object", properties: {} },
+        execute: async () => { throw new Error("The fallback must not execute commands"); },
+      }],
+    });
+    restrict = () => turn!.steer(CONVERSATION, "Do not run commands.");
+    const result = await turn!.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, messageId: "m1", text: "Check my project" });
+    expect(result.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(adapter.activeToolNames("fake-session-2")).not.toContain("run_command");
+    expect(adapter.allPrompts()[0]).toContain("does not allow commands");
+  });
+
   it("answers the same message on the environment's model and says so on the reply", async () => {
     const { adapter, ask } = await build({ chooseAfterBoot: true });
     adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);

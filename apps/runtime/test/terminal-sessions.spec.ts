@@ -67,7 +67,34 @@ async function openShell(): Promise<string> {
   return opened.info.terminalId;
 }
 
+it("does not start a shell after a steer while the terminal driver loads", async () => {
+  let forbidden = false;
+  let spawned = false;
+  const guarded = createTerminalRegistry({
+    dataDir: dir,
+    loadPty: async () => ({
+      ok: true,
+      spawn: () => { spawned = true; throw new Error("The shell must not start"); },
+    }),
+  });
+  const opening = guarded.open({ cwd: dir, commandsForbidden: () => forbidden });
+  forbidden = true;
+  expect((await opening).ok).toBe(false);
+  expect(spawned).toBe(false);
+});
+
 describe.skipIf(process.platform === "win32")("a terminal on this node", () => {
+  it("checks the agent's restriction after waiting for a prompt and leaves the person's keyboard alone", async () => {
+    const id = await openShell();
+    let forbidden = false;
+    const run = registry.run(id, "echo forbidden", { commandsForbidden: () => forbidden });
+    forbidden = true;
+    expect(await run).toEqual({ status: "forbidden" });
+    expect(registry.commands(id)).toHaveLength(0);
+    expect(registry.write(id, "echo mine")).toBe(true);
+    expect(registry.prefill(id, "something else").ok).toBe(false);
+  });
+
   it("runs a command and reports its output and exit code from the shell's own marks", async () => {
     const id = await openShell();
     expect(registry.get(id)?.integration).toBe("osc133");

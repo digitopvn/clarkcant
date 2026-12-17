@@ -68,6 +68,7 @@ import { type ShowChangelogToolDeps, createShowChangelogTool } from "./show-chan
 import { type ActOnNoticeToolDeps, createActOnNoticeTool } from "./act-on-notice-tool.ts";
 import { type InspectUiDeps, createInspectUiTool } from "./inspect-ui-tool.ts";
 import { createTerminalTools } from "./terminal-tools.ts";
+import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
 import { rememberMemory, type MemoryDeps } from "./memory.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
@@ -131,6 +132,8 @@ export function createNodeTools(input: {
    * executor.
    */
   command?: CommandToolDeps;
+  /** Read again after asynchronous checks, since the person may steer the running turn. */
+  commandsForbidden?: () => boolean;
 
   approvals?: () => CoordinationDeps;
   /**
@@ -294,6 +297,7 @@ export function createNodeTools(input: {
       : [
           createRunCommandTool({
             ...input.command,
+            ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
             ...(input.interactions === undefined ? {} : { interactions: input.interactions }),
             // The effect ledger, kept from main: `audit` above is the trail (who asked for what, and how it ended),
             // and this is the record of how far an external effect got, which is the question recovery asks.
@@ -306,6 +310,7 @@ export function createNodeTools(input: {
       ? []
       : createTerminalTools({
           ...input.command,
+          ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
           ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
           ...(input.resolveFolder === undefined ? {} : { resolveFolder: input.resolveFolder }),
           ...(input.origin === undefined ? {} : { origin: input.origin }),
@@ -763,6 +768,7 @@ export function createReadAttachmentTool(input: {
  * restart, and so this module stays testable without a database, a node or a provider.
  */
 export interface CommandToolDeps {
+  commandsForbidden?: () => boolean;
   /**
    * Where an approval request is recorded. Only `confirm` needs it.
    *
@@ -1056,6 +1062,7 @@ export function createRunCommandTool(
     execute: async (
       params: Record<string, unknown>,
     ): Promise<{ text: string; hostCard?: Record<string, unknown>; hostBlocks?: Record<string, unknown>[] }> => {
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       const command = typeof params.command === "string" ? params.command.trim() : "";
       if (command === "") return { text: "Cần một lệnh để chạy." };
 
@@ -1173,6 +1180,9 @@ export function createRunCommandTool(
         guarded = judgment.envelope;
       }
 
+      // A steer may have arrived during project resolution or the guardrail check. No
+      // approval or effect may be created on the strength of the earlier request.
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
           return {
