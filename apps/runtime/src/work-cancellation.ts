@@ -9,7 +9,7 @@ import {
 import { redactLocalPaths } from "./model-turn.ts";
 import type { NodeServices } from "./services.ts";
 import { fitHead } from "./card-text.ts";
-import { cancellableWork } from "./work-stop-target.ts";
+import { cancellableWork, spokenWorkName } from "./work-stop-target.ts";
 import { nodeWork, type CancelOutcome, type WorkView } from "./work-supervisor.ts";
 
 // A model can supply a plausible work id. Only the person can resolve an unnamed cancellation.
@@ -75,7 +75,7 @@ export function workCancellationTurn(services: Host, text: string): Pick<UserMes
 
 /** Only a complete, unique title on the original card can identify a job without a screen. */
 export function spokenWorkOption(conversationId: string, questionId: string, text: string): string[] {
-  const spoken = /^(?:name|tên)\s+(.+)$/iu.exec(text.trim().normalize())?.[1];
+  const spoken = spokenWorkName(text);
   if (!spoken) return [];
   const matches = cancellableWork(conversationId).filter(({ title }) =>
     title.normalize() === spoken || title.normalize() === spoken.replace(/[.!?]$/u, ""));

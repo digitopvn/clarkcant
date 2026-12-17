@@ -72,7 +72,7 @@ import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
-import { isWorkStopRequest, workRevision } from "./work-stop-target.ts";
+import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -1602,7 +1602,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const workChoice = pending.questionId.startsWith(WORK_QUESTION);
         const numbered = symbolChoice || workChoice;
         const cancel = numbered && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
-        const byName = workChoice && /^(?:name|tên)\s+\S/iu.test(text.trim().normalize());
+        const byName = workChoice && spokenWorkName(text) !== undefined;
         const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,

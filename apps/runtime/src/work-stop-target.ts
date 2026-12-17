@@ -13,6 +13,11 @@ export function isWorkStopRequest(text: string): boolean {
   return STOP_REQUEST.test(text.trim().normalize());
 }
 
+/** A recognizer can punctuate the cue. Preserve the spelling and punctuation of the title itself. */
+export function spokenWorkName(text: string): string | undefined {
+  return /^(?:name|tên)(?:[:,]\s*|\s+)(\S.*)$/iu.exec(text.trim().normalize())?.[1];
+}
+
 /** Capture only the live identities at speech onset, before recognition and the answer queue. */
 export function workRevision(conversationId: string | undefined): string {
   return JSON.stringify(conversationId ? cancellableWork(conversationId).map(
