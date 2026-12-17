@@ -5,14 +5,15 @@ import { join } from "node:path";
 
 import { COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, type MessageRecord, taskRecordSchema, websiteReviewSchema } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, setPreference, writeRegisteredPreference } from "@clarkcant/core";
-import { appendMessage, createConversation, getTask, nextMessageSequence, oneRow } from "@clarkcant/storage";
+import { appendMessage, createConversation, getTask, listNotifications, nextMessageSequence, oneRow } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
-import { readDashboardConfig } from "../src/dashboard-review.ts";
+import { readDashboardConfig, reportDashboardReview } from "../src/dashboard-review.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { createNodeTools } from "../src/node-tools.ts";
+import { recordNodeNotice, workerSettledNotice } from "../src/notices.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
@@ -108,6 +109,19 @@ const review = websiteReviewSchema.parse({
   shots: [{ slot: "section", digest: "sha256:" + "a".repeat(64) }, { slot: "overview", digest: "sha256:" + "b".repeat(64) }],
 });
 const retakeText = "Chụp lại hình thứ hai, bỏ sidebar.";
+
+it("notifies the original conversation when review ends after public capture was already reported", () => {
+  const taskId = services.conductor.newId("task");
+  const at = services.conductor.now();
+  recordNodeNotice(services, workerSettledNotice({ taskId, conversationId, outcome: "succeeded", message: "Captured", at }));
+  const [first] = listNotifications(projects.db, principalId);
+  reportDashboardReview(services, taskId, conversationId, "vi");
+  const notices = listNotifications(projects.db, principalId);
+  expect(notices).toHaveLength(2);
+  const notice = notices.find((item) => item.noticeId !== first!.noticeId);
+  expect(notice).toMatchObject({ conversationId, title: "Đã kết thúc duyệt ảnh dashboard" });
+  expect(notice?.body).toBeUndefined();
+});
 
 it("enables a private handoff only for the original explicit dashboard request", () => {
   index("Multix");

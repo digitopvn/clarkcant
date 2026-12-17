@@ -6,6 +6,7 @@ import { taskSummaryCardSchema } from "@clarkcant/contracts";
 import type { Database } from "@clarkcant/storage";
 import { z } from "zod";
 
+import { tryRecordNodeNotice } from "./notices.ts";
 import { verifyProject } from "./project-finder.ts";
 import { lookupPublicWebsite, stillCurrentWebsite } from "./project-website.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -91,6 +92,23 @@ export function dashboardPreviewBytes(services: NodeServices, taskId: string, bi
   }
 }
 
+export function reportDashboardReview(
+  services: NodeServices, taskId: string, conversationId: string, language: "en" | "vi",
+  card?: z.infer<typeof taskSummaryCardSchema>,
+) {
+  const at = services.conductor.now();
+  const vi = language === "vi";
+  const text = vi ? "Chưa chia sẻ ảnh dashboard. Hãy kiểm tra dự án và quyền trên máy này trước khi yêu cầu lại."
+    : "No dashboard image was shared. Check the project and local access before asking again.";
+  appendHostReply(services, { conversationId, at, ...(card ? { blocks: [card] } : { text }) });
+  // The public capture's notice may have been read minutes ago. Wake the original conversation again.
+  tryRecordNodeNotice(services, {
+    sourceKind: "worker", category: "result", severity: "info", conversationId, at,
+    title: vi ? "Đã kết thúc duyệt ảnh dashboard" : "Dashboard review ended",
+    dedupKey: "dashboard-review:" + taskId,
+  });
+}
+
 export async function offerDashboardReview(
   services: NodeServices, taskId: string, conversationId: string, language: "en" | "vi",
 ) {
@@ -117,10 +135,11 @@ export async function offerDashboardReview(
   const started = performance.now();
   let shared = false;
   try {
-    const { requestDashboardReview } = await import("@clarkcant/browser-playwright");
     if (!same()) return;
     tell(vi ? "Để chụp dashboard, hãy xác nhận ở cửa sổ dòng lệnh trên máy này. Bạn có thể hủy hoặc che dữ liệu trước khi chia sẻ."
       : "To capture the dashboard, confirm in the terminal on this computer. You can cancel or mask details before sharing.");
+    const { requestDashboardReview } = await import("@clarkcant/browser-playwright");
+    if (!same()) return;
     const { signInUrl, documentUrl, accountSelector, signedOutSelector } = state.config;
     const image = await requestDashboardReview({
       nodeId: conductor.nodeId, projectName: name, taskId, conversationId, language,
@@ -138,14 +157,13 @@ export async function offerDashboardReview(
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     state.released.set(source, { pointer: card.websitePreview!, bytes });
-    appendHostReply(services, { conversationId, blocks: [card], at: card.updatedAt });
+    reportDashboardReview(services, taskId, conversationId, language, card);
     shared = true;
   } finally {
     delete state.active;
     if (!shared && reviews.get(runtime.db) === state) {
       state.released.delete(source);
-      tell(vi ? "Chưa chia sẻ ảnh dashboard. Hãy kiểm tra dự án và quyền trên máy này trước khi yêu cầu lại."
-        : "No dashboard image was shared. Check the project and local access before asking again.");
+      reportDashboardReview(services, taskId, conversationId, language);
     }
   }
 }
