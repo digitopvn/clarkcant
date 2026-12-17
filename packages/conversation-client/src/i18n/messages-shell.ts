@@ -714,7 +714,7 @@ export const MESSAGES_SHELL_EN = {
   "photo.saving": "Exporting…",
   "photo.saveFailed": "Couldn’t confirm the export. Check the destination before retrying. The original and edits are intact.",
   "photo.saved": "Saved {name}.",
-  "photo.downloaded": "Started downloading {name}.",
+  "photo.downloaded": "Download requested for {name}.",
   "photo.cancelled": "Export cancelled. Your edits are intact.",
   "photo.source": "Original",
   "photo.revision": "Edit {n}",
