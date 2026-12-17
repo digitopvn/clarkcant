@@ -729,12 +729,21 @@ test("more of the reply arriving while the transcript glides down to it is follo
     const start = node.scrollTop;
     // Listened to after the transcript's own listeners, so a step heard here has been reported to them.
     const reported = new Promise<number>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("no step of the glide was reported far from the bottom")), 5_000);
+      let firstMove: { top: number; remaining: number } | undefined;
+      const timer = setTimeout(() => {
+        node.removeEventListener("scroll", onScroll);
+        const geometry = { start, top: node.scrollTop, viewport: node.clientHeight, remaining: distance(), firstMove: firstMove ?? null };
+        reject(new Error(`no step of the glide was reported far from the bottom (${JSON.stringify(geometry)})`));
+      }, 5_000);
       const onScroll = (): void => {
-        if (node.scrollTop <= start || distance() <= 48) return;
+        const top = node.scrollTop;
+        if (top <= start) return;
+        const remaining = distance();
+        firstMove ??= { top, remaining };
+        if (remaining <= 48) return;
         node.removeEventListener("scroll", onScroll);
         clearTimeout(timer);
-        resolve(distance());
+        resolve(remaining);
       };
       node.addEventListener("scroll", onScroll);
     });
@@ -742,7 +751,7 @@ test("more of the reply arriving while the transcript glides down to it is follo
     const at = await reported;
     seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[1] })}\n\n`);
     return at;
-  }, [paragraph("đoạn một"), paragraph("đoạn hai")]);
+  }, [glideParagraph(), paragraph("đoạn hai")]);
   expect(reportedAt).toBeGreaterThan(48);
   await expect(page.locator("[data-live]")).toContainText("đoạn hai");
   await settle(page);
@@ -773,9 +782,18 @@ test("a reader's small scroll up while the transcript glides down to the reply i
     const start = node.scrollTop;
     // Listened to after the transcript's own listeners, so a step heard here has been reported to them.
     const stepped = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("no step of the glide was reported far from the bottom")), 5_000);
+      let firstMove: { top: number; remaining: number } | undefined;
+      const timer = setTimeout(() => {
+        node.removeEventListener("scroll", onScroll);
+        const geometry = { start, top: node.scrollTop, viewport: node.clientHeight, remaining: distance(), firstMove: firstMove ?? null };
+        reject(new Error(`no step of the glide was reported far from the bottom (${JSON.stringify(geometry)})`));
+      }, 5_000);
       const onScroll = (): void => {
-        if (node.scrollTop <= start || distance() <= 48) return;
+        const top = node.scrollTop;
+        if (top <= start) return;
+        const remaining = distance();
+        firstMove ??= { top, remaining };
+        if (remaining <= 48) return;
         node.removeEventListener("scroll", onScroll);
         clearTimeout(timer);
         resolve();
@@ -798,7 +816,7 @@ test("a reader's small scroll up while the transcript glides down to the reply i
     if (read === undefined) throw new Error("no row is on screen");
     seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[1] })}\n\n`);
     return read;
-  }, [paragraph("đoạn một"), paragraph("đoạn hai")]);
+  }, [glideParagraph(), paragraph("đoạn hai")]);
   await expect(page.locator("[data-live]")).toContainText("đoạn hai");
   // A follow would glide, so the view is read once it has stopped moving.
   await scroller(page).evaluate(
@@ -975,6 +993,11 @@ async function startReply(page: Page): Promise<void> {
 /** Several lines more of the streamed reply, under `marker`. */
 function paragraph(marker: string): string {
   return ` ${marker}: ${"Một dòng nữa của câu trả lời đang được viết ra. ".repeat(12)}`;
+}
+
+/** Grow the reply several hundred pixels on desktop, within one screen, so even a late scroll report can land mid-glide. */
+function glideParagraph(): string {
+  return paragraph("đoạn một").repeat(3);
 }
 
 /** Several lines more of the streamed reply, drawn. */
