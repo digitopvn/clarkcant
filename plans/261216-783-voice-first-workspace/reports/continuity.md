@@ -238,6 +238,12 @@ Giữ [#868](https://github.com/digitopvn/clarkcant/issues/868) chặn phát hà
 - [#927](https://github.com/digitopvn/clarkcant/pull/927) tại `65e46c94` và [hướng dẫn #221](https://github.com/digitopvn/clarkcant-web/pull/221) đã qua kiểm tra. [#926](https://github.com/digitopvn/clarkcant/issues/926#issuecomment-7819979551) đã đóng. Phải tách ngắt âm thanh khỏi kết quả hủy việc.
 - [#929](https://github.com/digitopvn/clarkcant/issues/929) đang làm trên `codex/795-cancel-target`. Sau khi đã xác nhận lỗi, dùng `corepack pnpm exec vitest run apps/runtime/test/work-cancellation.spec.ts apps/runtime/test/voice-gateway.spec.ts`. Thử lại với hai việc thật ở môi trường cô lập. Kiểm tra không việc nào bị dừng khi chưa rõ đích, lệnh nói nêu số chỉ hủy việc được chọn, câu trả lời trễ không chuyển sang việc mới và việc còn lại vẫn trả dữ liệu. Giữ chặn phát hành sau khi sửa cho đến khi nghiệm thu hai tác nhân thật.
 
+## Cập nhật sau khi sửa lỗi hủy nhầm ngày 18/12/2026
+
+[Kết quả và cách thử trong năm phút](two-workers.md) cập nhật trạng thái #929 ở trên. [#932](https://github.com/digitopvn/clarkcant/pull/932) tại `f22f464b` và [#935](https://github.com/digitopvn/clarkcant/pull/935) tại `1e3ca818` đã qua phép thử chọn một trong hai việc theo số và theo tên. [#933](https://github.com/digitopvn/clarkcant/pull/933) tại `72286513` đã sửa lỗi báo thành công khi nhà cung cấp trả lỗi. Vẫn cần thử với người nói thật và tác nhân lập trình.
+
+[#936](https://github.com/digitopvn/clarkcant/pull/936) tại `0cbb495c` đã giữ đúng tên dự án có dấu gạch nối khi tra cứu. [#868](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7821928072) tiếp tục trên `codex/868-success-correction`. Sau khi tìm thấy dự án, thử “I meant Cedar” và “Thử lại” trước và sau khi tải lại. Kiểm tra phạm vi tìm kiếm ở lượt sau và đối chiếu với một câu trả lời thông thường.
+
 ## Thứ tự tiếp theo
 
 1. Kiểm tra CI, rà soát độc lập và chạy lại trên mã gộp của từng PR. Dùng `corepack pnpm exec vitest run packs/project-work/test packs/browser-playwright/test --maxWorkers=1` và [phép thử bằng giọng nói](../../../docs/voice-live-provider.vi.md). Dùng `ak host gate --` cho lệnh nặng. Kiểm tra hồi quy bằng `corepack pnpm verify:full`.

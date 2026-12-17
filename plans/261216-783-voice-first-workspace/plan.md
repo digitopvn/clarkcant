@@ -5,7 +5,7 @@ title: ClarkCant qua giọng nói
 # ClarkCant qua giọng nói
 
 Cập nhật ngày 18/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
-Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#928](https://github.com/digitopvn/clarkcant/pull/928) tại `1c529fc1`. [#929](https://github.com/digitopvn/clarkcant/issues/929) ghi nhận hai tiến trình thử bị dừng nhầm. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
+Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#936](https://github.com/digitopvn/clarkcant/pull/936) tại `0cbb495c`. Sau sự cố dừng nhầm hai tiến trình ở [#929](https://github.com/digitopvn/clarkcant/issues/929), [hai lượt thử với Pi](reports/two-workers.md) đã hủy đúng một việc theo số hoặc tên. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
 
 | Giai đoạn | Điều kiện qua mốc | Trạng thái |
 | --- | --- | --- |
