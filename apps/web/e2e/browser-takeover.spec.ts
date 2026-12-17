@@ -47,7 +47,8 @@ test("a takeover changes who may act, and a stop ends the session", async ({ pag
   await composer.fill("mở browser giúp tôi");
   await composer.press("Enter");
 
-  const card = page.locator("[data-host-card='browser-session']").last();
+  const cardSelector = "[data-host-card='browser-session']";
+  const card = page.locator(cardSelector).last();
   await expect(card).toBeVisible({ timeout: 20_000 });
 
   // The agent is driving, at the epoch its plan was made under.
@@ -104,11 +105,18 @@ test("a takeover changes who may act, and a stop ends the session", async ({ pag
   expect(captured.height).toBeGreaterThan(0);
   expect(decoded).toEqual(captured);
 
-  // Drawn inside the card at any capture size: a 1280px frame used to run past the card's right edge and be cut off.
-  const box = await card.boundingBox();
-  const drawn = await picture.boundingBox();
-  expect(drawn?.width ?? Infinity).toBeLessThanOrEqual(box?.width ?? 0);
-  expect(drawn?.x ?? -1).toBeGreaterThanOrEqual(box?.x ?? 0);
+  // A 1280px capture used to run past the card's right edge. Measure both rectangles in the same
+  // animation frame because the row and card scale as they enter.
+  const edges = await picture.evaluate((image, selector) => {
+    const session = image.closest(selector);
+    if (session === null) throw new Error("The preview is outside its browser session card");
+    const box = session.getBoundingClientRect();
+    const drawn = image.getBoundingClientRect();
+    return { left: drawn.left, right: drawn.right, cardLeft: box.left, cardRight: box.right };
+  }, cardSelector);
+  expect(edges.right).toBeGreaterThan(edges.left);
+  expect(edges.left).toBeGreaterThanOrEqual(edges.cardLeft);
+  expect(edges.right).toBeLessThanOrEqual(edges.cardRight);
 
   // The moment reads as a time, and the exact instant rides on the `time` element rather than in the sentence.
   const caption = (await frame.locator("figcaption").innerText()).trim();
