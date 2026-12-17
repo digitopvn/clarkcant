@@ -243,7 +243,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   // including after a successful read. Clearing the place or leaving it retires the pick permanently.
   const [picks, setPicks] = useSurfaceViewState<PicturePick[]>("picturePicks", []);
   const activePicks = picks.filter((pick) => values[pick.key] === pick.value);
-  if (activePicks.length !== picks.length) setPicks(activePicks);
+  // While an update is optimistic, a refused departure must be able to restore the earlier photo.
+  // On a fresh authoritative read, discard any picks that no longer belong to the selected place.
+  if (activePicks.length !== picks.length && (readOnly || local?.storedKey !== storedKey)) setPicks(activePicks);
 
   /** An event refused on the page never reaches the node. History stays local even when the graph accepts it. */
   const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): void => {
@@ -254,14 +256,16 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     if (!outcome.ok) return;
     setLocal({ storedKey, values: outcome.values });
     const send = !readOnly && graphBound.has(section.sectionId) ? onIntent : undefined;
-    let onSettled: ((outcome?: PickOutcome) => void) | undefined;
+    // Capture identities now so an acknowledgement cannot discard a newer click on the same photo.
+    const departing = picks.filter((pick) => outcome.changed.includes(pick.key) && outcome.values[pick.key] !== pick.value);
+    let pending: PicturePick | undefined;
     if (event === "media.select" && typeof payload.selectedIndex === "number") {
       const mapped = graphRuleFor(graph, section.sectionId, event)?.steps.find((step) => step.op === "map-field");
       if (mapped !== undefined) {
         const pick = { sectionId: section.sectionId, key: mapped.key, value: outcome.values[mapped.key], selectedIndex: payload.selectedIndex };
         // A snapshot has no pending writes. Its latest local choice replaces the previous one outright.
         setPicks((current) => [pick, ...current.filter((entry) => send !== undefined || entry.sectionId !== section.sectionId)]);
-        onSettled = (outcome = "refused") => setPicks((current) => settlePicturePick(current, pick, outcome));
+        pending = pick;
       }
     }
     const fed = graphFeedsReading(graph, outcome.changed);
@@ -277,7 +281,15 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         return next;
       });
     }
-    send?.({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, onSettled);
+    const settle = (answer: PickOutcome = "refused") => {
+      if (!pending && !departing.length) return;
+      setPicks((current) => {
+        const kept = answer === "refused" ? current : current.filter((entry) => !departing.includes(entry));
+        return pending ? settlePicturePick(kept, pending, answer) : kept;
+      });
+    };
+    if (send) send({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, settle);
+    else settle("accepted");
   };
 
   if (view.tombstone != null) {

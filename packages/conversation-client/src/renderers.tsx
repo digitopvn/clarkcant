@@ -2402,15 +2402,23 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
               <figcaption className="cc-freshness">{alt}</figcaption>
             </figure>
           ))}
-          {next !== current && (
+          {(refs.length > 1 || next !== current) && (
             <div className="cc-carousel-controls">
-              <button type="button" aria-label={t("widgets.carousel.previous")} onClick={() => select(previous)}>
+              <button
+                type="button" aria-label={t("widgets.carousel.previous")}
+                aria-disabled={previous === current || undefined}
+                onClick={() => { if (previous !== current) select(previous); }}
+              >
                 ‹
               </button>
               <span className="cc-freshness" aria-live="polite">
                 {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
               </span>
-              <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select(next)}>
+              <button
+                type="button" aria-label={t("widgets.carousel.next")}
+                aria-disabled={next === current || undefined}
+                onClick={() => { if (next !== current) select(next); }}
+              >
                 ›
               </button>
             </div>

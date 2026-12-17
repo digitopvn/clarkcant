@@ -435,35 +435,43 @@ test.describe("a map linked to survey costs", () => {
       const { live, pin } = await openSurvey(page, history);
       const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
       const saved = page.waitForResponse(LIVE_ROUTE);
+      const original = page.waitForRequest(ACTION_ROUTE);
       await live.getByRole("button", { name: "Hà Nội xa" }).tap();
       expect((await saved).status()).toBe(200);
       await expect(chosen).toHaveAccessibleName("Hà Nội xa");
 
-      const pick = await holdNext(page, ACTION_ROUTE);
-      const refused = page.waitForResponse(ACTION_ROUTE);
-      const refreshed = page.waitForResponse(LIVE_ROUTE);
-      try {
-        await live.getByRole("button", { name: "Hà Nội gần" }).tap();
-        const press = await pick.started;
-        await expect(chosen).toHaveAccessibleName("Hà Nội gần");
-        // Another client saves the original picture again, making the pending pick stale.
-        const other = await request.post(press.url(), {
-          headers,
-          data: {
-            ...(press.postDataJSON() as Record<string, unknown>),
-            invocationId: randomUUID(),
-            input: { event: "media.select", payload: { selectedIndex: 2 } },
-          },
-        });
-        expect(other.status()).toBe(200);
-      } finally {
-        pick.release();
+      for (const next of ["Hà Nội gần", "Đà Nẵng gần", "clear"]) {
+        const pick = await holdNext(page, ACTION_ROUTE);
+        const refused = page.waitForResponse(ACTION_ROUTE);
+        const refreshed = page.waitForResponse(LIVE_ROUTE);
+        try {
+          if (next === "clear") {
+            await live.locator("[data-map-viewport]").press("Escape");
+            await expect(chosen).toHaveCount(0);
+          } else {
+            await live.getByRole("button", { name: next }).tap();
+            await expect(chosen).toHaveAccessibleName(next);
+          }
+          const press = await pick.started;
+          // Another client saves the original picture again, making the pending pick or clear stale.
+          const other = await request.post(press.url(), {
+            headers,
+            data: {
+              ...((await original).postDataJSON() as Record<string, unknown>),
+              expectedRevision: (press.postDataJSON() as { expectedRevision: number }).expectedRevision,
+              invocationId: randomUUID(),
+            },
+          });
+          expect(other.status()).toBe(200);
+        } finally {
+          pick.release();
+        }
+        expect((await refused).status()).toBe(409);
+        expect((await refreshed).status()).toBe(200);
+        await expect(pin.locator("[data-live-notice]")).toBeVisible();
+        await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+        await expect(costs(live)).toHaveText([/Vé tàu/u]);
       }
-      expect((await refused).status()).toBe(409);
-      expect((await refreshed).status()).toBe(200);
-      await expect(pin.locator("[data-live-notice]")).toBeVisible();
-      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
-      await expect(costs(live)).toHaveText([/Vé tàu/u]);
 
       // The next write really lands. Without its reply, the saved city alone cannot confirm either photo.
       await page.route(ACTION_ROUTE, async (route) => {
@@ -488,7 +496,10 @@ test.describe("a map linked to survey costs", () => {
     const carousel = history.locator(".cc-carousel");
     await expect(carousel).toHaveAttribute("data-carousel-index", "1");
     await expect(carousel.locator("img")).toHaveCount(0);
-    await carousel.locator(".cc-carousel-controls button").first().tap();
+    const previous = carousel.locator(".cc-carousel-controls button").first();
+    await previous.press("Enter");
+    await expect(previous).toBeFocused();
+    await expect(previous).toBeDisabled();
     await expect(carousel).toHaveAttribute("data-carousel-index", "0");
     await expect(carousel.locator("img")).toHaveAttribute("alt", "Hà Nội gần");
     await expect(costs(history)).toHaveText([/Vé tàu/u]);
