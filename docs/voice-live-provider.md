@@ -73,6 +73,8 @@ Pi needs a configured worker model and permission to work on the project. It can
 
 After a restart, Clark checks ownership before reporting a copy missing from the conversation. An interrupted edit may have an unknown outcome. Clark leaves the copy in place and does not repeat the edit. If a second sentence interrupts preparation, check whether Pi already started before selecting again.
 
+When Pi reports usage, **Git changes** shows the token count and estimated model cost available for that run. Reloading the conversation or checking the change again does not start another run. These figures exclude speech recognition and playback. A missing estimate means the cost is unknown. Check your provider for billed amounts.
+
 Keep `main` checked out while selecting `dev`. Check the reported copy, the actual change and the unchanged original. Compare the recorded Git result in the conversation, then edit the isolated file again and repeat the comparison. Expect the recorded result to become stale. A verified file change does not establish that the code works. Run the project's checks separately in the isolated copy.
 
 ## Check a quick reply
