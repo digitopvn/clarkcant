@@ -342,6 +342,15 @@ describe("the model turn applies the plan through the adapter", () => {
 
   const websiteTools = () => ["ask_user", "stop_work", "capture_project_homepage", ...alternatives].map(tool);
 
+  it.each(["chat", "voice"] as const)("keeps shared project capture requests on the website tool in %s", (channel) => {
+    for (const text of [
+      "Chụp vài ảnh website và dashboard của Multix để đưa vào README.",
+      "Chụp vài ảnh trang web và bảng điều khiển của Multix để đưa vào README.",
+      "Chụp vài ảnh trang web và bảng điều khiển của Atlas hoặc Multix.",
+      "Chụp vài ảnh website và dashboard của Atlas tại https://other.example.",
+    ]) expect(imageToolScope(text, channel, []), text).toBe("website");
+  });
+
   it.each(["all", "progressive"] as const)("reserves a website capture turn for public review with disclosure %s", async (mode) => {
     const adapter = new CountingAdapter({ script: ["OK", "OK", "OK", "OK"] });
     const turn = await createModelTurn({
