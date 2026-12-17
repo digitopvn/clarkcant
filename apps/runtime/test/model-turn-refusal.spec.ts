@@ -2,17 +2,22 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { type ConversationId, type DataClass, type Principal, ContractViolation } from "@clarkcant/contracts";
 import { type ModelTurnEvent } from "@clarkcant/core";
 import { FakePiAdapter, type ToolDefinition, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle } from "@clarkcant/pi-adapter";
+import { createConversation, getWorkRun, latestMessages } from "@clarkcant/storage";
 
+import { readInbox } from "../src/inbox.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { createAskUserTool, createSearchFilesTool } from "../src/node-tools.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
+import { startBackgroundWork } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { planToolDisclosure } from "../src/tool-disclosure.ts";
+import { createWorkJournal } from "../src/work-journal.ts";
+import { WorkAbort, configureNodeWork, createWorkSupervisor, nodeWork } from "../src/work-supervisor.ts";
 
 /**
  * A turn the provider refused, told the way a person can act on — and answered on another model when one is usable.
@@ -26,6 +31,7 @@ class RefusingAdapter extends FakePiAdapter {
   readonly #models = new Map<string, string>();
   /** The models whose provider refuses every turn, by `provider/id`, with what it says. */
   readonly refusing = new Map<string, string>();
+  partialReply = "";
   /** Every model a turn was prompted on, in order. */
   readonly prompted: string[] = [];
 
@@ -45,8 +51,11 @@ class RefusingAdapter extends FakePiAdapter {
     this.prompted.push(model);
     const refusal = this.refusing.get(model);
     if (refusal === undefined) return await super.prompt(sessionId, text);
-    // Settled with nothing written, as Pi does after a refusal; the refusal arrives as an event.
-    for (const listener of this.#listeners.get(sessionId) ?? []) listener({ type: "error", sessionId, message: refusal });
+    // Pi can stream some text before the error event and still resolve the prompt.
+    for (const listener of this.#listeners.get(sessionId) ?? []) {
+      if (this.partialReply !== "") listener({ type: "text-delta", sessionId, delta: this.partialReply });
+      listener({ type: "error", sessionId, message: refusal });
+    }
   }
 }
 
@@ -90,8 +99,75 @@ async function build(options: {
       },
       (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
     );
-  return { adapter, ask, failure };
+  return { adapter, ask, failure, turn };
 }
+
+describe("a background turn the provider refused", () => {
+  it.each(["", "unfinished answer"])("records one failure and reports only the redacted error after streaming %j", async (partial) => {
+    const { adapter, turn } = await build({});
+    adapter.partialReply = partial;
+    adapter.refusing.set("anthropic/claude-opus-5-5", "quota exhausted for /opt/worker/keys.json with Bearer test-token-12345");
+    const dir = mkdtempSync(join(tmpdir(), "clark-background-refusal-"));
+    const services = bootNodeServices({ dataDir: dir, label: "background refusal" });
+    const { db, identity } = services.runtime;
+    const { now } = services.conductor;
+    const previous = nodeWork();
+    const journal = createWorkJournal({ db, nodeId: identity.nodeId, machineBootId: undefined });
+    const work = configureNodeWork(createWorkSupervisor({ journal }));
+    try {
+      services.turnControl = turn;
+      createConversation(db, { conversationId: CONVERSATION, homeNodeId: identity.nodeId, at: now() });
+      const principal: Principal = { kind: "user", principalId: identity.ownerPrincipalId, nodeId: identity.nodeId };
+      const started = startBackgroundWork(services, principal, now, CONVERSATION, "Read today's log");
+      if ("refusal" in started) throw new Error(started.refusal);
+      await vi.waitFor(() => expect(work.background().running).toBe(0));
+      expect(getWorkRun(db, started.sessionId)?.state).toBe("failed");
+      const { notices } = readInbox(services, now());
+      expect(notices).toMatchObject([{
+        severity: "error", subject: { kind: "background-work", workId: started.sessionId },
+        body: expect.stringContaining("quota exhausted for <path> with [redacted]"),
+      }]);
+      expect(latestMessages(db, CONVERSATION, 10)).toMatchObject([{ blocks: [{ type: "text", content: notices[0]?.body }] }]);
+      expect(JSON.stringify(notices)).not.toMatch(/unfinished answer|keys\.json|test-token/);
+      expect(await turn.stopBackgroundSessions()).toBe(0);
+      expect(() => adapter.listenerCount("fake-session-1")).toThrow(/disposed session/);
+    } finally {
+      await work.drain(1000);
+      configureNodeWork(previous);
+      await turn.dispose();
+      services.runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a refusal local to its worker while another answers and a later turn succeeds", async () => {
+    const adapter = new RefusingAdapter({ script: ["ok", "later answer"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const routes = [CHOSEN];
+    const turn = await createModelTurn({ env: BOOT, cwd: process.cwd(), adapter, backgroundModel: async () => routes.shift() });
+    const run = (workId: string) => turn!.runInBackground({ conversationId: CONVERSATION, principal: PRINCIPAL, text: workId, workId });
+    await Promise.all([expect(run("first")).rejects.toThrow(REFUSAL), expect(run("second")).resolves.toBe("ok")]);
+    await expect(run("later")).resolves.toBe("later answer");
+    await turn!.dispose();
+  });
+
+  it.each(["stopped", "shutdown", "deadline"] as const)("keeps the supervisor's %s reason when Pi also reports an error", async (cause) => {
+    const controller = new AbortController();
+    const reason = new WorkAbort(cause, "work interrupted");
+    class AbortingAdapter extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string): Promise<void> {
+        await super.prompt(sessionId, text);
+        controller.abort(reason);
+      }
+    }
+    const adapter = new AbortingAdapter();
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({ env: BOOT, cwd: process.cwd(), adapter, model: () => CHOSEN });
+    const run = turn!.runInBackground({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "Read logs", signal: controller.signal });
+    await expect(run).rejects.toBe(reason);
+    await turn!.dispose();
+  });
+});
 
 describe("a turn the provider refused", () => {
   it("names the model that ran and carries the provider's reason when nothing else can answer", async () => {
