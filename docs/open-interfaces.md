@@ -304,6 +304,10 @@ The origin stays with the work it started:
   the draft checkout with the recorded diff. Only `current` returns `baseSha` and a dated `code-diff-card` with
   changed README lines and ordered PNG paths. Recheck after editing. A changed diff returns `stale`.
   A mismatched reference, missing access or unsupported layout returns `unavailable`.
+- A verified image draft can carry two plain text blocks after the host's review card in the same message.
+  Expand **README draft location** to see the folder and branch recorded when the draft finished. These
+  values remain in the transcript after Undo. They are not proof that the folder still exists or authority
+  to open it. Keep separate recovery warnings visible.
 - To preview the added images, send the same binding to `POST /tasks/{taskId}/readme-preview`. The
   [no-store response](../packages/contracts/src/surfaces.ts) has `version: 1`. Only `status: "current"` includes
   the recorded diff `digest` and ordered `images`. Each entry has `path`, `alt`, `attachmentId`, `sha256` and

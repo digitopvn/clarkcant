@@ -314,6 +314,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   có thời điểm kiểm tra, các dòng README đã đổi và đường dẫn ảnh PNG theo thứ tự. Hãy kiểm tra lại sau khi sửa.
   Nếu bản diff đã đổi, kết quả là `stale`. Nếu tham chiếu không khớp, thiếu quyền hoặc cấu trúc không được hỗ trợ,
   kết quả là `unavailable`.
+- Với bản nháp có ảnh đã được xác minh, sau thẻ kiểm tra của máy chủ có thể có hai khối văn bản thuần trong
+  cùng tin nhắn. Mở **Vị trí bản nháp README** để xem thư mục và nhánh được ghi lại khi tạo xong bản nháp.
+  Sau khi hoàn tác, hai giá trị này vẫn còn trong cuộc trò chuyện. Chúng không xác nhận thư mục còn tồn tại
+  hay cấp quyền mở thư mục. Luôn hiển thị các cảnh báo khôi phục riêng.
 - Để xem trước ảnh vừa thêm, gửi nguyên tham chiếu đến `POST /tasks/{taskId}/readme-preview`.
   [Phản hồi](../packages/contracts/src/surfaces.ts) dùng `version: 1` và `Cache-Control: no-store`.
   Chỉ `status: "current"` trả về mã băm `digest` của bản diff và danh sách `images` theo thứ tự. Mỗi mục có
