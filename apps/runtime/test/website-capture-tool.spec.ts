@@ -22,6 +22,8 @@ import { captureRequest, createWebsiteCaptureTool, websiteCaptureGoal, websiteCa
 const { it, settled } = trackedTests(45_000);
 const conversationId = conversationIdSchema.parse("conv_website");
 const request = "Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.";
+const sharedName = "Chụp vài ảnh website và dashboard của Multix để đưa vào README.";
+const sharedNameVi = "Chụp vài ảnh trang web và bảng điều khiển của Multix để đưa vào README.";
 let root: string;
 let services: NodeServices;
 let projects: ProjectFinderDeps;
@@ -141,6 +143,38 @@ it("enables a private handoff only for the original explicit dashboard request",
   expect(asks(request, { authorNodeId: "node_other" as never })).toBeUndefined();
   index("Multix", "second");
   expect(asks(request)).toBeUndefined();
+});
+
+it("binds both views to one exact trailing Vietnamese project name in voice and chat", () => {
+  index();
+  index("Atlas");
+  for (const surface of ["voice", "composer"] as const) {
+    for (const text of [sharedName, sharedNameVi]) {
+      const id = message(text, { surface });
+      expect(captureRequest(projects, conversationId, principalId, id, "Multix"), text)
+        .toMatchObject({ multiple: true, dashboard: true, readme: true });
+      expect(requested(id, "Atlas")).toBeUndefined();
+    }
+  }
+  const id = message("Chụp ảnh trang web và dashboard của Atlas.");
+  expect(captureRequest(projects, conversationId, principalId, id, "Atlas"))
+    .toMatchObject({ multiple: false, dashboard: true, readme: false });
+  for (const text of [
+    "Chụp vài ảnh website của Atlas và dashboard của Multix để đưa vào README.",
+    "Chụp vài ảnh website và dashboard của Multix hoặc Atlas.",
+    "Chụp vài ảnh trang web và bảng điều khiển của Multix và Atlas.",
+    "Đừng chụp vài ảnh website và dashboard của Multix.",
+    "Chụp vài ảnh website và không chụp dashboard của Multix.",
+    "Chụp vài ảnh website và dashboard của Multix tại https://other.invalid.",
+    "Chụp vài ảnh website và dashboard của Multix.invalid.",
+    "Chụp vài ảnh website và dashboard để đưa vào README.",
+  ]) {
+    const invalid = message(text);
+    expect(requested(invalid), text).toBeUndefined();
+    expect(requested(invalid, "Atlas"), text).toBeUndefined();
+  }
+  index("Multix", "second");
+  expect(requested(message(sharedNameVi))).toBeUndefined();
 });
 
 it("accepts only a local, credential-free startup binding outside the target checkout", async () => {
@@ -337,6 +371,8 @@ it("queues one review-only task for a mixed voice request, retaining neither a c
 
 for (const [text, pair] of [
   [request, true], ["Chụp vài ảnh trang web của Multix.", true],
+  [sharedName, true], [sharedNameVi, true], ["Chụp ảnh website và dashboard của Multix.", false],
+  ["Chụp vài ảnh trang chủ và bảng điều khiển của dự án Multix.", false],
   ["Take some screenshots of the Multix website.", true],
   ["Take a screenshot of the Multix website.", false], ["Chụp vài ảnh trang chủ của Multix.", false],
   ["Take several screenshots of the Multix homepage.", false],

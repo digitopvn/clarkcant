@@ -44,13 +44,16 @@ function directCapture(text: string, name: string) {
   const action = /^(?:(?:take|capture) (?:(?:a|one|a few|some|several) )?screen ?shots? of |screenshot |capture |chụp (?:(?:một vài|một số|mấy|vài|một) )?(?:(?:ảnh|hình)(?: màn hình)? |màn hình |screen ?shots? )?(?:của )?)/u.exec(request);
   if (!action) return false;
   const requested = request.slice(action[0].length);
-  const subject = requested
-    .replace(/ (?:(?:for|to (?:add|put)(?: them| it)? (?:in|into|to)|and add (?:them|it) to) (?:the )?|(?:để )?(?:(?:đưa|thêm|chèn) )?vào )read ?me(?:\.md)?$/u, "")
-    .replace(/ (?:and|và) (?:the )?(?:@(?:['’]s)? )?dashboard$/u, "");
-  const valid = /^(?:the )?(?:@(?:['’]s)? (?:public )?(?:website|site|home ?page)|(?:public )?(?:website|site|home ?page|trang chủ|trang web)(?: công khai)? (?:(?:of|for|của) )?(?:(?:project|dự án) )?@)$/u.test(subject);
+  const target = requested
+    .replace(/ (?:(?:for|to (?:add|put)(?: them| it)? (?:in|into|to)|and add (?:them|it) to) (?:the )?|(?:để )?(?:(?:đưa|thêm|chèn) )?vào )read ?me(?:\.md)?$/u, "");
+  // In Vietnamese a single trailing “của <project>” can qualify both views.
+  const sharedDashboard = /^(?:website|trang web|trang chủ) và (?:dashboard|bảng điều khiển) của (?:dự án )?@$/u.test(target);
+  const subject = target.replace(/ (?:and|và) (?:the )?(?:@(?:['’]s)? )?dashboard$/u, "");
+  const valid = sharedDashboard ||
+    /^(?:the )?(?:@(?:['’]s)? (?:public )?(?:website|site|home ?page)|(?:public )?(?:website|site|home ?page|trang chủ|trang web)(?: công khai)? (?:(?:of|for|của) )?(?:(?:project|dự án) )?@)$/u.test(subject);
   const multiple = /(?:screen ?shots|a few|some|several|một vài|một số|mấy|vài) /u.test(action[0]) &&
     !/(?:home ?page|trang chủ)/u.test(subject);
-  return valid && { multiple, dashboard: /\bdashboard\b/u.test(requested), readme: /\bread ?me\b/u.test(requested) };
+  return valid && { multiple, dashboard: sharedDashboard || subject !== target, readme: target !== requested };
 }
 
 /** Re-read this exact accepted message, including on replay after an approval. Neither the model
