@@ -1,6 +1,7 @@
-import { type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal, readmeReviewBindingSchema } from "@clarkcant/contracts";
+import { gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal, readmeReviewBindingSchema } from "@clarkcant/contracts";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
+import { checkGitObservation } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { ownerHostText } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
@@ -168,7 +169,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   }
 
   if (segments.length === 3 && segments[0] === "tasks" && request.method === "POST" &&
-    (segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
+    (segments[2] === "diff-status" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
     const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     if (surface !== undefined) {
       const refusal = personOnlyRefusal(surface, request.method, request.path);
@@ -176,13 +177,19 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     }
     const body = readJson(request);
     if (!body.ok) return body.response;
+    if (segments[2] === "diff-status") {
+      const binding = gitObservationBindingSchema.safeParse(body.value);
+      if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
+      return { status: 200, cache: "no-store", body: await checkGitObservation(services, segments[1] ?? "", binding.data) };
+    }
     const binding = readmeReviewBindingSchema.safeParse(body.value);
     if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
     if (segments[2] === "readme-preview") {
       return { status: 200, cache: "no-store", body: await previewReadmeDraft(services, segments[1] ?? "", binding.data) };
     }
-    const handle = segments[2] === "readme-undo" ? undoReadmeDraft : reviewReadmeDraft;
-    return json(200, await handle(services, segments[1] ?? "", binding.data));
+    if (segments[2] === "readme-undo") return json(200, await undoReadmeDraft(services, segments[1] ?? "", binding.data));
+    const review = await reviewReadmeDraft(services, segments[1] ?? "", binding.data, request.query.includeGitObservation === "1");
+    return { status: 200, cache: "no-store", body: review };
   }
 
   /*

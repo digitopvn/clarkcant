@@ -154,6 +154,7 @@ async function reopenDraft() {
   const blocks = messagesSince(db, conversationId, 0).flatMap((message) => message.blocks);
   const summary = blocks.find((block) => block.type === "task-summary-card");
   if (!summary?.readmeReview) throw new Error("The task did not issue a review reference");
+  expect(summary).not.toHaveProperty("gitObservations");
   const binding = summary.readmeReview;
   expect(blocks.some((block) => block.type === "code-diff-card")).toBe(false);
   const request = (action: "review" | "preview" | "undo") => (body: unknown = binding, headers: Record<string, string> = {}) => handleRequest({ services }, {
@@ -272,6 +273,28 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   writeFileSync(join(atlas.path, "README.md"), original);
   writeFileSync(join(tree, "README.md"), readme + "\nThis edit was never reviewed.\n");
   expect((await check()).body).toEqual({ status: "stale", digest: binding.digest });
+  const optIn = await handleRequest({ services }, {
+    method: "POST", path: `/tasks/${task.taskId}/readme-review`, query: { includeGitObservation: "1" },
+    body: JSON.stringify(binding), headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+  });
+  const review = readmeReviewResponseSchema.parse(optIn.body);
+  if (review.status !== "stale" || !review.gitObservation) throw new Error("Missing Git reference after a changed draft");
+  const observation = review.gitObservation;
+  expect(observation).toMatchObject({ ...binding, headSha: atlas.head, baseSha: atlas.head });
+  const compare = (body: unknown = observation) => handleRequest({ services }, {
+    method: "POST", path: `/tasks/${task.taskId}/diff-status`, query: {}, body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+  });
+  expect((await compare({ ...observation, repositoryId: "1".repeat(64) })).body).toEqual({ status: "unavailable" });
+  roots([dataDir]);
+  expect((await compare()).body).toEqual({ status: "unavailable" });
+  roots([join(dir, "projects")]);
+  const compared = await compare();
+  expect(compared.body).toMatchObject({ status: "stale", headSha: atlas.head, digest: expect.not.stringMatching(binding.digest) });
+  expect(JSON.stringify(compared.body)).not.toContain("This edit was never reviewed.");
+  writeFileSync(join(tree, "README.md"), readme);
+  expect((await compare()).body).toMatchObject({ status: "current", digest: binding.digest });
+  writeFileSync(join(tree, "README.md"), readme + "\nThis edit was never reviewed.\n");
   expect((await preview()).body).toEqual(noGallery);
   expect(effectsForTask(db, task.taskId)).toHaveLength(1);
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);

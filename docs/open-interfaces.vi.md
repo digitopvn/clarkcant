@@ -272,6 +272,20 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   quyền chụp cho cả tác vụ gốc lẫn tác vụ chụp lại. `websiteReview` không cấp quyền truy cập. Mỗi thẻ nguồn
   chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
   để xem cả hai ảnh. Ảnh PNG còn lại, thứ tự hiển thị và hạn xem ban đầu đều được giữ nguyên.
+- Kết quả tác vụ do máy chủ ghi có thể kèm một [mốc Git](../packages/contracts/src/surfaces.ts) cho mỗi kho
+  trong `task-summary-card.gitObservations`. Bản nháp có ảnh giữ nguyên thẻ cũ. Gửi tham chiếu xem lại đến
+  `POST /tasks/{taskId}/readme-review?includeGitObservation=1` để nhận `gitObservation` khi bản nháp
+  đã thay đổi và vẫn còn đủ bằng chứng. Nếu bỏ tùy chọn này, phản hồi giữ nguyên định dạng cũ.
+  Để đối chiếu, gửi nguyên một mốc từ một trong hai nguồn đến API dành riêng cho người dùng
+  `POST /tasks/{taskId}/diff-status`. Mục này xác định cuộc trò chuyện, lần chạy cục bộ, phiên bản tác vụ khi
+  được nhận, kho, commit gốc, HEAD, mã băm thay đổi và thời điểm ghi nhận. Trường thừa trả `400`. Yêu cầu có
+  dấu `cli-api`, `mcp` hoặc `relay` nhận `403`. Phản hồi dùng `Cache-Control: no-store`.
+  `current` và `stale` kèm `headSha`, `digest` và `observedAt` tại lần kiểm tra. Commit mới, thay đổi đã hoặc
+  chưa đưa vào vùng chờ và tệp Git chưa theo dõi đều có thể làm kết quả cũ mất hiệu lực. Khi mất tham chiếu,
+  thiếu quyền hoặc không đọc đủ, chỉ trả `unavailable`. Không suy ra mã đã được duyệt, kiểm thử đã qua hoặc
+  đã có quyền gộp. Với bản nháp có ảnh, tùy chọn này xuất hiện khi việc kiểm tra README báo có thay đổi.
+  Tác vụ lập trình tự động trên máy chỉ có kết quả đối chiếu khi đã chạy và lưu được bằng chứng.
+  [Giới hạn hẹn giờ trên máy mới](https://github.com/digitopvn/clarkcant/issues/857) vẫn còn.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,

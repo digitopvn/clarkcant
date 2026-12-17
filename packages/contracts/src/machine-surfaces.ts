@@ -37,8 +37,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   const segments = (path.split("?")[0] ?? "").split("/").filter((segment) => segment !== "");
   const [first, second, third, fourth, fifth, sixth] = segments;
-  // A private draft preview belongs to the person. The diff is never returned through a model or relay.
-  if (verb === "POST" && first === "tasks" && (third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
+  // Private comparisons and draft previews belong to the person.
+  if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
   // PUT /preferences/maps.tilePolicy and POST /preferences/maps.tilePolicy/undo: which host every map on the node may
   // fetch tiles from, and so tell what it shows. An AI client that could name that host could widen the node's reach.
   // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.

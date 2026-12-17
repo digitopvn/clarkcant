@@ -15,6 +15,8 @@ import type {
   DecisionProviderId,
   DecisionProviderSelection,
   DecisionProviderView,
+  GitObservationBinding,
+  GitObservationResponse,
   GraphSemanticState,
   LayoutNode,
   MapTilePolicyView,
@@ -54,6 +56,8 @@ import {
   effectReconcileResponseSchema,
   feedbackPrepareResponseSchema,
   feedbackPublishResponseSchema,
+  gitObservationBindingSchema,
+  gitObservationResponseSchema,
   type FeedbackPrepareResponse,
   type FeedbackPublishResponse,
   type FeedbackPublishIntent,
@@ -1068,6 +1072,11 @@ export class GatewayClient {
     this.#token = options.token;
     this.#fetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.#appVersion = options.appVersion;
+  }
+
+  /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */
+  get hasToken(): boolean {
+    return this.#token.trim().length > 0;
   }
 
   /**
@@ -2150,13 +2159,32 @@ export class GatewayClient {
     return this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
   }
 
+  /** Compare both identifiers. Edits in a checkout can change the diff without moving HEAD. */
+  async checkGitObservation(taskId: string, binding: GitObservationBinding, signal: AbortSignal): Promise<GitObservationResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const recorded = gitObservationBindingSchema.parse(binding);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/diff-status`;
+    const answer = gitObservationResponseSchema.parse(await this.#call("POST", path, recorded, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    }));
+    if (answer.status === "unavailable") return answer;
+    const matches = answer.headSha === recorded.headSha && answer.digest === recorded.digest;
+    return matches === (answer.status === "current") ? answer : { status: "unavailable" };
+  }
+
   /** Read only the draft the host recorded on this task. A different digest cannot stand in for it. */
   async reviewReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeReviewResponse> {
     const recorded = readmeReviewBindingSchema.parse(binding);
     const answer = readmeReviewResponseSchema.parse(
-      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review`, recorded, signal === undefined ? {} : { signal }),
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review?includeGitObservation=1`, recorded, signal === undefined ? {} : { signal }),
     );
     if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    if (answer.status === "stale" && answer.gitObservation) {
+      const git = answer.gitObservation;
+      if (git.conversationId !== recorded.conversationId || git.runId !== recorded.runId ||
+          git.taskRevision !== recorded.taskRevision || git.digest !== recorded.digest ||
+          git.baseSha !== git.headSha) return { status: "unavailable" };
+    }
     return answer;
   }
 

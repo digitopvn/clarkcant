@@ -68,6 +68,8 @@ export interface HostText {
   duration: (ms: number) => string;
   /** Receipts for decisions and for tasks. */
   tasks: {
+    gitTitle: string;
+    gitSummary: string;
     draftTitle: string;
     draftFiles: string;
     draftUndone: string;
@@ -466,6 +468,8 @@ const VI: HostText = {
   },
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
+    gitTitle: "Thay đổi trong Git",
+    gitSummary: "Kiểm tra xem mã nguồn có thay đổi từ khi tác vụ kết thúc không. Kết quả đối chiếu không thay thế việc duyệt mã.",
     draftTitle: "Bản nháp README.md",
     draftFiles: "Các tệp đã thay đổi",
     draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
@@ -795,6 +799,8 @@ const EN: HostText = {
     return `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}`;
   },
   tasks: {
+    gitTitle: "Git changes",
+    gitSummary: "Check whether the code has changed since the task ended. This comparison does not replace a code review.",
     draftTitle: "README.md draft",
     draftFiles: "Changed files",
     draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",

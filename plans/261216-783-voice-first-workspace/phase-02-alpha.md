@@ -17,4 +17,10 @@ Với #800, dùng cấu hình cục bộ do chủ máy chọn lúc khởi độn
 - Ràng buộc ảnh có che với máy, tài khoản chủ máy, hội thoại, tác vụ và phiên bản mã gốc. Chỉ chuyển đúng một PNG đã được chủ máy chấp thuận và giữ tạm đến khi hết hạn. Dùng thẻ xem trước của ứng dụng. Người dùng vẫn phải chọn đính kèm và gửi yêu cầu sửa README riêng.
 - Kiểm tra sai phiên, thay đổi mã, chính sách từ chối, hủy khi đăng nhập, ngắt kênh, gửi lặp, chiếu lại sau khi khởi động và hết hạn. Thử đăng nhập bằng phiên cục bộ dùng một lần, so khớp điểm ảnh sau che, ảnh đính kèm và bản nháp. Dừng toàn cục phải hủy phần chờ mà không làm mất ảnh công khai. Bỏ tham số khởi động và khởi động lại để ngừng tính năng này.
 
+### Kiểm tra kết quả lập trình đã lưu
+
+Với UX-15 của #795, dùng [giao diện kiểm tra Git](../../docs/open-interfaces.vi.md) để đối chiếu đúng lần chạy và kho mã, không cho máy khách gửi đường dẫn hoặc đọc bản vá qua thao tác này. Đổi riêng nội dung rồi đổi riêng HEAD, kiểm tra cả bàn phím và cảm ứng. Thử sai chủ máy, sai cuộc trò chuyện, đổi quyền, xóa thư mục và hoàn tác. Không thực hiện lại tác vụ. Nếu cần tắt, bỏ nút kiểm tra và giữ nguyên nội dung báo cáo cũ.
+
+Với [#857](https://github.com/digitopvn/clarkcant/issues/857), lần theo bộ hẹn giờ từ `packages/core/src/automation.ts` đến `apps/runtime/src/automation-service.ts` và `task-dispatch.ts`. Chỉ xét tác vụ cục bộ có phạm vi và chủ sở hữu xác định. Kiểm tra lại quyền trước khi chạy sau khi chờ. Thử trên hồ sơ mới với kho dùng một lần và Pi thật, sau đó thử thiếu xác thực, thay đổi quyền, từ chối, khởi động lại và giao lặp. Không đổi cờ sẵn sàng chung, không gọi mô hình lúc khởi động. Khi thiếu điều kiện, giữ tác vụ ở trạng thái chờ có giải thích.
+
 Khi phải dừng, giữ bản nháp và trạng thái từng ảnh. Khôi phục theo ID và hàm băm trước khi ghi tiếp. Tách kiểm chứng máy thật #3 và hai máy #5.

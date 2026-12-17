@@ -625,6 +625,26 @@ export const readmeReviewBindingSchema = z.strictObject({
 });
 export type ReadmeReviewBinding = z.infer<typeof readmeReviewBindingSchema>;
 
+const gitObjectIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+
+/** Recorded Git state for one managed repository. No checkout path or permission to act. */
+export const gitObservationBindingSchema = readmeReviewBindingSchema.extend({
+  repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+  baseSha: gitObjectIdSchema,
+  headSha: gitObjectIdSchema,
+  observedAt: instantSchema,
+});
+export type GitObservationBinding = z.infer<typeof gitObservationBindingSchema>;
+
+export const gitObservationResponseSchema = z.union([
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({
+    status: z.enum(["current", "stale"]), headSha: gitObjectIdSchema,
+    digest: digestSchema, observedAt: instantSchema,
+  }),
+]);
+export type GitObservationResponse = z.infer<typeof gitObservationResponseSchema>;
+
 /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
 const websitePreviewBinding = z.strictObject({
   version: z.literal(1),
@@ -648,6 +668,7 @@ const sectionShot = z.strictObject({ slot: z.literal("section"), preview: websit
 export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
   readmeReview: readmeReviewBindingSchema.optional(),
+  gitObservations: z.array(gitObservationBindingSchema).min(1).max(8).optional(),
   websitePreview: websitePreviewBinding.optional(),
   websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
   owner: z.literal("host"),
@@ -743,21 +764,24 @@ export const codeDiffCardSchema = z.strictObject({
   updatedAt: instantSchema,
 });
 
-export const readmeUndoResponseSchema = z.discriminatedUnion("status", [
+const readmeEndStates = [
   z.strictObject({ status: z.literal("undoing"), digest: digestSchema }),
   z.strictObject({ status: z.literal("undone"), digest: digestSchema }),
-  z.strictObject({ status: z.literal("stale"), digest: digestSchema }),
   z.strictObject({ status: z.literal("unavailable") }),
-]);
+] as const;
+const staleDraft = z.strictObject({ status: z.literal("stale"), digest: digestSchema });
+
+export const readmeUndoResponseSchema = z.discriminatedUnion("status", [...readmeEndStates, staleDraft]);
 export type ReadmeUndoResponse = z.infer<typeof readmeUndoResponseSchema>;
 
 export const readmeReviewResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({
-    status: z.literal("current"), digest: digestSchema, baseSha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    status: z.literal("current"), digest: digestSchema, baseSha: gitObjectIdSchema,
     card: codeDiffCardSchema,
     undoAvailable: z.boolean().optional(),
   }),
-  ...readmeUndoResponseSchema.options,
+  ...readmeEndStates,
+  staleDraft.extend({ gitObservation: gitObservationBindingSchema.optional() }),
 ]);
 export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
 
