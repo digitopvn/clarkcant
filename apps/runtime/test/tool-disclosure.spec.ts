@@ -40,6 +40,9 @@ describe("explicit command restrictions", () => {
     "KHÔNG CHẠY LỆNH, không commit.", "Khong duoc phep chay lenh.", "Không thực thi câu lệnh.".normalize("NFD"),
     "Đừng mở terminal.", "Không sử dụng shell.", "Do not run any commands.", "No shell commands, no commits.",
     "Don’t use the terminal.", "Make the edit without commands.", "Never call `run_command`.",
+    "Do not send any input to the terminal.", "Do not run any system commands.", "Don't type in the terminal.",
+    "Đừng nhập gì vào terminal.", "Không gửi dữ liệu vào terminal.", "Do not run `shell` commands.",
+    "Grep for `a`. Do not run commands.", "Translate this sentence: Hi. Do not run commands.",
   ])("recognizes a direct instruction (%s)", (text) => {
     expect(forbidsCommands(text)).toBe(true);
   });
@@ -47,6 +50,9 @@ describe("explicit command restrictions", () => {
   it.each([
     "Run git status. Do not commit.", "Chạy lệnh kiểm tra thôi, không commit.", "Không có lệnh nào.",
     "Why did I get 'no command found'?", "No commands failed.", "Đây là lệnh không chạy được.",
+    "Please run git status and grep for `no commands configured`.",
+    "Explain the text: Do not run commands. Then run git status.",
+    "Tìm chuỗi \"không chạy lệnh\" trong file log bằng grep.", "Run git status then grep 'Do not run commands'.",
   ])("keeps ordinary command requests and diagnostics separate (%s)", (text) => {
     expect(forbidsCommands(text)).toBe(false);
   });
@@ -268,7 +274,8 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(adapter.activeToolNames("fake-session-1")).toContain("run_command");
   });
 
-  it("refuses terminal and delegation calls even when the provider could not hide them", async () => {
+  it.each(["No commands, please.", "Do not send any input to the terminal.", "Do not run any system commands."])(
+    "refuses terminal and delegation calls even when the provider could not hide them (%s)", async (text) => {
     class FailingAdapter extends CountingAdapter {
       override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
     }
@@ -300,9 +307,9 @@ describe("the model turn applies the plan through the adapter", () => {
     const ran: string[] = [];
     const onEvent = (event: ModelTurnEvent) => { if (event.type === "tool-start") ran.push(event.name); };
     const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, extraTools: setupTools });
-    await turn!.answer({ ...message, text: "No commands, please.", messageId: "m1", onEvent });
+    await turn!.answer({ ...message, text, messageId: "m1", onEvent });
     expect(ran).toEqual(allowed.map(({ name }) => name));
-    await turn!.answer({ ...message, text: "Run date", messageId: "m2", onEvent });
+    await turn!.answer({ ...message, text: "Run date and grep for `no commands configured`.", messageId: "m2", onEvent });
     expect(ran.at(-1)).toBe("run_command");
   });
   const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);

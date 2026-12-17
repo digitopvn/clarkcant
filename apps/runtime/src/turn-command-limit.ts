@@ -5,8 +5,11 @@
  */
 export function forbidsCommands(text: string): boolean {
   const words = text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
+    // Ignore literal search targets, keeping quoted tool names in actual prohibitions.
+    .replace(/\b(?:grep|search|look|find|tim)(?: for| chuoi)?\s+(?:`[^`\n]+`|"[^"\n]+"|“[^”\n]+”|'[^'\n]+'|‘[^’\n]+’)/gu, " ")
+    .replace(/\b(?:explain|translate) (?:the|this) (?:text|sentence|phrase): *[^,.!?;\n]+/gu, " ")
     .replace(/['’`]/gu, "").replace(/[-\s]+/gu, " ").trim();
-  return VI_BAN.test(words) || EN_BAN.test(words) || NO_COMMANDS.test(words);
+  return VI_BAN.test(words) || EN_BAN.test(words) || NO_COMMANDS.test(words) || TERMINAL_INPUT_BAN.test(words);
 }
 
 const VI_BAN = new RegExp(
@@ -17,7 +20,11 @@ const VI_BAN = new RegExp(
 const EN_BAN = new RegExp(
   "\\b(?:do not|dont|never|must not|mustnt|without|avoid|no) " +
   "(?:run(?:ning)?|execut(?:e|ing)|us(?:e|ing)|issu(?:e|ing)|call(?:ing)?|open(?:ing)?|typ(?:e|ing)) " +
-  "(?:any |a |the |more |any more )?(?:commands?|scripts?|shell|terminal|bash|powershell|cli|run_command|terminal_run|terminal_open)\\b", "u",
+  "(?:any |a |the |more |any more )?(?:system )?(?:commands?|scripts?|shell|terminal|bash|powershell|cli|run_command|terminal_run|terminal_open)\\b", "u",
+);
+const TERMINAL_INPUT_BAN = new RegExp(
+  "\\b(?:(?:do not|dont|never|must not|mustnt) (?:type|send|enter|write)(?: any)?(?: input| anything| text)?" +
+  " (?:in|into|to)(?: the)?|(?:dung|khong(?: duoc)?) (?:nhap|gui|go)(?: gi| du lieu)? vao) (?:terminal|shell)\\b", "u",
 );
 // Keep diagnostics such as "no command found" distinct from a standalone prohibition.
 const NO_COMMANDS = new RegExp(
@@ -28,7 +35,8 @@ const NO_COMMANDS = new RegExp(
 /**
  * Restrict disclosure and dispatch independently. An unclassified tool or a general
  * purpose worker could run a command on the model's behalf. Keep typed host actions
- * with no command path, including the file-only path checked by create_automation.
+ * that do not accept arbitrary commands. File-only operations can use host-managed
+ * Git, including the scoped timer path checked by create_automation.
  */
 const WITHOUT_COMMANDS = new Set([
   "ask_user", "ask_user_question", "request_secret", "remember", "search_history", "read_attachment", "show_view",
