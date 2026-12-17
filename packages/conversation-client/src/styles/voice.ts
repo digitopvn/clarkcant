@@ -103,6 +103,8 @@ export const VOICE_CSS = `
   padding: var(--cc-space-md) var(--cc-space-lg);
   border-bottom: var(--cc-line, 1px solid) var(--cc-border);
 }
+.cc-voice-head .cc-brand:has([data-voice-project]) { min-width: 0; max-width: 55%; }
+[data-voice-project] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-voice-status {
   display: flex; align-items: center; gap: var(--cc-space-xs);
   color: var(--cc-text-muted); font-size: var(--cc-text-label);
@@ -128,7 +130,8 @@ export const VOICE_CSS = `
 .cc-voice-sub { margin: 0; color: var(--cc-text-muted); }
 .cc-voice-sub[data-voice-attachments] { max-width: min(52ch, 100%); overflow-wrap: anywhere; font-size: var(--cc-text-body-sm); }
 /* Keep the first row reachable when the picker and transcript outgrow a small screen. */
-.cc-voice-body:has([data-voice-attachments]) { justify-content: safe center; }
+.cc-voice-body:has([data-voice-attachments]), .cc-voice:has([data-voice-project]) .cc-voice-body { justify-content: safe center; }
+.cc-voice:has([data-voice-project]) .cc-voice-sub { max-width: 48ch; }
 .cc-voice-picks {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--cc-space-sm);
   width: min(100%, 32rem); flex: none;
@@ -177,7 +180,7 @@ export const VOICE_CSS = `
   padding: var(--cc-space-lg) var(--cc-space-lg) var(--cc-space-xxl);
 }
 @media (max-width: 480px) {
-  .cc-voice:has([data-voice-attachments]) .cc-voice-controls {
+  .cc-voice:has([data-voice-attachments], [data-voice-project]) .cc-voice-controls {
     gap: var(--cc-space-sm); padding-inline: var(--cc-space-sm);
   }
 }

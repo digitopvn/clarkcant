@@ -81,6 +81,29 @@ export const composerReferencesSchema = z.strictObject({
 });
 export type ComposerReferences = z.infer<typeof composerReferencesSchema>;
 
+/** One chosen project for the first spoken code lookup. The node verifies the label, identity and Git refs locally. */
+export const VOICE_PROJECT_SELECTION_VERSION = 1;
+export const voiceProjectSelectionSchema = z.strictObject({
+  version: z.literal(VOICE_PROJECT_SELECTION_VERSION),
+  conversationId: idSchema,
+  projectId: idSchema,
+  label: labelSchema,
+  revision: z.uuid(),
+});
+export type VoiceProjectSelection = z.infer<typeof voiceProjectSelectionSchema>;
+
+export const voiceProjectCheckSchema = z.strictObject({
+  type: z.literal("check-voice-project"),
+  requestId: z.uuid(),
+  revision: z.uuid(),
+});
+export const voiceProjectCurrentSchema = z.strictObject({
+  type: z.literal("voice-project-current"),
+  requestId: z.uuid(),
+  revision: z.uuid(),
+  current: z.boolean(),
+});
+
 /** The two characters that open the picker. */
 export const composerTriggerSchema = z.enum(["/", "@"]);
 export type ComposerTrigger = z.infer<typeof composerTriggerSchema>;

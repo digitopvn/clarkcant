@@ -3,10 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { ConversationComposerBar, type ConversationComposerBarProps } from "../src/ConversationComposerBar.tsx";
+import { liveReferences } from "../src/composer-trigger.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
+import type { ChosenReference } from "../src/use-composer-references.ts";
 
-function composer(locale: "en" | "vi", chips: ConversationComposerBarProps["chips"] = []): string {
+function composer(
+  locale: "en" | "vi",
+  chips: ConversationComposerBarProps["chips"] = [],
+  { draft = "", chosen = [], busy = false, voiceOpening = false }:
+    { draft?: string; chosen?: ChosenReference[]; busy?: boolean; voiceOpening?: boolean } = {},
+): string {
   const props: ConversationComposerBarProps = {
     composerWrap: createRef(),
     composerInput: createRef(),
@@ -17,10 +24,18 @@ function composer(locale: "en" | "vi", chips: ConversationComposerBarProps["chip
     chips,
     onMoveChip: () => undefined,
     onRemoveChip: () => undefined,
-    draft: "",
+    draft,
+    references: {
+      chosen, live: liveReferences(draft, chosen), open: false, trigger: undefined, suggestions: [], failed: undefined,
+      loading: false, activeIndex: 0, full: false, setActiveIndex: () => undefined, leave: () => undefined,
+      setComposing: () => undefined, track: () => undefined, remove: () => undefined, choose: () => undefined,
+      insert: () => "added", clear: () => undefined, onKeyDown: () => false,
+    },
     setDraft: () => undefined,
     placeholder: "",
-    busy: false,
+    busy,
+    voiceOpening,
+    onOpenVoiceWithProject: () => undefined,
     onSubmit: () => undefined,
     onStop: () => undefined,
     onOpenVoice: () => undefined,
@@ -49,6 +64,30 @@ function voiceButton(html: string): string {
  */
 describe("the composer's voice button", () => {
   const ready = { id: "chip_1", filename: "nháp.txt", mime: "text/plain", sizeBytes: 8, state: "ready", attachmentId: "att_z" } as const;
+  const chosen: ChosenReference[] = [
+    { key: "project:1", ref: { kind: "project", projectId: "proj_first", label: "Atlas" } },
+    { key: "file:1", ref: { kind: "file", projectId: "proj_first", label: "Atlas/work.ts", path: "work.ts" } },
+  ];
+
+  it.each(["en", "vi"] as const)("offers a separate lookup beside one live project in %s", (locale) => {
+    const draft = "Unsent text @Atlas ";
+    const html = composer(locale, [], { draft, chosen });
+    expect(html).toContain(CATALOGS[locale]["composer.references.voiceProject"]);
+    expect(html).toContain('data-voice-project-open="true" aria-description="@Atlas"');
+    expect(html).not.toContain("proj_first");
+    expect(voiceButton(html)).toBe(voiceButton(composer(locale)));
+    for (const guard of [{ busy: true }, { voiceOpening: true }]) {
+      expect(composer(locale, [], { draft, chosen, ...guard })).toMatch(/data-voice-project-open="true"[^>]*disabled/u);
+    }
+  });
+
+  it("needs an actual project chip on its own, without files or other live references", () => {
+    expect(composer("en", [], { draft: "@Atlas" })).not.toContain("data-voice-project-open");
+    for (const draft of ["", "@Atlas/work.ts", "@Atlas @Atlas/work.ts"]) {
+      expect(composer("en", [], { draft, chosen })).not.toContain("data-voice-project-open");
+    }
+    expect(composer("en", [ready], { draft: "@Atlas", chosen })).not.toContain("data-voice-project-open");
+  });
 
   it.each(["en", "vi"] as const)("offers an explicit voice action beside ready files in %s", (locale) => {
     expect(composer(locale)).not.toContain("data-voice-attachments-open");

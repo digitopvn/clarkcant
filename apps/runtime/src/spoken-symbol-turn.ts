@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import type { QuestionOption, TurnOrigin } from "@clarkcant/contracts";
-import { decideExecution, readExecutionPolicy, type UserMessageInput } from "@clarkcant/core";
+import type { UserMessageInput } from "@clarkcant/core";
 import { inspectSymbolLocations } from "@clarkcant/project-work";
 import { latestMessages, messageById } from "@clarkcant/storage";
 import type { spokenSymbolCollisions } from "@clarkcant/voice-adapters";
@@ -10,7 +10,8 @@ import type { spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { actionRunning, beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversation, SYMBOL_QUESTION, type InteractionDeps } from "./interactions.ts";
-import { namedTimerProject } from "./scheduled-project-scope.ts";
+import { namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { mayReadSymbols, selectedProject, type VoiceProject } from "./voice-project.ts";
 import type { NodeServices } from "./services.ts";
 
 type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
@@ -24,15 +25,9 @@ function requestedBranch(text: string) {
   return ending[1];
 }
 
-function mayRead(services: Host, messageId: string) {
-  return decideExecution({
-    policy: readExecutionPolicy(services.conductor, services.runtime.identity.ownerPrincipalId),
-    action: { kind: "effect", category: "read", operationDigest: "sha256:spoken-symbol:" + messageId },
-    intent: { kind: "interactive", origin: "person" },
-  }).kind === "execute";
-}
-
-async function inspect(services: Host, conversationId: string, messageId: string, spellings: string[], cancelled?: AbortSignal) {
+async function inspect(
+  services: Host, conversationId: string, messageId: string, spellings: string[], cancelled?: AbortSignal, pinned?: VoiceProject,
+) {
   const { runtime: { db, identity: { ownerPrincipalId } }, projects } = services;
   const invocationId = SYMBOL_QUESTION + messageId;
   const control = beginActionRun({ invocationId, conversationId });
@@ -42,24 +37,35 @@ async function inspect(services: Host, conversationId: string, messageId: string
     if (signal.aborted) return;
     const message = messageById(db, conversationId, messageId);
     const first = message?.blocks[0];
-    if (message?.surface !== "voice" ||
-        message.blocks.length !== 1 || first?.type !== "text" || !mayRead(services, messageId)) return;
+    if (message?.surface !== "voice" || first?.type !== "text" || !mayReadSymbols(services, messageId)) return;
+    const second = message.blocks[1];
+    const reference = second?.type === "reference" && second.reference.kind === "project" ? second.reference : undefined;
+    if (message.blocks.length !== (reference ? 2 : 1) ||
+        (pinned && !isDeepStrictEqual(pinned.reference, reference))) return;
     const branch = requestedBranch(first.content);
     if (!branch) return;
-    const resolve = () => namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
+    const resolve = () => {
+      const named = () => namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
+      if (!reference) return named();
+      if (!ownerProjectRequest(projects, conversationId, ownerPrincipalId, messageId)) return;
+      // An explicit second target, even one absent from the local index, cannot override a selection.
+      if (/(?:^|[\s"'(])(?:in|trong|project|repository|repo|kho git|dự án|du an)(?=\s|[.,;:!?]|$)|@/iu.test(first.content) &&
+          named()?.projectId !== reference.projectId) return;
+      return selectedProject(services, reference);
+    };
     const target = resolve();
-    if (!target) return;
+    if (!target || (pinned && (target.repositoryId !== pinned.repositoryId || !pinned.heads.has(branch)))) return;
     const observed = await inspectSymbolLocations({
       projectId: target.projectId, root: target.path, branch, spellings, signal,
     });
     if (!observed || observed.repositoryId !== target.repositoryId || observed.branch !== branch || signal.aborted ||
-        !mayRead(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
+        (pinned && pinned.heads.get(branch) !== observed.head) || !mayReadSymbols(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
         !isDeepStrictEqual(latestMessages(db, conversationId, 40).findLast((row) => row.role === "user"), message)) return;
     const { matches, head } = observed;
     if (matches.length > 8 || spellings.some((name) => !matches.some((match) => match.symbol === name))) return;
     // A receipt is bound to the complete set shown, including order and the exact source revision.
     const digest = createHash("sha256").update(JSON.stringify([
-      conversationId, messageId, first.content, target.projectId, observed,
+      conversationId, messageId, first.content, target.projectId, observed, ...(reference ? [reference] : []),
     ])).digest("base64url");
     const options: QuestionOption[] = matches.map(({ symbol, path }, index) => ({
       id: digest + "_" + index, label: (index + 1) + ". " + symbol, description: path,
@@ -78,28 +84,32 @@ export function isSymbolEdit(text: string) {
 
 export function spokenSymbolTurn(
   services: Host, text: string, collisions: ReturnType<typeof spokenSymbolCollisions> | undefined, signal?: AbortSignal,
-): Pick<UserMessageInput, "resolveAccepted"> {
-  if (!collisions?.length || !isSymbolEdit(text)) return {};
-  return { async resolveAccepted(message) {
-    const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
-    const unclear = { text: en
-      ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
-      : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
-    if (collisions.length !== 1 || message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
-    const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates, signal);
-    if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
-    if (!found) return unclear;
-    const { name, branch, options } = found;
-    const prompt = en
-      ? `Which occurrence in ${name} on branch ${branch}? Choose a number. No work has started.`
-      : `Bạn muốn chọn tên nào trong ${name} trên nhánh ${branch}? Hãy chọn theo số. Chưa chạy tác vụ.`;
-    const spoken = prompt + " " + options.map((o) => o.label + ", " + o.description).join(". ");
-    const built = buildQuestionCard(services.conductor, {
-      question: prompt, kind: "single-choice", options, voicePrompt: spoken.length <= 500 ? spoken : prompt,
-    });
-    if (!built.ok) return unclear;
-    return { text: prompt, question: { ...built.card, questionId: SYMBOL_QUESTION + message.messageId } };
-  } };
+  voiceProject?: VoiceProject,
+): Pick<UserMessageInput, "resolveAccepted" | "referenceBlocks"> {
+  if (!voiceProject && (!collisions?.length || !isSymbolEdit(text))) return {};
+  return {
+    ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference }] } : {}),
+    async resolveAccepted(message) {
+      const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
+      const unclear = { text: en
+        ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
+        : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
+      if (!isSymbolEdit(text) || collisions?.length !== 1 || message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
+      const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates, signal, voiceProject);
+      if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
+      if (!found) return unclear;
+      const { name, branch, options } = found;
+      const prompt = en
+        ? `Which occurrence in ${name} on branch ${branch}? Choose a number. No work has started.`
+        : `Bạn muốn chọn tên nào trong ${name} trên nhánh ${branch}? Hãy chọn theo số. Chưa chạy tác vụ.`;
+      const spoken = prompt + " " + options.map((o) => o.label + ", " + o.description).join(". ");
+      const built = buildQuestionCard(services.conductor, {
+        question: prompt, kind: "single-choice", options, voicePrompt: spoken.length <= 500 ? spoken : prompt,
+      });
+      if (!built.ok) return unclear;
+      return { text: prompt, question: { ...built.card, questionId: SYMBOL_QUESTION + message.messageId } };
+    },
+  };
 }
 
 /** The voice transcript can show paths locally. The remote reader only needs the differing letters. */

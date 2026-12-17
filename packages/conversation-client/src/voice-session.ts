@@ -1,6 +1,7 @@
 import {
   type AppIntentDecision,
   type VoiceAttachmentSelection,
+  type VoiceProjectSelection,
   type VoiceState,
   VOICE_ATTACHMENT_PICK_LIMIT,
   VOICE_ATTACHMENT_PICK_VERSION,
@@ -12,6 +13,9 @@ import {
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
+  voiceProjectCheckSchema,
+  voiceProjectCurrentSchema,
+  voiceProjectSelectionSchema,
   websiteEditBindingSchema,
   websiteEditRequestSchema,
   websiteReviewSchema,
@@ -130,6 +134,12 @@ export interface VoiceSessionEvents {
   onEnded(recordedMessages: number): void;
 }
 
+export interface VoiceProject {
+  readonly selection: Readonly<VoiceProjectSelection>;
+  /** Whether the original chip has stayed selected in the conversation that opened voice. */
+  readonly current: () => boolean;
+}
+
 export interface StartVoiceSessionOptions {
   /** The node's base URL, as the client already uses it for HTTP. */
   nodeBaseUrl: string;
@@ -140,6 +150,8 @@ export interface StartVoiceSessionOptions {
   attachmentIds?: readonly string[];
   /** The initial files are candidates. Only explicitly picked ones may be used. */
   pickWhileSpeaking?: boolean;
+  /** Only the dedicated project action opts in to one spoken code lookup. */
+  project?: VoiceProject;
   /** The one visible pair at open, plus a local check run only when the node finalizes a retake. */
   websiteReview?: WebsiteReviewSelection;
   /** Local edits can include Undo after an omission, when there is no pair to retake. */
@@ -187,6 +199,13 @@ function sameAttachmentIds(expected: readonly string[], received: unknown): bool
  */
 export async function startVoiceSession(options: StartVoiceSessionOptions): Promise<VoiceSession> {
   options.signal?.throwIfAborted();
+  const project = options.project;
+  const projectSelection = project && voiceProjectSelectionSchema.safeParse(project.selection).data;
+  if (project && (!projectSelection || projectSelection.conversationId !== options.conversationId
+    || options.attachmentIds || options.pickWhileSpeaking || options.websiteReview || options.websiteEdit || !project.current())) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+  }
+  let projectAvailable = !!projectSelection;
   const selection = options.attachmentIds === undefined
     ? undefined
     : voiceAttachmentSelectionSchema.safeParse({ version: VOICE_ATTACHMENT_SELECTION_VERSION, attachmentIds: options.attachmentIds });
@@ -311,6 +330,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   const stopCapture = (): void => {
     capturing = false;
     picks = undefined;
+    projectAvailable = false;
     discardReview();
     capture?.disconnect();
     capture = undefined;
@@ -347,6 +367,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
     socket.addEventListener("open", () => {
       if (closed) return;
+      if (project && !project.current()) {
+        fail(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+        return;
+      }
       // The first frame is the credential. It is not in the URL: URLs land in access logs, proxy
       // logs and browser history.
       socket.send(
@@ -356,6 +380,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           playbackVersion: VOICE_PLAYBACK_VERSION,
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
+          ...(projectSelection && { projectSelection }),
           ...(websiteReview && { websiteReview }),
           ...(websiteEdit && { websiteEdit }),
           ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
@@ -380,9 +405,24 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       }
 
       const control = safeJson(event.data);
+      if (project && (control?.["type"] === "denied" || control?.["type"] === "error")
+        && control["code"] === "VOICE_PROJECT_UNAVAILABLE") {
+        const message = CATALOGS[readStoredLocale()]["voice.projectUnavailable"];
+        if (control["type"] === "denied") events.onRefused?.({ code: "VOICE_PROJECT_UNAVAILABLE", message });
+        fail(message);
+        return;
+      }
       switch (control?.["type"]) {
         case "ready": {
           if (ready) return;
+          if (projectSelection && control["projectSelectionVersion"] !== projectSelection.version) {
+            fail(CATALOGS[readStoredLocale()]["voice.projectUnsupported"]);
+            return;
+          }
+          if (project && !project.current()) {
+            fail(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+            return;
+          }
           if (websiteEdit && control["websiteEditVersion"] !== websiteEdit.version) {
             websiteEdit = undefined;
             events.onWebsiteEditUnavailable?.();
@@ -405,6 +445,18 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           void beginCapture().then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
+          return;
+        }
+        case "check-voice-project": {
+          if (!projectSelection || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          // Even a malformed check consumes the opening. A later request cannot claim another utterance.
+          const available = projectAvailable;
+          projectAvailable = false;
+          const check = voiceProjectCheckSchema.safeParse(control).data;
+          if (!check) return;
+          const current = available && check.revision === projectSelection.revision
+            && !muted && !options.signal?.aborted && project?.current() === true;
+          socket.send(JSON.stringify(voiceProjectCurrentSchema.parse({ ...check, type: "voice-project-current", current })));
           return;
         }
         case "freeze-website-review":
@@ -672,6 +724,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
       if (muted) {
         picks = undefined;
+        projectAvailable = false;
         discardReview();
       }
       // Both layers: the track stops producing and the sender stops sending. A mute that depends

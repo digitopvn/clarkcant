@@ -94,6 +94,7 @@ export const COMPOSER_CSS = `
   .cc-chip-preview { width: 44px; }
   .cc-chip-info { flex-basis: 2rem; }
 }
+.cc-reference-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cc-space-xs); min-width: 0; }
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
 /* Why the files are still here after a command answered: quiet, under the files it is about. */
 .cc-tray-note {

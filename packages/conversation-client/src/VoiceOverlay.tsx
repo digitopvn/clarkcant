@@ -11,7 +11,7 @@ import type { MessageKey } from "./i18n/messages.ts";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
-import type { VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
@@ -182,6 +182,7 @@ export interface VoiceOverlayProps {
   conversationId?: string;
   /** The files chosen at open, independent of later changes in the composer. */
   selectedFiles?: VoiceFiles;
+  selectedProject?: VoiceProject;
   websiteReview?: WebsiteReviewSelection;
   websiteEdit?: WebsiteEditSelection;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
@@ -248,6 +249,7 @@ export function VoiceOverlay({
   client,
   conversationId,
   selectedFiles,
+  selectedProject,
   websiteReview,
   websiteEdit,
   onAttachmentsUsed,
@@ -271,6 +273,7 @@ export function VoiceOverlay({
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
   const fileNoteId = useId();
+  const projectNoteId = useId();
   const endButton = useRef<HTMLButtonElement>(null);
   /**
    * Whether the session is out of the way.
@@ -373,6 +376,7 @@ export function VoiceOverlay({
       .openVoiceSession({
         conversationId,
         signal,
+        ...(selectedProject && { project: selectedProject }),
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
         ...(websiteReview && !selectedFiles && {
@@ -528,7 +532,7 @@ export function VoiceOverlay({
         role="dialog"
         aria-modal="true"
         aria-label={t("voice.dialogLabel")}
-        aria-describedby={selectedFiles === undefined ? undefined : fileNoteId}
+        aria-describedby={selectedProject ? projectNoteId : selectedFiles ? fileNoteId : undefined}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -544,7 +548,11 @@ export function VoiceOverlay({
         <header className="cc-voice-head">
           <div className="cc-brand">
             <Orb size={22} className="cc-orb" label="" {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
-            <span>ClarkCant</span>
+            {selectedProject ? (
+              <bdi id={projectNoteId} data-voice-project="true" title={`@${selectedProject.selection.label}`}>
+                @{selectedProject.selection.label}
+              </bdi>
+            ) : <span>ClarkCant</span>}
           </div>
           <div className="cc-voice-status">
             <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
@@ -573,7 +581,10 @@ export function VoiceOverlay({
                   ? t("voice.micOff")
                   : t("voice.headline.listening")}
           </h1>
-          {live && state !== "connecting" && (!picking || muted) && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
+          {selectedProject && live && !muted && !latestUser && (
+            <p className="cc-voice-sub" role="status">{t("voice.projectHint")}</p>
+          )}
+          {live && state !== "connecting" && ((!picking && !selectedProject) || muted) && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
           {picking ? (
             <VoiceFilePicker
               files={selectedFiles}
@@ -601,7 +612,7 @@ export function VoiceOverlay({
 
           {problem !== undefined && (
             <p className="cc-voice-problem" role="alert" data-voice-problem="true">
-              {problem}{selectedFiles === undefined ? ` — ${effectiveUnblockedBy}` : null}
+              {problem}{!selectedFiles && !selectedProject ? ` — ${effectiveUnblockedBy}` : null}
             </p>
           )}
           {needsKey !== undefined && client !== undefined && (
@@ -734,7 +745,7 @@ export function VoiceOverlay({
             className="cc-voice-action cc-voice-action-end"
             data-voice-end="true"
             ref={endButton}
-            autoFocus={selectedFiles !== undefined && !picking}
+            autoFocus={!!selectedProject || (selectedFiles !== undefined && !picking)}
             aria-label={t("voice.end")}
             onClick={() => {
               endSession();

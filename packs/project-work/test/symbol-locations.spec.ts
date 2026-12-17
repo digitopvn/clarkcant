@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { inspectSymbolLocations, managedRepositoryId } from "../src/index.ts";
+import { inspectSymbolLocations, managedRepositoryId, snapshotSymbolBranches } from "../src/index.ts";
 
 const { it, settled } = trackedTests(60_000);
 const spellings = ["getUserId", "getUserID"];
@@ -32,6 +32,10 @@ function inspect(overrides: Partial<Parameters<typeof inspectSymbolLocations>[0]
   return inspectSymbolLocations({ root, projectId, spellings, signal: new AbortController().signal, ...overrides });
 }
 
+function snapshot(signal = new AbortController().signal) {
+  return snapshotSymbolBranches({ root, projectId, signal });
+}
+
 beforeEach(() => {
   fixture = mkdtempSync(join(tmpdir(), "clarkcant-symbols-"));
   root = join(fixture, "project");
@@ -46,6 +50,46 @@ afterEach(async () => {
   await settled();
   vi.unstubAllEnvs();
   await removeTestDirectory(fixture);
+});
+
+describe("local branch snapshot", () => {
+  it("pins direct, unambiguous branch tips without checking out a branch or following later moves", async () => {
+    const dev = git("rev-parse", "HEAD");
+    git("branch", "feature/dev");
+    writeFileSync(join(root, "src/user.ts"), "getUserID();\n");
+    const main = commit();
+    git("branch", "tagged");
+    git("tag", "tagged");
+    git("branch", "not+spoken");
+    git("symbolic-ref", "refs/heads/alias", "refs/heads/main");
+    git("update-ref", "refs/remotes/origin/remote", main);
+    vi.stubEnv("GIT_DIR", join(fixture, "missing"));
+    const index = readFileSync(join(root, ".git/index"));
+    const first = await snapshot();
+    expect(first).toEqual({
+      repositoryId: managedRepositoryId(projectId, root), heads: new Map([["feature/dev", dev], ["main", main]]),
+    });
+    expect(readFileSync(join(root, ".git/index"))).toEqual(index);
+    expect(git("branch", "--show-current")).toBe("main");
+    git("branch", "-f", "feature/dev", main);
+    expect((await snapshot())?.heads.get("feature/dev")).toBe(main);
+    expect(first?.heads.get("feature/dev")).toBe(dev);
+  });
+
+  it("refuses an incomplete snapshot when the local branch limit is exceeded", async () => {
+    const head = git("rev-parse", "HEAD");
+    const input = Array.from({ length: 512 }, (_, n) => "create refs/heads/topic/" + n + " " + head + "\n").join("");
+    execFileSync("git", ["update-ref", "--stdin"], { cwd: root, input, env });
+    expect(await snapshot()).toBeUndefined();
+  });
+
+  it("drops a cancelled observation before or during metadata checks", async () => {
+    expect(await snapshot(AbortSignal.abort())).toBeUndefined();
+    const controller = new AbortController();
+    const observation = snapshot(controller.signal);
+    controller.abort();
+    expect(await observation).toBeUndefined();
+  });
 });
 
 describe("project symbol locations", () => {
@@ -119,9 +163,11 @@ describe("project symbol locations", () => {
   it("rejects repository metadata that redirects the checkout or borrows an external object store", async () => {
     git("config", "core.worktree", "../src");
     expect(await inspect()).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
     git("config", "--unset", "core.worktree");
     writeFileSync(join(root, ".git/objects/info/alternates"), "../../other/objects\n");
     expect(await inspect()).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
   });
 
   it("rejects a loose object directory redirected beyond the approved repository", async () => {
@@ -140,6 +186,7 @@ describe("project symbol locations", () => {
     renameSync(refs, borrowed);
     symlinkSync(borrowed, refs, process.platform === "win32" ? "junction" : "dir");
     expect(await inspect({ branch: "topic/dev" })).toBeUndefined();
+    expect(await snapshot()).toBeUndefined();
   });
 
   it("checks metadata inside packs before reading a packed commit", async () => {

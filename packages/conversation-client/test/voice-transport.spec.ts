@@ -42,13 +42,15 @@ interface Frame {
  * a stub never sends.
  */
 function harness(attachmentSelectionVersion?: number, {
-  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, sampleRate = 16000, autoEchoPicks = true,
+  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
+  sampleRate = 16000, autoEchoPicks = true,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
   attachmentPickVersion?: number | undefined;
   websiteReviewVersion?: number | undefined;
   websiteEditVersion?: number | undefined;
+  projectSelectionVersion?: number | undefined;
   sampleRate?: number;
   autoEchoPicks?: boolean;
 } = {}): {
@@ -121,7 +123,7 @@ function harness(attachmentSelectionVersion?: number, {
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
             type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
-            websiteReviewVersion, websiteEditVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
           }) });
         });
       }
@@ -186,7 +188,7 @@ function harness(attachmentSelectionVersion?: number, {
 
 async function open(
   h: ReturnType<typeof harness>,
-  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "websiteEdit" | "signal" | "mediaDevices"> = {},
+  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit" | "signal" | "mediaDevices"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -208,6 +210,102 @@ async function open(
     ...options,
   });
 }
+
+describe("one spoken lookup in a chosen project", () => {
+  const conversationId = "conv_project";
+  const revision = crypto.randomUUID();
+  const selection = { version: 1, conversationId, projectId: "proj_first", label: "Atlas", revision } as const;
+  const check = { type: "check-voice-project", requestId: crypto.randomUUID(), revision };
+  const answer = { ...check, type: "voice-project-current" };
+  const project = { selection, current: () => true };
+
+  it("authenticates just the chosen project and echoes one matching check", async () => {
+    const h = harness(undefined, { projectSelectionVersion: 1 });
+    const session = await open(h, { conversationId, project });
+    h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "Fix get user", final: false }));
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", playbackVersion: 1, conversationId, projectSelection: selection }]);
+    h.deliver(JSON.stringify(check));
+    h.deliver(JSON.stringify(check));
+    expect(h.sent.slice(1)).toEqual([{ ...answer, current: true }, { ...answer, current: false }]);
+    await session.end();
+  });
+
+  it("ignores unsolicited checks on the ordinary microphone", async () => {
+    const h = harness(undefined, { projectSelectionVersion: 1 });
+    const session = await open(h, { conversationId });
+    h.deliver(JSON.stringify(check));
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", playbackVersion: 1, conversationId }]);
+    await session.end();
+  });
+
+  it.each([undefined, 2])("never requests microphone access with project support version %s", async (projectSelectionVersion) => {
+    const h = harness(undefined, { projectSelectionVersion });
+    const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
+    await expect(open(h, { conversationId, project, mediaDevices: { getUserMedia } }))
+      .rejects.toThrow(CATALOGS.vi["voice.projectUnsupported"]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(h.contextClosed()).toBe(true);
+  });
+
+  it("rejects invalid, stale or combined selections before auth", async () => {
+    const h = harness(1, { projectSelectionVersion: 1 });
+    const review = websiteReviewSchema.parse({
+      version: 1, taskId: "task_site", cardId: "run_site", conversationId, revision: "rev_1",
+      shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
+    });
+    const invalid = [
+      { conversationId: "conv_other" },
+      { project: { ...project, current: () => false } },
+      { project: { ...project, selection: { ...selection, revision: "" } } },
+      { project: { ...project, selection: { ...selection, draft: "unsent" } } },
+      { attachmentIds: ["att_one"] },
+      { attachmentIds: ["att_one", "att_two"], pickWhileSpeaking: true },
+      { websiteReview: { review, current: () => true } },
+      { websiteEdit: { revision: "rev_1", current: () => true, apply: () => true } },
+    ];
+    for (const conflict of invalid) {
+      await expect(open(h, { conversationId, project, ...conflict })).rejects.toThrow(CATALOGS.vi["voice.projectUnavailable"]);
+    }
+    expect(h.sent).toEqual([]);
+  });
+
+  it.each(["changed", "muted", "dismissed", "malformed", "mismatched"])(
+    "never confirms a %s selection, even on a second check", async (reason) => {
+      let current = true;
+      const h = harness(undefined, { projectSelectionVersion: 1 });
+      const controller = new AbortController();
+      const session = await open(h, { conversationId, project: { selection, current: () => current }, signal: controller.signal });
+      if (reason === "changed") current = false;
+      if (reason === "muted") { session.setMuted(true); session.setMuted(false); }
+      if (reason === "dismissed") controller.abort();
+      const request = reason === "mismatched" ? { ...check, revision: crypto.randomUUID() }
+        : reason === "malformed" ? { ...check, projectId: "proj_other" } : check;
+      h.deliver(JSON.stringify(request));
+      if (reason === "malformed") expect(h.sent).toHaveLength(1);
+      else expect(h.sent.at(-1)).toEqual({ ...answer, revision: request.revision, current: false });
+      current = true;
+      h.deliver(JSON.stringify(check));
+      expect(h.sent.at(-1)).toEqual({ ...answer, current: false });
+      await session.end();
+    },
+  );
+
+  it.each(["error", "denied"])("localizes project %s and stops capture without a fallback", async (type) => {
+    const h = harness(undefined, { projectSelectionVersion: 1 });
+    const onError = vi.fn();
+    const onRefused = vi.fn();
+    await open(h, { conversationId, project }, { onError, onRefused });
+    h.deliver(JSON.stringify({ type, code: "VOICE_PROJECT_UNAVAILABLE", message: "internal detail" }));
+    h.capture(new Float32Array([1]));
+    expect(onError).toHaveBeenCalledExactlyOnceWith(CATALOGS.vi["voice.projectUnavailable"]);
+    if (type === "denied") expect(onRefused).toHaveBeenCalledExactlyOnceWith({
+      code: "VOICE_PROJECT_UNAVAILABLE", message: CATALOGS.vi["voice.projectUnavailable"],
+    });
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(h.audioSent).toEqual([]);
+    expect(h.sent).toHaveLength(1);
+  });
+});
 
 describe("the website review at voice open", () => {
   const review = websiteReviewSchema.parse({

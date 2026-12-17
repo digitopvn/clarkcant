@@ -49,7 +49,7 @@ import { fixturesFor } from "@clarkcant/widget-catalog";
 import { definitionDigest } from "@clarkcant/widget-host";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { artifactRefFromRecord } from "../artifact-broker.ts";
 import { createAskUserQuestionTool } from "../ask-user-question.ts";
@@ -3549,7 +3549,8 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
       principalId: services.runtime.identity.ownerPrincipalId,
       key: "workspace.roots",
       scope: "global",
-      value: [dataDir],
+      // A background scan must retain the same absolute paths as the initial project registration.
+      value: [resolve(dataDir)],
       source: "user",
     },
   );

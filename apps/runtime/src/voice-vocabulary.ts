@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 
 import { type ConversationId, type RecognitionContext, redactSecrets } from "@clarkcant/contracts";
 import { type ApprovedRoot, canonicalRoots, resolveInsideRoots } from "@clarkcant/pi-adapter";
-import { type ProjectRecord, latestMessages, listProjects } from "@clarkcant/storage";
+import { type ProjectRecord, getProject, latestMessages, listProjects } from "@clarkcant/storage";
 import { type VocabularySources, buildRecognitionContext, vocabularyFromText } from "@clarkcant/voice-adapters";
 
 import type { SpeechLocale } from "./application/action-speech.ts";
@@ -43,15 +43,30 @@ const SOURCE_TIMEOUT_MS = 1000;
 
 export interface VoiceVocabularyInput {
   conversationId: ConversationId | undefined;
+  projectId?: string;
   locale: SpeechLocale;
+}
+
+function vocabularyProjects(services: NodeServices, projectId: string | undefined, recentText: readonly string[]) {
+  const { db, identity } = services.runtime;
+  // An explicit selection replaces history even if the project is no longer available.
+  if (projectId !== undefined) {
+    const project = safely(() => getProject(db, projectId), undefined);
+    const active = project?.nodeId === identity.nodeId ? project : undefined;
+    return { active, ranked: active ? [active] : [] };
+  }
+  // One extra row tells us when the bounded lookup cannot rule out a duplicate name.
+  const candidates = safely(() => listProjects(db, identity.nodeId, PROJECTS_SEARCHED + 1), []);
+  const indexed = candidates.slice(0, PROJECTS_SEARCHED);
+  // Choose the mention before checking access. A stale mention must not select an older, unrelated checkout.
+  const active = candidates.length > PROJECTS_SEARCHED ? undefined : conversationProject(indexed, recentText);
+  const ranked = active === undefined ? indexed : [active, ...indexed.filter((project) => project !== active)];
+  return { active, ranked };
 }
 
 /** The session vocabulary. Never rejects: a source that fails is left out, and the glossary alone is a valid context. */
 export async function voiceRecognitionContext(services: NodeServices, input: VoiceVocabularyInput): Promise<RecognitionContext> {
-  const { db, identity } = services.runtime;
-  // One extra row tells us when the bounded lookup cannot rule out a duplicate name.
-  const candidates = safely(() => listProjects(db, identity.nodeId, PROJECTS_SEARCHED + 1), []);
-  const indexed = candidates.slice(0, PROJECTS_SEARCHED);
+  const { db } = services.runtime;
   // Keep the storage order. Both project selection and vocabulary extraction read from the newest end.
   const recentText =
     input.conversationId === undefined
@@ -59,10 +74,8 @@ export async function voiceRecognitionContext(services: NodeServices, input: Voi
       : safely(() => latestMessages(db, input.conversationId as string, RECENT_MESSAGES), [])
           .map((message) => redactSecrets(textOfMessage(message)))
           .filter((text) => text !== "");
-  // Choose the mention before checking access. A stale mention must not select an older, unrelated checkout.
-  const active = candidates.length > PROJECTS_SEARCHED ? undefined : conversationProject(indexed, recentText);
+  const { active, ranked } = vocabularyProjects(services, input.projectId, recentText);
   const roots = currentRoots(services);
-  const ranked = active === undefined ? indexed : [active, ...indexed.filter((project) => project !== active)];
   const checks: Promise<CheckedProject | undefined>[] = [];
   let selected: Promise<CheckedProject | undefined> | undefined;
   for (const project of ranked) {

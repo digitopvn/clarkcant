@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 
 import { type Instant, instantSchema, nodeIdSchema } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
-import { createConversation, migrate, openDatabase, upsertProject } from "@clarkcant/storage";
+import { createConversation, getProject, migrate, openDatabase, upsertProject } from "@clarkcant/storage";
 import { normalizeTranscript, transcribeVocabulary } from "@clarkcant/voice-adapters";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -183,6 +183,47 @@ describe("the session vocabulary", () => {
     expect(texts).not.toContain("stripe");
   });
 
+  it("uses only the selected project for metadata while preserving conversation spellings and locale", async () => {
+    const services = servicesWith(projectDir(), {}, "trong unrelated-shop, getUserId và getUserID. ");
+    const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "en", projectId: "project_1" });
+    const terms = context.terms.map((term) => term.text);
+    expect(context.languageHints).toEqual(["en-US", "vi-VN"]);
+    expect(terms).toEqual(expect.arrayContaining(["voice-lab", "phòng lab", "@acme/voice-lab", "zod", "feat/468-code-switching"]));
+    for (const hint of ["unrelated-shop", "@acme/unrelated-shop", "stripe"]) expect(terms).not.toContain(hint);
+    expect(normalizeTranscript("fix get user ID", context).abstained).toEqual([
+      { start: 4, end: 15, text: "get user ID", candidates: ["getUserId", "getUserID"] },
+    ]);
+  });
+
+  it("finds an explicitly selected project outside the recent project search window", async () => {
+    const services = servicesWith(projectDir());
+    const { db } = services.runtime;
+    const newer = getProject(db, "project_2")!;
+    for (let id = 3; id <= 202; id += 1) {
+      upsertProject(db, { ...newer, projectId: `project_${id}`, path: join(newer.path, String(id)), name: `other-${id}` });
+    }
+    const context = await voiceRecognitionContext(services, { conversationId: undefined, locale: "vi", projectId: "project_1" });
+    expect(context.terms.map((term) => term.text)).toEqual(expect.arrayContaining(["voice-lab", "@acme/voice-lab", "feat/468-code-switching"]));
+  });
+
+  it.each([
+    { reason: "missing", projectId: "project_missing" },
+    { reason: "on a different node", projectId: "project_remote" },
+    { reason: "revoked", projectId: "project_2" },
+  ])("never falls back to history when the selected project is $reason", async ({ projectId, reason }) => {
+    const dir = projectDir();
+    const services = servicesWith(dir);
+    const { db } = services.runtime;
+    upsertProject(db, { ...getProject(db, "project_2")!, nodeId: "node_elsewhere", projectId: "project_remote" });
+    if (reason === "revoked") services.projects.roots = () => [dir];
+    const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi", projectId });
+    const terms = context.terms.map((term) => term.text);
+    expect(terms).toContain("useVoiceSession");
+    for (const hint of ["voice-lab", "phòng lab", "@acme/voice-lab", "feat/468-code-switching", "unrelated-shop", "@acme/unrelated-shop", "stripe"]) {
+      expect(terms).not.toContain(hint);
+    }
+  });
+
   it("uses the latest stored project mention and ignores later redacted values", async () => {
     const services = servicesWith(projectDir(), {}, "trong unrelated-shop, ");
     appendTurn(services, "chuyển về phòng lab");
@@ -281,8 +322,11 @@ describe("the session vocabulary", () => {
     renameSync(parent, join(elsewhere, "team"));
     symlinkSync(join(elsewhere, "team"), parent, process.platform === "win32" ? "junction" : "dir");
     const terms = await vocabulary(services);
+    const selected = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi", projectId: "project_1" });
+    const selectedTerms = selected.terms.map((term) => term.text);
     for (const hint of ["voice-lab", "phòng lab", "@acme/voice-lab", "feat/468-code-switching"]) {
       expect.soft(terms).not.toContain(hint);
+      expect.soft(selectedTerms).not.toContain(hint);
     }
   });
 

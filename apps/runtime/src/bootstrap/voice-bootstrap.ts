@@ -357,10 +357,10 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
-  const clarification = imageClarification(text, attachmentRefs);
+  const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
   const outcome = await handleUserMessage(clarification === undefined ? services.conductor : {
     ...services.conductor,
     composeFromIntent: async () => ({
@@ -376,9 +376,10 @@ export async function answerSpokenSentence(
     text,
     at: spokenAt as never,
     ...(commandLimit ? { commandLimit } : {}),
-    ...(clarification ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
-    ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
-    ...(!attachmentRefs?.length && !websiteReview && !clarification ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal) : {}),
+    ...(clarification || voiceProject ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
+    ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
+    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
+      ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,
       onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>
@@ -510,9 +511,10 @@ export function recognitionWiring(input: {
   fixture: boolean;
 }): Pick<VoiceGatewayOptions, "recognitionContext" | "createRecognizer" | "utteranceRetry" | "onRecognition"> {
   const { services } = input;
-  const recognitionContext: VoiceGatewayOptions["recognitionContext"] = ({ conversationId }) =>
+  const recognitionContext: VoiceGatewayOptions["recognitionContext"] = ({ conversationId, projectId }) =>
     voiceRecognitionContext(services, {
       conversationId,
+      ...(projectId && { projectId }),
       locale: preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
     });
   const onRecognition = (provenance: RecognitionProvenance): void => {

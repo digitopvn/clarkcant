@@ -10,6 +10,12 @@ type Git = (...args: string[]) => Promise<Buffer>;
 type Location = { symbol: string; path: string };
 const decode = (bytes: Buffer) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 
+function inspection(root: string, stop: AbortSignal) {
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(10_000)]);
+  const git: Git = (...args) => managedGitBytes(root, ["--git-dir=.git", ...args], signal);
+  return { signal, git };
+}
+
 function safeBranch(name: string) {
   return name.length <= 128 && !/^(?:HEAD$|refs\/|[a-f0-9]{40}$|[a-f0-9]{64}$)/i.test(name) &&
     !name.includes("..") && !containsSecretShape(name) &&
@@ -49,7 +55,7 @@ async function identity(root: string, projectId: string, signal: AbortSignal) {
   return managedRepositoryId(projectId, root);
 }
 
-async function revision(git: Git, root: string, requested?: string) {
+async function repository(git: Git, root: string) {
   // Configuration can change between processes. Never ask Git to convert working files, even after this check.
   const config = decode(await git("config", "--no-includes", "--list", "--name-only", "-z"));
   if (config.split("\0").some((key) => /^(?:filter\.|include(?:if)?\.|core\.(?:worktree|attributesfile|excludesfile)$)/i.test(key))) return;
@@ -57,15 +63,57 @@ async function revision(git: Git, root: string, requested?: string) {
     "--path-format=absolute", "--git-common-dir", "--symbolic-full-name", "HEAD")).trimEnd().split(/\r?\n/);
   if (!top || !dir || !common || realpathSync.native(top) !== realpathSync.native(root) ||
     realpathSync.native(dir) !== realpathSync.native(join(root, ".git")) || dir !== common) return;
+  return { current };
+}
+
+/** Strict shortening excludes a name that could also mean a tag. Never return a truncated set of refs. */
+async function localHeads(git: Git, ref: string, limit: number) {
+  const bytes = await git("-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--ignore-case", "--count=" + (limit + 1),
+    "--format=%(refname)%00%(refname:short)%00%(objecttype)%00%(symref)%00%(objectname)", ref);
+  if (bytes.length > 256 * 1024) return;
+  const records = decode(bytes).trimEnd().split(/\r?\n/);
+  if (records.length > limit) return;
+  const heads = new Map<string, string>();
+  const names = new Set<string>();
+  for (const record of records) {
+    const [full, branch, type, alias, head] = record.split("\0");
+    if (!branch || !safeBranch(branch) || full !== "refs/heads/" + branch || type !== "commit" || alias !== "" ||
+      !head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) continue;
+    if (names.has(branch.toLowerCase())) return;
+    names.add(branch.toLowerCase());
+    heads.set(branch, head);
+  }
+  return heads;
+}
+
+/** Pin local tips before the speaker names a branch. This is transient context, never authority to use one. */
+export async function snapshotSymbolBranches(input: {
+  root: string; projectId: string; signal: AbortSignal;
+}): Promise<{ repositoryId: string; heads: ReadonlyMap<string, string> } | undefined> {
+  try {
+    const { root, projectId } = input;
+    if (!projectId || input.signal.aborted) return;
+    const { signal, git } = inspection(root, input.signal);
+    const repositoryId = await identity(root, projectId, signal);
+    if (!repositoryId || !await repository(git, root)) return;
+    const heads = await localHeads(git, "refs/heads/", 512);
+    if (!heads?.size || await identity(root, projectId, signal) !== repositoryId || signal.aborted) return;
+    return { repositoryId, heads };
+  } catch {
+    // Neither local Git diagnostics nor incomplete observations belong in a voice session.
+    return undefined;
+  }
+}
+
+async function revision(git: Git, root: string, requested?: string) {
+  const repo = await repository(git, root);
+  if (!repo) return;
+  const { current } = repo;
   const branch = requested ?? current?.match(/^refs\/heads\/(.+)$/)?.[1];
   if (!branch || !safeBranch(branch)) return;
   const ref = "refs/heads/" + branch;
-  // Strict shortening fails to yield the requested name when a tag or other ref makes it ambiguous.
-  const record = decode(await git("-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--ignore-case", "--count=2",
-    "--format=%(refname)%00%(refname:short)%00%(objecttype)%00%(symref)%00%(objectname)", ref)).trimEnd();
-  const [full, short, type, alias, head] = record.split("\0");
-  if (full !== ref || short !== branch || type !== "commit" || alias !== "" ||
-    !head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return;
+  const head = (await localHeads(git, ref, 1))?.get(branch);
+  if (!head) return;
   if (current === ref) {
     const index = await git("ls-files", "--cached", "--sparse", "-v", "-z");
     if (index.length > 2 * 1024 * 1024 || decode(index).split("\0").some((entry) => entry && !entry.startsWith("H "))) return;
@@ -168,8 +216,7 @@ export async function inspectSymbolLocations(input: {
     const spellings = [...new Set(input.spellings)];
     if (spellings.length < 2 || spellings.some((name) => !/^[a-z_$][a-z0-9_$]{0,79}$/i.test(name) ||
       name.toLowerCase() !== spellings[0]!.toLowerCase() || containsSecretShape(name))) return;
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(10_000)]);
-    const git: Git = (...args) => managedGitBytes(root, ["--git-dir=.git", ...args], signal);
+    const { signal, git } = inspection(root, input.signal);
     const repositoryId = await identity(root, projectId, signal);
     if (!repositoryId) return;
     const physicalRoot = realpathSync.native(root);

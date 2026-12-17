@@ -154,7 +154,7 @@ export {
 export * from "./worktree-diff.ts";
 export * from "./readme-gallery.ts";
 export { planReadmeImages } from "./readme-placement.ts";
-export { inspectSymbolLocations } from "./symbol-locations.ts";
+export { inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";
 export * from "./worktree.ts";
 
 export const EXECUTION_STATUS = "descriptors-real-implementations-supplied-by-worker";
