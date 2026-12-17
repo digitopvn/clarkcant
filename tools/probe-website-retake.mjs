@@ -5,8 +5,10 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { configureDashboardReview, stopDashboardReview } from "../apps/runtime/src/dashboard-review.ts";
 import { handleRequest } from "../apps/runtime/src/gateway.ts";
 import { isWithinRoot } from "../apps/runtime/src/path-roots.ts";
 import { indexDirectoryPath } from "../apps/runtime/src/project-finder.ts";
@@ -16,22 +18,31 @@ import { createTaskDispatcher } from "../apps/runtime/src/task-dispatch.ts";
 import { taskDispatchReports } from "../apps/runtime/src/task-reporting.ts";
 import { createWebsiteCaptureTool, websiteCaptureRequested } from "../apps/runtime/src/website-capture-tool.ts";
 import { COMPOSER_SURFACE_HEADER, websiteReviewSchema } from "../packages/contracts/src/index.ts";
-import { appendMessage, createConversation, getTask, messagesSince, nextMessageSequence } from "../packages/storage/src/index.ts";
+import { appendMessage, createConversation, getTask, messageById, messagesSince, nextMessageSequence } from "../packages/storage/src/index.ts";
 
 const [folder, repository, optIn, ...extra] = process.argv.slice(2);
-if (!folder || !repository || optIn !== "--capture-and-retake" || extra.length) {
-  throw new Error("Use node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake");
+const [flag, configPath] = extra;
+if (!folder || !repository || optIn !== "--capture-and-retake" ||
+    (extra.length && (extra.length !== 2 || flag !== "--decline-dashboard" || !isAbsolute(configPath)))) {
+  throw new Error("Use node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake [--decline-dashboard <absolute-config-path>]");
 }
+if (configPath) assert(process.stdin.isTTY && process.stdout.isTTY, "Declining dashboard review requires an interactive terminal.");
 const checkout = realpathSync.native(folder);
 const scratch = realpathSync.native(tmpdir());
 assert(!isWithinRoot(checkout, scratch), "Choose a temporary directory outside the checkout.");
 const dataDir = await mkdtemp(join(scratch, "cc-retake-"));
 let services;
+let dashboard;
 try {
   services = bootNodeServices({ dataDir, label: "Website retake probe", jev: { config: { enabled: false } } });
   const { conductor, projects, runtime } = services;
   const { db, nodeId, newId, now } = conductor;
   const principalId = runtime.identity.ownerPrincipalId;
+  if (configPath) {
+    dashboard = await configureDashboardReview(db, configPath);
+    assert(dashboard, "Check the local dashboard review configuration outside the checkout.");
+    console.log("Press Enter once at each of the two dashboard prompts to decline. Do not approve or sign in.");
+  }
   projects.roots = () => [checkout];
   assert(indexDirectoryPath(projects, checkout).ok, "Cannot index the selected checkout.");
   const dispatcher = createTaskDispatcher({
@@ -67,11 +78,12 @@ try {
 
   // Start at the host tool with the exact person request, without invoking a model to select it.
   const project = basename(checkout);
+  const target = dashboard ? "website and dashboard" : "website";
   const messageId = newId("msg");
   appendMessage(db, {
     messageId, conversationId, role: "user", authorNodeId: nodeId, authorPrincipalId: principalId,
     origin: "person", surface: "composer", delivery: "accepted", createdAt: now(),
-    blocks: [{ type: "text", format: "plain", content: "Take some screenshots of the " + project + " website.", streaming: false }],
+    blocks: [{ type: "text", format: "plain", content: `Take some screenshots of the ${project} ${target}.`, streaming: false }],
   }, nextMessageSequence(db, conversationId));
   const initialId = websiteCaptureRequested(conductor, conversationId, principalId, messageId, project, true);
   assert(initialId, "Use an unambiguous checkout name.");
@@ -89,13 +101,63 @@ try {
   assert.deepEqual([home.slot, guide.slot], ["overview", "section"]);
   assert.deepEqual(initial.evidence.map(({ ref }) => ref), [site.origin, site.origin + site.guidePath]);
 
-  function retake(card, shots) {
-    const websiteReview = websiteReviewSchema.parse({
+  function reviewFor(card, shots) {
+    return websiteReviewSchema.parse({
       version: 1, taskId: card.taskId, cardId: card.cardId, conversationId, revision: newId("review"),
       shots: shots.map(({ slot, preview }) => ({ slot, digest: preview.digest })),
     });
+  }
+
+  if (dashboard) {
+    const review = reviewFor(initial.card, initial.card.websiteShots);
+    const offer = /confirm in the terminal|xác nhận ở cửa sổ dòng lệnh/u;
+    const refusal = /No dashboard retry started|Chưa thử lại ảnh dashboard/u;
+    async function retry(binding, expected) {
+      const { status, body } = await post("/conversations/" + conversationId + "/messages", {
+        text: "Retry the dashboard screenshot.", websiteReview: websiteReviewSchema.parse(binding),
+      });
+      assert.equal(status, 202);
+      assert.equal(body.resolution, "clarification");
+      assert.equal(body.taskId, null);
+      const reply = messageById(db, conversationId, body.messageIds[0]);
+      assert.match(reply?.blocks.find((block) => block.type === "text")?.content, expected);
+    }
+
+    // The operator finishes after the dispatcher. Wait for its host report, never read or write terminal input.
+    async function waitForDecline(attempt) {
+      const timeout = globalThis.AbortSignal.timeout(60_000);
+      for (;;) {
+        const blocks = messagesSince(db, conversationId, 0).filter((message) => message.role === "assistant")
+          .flatMap((message) => message.blocks);
+        assert(!blocks.some((block) => block.websitePreview), "A private preview was shared.");
+        const texts = blocks.filter((block) => block.type === "text").map((block) => block.content);
+        assert.equal(texts.filter((text) => offer.test(text)).length, attempt, "Check the dashboard offer and project binding.");
+        const ended = texts.filter((text) => /No dashboard image was shared|Chưa chia sẻ ảnh dashboard/u.test(text));
+        if (ended.length === attempt) break;
+        assert(!timeout.aborted, "Timed out waiting for the dashboard review to end.");
+        await delay(100);
+      }
+      const current = await pair(initialId);
+      assert.deepEqual(current.card.websiteShots, initial.card.websiteShots);
+      assert(current.bytes.every((png, index) => png.equals(initial.bytes[index])), "A public screenshot changed.");
+    }
+
+    await waitForDecline(1);
+    await retry({ ...review, cardId: newId("run") }, refusal);
+    const [first, second] = review.shots;
+    await retry({ ...review, shots: [{ ...first, digest: second.digest }, { ...second, digest: first.digest }] }, refusal);
+    await retry(review, offer);
+    await retry(review, refusal);
+    await waitForDecline(2);
+    await retry({ ...review, revision: newId("review") }, refusal);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM tasks").get().n, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM attachments").get().n, 0);
+    console.log("Both dashboard reviews ended without sharing. The public images and expiry are unchanged.");
+  }
+
+  function retake(card, shots) {
     return post("/conversations/" + conversationId + "/messages", {
-      text: "Retake the second screenshot without the sidebar.", websiteReview,
+      text: "Retake the second screenshot without the sidebar.", websiteReview: reviewFor(card, shots),
     });
   }
   const swapped = [guide, home];
@@ -124,6 +186,10 @@ try {
   const dispatcher = services?.taskDispatch;
   try {
     dispatcher?.close();
+    if (dashboard) {
+      stopDashboardReview(services.runtime.db, true);
+      if (!await dashboard.drainDashboardReview(2_000)) dashboard.stopDashboardReviewNow();
+    }
     dispatcher?.stopAll();
     if (dispatcher) assert(await dispatcher.drain(20_000), "Dispatcher did not stop.");
   } finally {
