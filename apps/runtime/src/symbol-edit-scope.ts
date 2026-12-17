@@ -21,7 +21,9 @@ export function symbolEditInstruction(text: string) {
   const detail = words.slice(prefix[0].length).trim().replace(/^[,:]\s*/u, "");
   // A partial sentence still belongs to this handler. Never send it to general tools.
   if (!detail || detail.length > 1200 || !/[\p{L}\d]/u.test(detail) || /\p{Cc}/u.test(detail) ||
-      /(?:^|\s)(?:on (?:branch )?|in (?:the )?(?:project|repository) |trên (?:nhánh )?|trong dự án |branch |nhánh |à không|i mean\b|never mind\b|actually\b|cancel\b|stop\b|no[,.! ]|do not\b|don['’]t\b|đừng(?:\s|$)|hủy(?:\s|$)|thôi(?:\s|$)|không sửa)/iu.test(detail)) return {};
+      /^(?:on|trên)\s+[\w./-]+[\s.!?]*$/iu.test(detail) ||
+      /(?:^|\s)(?:in (?:the )?(?:project|repository)|trong dự án|branch|nhánh)(?=$|[\s,.!?])/iu.test(detail) ||
+      /(?:^|\s)(?:à không|i mean|never mind|actually|cancel|stop|no|do not|don['’]t|đừng|hủy|thôi|không sửa)(?=$|[\s,.!?])/iu.test(detail)) return {};
   return { detail, vi: /^(?:hãy|giao|nhờ)\s/iu.test(words) };
 }
 
@@ -89,7 +91,7 @@ export function symbolEditRequest(
     ? `Chỉ sửa tệp đã chọn trong bản sao Git riêng. Đích là ${location}. Không chạy lệnh hay commit. Yêu cầu của người dùng là ${instruction.detail}`
     : `Edit only the selected file in this separate Git checkout. Target ${location}. Do not run commands or commit. User request is ${instruction.detail}`;
   if (goal.length > 2000) return;
-  return { taskId, goal, target, folded, observed, selection: { messageId, selectionId, optionId, symbol, path, head } };
+  return { taskId, goal, target, folded, observed, detail: instruction.detail, selection: { messageId, selectionId, optionId, symbol, path, head } };
 }
 
 /** Approval and restart can delay dispatch. Recheck the exact stored request without trusting a client path. */

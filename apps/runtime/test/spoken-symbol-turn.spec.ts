@@ -294,6 +294,18 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
   });
 }
 
+it("accepts ordinary prepositions but declines another branch or project in an edit", () => {
+  expect(symbolEditInstruction("Ask Pi to edit the selected file to return null on failure")).toMatchObject({
+    detail: "to return null on failure",
+  });
+  expect(symbolEditInstruction("Giao Pi sửa tệp vừa chọn để hiển thị kết quả trên màn hình")).toMatchObject({
+    detail: "để hiển thị kết quả trên màn hình",
+  });
+  for (const suffix of ["on branch other", "on main", "in project West", "on the dev branch", "trên nhánh dev", "trên main"]) {
+    expect(symbolEditInstruction("Ask Pi to edit the selected file " + suffix)).toEqual({});
+  }
+});
+
 const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
 async function selectForEdit() {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
@@ -360,6 +372,7 @@ for (const text of [
   "Giao Pi sửa tệp vừa chọn, à không, đừng sửa.",
   "Ask Pi to edit the selected file to return 3. No, don't edit it.",
   "Ask Claude to edit the selected file to return 3.",
+  "Ask Pi to edit the selected file to return 3 on main.",
 ]) it("does not redirect an uncertain, corrected or different agent request to a general tool: " + text, async () => {
   await selectForEdit();
   expect((await edit(text)).reply).toContain("Chưa bắt đầu sửa");

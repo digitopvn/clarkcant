@@ -21,6 +21,8 @@ type ExpectedEdit = { relativePath: string; output: { path: string; sha256: stri
 type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha"> & {
   /** A single-file draft requires one unstaged content change, not just a readable Git diff. */
   expectedEdit?: ExpectedEdit;
+  /** The relative path re-derived from the host-owned task at comparison time. */
+  selectedFile?: string;
 };
 
 /** Never trim or decode patch bytes. An oversized or incomplete read cannot identify a diff. */
@@ -39,14 +41,14 @@ const sha256 = (bytes: Buffer): Buffer => createHash("sha256").update(bytes).dig
 const decode = (bytes: Buffer): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** Only the host's selected path is opened. The worker's report must match its name and exact bytes. */
-async function checkEditOutput(root: string, { relativePath, output }: ExpectedEdit, signal: AbortSignal) {
+async function fileDigest(root: string, relativePath: string, signal: AbortSignal, output?: ExpectedEdit["output"]) {
   const mismatch = new Error("The selected file no longer matches the worker's output.");
   let file = await realpath(root);
   for (const part of projectRelativePathSchema.parse(relativePath).split("/")) {
     if (!(await lstat(file)).isDirectory()) throw mismatch;
     file = join(file, part);
   }
-  if (output.path !== file) throw mismatch;
+  if (output && output.path !== file) throw mismatch;
   const before = await lstat(file, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || before.size > 1024n * 1024n) throw mismatch;
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -56,9 +58,12 @@ async function checkEditOutput(root: string, { relativePath, output }: ExpectedE
         opened.ctimeNs !== before.ctimeNs || await realpath(file) !== file) throw mismatch;
     signal.throwIfAborted();
     const bytes = Buffer.alloc(Number(before.size));
-    if ((await handle.read(bytes)).bytesRead !== bytes.length || sha256(bytes).toString("hex") !== output.sha256) throw mismatch;
+    if ((await handle.read(bytes)).bytesRead !== bytes.length) throw mismatch;
+    const digest = sha256(bytes);
+    if (output && digest.toString("hex") !== output.sha256) throw mismatch;
     const after = await lstat(file, { bigint: true });
     if (after.ino !== opened.ino || after.dev !== opened.dev || after.ctimeNs !== opened.ctimeNs) throw mismatch;
+    return digest;
   } finally {
     await handle.close();
   }
@@ -91,7 +96,11 @@ async function diffDigest(
       // One porcelain-v2 record, modified only in the working tree, with the same regular-file mode.
       const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
       if (!tracked.length || staged.length || modified?.[2] !== tree.expectedEdit.relativePath) throw new Error("Unexpected draft changes");
-      await checkEditOutput(cwd, tree.expectedEdit, signal);
+    }
+    // Git may normalize line endings. Include the physical bytes for drafts that verified a worker write.
+    const selected = tree.expectedEdit?.relativePath ?? tree.selectedFile;
+    if (selected !== undefined) {
+      hash.update(sha256(Buffer.from(selected))).update(await fileDigest(cwd, selected, signal, tree.expectedEdit?.output));
     }
     for (const entry of status.split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
@@ -161,7 +170,7 @@ export type ManagedDiffStatus =
   | { status: "unavailable" }
   | { status: "current" | "stale"; recorded: Evidence; live: Evidence };
 
-type DiffInput = { taskId: string; runId: string; taskRevision: number; repoPath: string; worktreesDir: string };
+type DiffInput = { taskId: string; runId: string; taskRevision: number; repoPath: string; worktreesDir: string; selectedFile?: string };
 
 /** Check an existing run without checking out a branch, starting a worker or recording a new review. */
 export async function checkManagedDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant): Promise<ManagedDiffStatus> {
@@ -199,6 +208,7 @@ async function checkRun(
   const live = await observeDiff({
     taskId, repositoryId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, taskId, repoPath),
     baseSha: await managedBaseSha(worktreesDir, taskId, repoPath),
+    ...(input.selectedFile === undefined ? {} : { selectedFile: input.selectedFile }),
   }, now, AbortSignal.timeout(15_000), review);
   if (live.verdict !== "verified") return { status: "unavailable" };
   const current = recorded.ref === live.ref && recorded.digest === live.digest;

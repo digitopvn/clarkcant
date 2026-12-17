@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { draftLinks } from "./draft-links.ts";
-import { canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId } from "./managed-git.ts";
+import { canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer } from "./managed-git.ts";
 import { verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 import { readRepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
 
@@ -68,14 +68,19 @@ export async function inspectReadmeSource(root: string, taskId: string, signal: 
   return { repositoryId, head, branch, text };
 }
 
-/** Hidden entries make a clean Git status unsafe both for review and for removal. */
-export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
-  if (lstatSync(path).isSymbolicLink()) throw new Error("Checkout moved");
+function checkoutGitDirectory(repoPath: string, path: string): string {
+  if (!lstatSync(path).isDirectory()) throw new Error("Checkout moved");
   const source = gitDirectories(repoPath);
   const checkout = gitDirectories(path, source.commonDir);
   if (checkout.commonDir !== source.commonDir || checkout.gitDir === source.gitDir) {
     throw new Error("Checkout changed");
   }
+  return checkout.gitDir;
+}
+
+/** Hidden entries make a clean Git status unsafe both for review and for removal. */
+export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
+  checkoutGitDirectory(repoPath, path);
   await checkConfig(path, signal);
   const index = await managedGitBytes(path, ["ls-files", "--stage", "-v", "--sparse", "-z"], signal);
   // Only ordinary tracked files and symlinks at stage zero. Lowercase flags mean assume-unchanged,
@@ -100,9 +105,11 @@ export interface ManagedWorktree {
   reused: boolean;
 }
 
+type RecoveryLocation = { retained?: Pick<ManagedWorktree, "path" | "branch"> };
+
 export type ManagedWorktreeOutcome =
   | { ok: true; worktree: ManagedWorktree }
-  | { ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string; unverifiedLinks?: true };
+  | ({ ok: false; code: "NOT_A_REPOSITORY" | "WORKTREE_FAILED"; message: string; unverifiedLinks?: true } & RecoveryLocation);
 
 /** A task id as a directory and branch name: nothing a shell or git would read as syntax. */
 function safeName(taskId: string): string {
@@ -195,6 +202,20 @@ function checkDestination(repo: string, worktreesDir: string, taskId: string) {
   }
 }
 
+/** Only after a successful add. Even after Stop, bounded metadata reads can identify the checkout without running Git. */
+function recoveryLocation(tree: ManagedWorktree): RecoveryLocation {
+  const { repoPath, taskId, path, branch } = tree;
+  try {
+    checkDestination(repoPath, dirname(dirname(path)), taskId);
+    if (!lstatSync(repoPath).isDirectory() || managedRepositoryId(taskId, repoPath) !== tree.repositoryId) return {};
+    const gitDir = checkoutGitDirectory(repoPath, path);
+    if (pointer(join(gitDir, "HEAD")) === "ref: refs/heads/" + branch) return { retained: { path, branch } };
+  } catch {
+    // A missing or redirected checkout cannot supply a recovery location.
+  }
+  return {};
+}
+
 /** Verify the host's saved base, registered checkout, branch and all file changes immediately before handoff. */
 export async function verifyFreshManagedWorktree(tree: ManagedWorktree, signal?: AbortSignal): Promise<void> {
   const { repoPath, path, taskId, branch, baseSha } = tree;
@@ -281,8 +302,9 @@ export async function ensureManagedWorktree(
     await mkdir(dirname(path), { recursive: true });
     // A branch left from an earlier attempt whose directory is gone is checked out again rather than replaced: it may
     // hold commits the task made.
-    let baseSha = pin ? undefined : await managedBaseSha(input.worktreesDir, input.taskId, repo);
+    const baseSha = pin ? undefined : await managedBaseSha(input.worktreesDir, input.taskId, repo);
     if (input.freshAt && baseSha !== undefined) throw new Error("This task was already admitted.");
+    const worktree = { taskId: input.taskId, repoPath: repo, repositoryId, path, branch, baseSha, reused: false };
     if (await branchExists(gitRun, repo, branch)) {
       if (input.freshAt) throw new Error("This task branch already exists.");
       await gitRun(["worktree", "prune"], repo);
@@ -303,29 +325,33 @@ export async function ensureManagedWorktree(
         checkDestination(repo, input.worktreesDir, input.taskId);
         if (lstatSync(path, { throwIfNoEntry: false })) throw new Error("This task already has a checkout.");
       }
-      if (baseSha === undefined) {
-        baseSha = start;
-        await writeFile(baseFile(input.worktreesDir, input.taskId, repo), baseSha, { mode: 0o600, flag: "wx" });
+      if (worktree.baseSha === undefined) {
+        worktree.baseSha = start;
+        await writeFile(baseFile(input.worktreesDir, input.taskId, repo), start, { mode: 0o600, flag: "wx" });
       }
-      await gitRun([...settings, "worktree", "add", "-b", branch, path, baseSha], repo);
+      await gitRun([...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
       if (verifyLinks && enabled !== undefined) {
         try {
           verifyLinks(path, enabled);
           // Conditional includes can select another setting on the new branch.
           if (await effectiveSymlinks(path, input.signal) !== enabled) throw new Error("Git link settings changed.");
         } catch {
+          const recovery = recoveryLocation(worktree);
           return {
-            ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true,
-            message: pin ? "Git links could not be verified. The new task checkout was kept." :
-              "Git links could not be verified. The new task checkout was kept. No README edit was made.",
+            ok: false, code: "WORKTREE_FAILED", unverifiedLinks: true, ...recovery,
+            message: "Git links could not be verified." + (recovery.retained ? " The new task checkout was kept." : "") +
+              (pin ? "" : " No README edit was made."),
           };
         }
       }
-    }
-    const worktree = { taskId: input.taskId, repoPath: repo, repositoryId, path, branch, baseSha, reused: false };
-    if (pin) {
-      await verifyProjectRevision(pin);
-      await verifyFreshManagedWorktree(worktree, input.signal);
+      if (pin) {
+        try {
+          await verifyProjectRevision(pin);
+          await verifyFreshManagedWorktree(worktree, input.signal);
+        } catch {
+          return { ok: false, code: "WORKTREE_FAILED", message: "The task checkout could not be verified.", ...recoveryLocation(worktree) };
+        }
+      }
     }
     return { ok: true, worktree };
   } catch (cause) {

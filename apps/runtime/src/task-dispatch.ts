@@ -543,7 +543,12 @@ export async function readTaskDiff(
   if (!row) return { status: "unavailable" };
   const record = runRecordSchema.safeParse(parseJson(row.document, "runs.document"));
   if (!record.success || record.data.executionNodeId !== nodeId) return { status: "unavailable" };
-  return checkManagedDiff(record.data, { ...input, worktreesDir: deps.worktreesDir() }, now);
+  const { taskId, runId, taskRevision, repoPath } = input;
+  const selectedFile = task.origin?.kind === "interactive" ? task.origin.symbolEdit?.path : undefined;
+  return checkManagedDiff(record.data, {
+    taskId, runId, taskRevision, repoPath, worktreesDir: deps.worktreesDir(),
+    ...(selectedFile === undefined ? {} : { selectedFile }),
+  }, now);
 }
 
 /**
@@ -1169,6 +1174,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           await refuse(job, { code: "draft-links-unverified" });
         } else {
           await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        }
+        // The checkout failed verification after creation. Report its location without trying to remove it.
+        if ("retained" in made && made.retained) {
+          deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...made.retained });
         }
         return;
       }

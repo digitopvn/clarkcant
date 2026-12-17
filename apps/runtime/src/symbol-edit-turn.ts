@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, type UserMessageInput } from "@clarkcant/core";
-import { captureProjectRevision, CONTROLLED_CODE_TASK, discoverSymbolLocations } from "@clarkcant/project-work";
+import { captureProjectRevision, CONTROLLED_CODE_TASK, discoverSymbolLocations, snapshotSymbolBranches } from "@clarkcant/project-work";
 import { getTask, latestMessages } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
@@ -47,6 +47,14 @@ export function symbolEditTurn(
       if (getTask(db, taskId)) return existing;
       const { path: root, projectId } = target;
       const input = { root, projectId, branch: observed.branch, expectedHead: selection.head, signal };
+      // A preposition can introduce an ordinary condition or a competing Git target.
+      const alternatives = [...request.detail.matchAll(/(?:^|\s)(?:on|trên)\s+([\w./-]+)/giu)];
+      if (alternatives.length) {
+        const snapshot = await snapshotSymbolBranches(input);
+        if (!snapshot || snapshot.repositoryId !== target.repositoryId ||
+            alternatives.some((match) => snapshot.heads.has(match[1]!.replace(/\.$/u, ""))) ||
+            !isDeepStrictEqual(request, current())) return refused;
+      }
       const pinnedBranch = await captureProjectRevision(input);
       if (pinnedBranch.repositoryId !== target.repositoryId || !isDeepStrictEqual(request, current())) return refused;
       const live = await discoverSymbolLocations({ ...input, folded });

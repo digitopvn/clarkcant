@@ -21,7 +21,7 @@ import {
   removeEmptyTaskFolder,
   removeManagedWorktree,
 } from "../src/managed-worktree.ts";
-import { captureManagedDiff } from "../src/worktree-diff.ts";
+import { captureManagedDiff, checkManagedDiff } from "../src/worktree-diff.ts";
 
 /**
  * A task's own worktree.
@@ -114,7 +114,9 @@ describe("pinned local project revisions", () => {
     expect(git(repoPath, ["rev-parse", "HEAD"])).toBe(sourceHead);
     expect(readFileSync(join(repoPath, ".git/index"))).toEqual(index);
     expect(readFileSync(join(repoPath, "readme.txt"), "utf8")).toBe("local change\n");
-    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false });
+    const repeated = await ensureManagedWorktree(input);
+    expect(repeated).toMatchObject({ ok: false });
+    expect(repeated).not.toHaveProperty("retained");
     expect(await removeManagedWorktree(made.worktree)).toEqual({ removed: true });
     expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false });
   });
@@ -186,9 +188,48 @@ describe("pinned local project revisions", () => {
       if (args.includes("add")) git(repoPath, ["branch", "-f", pinnedBranch.branch, "main"]);
       return output;
     } });
-    expect(made).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
-    expect(git(managedWorktreePath(worktreesDir, taskId, repoPath), ["rev-parse", "HEAD"])).toBe(freshAt);
+    const path = managedWorktreePath(worktreesDir, taskId, repoPath);
+    expect(made).toMatchObject({ ok: false, code: "WORKTREE_FAILED", retained: { path, branch: managedBranchFor(taskId) } });
+    expect(git(path, ["rev-parse", "HEAD"])).toBe(freshAt);
     expect(git(repoPath, ["branch", "--show-current"])).toBe("main");
+  });
+
+  it("reports the retained checkout when stopped after add, without cleaning up unverified changes", async () => {
+    const input = await pinned();
+    const path = managedWorktreePath(input.worktreesDir, input.taskId, input.repoPath);
+    const stop = new AbortController();
+    const made = await ensureManagedWorktree({ ...input, signal: stop.signal, git: async (args, cwd) => {
+      const output = await inspectionGit(args, cwd, stop.signal);
+      if (args.includes("add")) {
+        writeFileSync(join(path, "readme.txt"), "keep this change\n");
+        stop.abort();
+      }
+      return output;
+    } });
+    expect(made).toMatchObject({ ok: false, retained: { path, branch: managedBranchFor(input.taskId) } });
+    expect(readFileSync(join(path, "readme.txt"), "utf8")).toBe("keep this change\n");
+  });
+
+  it("withholds a lost, redirected or switched checkout location after add", async () => {
+    const input = await pinned();
+    for (const change of ["lost", "redirected", "switched"]) {
+      const taskId = "task_" + change;
+      const path = managedWorktreePath(input.worktreesDir, taskId, input.repoPath);
+      const made = await ensureManagedWorktree({ ...input, taskId, git: async (args, cwd) => {
+        const output = await inspectionGit(args, cwd);
+        if (args.includes("add")) {
+          if (change === "switched") git(path, ["switch", "-qc", "other"]);
+          else {
+            renameSync(path, path + "-moved");
+            if (change === "redirected") symlinkSync(path + "-moved", path, process.platform === "win32" ? "junction" : "dir");
+          }
+        }
+        return output;
+      } });
+      expect(made).toMatchObject({ ok: false });
+      expect(made).not.toHaveProperty("retained");
+      expect(existsSync(change === "switched" ? path : path + "-moved")).toBe(true);
+    }
   });
 
   it("never creates the task directory through a redirect into the person's checkout", async () => {
@@ -452,8 +493,10 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     expect((await captureManagedDiff({ ...tree, expectedEdit: wrongRoot }, now)).verdict).toBe("not-verified");
     const observation = await captureManagedDiff(tree, now);
     expect(observation.verdict).toBe("verified");
-    // Later review uses the ordinary managed diff format.
-    expect(await captureManagedDiff(made.worktree, now)).toMatchObject({ digest: observation.digest, ref: observation.ref });
+    // Review includes the selected bytes but no longer needs the worker report.
+    expect(await captureManagedDiff({ ...made.worktree, selectedFile: relativePath }, now)).toMatchObject({
+      digest: observation.digest, ref: observation.ref,
+    });
     // Same name and size, but someone else edited it between the worker's write and the host's observation.
     writeFileSync(path, "export const total = 3;\n");
     expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
@@ -463,6 +506,33 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     git(tree.path, ["restore", "--staged", relativePath]);
     writeFileSync(join(tree.path, "readme.txt"), "unrequested second edit\n");
     expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+  });
+
+  it("marks changed output bytes stale even if Git normalizes the line endings", async () => {
+    const repoPath = makeRepo();
+    const relativePath = "answer.ts";
+    writeFileSync(join(repoPath, ".gitattributes"), "*.ts text eol=lf\n");
+    writeFileSync(join(repoPath, relativePath), "export const answer = 1;\n");
+    git(repoPath, ["add", ".gitattributes", relativePath]);
+    git(repoPath, ["commit", "-m", "normalize source text"]);
+    const worktreesDir = tempDir("managed-worktrees");
+    const taskId = "task_symbol_lines";
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir, taskId });
+    if (!made.ok) throw new Error(made.message);
+    const file = join(realpathSync.native(made.worktree.path), relativePath);
+    const contents = "export const answer = 2;\n";
+    writeFileSync(file, contents);
+    const output = { path: file, sha256: createHash("sha256").update(contents).digest("hex") };
+    const evidence = await captureManagedDiff({ ...made.worktree, expectedEdit: { relativePath, output } }, now);
+    expect(evidence.verdict).toBe("verified");
+    const id = { taskId, runId: "run_lines", taskRevision: 3 };
+    const run = { ...id, executionNodeId: "local", leaseEpoch: 1, startedAt: evidence.observedAt, evidence: [evidence] };
+    const input = { ...id, repoPath, worktreesDir, selectedFile: relativePath };
+    expect((await checkManagedDiff(run, input, now)).status).toBe("current");
+    const patch = git(made.worktree.path, ["diff", "--binary"]);
+    writeFileSync(file, contents.replace("\n", "\r\n"));
+    expect(git(made.worktree.path, ["diff", "--binary"])).toBe(patch);
+    expect((await checkManagedDiff(run, input, now)).status).toBe("stale");
   });
 
   it("admits a repository with an unused local filter setting while inspection stays conservative", async () => {

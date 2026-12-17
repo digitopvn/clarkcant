@@ -50,7 +50,7 @@ export function taskDispatchReports(
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.worktreeKept(taskId, [{ path, branch }]),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
