@@ -57,7 +57,7 @@ export function namedTimerProject(
   if (!mentions.length) return;
   // Even an unindexed alternative makes a named edit ambiguous. Delimiters around
   // a complete name don't change that, and a file sharing its prefix isn't a mention.
-  const ungroup = (s: string) => s.replace(/["'“”‘’`()\[\]{}]/gu, "");
+  const ungroup = (s: string) => s.replace(/["'“”‘’`()[\]{}]/gu, "");
   for (const mention of mentions) {
     const prefix = ungroup(text.slice(0, mention.index));
     const suffix = ungroup(text.slice(mention.index + requested.length));
