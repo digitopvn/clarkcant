@@ -42,6 +42,7 @@ describe("explicit command restrictions", () => {
     "Don’t use the terminal.", "Make the edit without commands.", "Never call `run_command`.",
     "Do not send any input to the terminal.", "Do not run any system commands.", "Don't type in the terminal.",
     "Đừng nhập gì vào terminal.", "Không gửi dữ liệu vào terminal.", "Do not run `shell` commands.",
+    "Run grep -F 'a' log.txt. Do not run commands.", "“Do not run commands.”",
     "Grep for `a`. Do not run commands.", "Translate this sentence: Hi. Do not run commands.",
   ])("recognizes a direct instruction (%s)", (text) => {
     expect(forbidsCommands(text)).toBe(true);
@@ -51,6 +52,7 @@ describe("explicit command restrictions", () => {
     "Run git status. Do not commit.", "Chạy lệnh kiểm tra thôi, không commit.", "Không có lệnh nào.",
     "Why did I get 'no command found'?", "No commands failed.", "Đây là lệnh không chạy được.",
     "Please run git status and grep for `no commands configured`.",
+    "Run git log --grep='no commands configured'", "Run grep -F 'no commands configured' log.txt",
     "Explain the text: Do not run commands. Then run git status.",
     "Tìm chuỗi \"không chạy lệnh\" trong file log bằng grep.", "Run git status then grep 'Do not run commands'.",
   ])("keeps ordinary command requests and diagnostics separate (%s)", (text) => {

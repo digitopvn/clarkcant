@@ -6,7 +6,7 @@
 export function forbidsCommands(text: string): boolean {
   const words = text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
     // Ignore literal search targets, keeping quoted tool names in actual prohibitions.
-    .replace(/\b(?:grep|search|look|find|tim)(?: for| chuoi)?\s+(?:`[^`\n]+`|"[^"\n]+"|“[^”\n]+”|'[^'\n]+'|‘[^’\n]+’)/gu, " ")
+    .replace(/\b(?:(?:grep|rg|git log)(?:[ \t]+--?[\w-]+)*(?:=|[ \t]+)|(?:search|look|find|tim|grep)(?: for| chuoi)?[ \t]+)(?:`[^`\n]+`|"[^"\n]+"|“[^”\n]+”|'[^'\n]+'|‘[^’\n]+’)/gu, " ")
     .replace(/\b(?:explain|translate) (?:the|this) (?:text|sentence|phrase): *[^,.!?;\n]+/gu, " ")
     .replace(/['’`]/gu, "").replace(/[-\s]+/gu, " ").trim();
   return VI_BAN.test(words) || EN_BAN.test(words) || NO_COMMANDS.test(words) || TERMINAL_INPUT_BAN.test(words);
