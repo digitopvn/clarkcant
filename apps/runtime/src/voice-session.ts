@@ -212,6 +212,8 @@ export interface VoiceGatewayOptions {
     websiteReview?: WebsiteReview;
     symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
     voiceProject?: VoiceProject;
+    /** The sentence was independent of the verified lookup present at speech onset. */
+    independentOfLookup?: true;
     symbolEdit?: { selectionId?: string };
     symbolSignal?: AbortSignal;
     attachmentRefs?: readonly AttachmentRef[];
@@ -1144,7 +1146,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const onset = livePlayback ?? playbackAtOnset();
       if (split) onset.split = true;
       const playbackOnly = silencePlayback(heard, onset.reply);
-      const retryId = livePathRetryId ?? projectRetryId(heard);
+      const retryId = livePathRetryId ?? projectRetryId(heard, onset.project);
       livePathRetryId = undefined;
       livePlayback = undefined;
       freezePicks();
@@ -1200,7 +1202,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.settledBy === "session-end" && (onset.workQuestionId || isWorkStopRequest(utterance.text))) return;
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
       // A revision can drop the path separator and still contain the private folder name.
-      const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text);
+      const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text, onset.project);
       if (!playbackOnly && queueWorkChoice(utterance.text.trim(), utterance.at, onset, retryId)) return;
       recognitionQueue = recognitionQueue
         .then(async () => {
@@ -1415,10 +1417,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       };
       // A verified lookup expects no bare answer. Classify the whole sentence against
       // the original result so a path-led new request is independent of a late reply.
-      const lookupAtOnset = onset.project?.verified ? projectRetryId(text, onset.project) : retryId;
-      if (lookupAtOnset && lookupAtOnset !== projectRetryId()) return staleCorrection();
-      const correctionId = projectRetryId(text);
-      if (correctionId && correctionId !== onset.project?.messageId) return staleCorrection();
+      const correctionId = projectRetryId(text, onset.project);
+      const independentOfLookup = onset.project?.verified && !correctionId;
+      if (onset.project && independentOfLookup && retryId) {
+        // Recognition may have dropped the correction cue, leaving only the private
+        // path or a bare name. Never pass that fragment on as a fresh request.
+        if (projectRetryId(text, { ...onset.project, verified: false })) return staleCorrection();
+      } else if (retryId && retryId !== projectRetryId()) return staleCorrection();
+      if (correctionId && (correctionId !== onset.project?.messageId || correctionId !== projectRetryId())) {
+        return staleCorrection();
+      }
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
@@ -1854,6 +1862,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           let draft = "";
           const result = await answer({
             conversationId: askIn,
+            ...(independentOfLookup ? { independentOfLookup: true as const } : {}),
             ...(check ? { symbolCollisions, symbolSignal: symbolEdit
               ? AbortSignal.any([check.signal, selectionLifetime.signal]) : check.signal } : {}),
             ...(opening ? { voiceProject: opening.pinned } : {}),

@@ -393,12 +393,19 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
-  const outcome = await handleUserMessage(clarification === undefined ? services.conductor : {
-    ...services.conductor,
+  // Another client can open a new retry while this sentence waits. An ordinary
+  // acknowledgement of a verified result cannot answer that later prompt.
+  let conductor = services.conductor;
+  if (independentOfLookup) {
+    conductor = { ...conductor };
+    delete conductor.resolveProjectCorrection;
+  }
+  const outcome = await handleUserMessage(clarification === undefined ? conductor : {
+    ...conductor,
     composeFromIntent: async () => ({
       text: clarification, block: { type: "text", format: "plain", content: clarification, streaming: false },
     }),

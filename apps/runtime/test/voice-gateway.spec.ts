@@ -764,19 +764,67 @@ describe("one spoken turn with selected files", () => {
     };
   }
 
+  async function verifyPine(questions: ReturnType<typeof interactionDepsFor>) {
+    services.projects.roots = () => [dir];
+    const path = join(dir, "Pine");
+    mkdirSync(path);
+    expect(indexDirectoryPath(services.projects, path).ok).toBe(true);
+    await rejectFolder(questions);
+    await answerSpokenSentence(services, { conversationId: CONVERSATION, text: "Pine", at: clock });
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0).at(-1))).toContain("“Pine”");
+  }
+
+  it.each(["~/private-marker", "private-marker"])(
+    "keeps a verified path correction private when the recognizer drops the cue before %s", async (revision) => {
+      const { transcript } = transcriptSource("dedicated");
+      const { client, questions } = await openLookup("initial");
+      try {
+        await verifyPine(questions);
+        const { requests, release } = delayReply();
+        release();
+        const words = "I meant ~/private-marker";
+        transcript(words, false);
+        await client.waitFor((m) => !m.binary && m.control["text"] === words && m.control["final"] === false, "interim");
+        appendHostReply(services, { conversationId: CONVERSATION, text: "Other reply.", at: clock });
+        transcript(revision, true);
+        await expect.poll(() => adapter.spoken.length).toBe(1);
+        expect(requests).toEqual([]);
+        expect(adapter.spoken[0]).toContain("tìm lại dự án");
+        expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(services.runtime.db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("does not answer a new folder prompt with an acknowledgement that began earlier", async () => {
+    const { transcript } = transcriptSource("dedicated");
+    const { client, questions } = await openLookup("initial");
+    try {
+      await verifyPine(questions);
+      transcript("Thanks", false);
+      await client.waitFor((m) => !m.binary && m.control["text"] === "Thanks" && m.control["final"] === false, "interim");
+      await rejectFolder(questions);
+      const { requests, release } = delayReply();
+      release();
+      transcript("Thanks.", true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual(["Thanks."]);
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   for (const source of ["Live", "dedicated"] as const) {
     it.each(["correction", "independent request", "correction before another lookup"] as const)(
       "binds only a spoken %s to the verified lookup at the start of " + source, async (kind) => {
         const { start, transcript } = transcriptSource(source);
         const { client, questions } = await openLookup("initial");
         try {
-          services.projects.roots = () => [dir];
-          const path = join(dir, "Pine");
-          mkdirSync(path);
-          expect(indexDirectoryPath(services.projects, path).ok).toBe(true);
-          await rejectFolder(questions);
-          await answerSpokenSentence(services, { conversationId: CONVERSATION, text: "Pine", at: clock });
-          expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0).at(-1))).toContain("“Pine”");
+          await verifyPine(questions);
           const { requests, release } = delayReply();
           release();
           const correcting = kind !== "independent request";
