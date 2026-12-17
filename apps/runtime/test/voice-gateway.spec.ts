@@ -12,7 +12,7 @@ import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, re
 import {
   allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
-import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import { GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -261,6 +261,7 @@ describe("one spoken turn with selected files", () => {
   let clock: Instant;
   let url: string;
   let gateway: VoiceGateway;
+  let gatewayOptions: VoiceGatewayOptions;
   let boundReviews: WebsiteReview[];
   let server: Server;
   let token: string;
@@ -276,7 +277,7 @@ describe("one spoken turn with selected files", () => {
     boundReviews = [];
     adapter = new FakeAdapter();
     server = createServer();
-    gateway = attachVoiceGateway({
+    gatewayOptions = {
       server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
       answer: (input) => {
         if (input.websiteReview) boundReviews.push(input.websiteReview);
@@ -287,7 +288,8 @@ describe("one spoken turn with selected files", () => {
         return question && { ...question, voicePrompt: voicePromptFor(question) };
       },
       answerQuestion: (input) => answerSpokenQuestion(services, input),
-    });
+    };
+    gateway = attachVoiceGateway(gatewayOptions);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
   });
@@ -426,8 +428,7 @@ describe("one spoken turn with selected files", () => {
     expect(rejected.message).toMatch(/thư mục được phép|approved folder/u);
   }
 
-  it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
-    const { client, questions } = await openLookup("initial");
+  function delayReply() {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const requests: string[] = [];
@@ -437,6 +438,12 @@ describe("one spoken turn with selected files", () => {
       const reply = "Done.";
       return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
     };
+    return { requests, release };
+  }
+
+  it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
     try {
       sayFor(adapter, "Explain recursion.");
       await expect.poll(() => requests).toEqual(["Explain recursion."]);
@@ -459,6 +466,69 @@ describe("one spoken turn with selected files", () => {
       await client.closed;
     }
   });
+
+  function transcriptSource(source: "Live" | "dedicated") {
+    gatewayOptions.utteranceSettleMs = 60_000;
+    if (source === "Live") return (text: string, final: boolean) => adapter.emitTranscript(text, "user", final);
+    let deliver!: (payload: string) => void;
+    gatewayOptions.createRecognizer = () => new GeminiTranscribeLiveAdapter({
+      createSocket: () => ({
+        onOpen: (listener) => queueMicrotask(listener),
+        onMessage: (listener) => {
+          deliver = listener;
+          queueMicrotask(() => listener(JSON.stringify({ setupComplete: {} })));
+        },
+        onClose() {}, onError() {}, close() {}, send() {},
+      }),
+    });
+    return (text: string, final: boolean) => deliver(JSON.stringify({
+      serverContent: { [final ? "inputTranscription" : "interimInputTranscription"]: { text } },
+    }));
+  }
+
+  it.each([
+    ["Live", "close"], ["dedicated", "close"], ["Live", "final"], ["dedicated", "final"],
+    ["Live", "pause"], ["dedicated", "revision"],
+  ] as const)(
+    "keeps a %s interim folder path private when an unrelated reply lands before %s", async (source, boundary) => {
+      const transcript = transcriptSource(source);
+      if (boundary === "pause") gatewayOptions.utteranceSettleMs = 10;
+      const { client, questions } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        transcript("Explain recursion.", true);
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        await rejectFolder(questions);
+        const path = "~/private-marker";
+        transcript(path, false);
+        await client.waitFor((m) => !m.binary && m.control["text"] === path && m.control["final"] === false, "interim path");
+        release();
+        await client.waitFor((m) => !m.binary && m.control["final"] === true && String(m.control["text"]).startsWith("Done."), "older answer");
+        if (boundary !== "close") {
+          if (boundary === "pause") {
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            transcript("/private-marker-tail", true);
+          } else if (boundary === "revision") {
+            transcript("private-marker", true);
+          } else {
+            transcript(source === "dedicated" ? path : "", true);
+          }
+          transcript("Search for my files.", true);
+          await expect.poll(() => requests.at(-1)).toBe("Search for my files.");
+        }
+        client.send({ type: "end" });
+        await client.closed;
+        expect(requests).toEqual(boundary === "close" ? ["Explain recursion."] : ["Explain recursion.", "Search for my files."]);
+        const db = services.runtime.db;
+        expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
 
   it("does not apply a final to a different folder retry that arrived while recognition was queued", async () => {
     const { client, questions } = await openLookup("initial");
