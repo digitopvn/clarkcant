@@ -28,7 +28,7 @@ function targetPosition(before: string, after: string): boolean {
   if (marker.test(left) || marker.test(right)) return false;
   if (/(?:^|\s)(?:or|either|and|và|va|hoặc|hoac|hay)\s+(?:(?:the|in|git|kho)\s+)*$/u.test(left.trimEnd() + " ") ||
       /(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(left)) return false;
-  if (!right || /^[.!?](?:\s|$)/u.test(right)) return true;
+  if (!right || /^[.!?](?:\s|$)/u.test(right) || /^(?:nằm |nam )?(?:ở đâu|o dau)[.?!]?$/u.test(right)) return true;
   if (/^(?:on|in|at|for|to|with|locally|trên|tren|vào|vao|để|de|sau|lúc|luc)(?:\s|$)/u.test(right)) return true;
   return continuation.test(right.replace(/^[,;:]\s*/u, ""));
 }
@@ -43,7 +43,9 @@ export function projectTarget(text: string, projects: readonly ProjectRecord[]) 
       if (!word || word.length > 128 || !text.includes(word)) continue;
       for (const { index: start } of text.matchAll(exactProjectName(word))) {
         const end = start + word.length;
-        if (targetPosition(ungroup(text.slice(0, start)), ungroup(text.slice(end)))) {
+        // Only consume delimiters closing this name. A quoted second target can begin with a verb.
+        const after = text.slice(end).replace(/^["”’'`)\]}]+/u, "");
+        if (targetPosition(ungroup(text.slice(0, start)), after)) {
           matches.push({ project, name, start, end });
         }
       }

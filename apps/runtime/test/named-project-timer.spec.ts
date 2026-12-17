@@ -112,6 +112,7 @@ for (const surface of ["voice", "composer"] as const) it(`keeps a local project 
     expect(outcome.taskId).toBeUndefined();
     expect(JSON.stringify(outcome.messages)).not.toContain(dir);
   }
+  expect(JSON.stringify((await ask("Dự án Atlas nằm ở đâu?", surface)).messages)).toContain("Atlas");
   const found = await ask("Find the local Git project Atlas.", surface);
   expect(found.taskId).toBeUndefined();
   expect(JSON.stringify(found.messages)).toContain("Atlas");
@@ -332,6 +333,9 @@ for (const field of ["goal", "match"]) {
 }
 
 for (const alternative of [
+  'In one minute edit README in project Atlas and "Read Tools".',
+  'In one minute edit README in project "Atlas" and "Check Out".',
+  "Một phút nữa, sửa dự án Atlas và “Sửa nhà”.",
   "In one minute, update project Atlas and Unknown.",
   "In one minute, update project Unknown and Atlas.",
   "In one minute, update project “Atlas”, “Unknown”.",
