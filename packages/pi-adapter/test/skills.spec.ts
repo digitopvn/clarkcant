@@ -47,6 +47,47 @@ afterEach(() => {
 });
 
 describe("the real adapter's skills", () => {
+  it("keeps exclusions scoped to each resource and reads new rules and files on the next scan", async () => {
+    const personal = join(agentDir, "skills");
+    const project = join(cwd, ".pi", "skills");
+    const settings = join(agentDir, "settings.json");
+    for (const name of ["review-a", "review-b", "review-c", "publish", "deploy", "local", "inspect"]) {
+      skill(personal, name, "Check a change.", "Check it.");
+    }
+    skill(project, "review-project", "Inspect this project.", "Inspect it.");
+    skill(join(root, "home", ".agents", "skills"), "shared", "Inspect a file.", "Inspect it.");
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        skills: [
+          "!review-*",
+          "+skills/review-a",
+          "+skills/review-b",
+          "-skills/review-b/SKILL.md",
+          "!skills/{publish,deploy}/SKILL.md",
+          "!" + join(personal, "local"),
+          "!@(shared|unused)",
+        ],
+      }),
+    );
+    const adapter = new RealPiAdapter({ cwd, agentDir });
+    const names = async () => (await adapter.skills()).map((entry) => entry.name).sort();
+    expect(await names()).toEqual(["inspect", "review-a", "review-project"]);
+
+    writeFileSync(settings, JSON.stringify({ skills: ["!inspect", "!review-a"] }));
+    skill(personal, "added", "A new skill.", "Inspect it.");
+    expect(await names()).toEqual([
+      "added",
+      "deploy",
+      "local",
+      "publish",
+      "review-b",
+      "review-c",
+      "review-project",
+      "shared",
+    ]);
+  });
+
   it("lists personal and project skills with a revision and no path", async () => {
     skill(join(agentDir, "skills"), "review", "Review a change.", "Read the change and report real defects.");
     skill(join(cwd, ".pi", "skills"), "release-notes", "Write release notes.", "Group recent changes.");

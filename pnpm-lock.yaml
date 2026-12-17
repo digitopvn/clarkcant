@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@earendil-works/pi-coding-agent@1.0.2': 3fca8fd34b2a7039c1b8013ab29b7b0bc4a1bbbdf867ec31cd346b16a7bee7c7
+
 importers:
 
   .:
@@ -540,7 +543,7 @@ importers:
         version: link:../core
       '@earendil-works/pi-coding-agent':
         specifier: 1.0.2
-        version: 1.0.2(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.21.3)(zod@4.6.5)
+        version: 1.0.2(patch_hash=3fca8fd34b2a7039c1b8013ab29b7b0bc4a1bbbdf867ec31cd346b16a7bee7c7)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.21.3)(zod@4.6.5)
       typebox:
         specifier: 1.3.31
         version: 1.3.31
@@ -2762,7 +2765,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.0.2(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.21.3)(zod@4.6.5)':
+  '@earendil-works/pi-coding-agent@1.0.2(patch_hash=3fca8fd34b2a7039c1b8013ab29b7b0bc4a1bbbdf867ec31cd346b16a7bee7c7)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.21.3)(zod@4.6.5)':
     dependencies:
       '@earendil-works/chord': 1.0.2
       '@earendil-works/pi-agent-core': 1.0.2(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(undici@8.10.2)(ws@8.21.3)(zod@4.6.5)

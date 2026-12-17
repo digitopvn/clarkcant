@@ -1,0 +1,89 @@
+diff --git a/dist/core/package-manager.js b/dist/core/package-manager.js
+index e733dc065bb1838f9bb86cfe026ae9e64c2e10b1..2db5f55fb64e793f22c1cc9866ee794bfa367ba9 100644
+--- a/dist/core/package-manager.js
++++ b/dist/core/package-manager.js
+@@ -22,7 +22,7 @@ function getEnv() {
+ }
+ import { basename, dirname, join, relative, resolve, sep } from "node:path";
+ import ignore from "ignore";
+-import { minimatch } from "minimatch";
++import { minimatch, Minimatch } from "minimatch";
+ import { gt, maxSatisfying, rcompare, satisfies, valid, validRange } from "semver";
+ import { CONFIG_DIR_NAME } from "../config.js";
+ import { spawnProcess, spawnProcessSync } from "../utils/child-process.js";
+@@ -470,7 +470,7 @@ function collectResourceFiles(dir, resourceType) {
+     }
+     return collectFiles(dir, FILE_PATTERNS[resourceType]);
+ }
+-function matchesAnyPattern(filePath, patterns, baseDir) {
++function matchesAnyPattern(filePath, patterns, baseDir, matchers) {
+     const rel = toPosixPath(relative(baseDir, filePath));
+     const name = basename(filePath);
+     const filePathPosix = toPosixPath(filePath);
+@@ -481,16 +481,18 @@ function matchesAnyPattern(filePath, patterns, baseDir) {
+     const parentDirPosix = isSkillFile ? toPosixPath(parentDir) : undefined;
+     return patterns.some((pattern) => {
+         const normalizedPattern = toPosixPath(pattern);
+-        if (minimatch(rel, normalizedPattern) ||
+-            minimatch(name, normalizedPattern) ||
+-            minimatch(filePathPosix, normalizedPattern)) {
++        let matcher = matchers?.get(normalizedPattern);
++        if (matchers && !matcher) {
++            matcher = new Minimatch(normalizedPattern);
++            matchers.set(normalizedPattern, matcher);
++        }
++        const matches = (candidate) => matcher ? matcher.match(candidate) : minimatch(candidate, normalizedPattern);
++        if (matches(rel) || matches(name) || matches(filePathPosix)) {
+             return true;
+         }
+         if (!isSkillFile)
+             return false;
+-        return (minimatch(parentRel, normalizedPattern) ||
+-            minimatch(parentName, normalizedPattern) ||
+-            minimatch(parentDirPosix, normalizedPattern));
++        return matches(parentRel) || matches(parentName) || matches(parentDirPosix);
+     });
+ }
+ function normalizeExactPattern(pattern) {
+@@ -520,13 +522,13 @@ function matchesAnyExactPattern(filePath, patterns, baseDir) {
+ function getOverridePatterns(entries) {
+     return entries.filter((pattern) => pattern.startsWith("!") || pattern.startsWith("+") || pattern.startsWith("-"));
+ }
+-function isEnabledByOverrides(filePath, patterns, baseDir) {
++function isEnabledByOverrides(filePath, patterns, baseDir, matchers) {
+     const overrides = getOverridePatterns(patterns);
+     const excludes = overrides.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1));
+     const forceIncludes = overrides.filter((pattern) => pattern.startsWith("+")).map((pattern) => pattern.slice(1));
+     const forceExcludes = overrides.filter((pattern) => pattern.startsWith("-")).map((pattern) => pattern.slice(1));
+     let enabled = true;
+-    if (excludes.length > 0 && matchesAnyPattern(filePath, excludes, baseDir)) {
++    if (excludes.length > 0 && matchesAnyPattern(filePath, excludes, baseDir, matchers)) {
+         enabled = false;
+     }
+     if (forceIncludes.length > 0 && matchesAnyExactPattern(filePath, forceIncludes, baseDir)) {
+@@ -2025,10 +2027,12 @@ export class DefaultPackageManager {
+         const projectAgentsSkillDirs = projectTrusted
+             ? collectAncestorAgentsSkillDirs(this.cwd).filter((dir) => resolve(dir) !== resolve(userAgentsSkillsDir))
+             : [];
++        // Compile an exclusion once during this scan. Always evaluate each current path and override.
++        const matchers = new Map();
+         const addResources = (resourceType, paths, metadata, overrides, baseDir) => {
+             const target = this.getTargetMap(accumulator, resourceType);
+             for (const path of paths) {
+-                const enabled = isEnabledByOverrides(path, overrides, baseDir);
++                const enabled = isEnabledByOverrides(path, overrides, baseDir, matchers);
+                 this.addResource(target, path, metadata, enabled);
+             }
+         };
+diff --git a/examples/extensions/custom-provider-anthropic/package-lock.json b/examples/extensions/custom-provider-anthropic/package-lock.json
+deleted file mode 100644
+index bd05ded4a4e3fa90b71cd5167e46fba1060c1822..0000000000000000000000000000000000000000
+diff --git a/examples/extensions/gondolin/package-lock.json b/examples/extensions/gondolin/package-lock.json
+deleted file mode 100644
+index cd411a5c669fa5020451ee5df7abea0fdf92b903..0000000000000000000000000000000000000000
+diff --git a/examples/extensions/sandbox/package-lock.json b/examples/extensions/sandbox/package-lock.json
+deleted file mode 100644
+index 8966a1ac64e89bbf59340c3eab342432926f5886..0000000000000000000000000000000000000000
+diff --git a/examples/extensions/with-deps/package-lock.json b/examples/extensions/with-deps/package-lock.json
+deleted file mode 100644
+index dff4bb95909145d4d7677322458af92b48f39371..0000000000000000000000000000000000000000
