@@ -296,14 +296,17 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const availabilityKey = AVAILABILITY_TEXT_KEY[availability];
     const message = availabilityKey === undefined ? undefined : t(availabilityKey);
     const action = actionBySection.get(section.sectionId);
-    const fed = graphFeedState(graph, values, { sectionId: section.sectionId, definitionId: section.definitionRef.id });
+    const localState = state[section.sectionId];
+    const fed = graphFeedState(graph, values, {
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, selectedId: localState?.selectedId,
+    });
     const sectionState: Record<string, unknown> = {
       period: view.initialState.period,
       ...(view.initialState.selectedDate === undefined ? {} : { selectedDate: view.initialState.selectedDate }),
       ...(busy === true ? { pending: true } : {}),
       ...fed,
       ...filterLabelsOf(section),
-      ...(state[section.sectionId] ?? {}),
+      ...localState,
       // Another control can change the linked selection while this map keeps its local camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
     };

@@ -3224,7 +3224,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * side by side, both reporting the picture picked to one declared key; `quá sâu`, `widget lạ` and `liên kết sai` are
      * proposals the host refuses.
      */
-    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ)$/iu.exec(input.text.trim());
+    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm)$/iu.exec(input.text.trim());
     if (arranged !== null) {
       const compose = deps.wiring.compose();
       if (compose === undefined) return undefined;
@@ -3282,6 +3282,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
               more: "Thêm biểu đồ cột",
               bars: "Cột theo ngày",
             };
+      const grouped = which === "bản đồ nhóm";
       const survey = {
         kind: "stack",
         children: [
@@ -3290,8 +3291,14 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
             features: [
               { id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8542, 21.0285] } },
               { id: "danang", label: "Đà Nẵng", geometry: { type: "Point", coordinates: [108.2022, 16.0544] } },
+              ...(grouped ? [{ id: "station", label: "Ga Hà Nội", geometry: { type: "Point", coordinates: [105.8412, 21.0245] } }] : []),
             ],
-          }), [{ event: "map.select", steps: [{ op: "select-field", key: "place", field: "selectedId" }] }]),
+          }), [{ event: "map.select", steps: [grouped
+            ? { op: "map-field", key: "place", field: "selectedId", map: { hanoi: "hanoi", station: "hanoi", danang: "danang" }, fallback: "" }
+            : { op: "select-field", key: "place", field: "selectedId" }] }]),
+          ...(grouped ? [wired(leaf("canvas.search@1", { label: "Mã thành phố" }), [
+            { event: "query.change", steps: [{ op: "select-field", key: "place", field: "query" }] },
+          ])] : []),
           wired(leaf("canvas.list@1", {
             title: "Chi phí",
             items: [
@@ -3395,7 +3402,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                             wired(leaf("canvas.carousel@1", { title: "Đang xem" }), pickPicture),
                           ],
                         }
-                      : which === "bản đồ" ? survey
+                      : which.startsWith("bản đồ") ? survey
                       : { kind: "grid", children: [leaf("canvas.metrics@1"), leaf("canvas.sparkle@1")] };
       try {
         const block = await view.build({
@@ -3410,9 +3417,9 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                     ? "Tình hình hôm nay"
                     : which === "ảnh"
                       ? "Ảnh của tôi"
-                      : which === "bản đồ" ? "Khảo sát thực địa"
+                      : which.startsWith("bản đồ") ? "Khảo sát thực địa"
                       : "Bảng điều khiển",
-            ...(which === "bản đồ" ? { state: { place: { type: "string", initial: "" } } } : {}),
+            ...(which.startsWith("bản đồ") ? { state: { place: { type: "string", initial: "" } } } : {}),
             ...(which === "có liên kết" || which === "liên kết sai" ? { state: linkedState } : {}),
             ...(which === "ảnh" ? { state: { picture: { type: "number", initial: 0 } } } : {}),
           },

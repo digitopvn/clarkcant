@@ -251,11 +251,11 @@ test("a picture picked in a composed gallery reaches the carousel beside it, the
   }
 });
 
-async function surveyHistory(page: Page): Promise<Locator> {
+async function surveyHistory(page: Page, request = "bố cục bản đồ"): Promise<Locator> {
   await openApp(page);
   const snapshots = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
   const before = await snapshots.count();
-  await say(page, "bố cục bản đồ");
+  await say(page, request);
   await expect(snapshots).toHaveCount(before + 1, { timeout: 30_000 });
   return snapshots.last();
 }
@@ -352,6 +352,23 @@ test.describe("a map linked to survey costs", () => {
     await expect(costs(history)).toHaveCount(2);
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath("graph-map-390.png") });
+  });
+
+  test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
+    const history = await surveyHistory(page, "bố cục bản đồ nhóm");
+    const station = history.locator("[data-map-select='station']");
+    await station.tap();
+    await expect(station).toHaveAttribute("aria-pressed", "true");
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+    const city = history.locator("[data-search-input]");
+    await city.fill("hanoi");
+    await city.press("Enter");
+    await expect(station).toHaveAttribute("aria-pressed", "true");
+    await city.clear();
+    await city.press("Enter");
+    await expect(costs(history)).toHaveCount(2);
+    await expect(station).toHaveAttribute("aria-pressed", "false");
+    await expect(history.locator("[data-map-shape][data-selected='true']")).toHaveCount(0);
   });
 
   test("a refresh for the first pick cannot move the keyboard back while the second write is pending", async ({ page }) => {

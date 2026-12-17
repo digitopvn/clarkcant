@@ -324,6 +324,10 @@ describe("applying an event", () => {
       expect(graphFeedState(graph, { query }, map)).toEqual({ selectedId: "" });
     }
     expect(graphFeedState(graph, {}, map)).toEqual({ selectedId: "" });
+    const picked = { ...map, selectedId: "bridge" };
+    expect(graphFeedState(graph, { query: "Đà Nẵng" }, picked)).toEqual({ selectedId: "bridge" });
+    expect(graphFeedState(graph, { query: "" }, picked)).toEqual({ selectedId: "" });
+    expect(graphFeedState(graph, { query: "Hà Nội" }, picked)).toEqual({ selectedId: "ha-noi" });
   });
 
   it("requires a mapped selection to handle every point and clearing the map", () => {

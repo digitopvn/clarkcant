@@ -505,7 +505,7 @@ function filters(value: GraphValue | undefined): boolean {
 export function graphFeedState(
   graph: CompositionGraph | undefined,
   values: GraphValues,
-  section: { sectionId: string; definitionId: string },
+  section: { sectionId: string; definitionId: string; selectedId?: unknown },
 ): Record<string, unknown> {
   if (graph === undefined) return {};
   const state: Record<string, unknown> = {};
@@ -539,6 +539,8 @@ export function graphFeedState(
       if (!filters(value) || value === mapped.fallback) continue;
       const matches = Object.keys(mapped.map).filter((id) => mapped.map[id] === value);
       if (matches.length === 1) state[echo] = matches[0];
+      // A shared label cannot reconstruct a point. Keep an explicit local pick only while it still belongs to the group.
+      else if (typeof section.selectedId === "string" && matches.includes(section.selectedId)) state[echo] = section.selectedId;
     }
   }
   return state;
