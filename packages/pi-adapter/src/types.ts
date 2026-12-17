@@ -42,6 +42,8 @@ export interface WorkerBrief {
    * a symlink inside an approved root cannot resolve outside it (see `apps/worker/test/worker.spec.ts`).
    */
   projectRoots: string[];
+  /** In an isolated file-only run, show the single approved project root as "." without moving the session. */
+  projectRelativePaths?: boolean;
   /** Capability refs the worker may call. Anything else is not registered. */
   allowedCapabilityRefs: string[];
   /**
