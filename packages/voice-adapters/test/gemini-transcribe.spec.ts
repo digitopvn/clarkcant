@@ -363,6 +363,35 @@ describe("a transcription session", () => {
     await h.adapter.stop();
     await expect(starting).rejects.toThrow("stopped before it was listening");
     expect(socket.closed).toBe(true);
+    socket.open();
+    socket.deliver({ setupComplete: {}, serverContent: { inputTranscription: { text: "too late" } } });
+    expect(socket.sent).toEqual([]);
+    expect(h.utterances).toEqual([]);
+    expect(h.adapter.state).toBe("ended");
+  });
+
+  it("stops while the credential is pending and ignores an empty result after cancellation", async () => {
+    const h = harness();
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const starting = h.adapter.start({ sessionId: "voice-6", tokenProvider: () => credential });
+    await h.adapter.stop();
+    await expect(starting).rejects.toThrow("stopped before it was listening");
+    supply("");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(h.sockets).toHaveLength(0);
+    expect(h.adapter.state).toBe("ended");
+  });
+
+  it("stays ended if stopped during a reopen", async () => {
+    const { adapter, socket, nextSocket, states } = await started();
+    const reopened = nextSocket();
+    socket.drop();
+    const pending = await reopened;
+    await adapter.stop();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(pending.closed).toBe(true);
+    expect(states.slice(-2)).toEqual(["reconnecting", "ended"]);
   });
 
   it("fails rather than reopening forever when the provider keeps closing", async () => {
@@ -379,6 +408,8 @@ describe("a transcription session", () => {
     socket.open();
     socket.deliver({ error: { message: "model not found" } });
     await expect(starting).rejects.toThrow("model not found");
+    expect(socket.closed).toBe(true);
+    socket.deliver({ setupComplete: {} });
     expect(refused.adapter.state).toBe("failed");
 
     const dropped = harness();

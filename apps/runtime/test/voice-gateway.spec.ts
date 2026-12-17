@@ -869,6 +869,72 @@ describe("a spoken website screenshot retake", () => {
 });
 
 describe("opening a voice session", () => {
+  it("keeps the replacement session's slot when the previous Live connection fails late", async () => {
+    const prior = new FakeAdapter();
+    const current = new FakeAdapter();
+    let fail!: (error: Error) => void;
+    prior.connect = () => new Promise<void>((_, reject) => {
+      fail = reject;
+      prior.finishSpeaking();
+    });
+    let first = true;
+    context = await startGateway(() => "credential", prior, {
+      createAdapter: () => {
+        if (!first) return current;
+        first = false;
+        return prior;
+      },
+    });
+    const previous = connect(context.url);
+    await previous.opened;
+    previous.auth(TOKEN, CONVERSATION);
+    await previous.control("state");
+    previous.send({ type: "end" });
+    await previous.control("ended");
+
+    const next = connect(context.url);
+    await next.opened;
+    next.auth(TOKEN, CONVERSATION);
+    await next.control("ready");
+    const owner = context.gateway.activeSessionHolder();
+    fail(new Error("late failure"));
+    prior.emitTranscript("stale", "user", true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(context.gateway.activeSessionHolder()).toBe(owner);
+
+    const other = connect(context.url);
+    await other.opened;
+    other.auth(TOKEN, CONVERSATION);
+    expect(await other.control("denied")).toMatchObject({ control: { code: "VOICE_SESSION_BUSY", heldBy: owner } });
+    current.emitTranscript("still here", "user", true);
+    expect(await next.control("transcript")).toMatchObject({ control: { text: "still here" } });
+    expect(current.disconnected).toBe(0);
+  });
+
+  it("sends no late state, transcript or ready while ending during Live setup", async () => {
+    const adapter = new FakeAdapter();
+    let complete!: () => void;
+    adapter.connect = () => new Promise<void>((resolve) => {
+      complete = resolve;
+      adapter.finishSpeaking();
+    });
+    adapter.disconnect = async () => {
+      adapter.finishSpeaking();
+      adapter.emitTranscript("late", "user", true);
+      complete();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    context = await startGateway(() => "credential", adapter);
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("state");
+    client.send({ type: "end" });
+    await client.closed;
+    expect(client.received.map((frame) => !frame.binary && frame.control["type"])).toEqual(["state", "ended"]);
+    expect(messagesSince(context.deps.db, CONVERSATION, 0)).toEqual([]);
+  });
+
   it("refuses audio that arrives before authentication, and never connects a provider", async () => {
     const adapter = new FakeAdapter();
     context = await startGateway(() => "credential", adapter);

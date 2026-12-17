@@ -247,7 +247,7 @@ afterEach(async () => {
   running = undefined;
 });
 
-async function open(options: Partial<VoiceGatewayOptions>, live: FakeLive, conversation = true) {
+async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: FakeLive, conversation = true) {
   const db = openDatabase({ path: ":memory:" });
   migrate(db);
   createConversation(db, { conversationId: CONVERSATION, homeNodeId: NODE, title: "voice", at: AT });
@@ -296,7 +296,6 @@ async function open(options: Partial<VoiceGatewayOptions>, live: FakeLive, conve
     });
   await new Promise<void>((resolve) => ws.on("open", () => resolve()));
   ws.send(JSON.stringify({ type: "auth", token: TOKEN, ...(conversation ? { conversationId: CONVERSATION } : {}) }));
-  await waitFor((control) => control["type"] === "ready", "ready");
   return {
     ws,
     db,
@@ -307,6 +306,12 @@ async function open(options: Partial<VoiceGatewayOptions>, live: FakeLive, conve
     sendAudio: (bytes: number[]): void => ws.send(Buffer.from(bytes), { binary: true }),
     send: (payload: Control): void => ws.send(JSON.stringify(payload)),
   };
+}
+
+async function open(options: Partial<VoiceGatewayOptions>, live: FakeLive, conversation = true) {
+  const client = await openBeforeReady(options, live, conversation);
+  await client.waitFor((control) => control["type"] === "ready", "ready");
+  return client;
 }
 
 /** An agent that records what it was asked and answers each sentence once. */
@@ -324,6 +329,54 @@ function recordingAgent(): { asked: string[]; answer: NonNullable<VoiceGatewayOp
 const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("a session with a dedicated recognizer", () => {
+  it("never starts a recognizer when vocabulary arrives after the person ends the session", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    let supply!: (value: RecognitionContext) => void;
+    const vocabulary = new Promise<RecognitionContext>((resolve) => { supply = resolve; });
+    const client = await openBeforeReady({
+      createRecognizer: () => recognizer,
+      recognitionContext: () => vocabulary,
+    }, live);
+    await client.waitFor((control) => control["state"] === "listening", "Live connected");
+    live.hearPartial("keep these words");
+    client.send({ type: "end" });
+    await client.waitFor((control) => control["type"] === "ended", "ended");
+    supply(CONTEXT);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(recognizer.startCount).toBe(0);
+    expect(client.received.some((control) => control["type"] === "ready")).toBe(false);
+    expect(JSON.stringify(messagesSince(client.db, CONVERSATION, 0))).toContain("keep these words");
+  });
+
+  it("stops a connecting recognizer when the client drops without waiting for the startup timeout", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    recognizer.hangStart = true;
+    const client = await openBeforeReady({ createRecognizer: () => recognizer }, live);
+    await until(() => recognizer.startCount === 1);
+    client.ws.terminate();
+    await until(() => live.disconnected > 0);
+    expect(recognizer.stopped).toBe(1);
+    expect(running?.gateway.activeSessionCount()).toBe(0);
+  });
+
+  it("stops a connecting recognizer if Live fails first", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    recognizer.hangStart = true;
+    let fail!: (error: Error) => void;
+    live.connect = () => new Promise<void>((_, reject) => { fail = reject; });
+    const client = await openBeforeReady({ createRecognizer: () => recognizer }, live);
+    await until(() => recognizer.startCount === 1);
+    fail(new Error("failed connection with private details"));
+    const denial = await client.waitFor((control) => control["type"] === "denied", "failure");
+    expect(denial["code"]).toBe("VOICE_CONNECT_FAILED");
+    expect(recognizer.stopped).toBe(1);
+    expect(denial["message"]).not.toContain("private details");
+    expect(running?.gateway.activeSessionCount()).toBe(0);
+  });
+
   it("never routes a screenshot retake from an interim, a session-end flush or a replay", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
@@ -469,6 +522,22 @@ describe("a session with a dedicated recognizer", () => {
     live.hear("sửa lỗi stale closer trong use effect");
     await client.waitFor((control) => control["type"] === "transcript" && control["role"] === "assistant", "the answer");
     expect(agent.asked).toEqual(["sửa lỗi stale closure trong useEffect"]);
+  });
+
+  it("falls back within the startup bound when vocabulary is late and never starts a second source", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    let supply!: (value: RecognitionContext) => void;
+    const vocabulary = new Promise<RecognitionContext>((resolve) => { supply = resolve; });
+    const client = await open({
+      createRecognizer: () => recognizer,
+      recognitionContext: () => vocabulary,
+      recognizerStartTimeoutMs: 50,
+    }, live);
+    supply(CONTEXT);
+    live.hear("still listening");
+    await client.waitFor((control) => control["type"] === "transcript" && control["final"] === true, "Live final");
+    expect(recognizer.startCount).toBe(0);
   });
 
   it("falls back without doubling a sentence the live reading finished late", async () => {
