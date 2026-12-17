@@ -1059,7 +1059,16 @@ function registerHandlers() {
         return { ok: true, result: Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {} };
       }
       if (!result.ok) return relayRefusal(result);
-      return { ok: true, result: result.body };
+      // Match the isolated frame transport without passing the surrounding conversation across IPC.
+      const approvalId = result.body?.approvalRequired?.approvalId;
+      const output = result.body?.output;
+      return {
+        ok: true,
+        result: {
+          ...(typeof approvalId === "string" ? { approvalRequired: { approvalId } } : {}),
+          ...(typeof output === "string" ? { output } : {}),
+        },
+      };
     });
   });
 
@@ -2183,6 +2192,7 @@ async function runSmokeTest() {
       [
         "a press is relayed as the person's, with the frame's own key and the digest the host resolved",
         pressed?.ok === true &&
+          pressed.result?.output === "refreshed" && Object.keys(pressed.result).length === 1 &&
           relayed("/actions")?.surface === "composer" &&
           relayed("/actions")?.body["invocationId"] === "inv_smoke_frame" &&
           relayed("/actions")?.body["expectedBindingDigest"] === "sha256:smoke-binding",

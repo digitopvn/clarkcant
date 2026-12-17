@@ -162,7 +162,10 @@ export async function startSmokeNode() {
         return;
       }
       if (widgetRoute?.[1] === "actions" && request.method === "POST") {
-        json(200, { invocationId: body["invocationId"], revision: path.includes("/widget_smoke/") ? 3 : 1, duplicate: false, timeline: [] });
+        json(200, {
+          invocationId: body["invocationId"], revision: path.includes("/widget_smoke/") ? 3 : 1,
+          duplicate: false, timeline: [], output: "refreshed",
+        });
         return;
       }
       if (brokerRoute !== null) {
