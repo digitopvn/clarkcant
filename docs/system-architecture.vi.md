@@ -215,6 +215,8 @@ Khi người dùng hẹn giờ sửa tệp, mô hình chỉ có thể [tạo l�
 
 Khi mô hình gọi [find_project](../apps/runtime/src/project-finder.ts), trong lúc chờ kết quả, máy chủ chỉ cho phép tra cứu tiếp trong phạm vi được duyệt, hỏi làm rõ hoặc dừng tác vụ. Chỉ một kết quả khớp chính xác, còn hợp lệ và không có ứng viên khác mới gỡ hạn chế của lần tra cứu đó. Nếu không tìm thấy, quét dở, chỉ có gợi ý dùng gần đây hoặc có nhiều lựa chọn, giới hạn vẫn áp dụng khi thử lại hay đổi mô hình trong cùng tin nhắn. Người dùng có thể yêu cầu tìm rộng hơn bằng tin nhắn mới. Cơ chế này không dừng công cụ đã chạy trước khi tra cứu và không cô lập shell.
 
+Khi [run_command](../apps/runtime/src/node-tools.ts) hoặc [terminal_open](../apps/runtime/src/terminal-tools.ts) cần tra thư mục qua `where`, giới hạn trên có hiệu lực từ trước bước bất đồng bộ đầu tiên, kể cả lúc kiểm tra terminal có sẵn hay không. Xác định được thư mục chỉ gỡ giới hạn của lần tra cứu đó. Nếu cần hỏi lại hay tra cứu thất bại, giới hạn vẫn giữ cho tin nhắn hiện tại. Lệnh vẫn phải qua kiểm tra tài nguyên và quyền thực thi như thường lệ. Khi đã có `cwd` cụ thể, công cụ bỏ qua bước tra thư mục.
+
 Ràng buộc bắt buộc cho lớp này:
 
 - Jev chỉ thấy **state đã sanitize**: intent, và mỗi candidate là một mô tả ngắn có id opaque (không raw rows, không secret, không full transcript). State là object có tên trường, giới hạn kích thước; local-only mode tắt hẳn call ngoài.

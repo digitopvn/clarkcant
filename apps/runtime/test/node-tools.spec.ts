@@ -141,6 +141,7 @@ describe("the command tool obeys the execution policy", () => {
     audit?: boolean;
     ledger?: boolean;
     commandsForbidden?: () => boolean;
+    beginProjectLookup?: () => () => void;
     resolveFolder?: () => Promise<{ status: "resolved"; cwd: string; relPath: string }>;
   } = {}): ToolDefinition {
     const deps = {
@@ -159,6 +160,7 @@ describe("the command tool obeys the execution policy", () => {
       projects: services.projects,
       ...(options.commandsForbidden && { commandsForbidden: options.commandsForbidden }),
       ...(options.resolveFolder && { resolveFolder: options.resolveFolder }),
+      ...(options.beginProjectLookup && { beginProjectLookup: options.beginProjectLookup }),
       command: {
         // Present, so the ask path has somewhere to record a decision. The refusal that happens when a
         // node has no decision route at all is its own case, covered where the whole deps shape is visible.
@@ -207,6 +209,22 @@ describe("the command tool obeys the execution policy", () => {
     expect(result.hostCard).toBeUndefined();
     expect(result.text).toContain("does not allow commands");
     expect(executedEffects()).toEqual([]);
+  });
+
+  it("releases only the pending folder check before executing a resolved command", async () => {
+    let pending = 0;
+    const tool = commandTool({
+      ledger: true, commandsForbidden: () => pending !== 0,
+      beginProjectLookup: () => { pending++; return () => { pending--; }; },
+      resolveFolder: async () => {
+        expect(pending).toBe(1);
+        return { status: "resolved", cwd: dir, relPath: "." };
+      },
+    });
+    const result = await tool.execute({ command, where: "the approved checkout" });
+    expect(result.text).toContain(RAN);
+    expect(pending).toBe(0);
+    expect(executedEffects()).toEqual(["effect.executed"]);
   });
 
   it("runs a command the default policy allows, with no card anywhere", async () => {

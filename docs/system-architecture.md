@@ -215,6 +215,8 @@ For a scheduled edit, the model can only [create a local timer](../apps/runtime/
 
 When the model calls [find_project](../apps/runtime/src/project-finder.ts), the host limits subsequent tools to approved project lookups, clarification and stopping work while the lookup is pending. Only one live exact match with no other candidates clears that lookup. A miss, an incomplete refresh, a recent suggestion or an ambiguous result keeps the restriction through retries and model fallback for this message. A separate message can request a wider search. This does not stop tools that started before the lookup or isolate a shell.
 
+When [run_command](../apps/runtime/src/node-tools.ts) or [terminal_open](../apps/runtime/src/terminal-tools.ts) needs the folder resolver for `where`, the same restriction starts before the first asynchronous step, including terminal availability. A resolved folder releases only that pending check. A question or a failed lookup keeps the restriction for this message. The command still needs its normal resource and execution checks. An explicit `cwd` bypasses folder lookup.
+
 Mandatory constraints for this layer:
 
 - Jev sees only **sanitized state**: the intent, and each candidate as a short description with an opaque id (no raw rows, no secrets, no full transcript). The state is an object with named fields and a size limit; local-only mode turns off external calls entirely.
