@@ -3252,8 +3252,10 @@ export async function createModelTurn(options: {
       backgroundSessions.set(workId, handle.sessionId);
       pinPersonal(handle.sessionId, personal);
       let said = "";
+      let providerFailed = false;
       const unsubscribe = adapter.subscribe(handle.sessionId, (event) => {
         if (event.type === "text-delta") said += event.delta;
+        if (event.type === "error") providerFailed = true;
       });
       // The supervisor's stop, deadline and shutdown all arrive as this signal; the worker is aborted with the reason's
       // own words so the adapter's record says why.
@@ -3269,6 +3271,11 @@ export async function createModelTurn(options: {
         await adapter.prompt(handle.sessionId, promptForTurn({ text: input.text, ...(data === "" ? {} : { data }) }));
         // A prompt that settles quietly after an abort is still a stopped run, not a result to report.
         signal?.throwIfAborted();
+        // Pi can resolve a failed prompt after streaming partial text. Only a successful run may publish its reply.
+        // Provider diagnostics can echo credentials. The conversation and inbox persist this message.
+        if (providerFailed) throw new Error(language() === "vi"
+          ? "nhà cung cấp mô hình đã báo lỗi. Hãy thử lại hoặc chọn mô hình khác."
+          : "the model provider reported an error. Retry or choose another model.");
       } finally {
         signal?.removeEventListener("abort", onAbort);
         unsubscribe();
