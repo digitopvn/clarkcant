@@ -960,7 +960,7 @@ function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
   const absolute = looksLikePath(location);
   if (absolute && (!typed || input !== location)) return;
   const paths = absolute ? [resolve(location)] : roots.map((root) => resolve(root, location));
-  let match: QuestionOption | undefined;
+  let match: { option: QuestionOption; projectId: string } | undefined;
   for (const path of new Set(paths)) {
     const project = findProjectByPath(deps.db, deps.nodeId, path);
     if (!project) continue;
@@ -974,14 +974,18 @@ function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
     const { dev, ino, birthtimeMs } = checked.stats;
     const identity = [project.projectId, checked.physical, dev, ino, birthtimeMs];
     const id = "folder_" + createHash("sha256").update(JSON.stringify(identity)).digest("base64url");
-    match = { id, label };
+    match = { option: { id, label }, projectId: project.projectId };
   }
   return match;
 }
 
+export function indexedProjectIdAtLocation(deps: ProjectFinderDeps, location: string) {
+  return indexedFolder(deps, location, true)?.projectId;
+}
+
 /** Convert the finder's display spelling into a host choice before a card is stored. */
 export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOption): QuestionOption {
-  const folder = indexedFolder(deps, option.label, false);
+  const folder = indexedFolder(deps, option.label, false)?.option;
   return folder ? { ...option, ...folder } : option;
 }
 
@@ -989,7 +993,7 @@ export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOptio
 export function verifiedProjectAnswer(deps: ProjectFinderDeps, answer: { location: string; optionId?: string }) {
   const location = answer.optionId === undefined ? answer.location.replace(/^(["'])(.+)\1$/u, "$2") : answer.location;
   if (!location) return;
-  const folder = indexedFolder(deps, location, answer.optionId === undefined);
+  const folder = indexedFolder(deps, location, answer.optionId === undefined)?.option;
   if (answer.optionId !== undefined && folder?.id !== answer.optionId) return;
   return folder?.label;
 }

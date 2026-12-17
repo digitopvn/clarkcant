@@ -1382,7 +1382,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      */
     const answering = !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
       (control.answering?.() ?? control.running()).includes(conversationId) &&
-      projectCorrection(services.projects, conversationId, text) === undefined;
+      projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+        principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
+      }) === undefined;
     // A message that points at something is its own turn: its references are briefed into the turn it starts, and
     // joining a running answer or a background worker would carry its words without them.
     if (control !== undefined && answering && references.blocks.length > 0) {
