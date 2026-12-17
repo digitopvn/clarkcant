@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromium, expect } from "@playwright/test";
@@ -19,7 +19,7 @@ import { createTaskDispatcher } from "../apps/runtime/src/task-dispatch.ts";
 import { taskDispatchReports } from "../apps/runtime/src/task-reporting.ts";
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "../packages/contracts/src/index.ts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "../packages/core/src/index.ts";
-import { managedWorktreePath } from "../packs/project-work/src/index.ts";
+import { inspectionGit, managedWorktreePath } from "../packs/project-work/src/index.ts";
 import { createConversation, effectsForTask, getTask, messagesSince } from "../packages/storage/src/index.ts";
 
 const [repository, optIn, ...extra] = process.argv.slice(2);
@@ -37,23 +37,33 @@ const dataDir = join(sandbox, ".node");
 const worktreesDir = join(dataDir, "worktrees");
 const origin = "http://127.0.0.1:36815";
 const app = "http://127.0.0.1:34815";
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8", timeout: 15_000 }).trim();
+const git = (path, ...args) => inspectionGit(args, path, globalThis.AbortSignal.timeout(15_000));
 const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 let services, server, web, browser;
 try {
-  execFileSync("gh", ["repo", "clone", "github.com/" + repository, checkout, "--", "--depth=1", "--no-tags"], {
-    cwd: sandbox, windowsHide: true, timeout: 90_000, stdio: "ignore",
+  // gh has verified public metadata. Fetch only that public checkout without host Git settings.
+  execFileSync("git", [
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=",
+    "-c", "http.followRedirects=false", "clone", "--template=", "--depth=1", "--no-tags",
+    "--", "https://github.com/" + repository + ".git", checkout,
+  ], {
+    cwd: dirname(process.execPath), windowsHide: true, timeout: 90_000, stdio: "ignore",
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_ALLOW_PROTOCOL: "https", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1",
+    },
   });
-  const head = git(checkout, "rev-parse", "HEAD");
+  const head = await git(checkout, "rev-parse", "HEAD");
   const file = join(checkout, "README.md");
   const info = await lstat(file);
   assert(info.isFile() && info.size <= 1024 * 1024, "Use a regular README.md within the supported size.");
   const original = await readFile(file);
-  const clean = (path) => {
-    assert.equal(git(path, "rev-parse", "HEAD"), head);
-    assert.equal(git(path, "status", "--porcelain"), "");
+  const clean = async (path) => {
+    assert.equal(await git(path, "rev-parse", "HEAD"), head);
+    assert.equal(await git(path, "status", "--porcelain", "--untracked-files=all"), "");
   };
-  clean(checkout);
+  await clean(checkout);
   services = bootNodeServices({ dataDir, label: "Public README probe", jev: { config: { enabled: false } } });
   const { conductor, projects, runtime } = services;
   const { db, newId, nodeId, now } = conductor;
@@ -123,7 +133,7 @@ try {
     const elapsed = Math.round(globalThis.performance.now() - start);
     completed.add(current.taskId);
     assert.equal(attachments(), 0);
-    clean(checkout);
+    await clean(checkout);
     console.log("Capture", count, elapsed, "ms", images);
     return card.websiteShots;
   }
@@ -168,7 +178,7 @@ try {
   await page.locator("[data-website-attach]").last().click();
   await expect(page.locator("[data-website-status]").last()).toHaveAttribute("data-website-status", "draft", { timeout: 15_000 });
   assert.equal(tasks().length, 2);
-  clean(checkout);
+  await clean(checkout);
   const start = globalThis.performance.now();
   await send("Add these screenshots to the " + project + " README.");
   const review = page.locator("[data-readme-review]");
@@ -180,14 +190,14 @@ try {
   assert.equal(draft.origin.readmeImages.count, 2);
   assert.deepEqual(effectsForTask(db, draft.taskId).map(({ state, submitAttempts }) => [state, submitAttempts]), [["confirmed", 1]]);
   const tree = managedWorktreePath(worktreesDir, draft.taskId, checkout);
-  const diff = git(tree, "diff", "--", "README.md");
+  const diff = await git(tree, "diff", "--", "README.md");
   const links = Array.from(diff.matchAll(/^\+!\[[^\]]+\]\(([^)]+\.png)\)\r?$/gm), (match) => match[1]);
   assert.equal(links.length, 2);
   for (const [index, link] of links.entries()) {
     assert(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/u.test(link));
     assert.equal(digest(await readFile(join(tree, link))), expected[index]);
   }
-  clean(checkout);
+  await clean(checkout);
   console.log("README draft", draftMs, "ms, two ordered PNGs, one confirmed write");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 1280 ? 1440 : 930 });
@@ -220,8 +230,9 @@ try {
   await expect(review).toHaveAttribute("data-readme-review", "undone", { timeout: 30_000 });
   for (const path of [checkout, tree]) {
     assert((await readFile(join(path, "README.md"))).equals(original));
-    clean(path);
+    await clean(path);
   }
+  for (const link of links) await assert.rejects(lstat(join(tree, link)), { code: "ENOENT" });
   assert.equal(tasks().length, 4);
   assert.equal(tasks().find((task) => task.origin?.readmeUndo?.taskId === draft.taskId)?.state, "succeeded");
   console.log("Undo verified", repository, head);
