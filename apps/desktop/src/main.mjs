@@ -80,7 +80,9 @@ import {
   runRelay,
   superviseDetachedWindow,
   tokenSessions,
+  widgetPath,
 } from "./detached-window.mjs";
+import { readDetachedComposition, readDetachedImage } from "./detached-composition.mjs";
 import { createNodeCaller } from "./node-call.mjs";
 import { COMPACT_MIN_SIZE } from "./window-mode.mjs";
 import { createElectronGeometryController, withFallbackController } from "./window-controller.mjs";
@@ -448,14 +450,6 @@ const callNode = createNodeCaller({ readSession: readNodeSession });
 /** The live-owner route of the instance a detached window shows. */
 function liveOwnerPath(open) {
   return widgetPath(open, "/live-owner");
-}
-
-/**
- * A route of the instance a detached window shows, built from the ids the host recorded when it opened the window. The
- * window never names either id: every relay reaches this one instance or nothing.
- */
-function widgetPath(open, suffix) {
-  return `/conversations/${encodeURIComponent(open.conversationId)}/widgets/${encodeURIComponent(open.instanceId)}${suffix}`;
 }
 
 /** A node refusal as a relay answers it: the node's own code and details, so the window maps it as the shell would. */
@@ -1010,6 +1004,16 @@ function registerHandlers() {
     return { ok: true, bootstrap: reviewed.bootstrap };
   });
 
+  handle("detached:composition.read", async (...args) => {
+    if (args.length !== 0) return { ok: false, refused: "a composition read takes no arguments" };
+    return relayForDetached("composition.read", (open, call) => readDetachedComposition(open, call, () => detached === open));
+  });
+
+  handle("detached:image.read", async (...args) => {
+    if (args.length !== 1) return { ok: false, refused: "an image read takes one import reference" };
+    return relayForDetached("image.read", (open, call) => readDetachedImage(open, call, () => detached === open, args[0]));
+  });
+
   /*
    * An action the detached window asked for, performed by the host.
    *
@@ -1049,8 +1053,23 @@ function registerHandlers() {
           invocationId: intent.invocationId ?? randomUUID(),
         },
       });
+      if (open.bootstrap.live?.kind === "composition") {
+        // A widget action can also return the conversation timeline. Only the next revision belongs here.
+        if (!result.ok) return { ok: false, refused: result.refused, code: result.code };
+        const revision = result.body?.revision;
+        return { ok: true, result: Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {} };
+      }
       if (!result.ok) return relayRefusal(result);
-      return { ok: true, result: result.body };
+      // Match the isolated frame transport without passing the surrounding conversation across IPC.
+      const approvalId = result.body?.approvalRequired?.approvalId;
+      const output = result.body?.output;
+      return {
+        ok: true,
+        result: {
+          ...(typeof approvalId === "string" ? { approvalRequired: { approvalId } } : {}),
+          ...(typeof output === "string" ? { output } : {}),
+        },
+      };
     });
   });
 
@@ -1526,6 +1545,8 @@ async function runSmokeTest() {
       !observed.bridgeMethods.some((name) =>
         [
           "bootstrap",
+          "compositionRead",
+          "imageRead",
           "intent",
           "release",
           "frameRead",
@@ -1653,15 +1674,18 @@ async function runSmokeTest() {
       title: "Bang dieu khien",
       appearance: appearance.initial,
       live: {
+        kind: "composition",
         compositionId: "comp_smoke",
+        conversationId: "conv_smoke",
         readOnly: false,
         revision: 1,
         period: "week",
         timezone: "Asia/Saigon",
         state: {},
-        spec: { instanceId: "widget_smoke", catalogDigest: "sha256:smoke", sections: [], actions: [] },
+        spec: { compositionId: "comp_smoke", instanceId: "widget_smoke", catalogDigest: "sha256:smoke", sections: [], actions: [] },
         bindings: [],
-        sections: [],
+        // A reference in the shell's initial view cannot grant the detached window access to that image.
+        sections: [{ sectionId: "photos", slot: "pictures", definitionRef: { id: "canvas.gallery@1" }, props: { imageRefs: ["img_foreign"] } }],
         availability: {},
       },
     };
@@ -1699,6 +1723,43 @@ async function runSmokeTest() {
               "return ['artifacts', 'jobs', 'tokens'].flatMap((group) => Object.entries(bridge[group] ?? {})" +
               ".map(([name, value]) => `${group}.${name}:${typeof value}`)).sort(); })()",
           );
+
+    step = "read a composition and display only a photo the node still serves for it";
+    const picture = await opened.webContents.executeJavaScript(`(async () => {
+      const bridge = window.clarkcantDetached;
+      const foreign = await bridge.imageRead("img_foreign");
+      const current = await bridge.compositionRead();
+      const removed = await bridge.imageRead("img_removed");
+      const image = await bridge.imageRead("img_smoke");
+      if (!image.ok) return { image };
+      const url = URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.mimeType }));
+      try {
+        const photo = new Image();
+        photo.src = url;
+        await photo.decode();
+        return { foreign, current, removed, mimeType: image.mimeType, width: photo.naturalWidth };
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    })()`);
+    checks.push(
+      ["the detached host reconciles the right composition and keeps its session private",
+        picture.current?.live?.spec?.instanceId === "widget_smoke" && picture.current.live.revision === 2 &&
+        !JSON.stringify([bootstrap, picture]).includes("conv_smoke") && !JSON.stringify([bootstrap, picture]).includes(nodeIdentityOverride)],
+      ["a current import decodes, a removed one fails, and a reference supplied only by the renderer is never fetched",
+        picture.width === 1 && picture.mimeType === "image/png" && picture.foreign?.ok === false && picture.removed?.ok === false &&
+        node.relays.every((call) => call.method === "GET" && call.authorization === `Bearer ${nodeIdentityOverride}`) &&
+        node.relays.filter((call) => call.path.startsWith("/images/")).map((call) => call.path).join(",") === "/images/img_removed,/images/img_smoke"],
+    );
+
+    step = "choose a picture without handing the conversation to the detached renderer";
+    const picked = await opened.webContents.executeJavaScript(
+      'window.clarkcantDetached.intent({ instanceRef: "widget_smoke", actionBindingId: "pick_photo", expectedRevision: 2, input: {} })',
+    );
+    checks.push([
+      "the detached composition gets only its new revision from a successful action",
+      picked?.ok === true && picked.result?.revision === 3 && Object.keys(picked.result).length === 1,
+    ]);
 
     step = "subscribe to the detached appearance relay";
     await opened.webContents.executeJavaScript(
@@ -1793,8 +1854,10 @@ async function runSmokeTest() {
           JSON.stringify([
             "artifacts",
             "bootstrap",
+            "compositionRead",
             "devSession",
             "frameRead",
+            "imageRead",
             "intent",
             "jobs",
             "onAppearance",
@@ -1885,6 +1948,12 @@ async function runSmokeTest() {
         ? Promise.resolve(undefined)
         : frameWindow.webContents.executeJavaScript(script);
     step = "read the frame through the host";
+    const beforeCompositionRead = node.relays.length;
+    const wrongLane = await inFrameWindow(
+      'Promise.all([window.clarkcantDetached.compositionRead(), window.clarkcantDetached.imageRead("img_smoke")])',
+    );
+    checks.push(["a detached frame cannot read a composition or its imports",
+      wrongLane?.length === 2 && wrongLane.every((answer) => answer?.ok === false) && node.relays.length === beforeCompositionRead]);
     const frameRead = await inFrameWindow("window.clarkcantDetached.frameRead()");
     const frameUrl = frameRead?.live?.frame?.url;
     step = "mount the frame the read named in the detached window";
@@ -2138,6 +2207,7 @@ async function runSmokeTest() {
       [
         "a press is relayed as the person's, with the frame's own key and the digest the host resolved",
         pressed?.ok === true &&
+          pressed.result?.output === "refreshed" && Object.keys(pressed.result).length === 1 &&
           relayed("/actions")?.surface === "composer" &&
           relayed("/actions")?.body["invocationId"] === "inv_smoke_frame" &&
           relayed("/actions")?.body["expectedBindingDigest"] === "sha256:smoke-binding",

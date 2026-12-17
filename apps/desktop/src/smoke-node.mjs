@@ -18,6 +18,7 @@ import { createServer } from "node:http";
 
 /** Where the stand-in serves its widget document, as the node serves one under a frame grant. */
 export const SMOKE_FRAME_PATH = "/frame/smoke-grant/index.html";
+export const SMOKE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 /**
  * Start the stand-in on a free loopback port.
@@ -82,7 +83,7 @@ export async function startSmokeNode() {
       const exportRoute = /^\/artifacts\/([^/]+)\/export$/.exec(path);
       // Where a page — here, the host for a detached window — reports what a frame answered to Clark's perform.
       const performRoute = /^\/app-intents\/widget-perform\/[^/]+$/.test(path);
-      if (widgetRoute !== null || devRoute || brokerRoute !== null || exportRoute !== null || performRoute) {
+      if (widgetRoute !== null || path.startsWith("/images/") || devRoute || brokerRoute !== null || exportRoute !== null || performRoute) {
         const header = (name) => {
           const value = request.headers[name];
           return Array.isArray(value) ? value.join(",") : value;
@@ -95,6 +96,24 @@ export async function startSmokeNode() {
           surface: header("x-clarkcant-surface"),
           at: Date.now(),
         });
+      }
+      if (path === "/conversations/conv_smoke/widgets/widget_smoke/live" && request.method === "GET") {
+        const sections = [{
+          sectionId: "photos", slot: "pictures", definitionRef: { id: "canvas.gallery@1" },
+          props: { imageRefs: ["img_smoke", "img_removed"], alts: ["Red", "Removed"] },
+        }];
+        return json(200, {
+          kind: "composition", compositionId: "comp_smoke", conversationId: "conv_smoke", ownerSurface: "detached",
+          spec: { compositionId: "comp_smoke", instanceId: "widget_smoke", sections, actions: [] },
+          readOnly: false, revision: 2, stateRevision: 1, state: { graph: { picture: 0 } },
+          bindings: [{ actionBindingId: "pick_photo", bindingDigest: "sha256:smoke-photo" }],
+          period: "week", timezone: "Asia/Saigon", sections, availability: { photos: "live" },
+        });
+      }
+      if (path === "/images/img_smoke" && request.method === "GET") {
+        response.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+        response.end(Buffer.from(SMOKE_PNG, "base64"));
+        return;
       }
       if (widgetRoute?.[1] === "live" && request.method === "GET") {
         // A widget in its own frame, read the way the node answers one: a fresh grant in the URL on every read.
@@ -143,7 +162,10 @@ export async function startSmokeNode() {
         return;
       }
       if (widgetRoute?.[1] === "actions" && request.method === "POST") {
-        json(200, { invocationId: body["invocationId"], revision: 1, duplicate: false, timeline: [] });
+        json(200, {
+          invocationId: body["invocationId"], revision: path.includes("/widget_smoke/") ? 3 : 1,
+          duplicate: false, timeline: [], output: "refreshed",
+        });
         return;
       }
       if (brokerRoute !== null) {

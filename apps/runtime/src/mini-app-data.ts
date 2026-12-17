@@ -805,10 +805,15 @@ function rowsForSlot(
       return { rows: undefined, state: image === undefined ? "missing" : "live" };
     }
     case "pictures": {
-      // A set is missing only when none of its pictures resolves any more; one that lost some still shows the rest.
+      // Keep the original graph indices and descriptions in props. Only the materialised rows reflect removal.
+      // A saved picture can be much older than the newest imports offered when composing a new layout.
       const refs = Array.isArray(section.props.imageRefs) ? section.props.imageRefs : [];
-      const held = refs.some((ref) => typeof ref === "string" && ref !== "" && getLocalImage(deps.db, ref, principalId) !== undefined);
-      return { rows: undefined, state: held ? "live" : "missing" };
+      const rows = refs.flatMap((ref: unknown) => {
+        if (typeof ref !== "string" || ref === "") return [];
+        const image = getLocalImage(deps.db, ref, principalId);
+        return image === undefined ? [] : [{ imageId: image.imageId, altText: image.altText }];
+      });
+      return { rows, state: rows.length ? "live" : "missing" };
     }
     default:
       return { rows: undefined, state: "live" };

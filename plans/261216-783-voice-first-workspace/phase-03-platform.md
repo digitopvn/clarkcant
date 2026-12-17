@@ -3,6 +3,7 @@
 Sau khi có định danh và quyền của #785, thực hiện từng dòng độc lập trong [ma trận](verification.md). Mỗi dòng cần chạy được qua giọng nói hoặc phương án không dùng giọng nói và có bằng chứng riêng.
 
 - M5, M6 và M9 dùng lại Orb, trình hiển thị widget, điều phối tiêu điểm và cơ chế thuê. Chỉ mở rộng `packages/conversation-client` và `packages/contracts` khi thử nghiệm yêu cầu. #674 đo phần mềm dựng hình. #521 và #522 tìm khả năng và xin quyền đúng phạm vi. Không tự cài gói. Cho phép thử biên tập theo ý định trước khi có toàn bộ canvas.
+- M6, UX-07 (#789) nối ảnh đã nhập với bản đồ và bảng chi phí bằng cùng một lựa chọn. Chỉ dùng mô tả khớp duy nhất theo thứ tự nêu rõ. Kiểm tra chỉ số ảnh ở máy chủ trước khi đổi trạng thái. Thử chọn hai chiều, tải lại, ảnh thiếu, ánh xạ mơ hồ và bàn phím trong Chromium. Nếu không thể xác định ảnh, bỏ đánh dấu thay vì đoán. Có thể gỡ riêng liên kết mới mà vẫn giữ nguyên ảnh gốc và các bố cục cũ.
 - M7 giữ ảnh gốc bất biến, phân nhánh kết quả đến muộn. #568 và #763 kiểm tra phương tiện. M8 dùng #507, #767, #775, #776, #779 và #780 để quản lý quyền và khôi phục. #527 đo chi phí. #771 là bộ kết nối tùy chọn.
 - M10 sau M6 xuất công thức riêng tư, thử nhập với dữ liệu và quyền mới. Không đóng gói bí mật hay mã thực thi tùy ý.
 - M11 dùng gateway của `apps/runtime`, `apps/web`, #777 và #781. M12 dùng NodeLink và #209, #5. M13 dùng cùng cảnh trên thiết bị thật. #526 và #199 chuyển kết quả một lần, không tự bật mic hoặc loa.

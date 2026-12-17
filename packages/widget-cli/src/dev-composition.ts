@@ -34,7 +34,7 @@ export function declaredCompositionEvents(definitionId: string): DeclaredComposi
           ? ["sample"]
           : type === "string"
             ? "sample"
-            : field === "position"
+            : field === "position" || field === "selectedIndex"
               ? 0
               : field === "expanded"
                 ? false
@@ -141,6 +141,7 @@ export function validateCompositionEvent(
   definitionId: string,
   name: unknown,
   rawPayload: unknown,
+  props: Record<string, unknown> = {},
 ): { ok: true; event: CompositionEventResult } | { ok: false; problem: string } {
   if (typeof name !== "string" || name.length === 0) return { ok: false, problem: "choose a declared event" };
   const spec = GRAPH_EVENTS[definitionId]?.[name];
@@ -166,9 +167,10 @@ export function validateCompositionEvent(
 
   const sectionId = "dev-widget";
   const graph = { state, on: [{ sectionId, event: name, steps }], feed: [] };
-  const problems = checkCompositionGraph(graph, [{ sectionId, definitionId }]);
+  const section = { sectionId, definitionId, props };
+  const problems = checkCompositionGraph(graph, [section]);
   if (problems.length > 0) return { ok: false, problem: problems.join("; ") };
 
-  const outcome = applyGraphEvent(graph, graphValues(graph), { sectionId, definitionId, event: name, payload });
+  const outcome = applyGraphEvent(graph, graphValues(graph), { ...section, event: name, payload });
   return outcome.ok ? { ok: true, event: { name, payload, values: outcome.values } } : { ok: false, problem: outcome.problem };
 }

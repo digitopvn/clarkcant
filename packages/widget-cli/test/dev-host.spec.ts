@@ -9,6 +9,7 @@ import { catalogEntry } from "@clarkcant/widget-catalog";
 
 import { runCli } from "../src/cli.ts";
 import { createDevArtifactBroker, readFixtureFiles, type DevFixtureFile } from "../src/dev-artifacts.ts";
+import { declaredWidgetEvents } from "../src/dev-composition.ts";
 import { refusedRequest, startDevHost } from "../src/dev-host.ts";
 import { serviceStatus } from "../src/service-simulator.ts";
 import {
@@ -794,6 +795,26 @@ describe("the dev host serving a catalog widget", () => {
 
       expect(first).toBeDefined();
       expect(html).toContain(`data-dev-action="fixture" data-dev-value="${String(first)}"`);
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each(["canvas.gallery@1", "canvas.carousel@1"])("bounds the simulated picture selection by the %s fixture", async (builtin) => {
+    const { url, stop } = await started(builtin);
+    try {
+      const state = await (await fetch(`${url}dev/api/state`)).json() as { bridgeNonce: string; fixture: string };
+      const refs = catalogEntry(builtin)?.fixtures.find(({ id }) => id === state.fixture)?.props.imageRefs;
+      if (!Array.isArray(refs)) throw new Error("expected a picture fixture");
+      const example = declaredWidgetEvents(builtin, {}).find(({ name }) => name === "media.select")?.example;
+      expect(example).toEqual({ selectedIndex: 0 });
+      const simulate = (payload: unknown) => fetch(`${url}dev/api/composition-event`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ nonce: state.bridgeNonce, name: "media.select", payload }),
+      });
+      expect((await simulate(example)).status).toBe(200);
+      expect((await simulate({ selectedIndex: refs.length })).status).toBe(400);
     } finally {
       await stop();
     }

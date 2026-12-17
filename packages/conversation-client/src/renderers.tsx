@@ -276,6 +276,8 @@ export interface RendererProps {
    * component must not know how a node is addressed.
    */
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
+  /** A live read can withdraw a picture while its previous URL is still cached until the next effect. */
+  availablePictures?: ReadonlySet<unknown> | undefined;
   /**
    * A player's source, read on request: its state, and a way to ask for the bytes.
    *
@@ -2366,7 +2368,7 @@ function pictureAlts(value: unknown, count: number): string[] {
 }
 
 /** Several pictures seen one at a time, with the controls a keyboard can reach. */
-function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2379,36 +2381,50 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
   };
   const ref = refs[current];
   const alt = alts[current] ?? "";
-  const url = ref === undefined ? undefined : imageUrl?.(ref);
+  // Missing imports leave holes. Navigation must keep the original indices the graph knows.
+  const urls = refs.map((picture) => availablePictures?.has(picture) === false ? undefined : imageUrl?.(picture));
+  const url = urls[current];
+  const available = urls.flatMap((entry, position) => entry === undefined ? [] : [position]);
+  const previous = available.findLast((position) => position < current) ?? available.at(-1);
+  const next = available.find((position) => position > current) ?? available[0];
 
   return (
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
-      {refs.length === 0 || url === undefined ? (
+      {previous === undefined || next === undefined ? (
         <Unavailable
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
-        <div className="cc-carousel" data-carousel-index={current}>
-          <figure className="cc-image">
-            <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
-            <figcaption className="cc-freshness">{alt}</figcaption>
-          </figure>
-          {refs.length > 1 && (
-          <div className="cc-carousel-controls">
-            <button
-              type="button"
-              aria-label={t("widgets.carousel.previous")}
-              onClick={() => select(current <= 0 ? refs.length - 1 : current - 1)}
-            >
-              ‹
-            </button>
-            <span className="cc-freshness" aria-live="polite">
-              {current + 1}/{refs.length}
-            </span>
-            <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select((current + 1) % refs.length)}>
-              ›
-            </button>
-          </div>
+        <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
+          {current >= 0 && (url === undefined ? (
+            <Unavailable reason={t("widgets.image.notLoaded").replace("{alt}", alt)} />
+          ) : (
+            <figure className="cc-image">
+              <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
+              <figcaption className="cc-freshness">{alt}</figcaption>
+            </figure>
+          ))}
+          {/* A linked selection can be cleared again. Keep the button that restored its only picture focused. */}
+          {(refs.length > 1 || state?.linkedPicture === true) && (
+            <div className="cc-carousel-controls">
+              <button
+                type="button" aria-label={t("widgets.carousel.previous")}
+                aria-disabled={previous === current || undefined}
+                onClick={() => { if (previous !== current) select(previous); }}
+              >
+                ‹
+              </button>
+              <span className="cc-freshness" aria-live="polite">
+                {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
+              </span>
+              <button
+                type="button" aria-label={t("widgets.carousel.next")}
+                aria-disabled={next === current || undefined}
+                onClick={() => { if (next !== current) select(next); }}
+              >
+                ›
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -2423,7 +2439,8 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
  * the picture it holds did not move.
  */
 function useStoredSelection(state: Record<string, unknown> | undefined, count: number): [number, (next: number) => void] {
-  const stored = readMediaSelection(state, count).selectedIndex;
+  // Only a linked surface can explicitly clear a picture. Missing state still opens at the first picture.
+  const stored = state?.selectedIndex === null ? -1 : readMediaSelection(state, count).selectedIndex;
   const storedKey = `${String(stored)}#${String(state?.viewReset ?? 0)}`;
   const [selected, setSelected] = useState(stored);
   const [syncedKey, setSyncedKey] = useState(storedKey);
@@ -2431,7 +2448,8 @@ function useStoredSelection(state: Record<string, unknown> | undefined, count: n
     setSyncedKey(storedKey);
     setSelected(stored);
   }
-  return [selected, setSelected];
+  // The surface already applies its graph optimistically and can refuse a pick without changing the saved place.
+  return [state?.linkedPicture === true ? stored : selected, setSelected];
 }
 
 /** Why the node refused this widget's last change, said beside it; the widget already draws what the node holds. */
@@ -2445,14 +2463,15 @@ function ViewMessage({ state, name }: { state: Record<string, unknown> | undefin
 }
 
 /** The same pictures as a grid, for when seeing them together is the point. */
-function Gallery({ props, imageUrl, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
   const [selectedIndex, setSelectedIndex] = useStoredSelection(state, refs.length);
   const shown = refs.flatMap((ref, index) => {
-    const url = imageUrl?.(ref);
-    return url === undefined ? [] : [{ ref, url, alt: alts[index] ?? "" }];
+    const removed = availablePictures?.has(ref) === false;
+    const url = removed ? undefined : imageUrl?.(ref);
+    return !removed && url === undefined ? [] : [{ ref, index, url, alt: alts[index] ?? "" }];
   });
 
   return (
@@ -2462,28 +2481,35 @@ function Gallery({ props, imageUrl, state, onAction, onStateChange }: RendererPr
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
-        <ul className="cc-gallery" data-gallery-count={shown.length}>
+        <ul className="cc-gallery" data-gallery-count={shown.filter((picture) => picture.url !== undefined).length}>
           {shown.map((picture) => {
-            const index = refs.indexOf(picture.ref);
-            const selected = index === selectedIndex;
+            const { index, url, alt } = picture;
+            const label = alt || fillMessage(t("widgets.gallery.pictureOf"), { number: String(index + 1), count: String(refs.length) });
+            // Keep the same button when a focused picture disappears. It can be left with Tab but no longer acts.
+            const missing = url === undefined;
             return (
             <li key={picture.ref}>
               <figure className="cc-image">
                 {/* The button holds only the picture: a figure and its caption are not phrasing content. */}
                 <button
                   type="button"
-                  className="cc-gallery-select"
-                  aria-label={picture.alt || fillMessage(t("widgets.gallery.pictureOf"), { number: String(index + 1), count: String(refs.length) })}
-                  aria-pressed={selected}
+                  className={missing ? "cc-gallery-missing cc-freshness" : "cc-gallery-select"}
+                  aria-label={missing ? undefined : label}
+                  aria-pressed={missing ? undefined : index === selectedIndex}
+                  aria-disabled={missing || undefined}
+                  tabIndex={missing ? -1 : undefined}
                   onClick={() => {
+                    if (missing) return;
                     setSelectedIndex(index);
                     onStateChange?.({ selectedIndex: index });
                     onAction?.("media.select", { selectedIndex: index });
                   }}
                 >
-                  <img src={picture.url} alt={picture.alt} loading="lazy" decoding="async" data-image-ref={picture.ref} />
+                  {missing ? t("widgets.image.notLoaded").replace("{alt}", label) : (
+                    <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={picture.ref} />
+                  )}
                 </button>
-                {picture.alt !== "" && <figcaption className="cc-freshness">{picture.alt}</figcaption>}
+                {!missing && alt !== "" && <figcaption className="cc-freshness">{alt}</figcaption>}
               </figure>
             </li>
             );

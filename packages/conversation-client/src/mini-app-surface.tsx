@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useMemo, useRef } from "react";
+import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useLayoutEffect, useMemo, useRef } from "react";
 
 import {
   type CompositionGraph,
@@ -51,7 +51,7 @@ export interface CompositeSurfaceSection {
   definitionRef: { id: string; version: string; digest: string };
   props: Record<string, unknown>;
   dataRefs: string[];
-  /** Materialised rows for a snapshot render. Absent for a live render resolved from `dataRefs`. */
+  /** Materialised rows for a live read or a snapshot. Picture rows name the imports available at that read. */
   rows?: Record<string, unknown>[];
   textAlternative: string;
 }
@@ -107,13 +107,35 @@ export interface SurfaceIntent {
   input: Record<string, unknown>;
 }
 
+interface PicturePick {
+  sectionId: string;
+  key: string;
+  value: GraphValues[string] | undefined;
+  selectedIndex: number;
+}
+
+type PickOutcome = "accepted" | "refused" | "unknown";
+
+/**
+ * Both live hosts send graph events in order. Keep the newest click first, then earlier pending clicks and
+ * the last accepted one. A refusal removes just its own click. A lost answer makes older choices unreliable.
+ */
+export function settlePicturePick(current: PicturePick[], pick: PicturePick, outcome: PickOutcome): PicturePick[] {
+  const index = current.indexOf(pick);
+  if (index === -1) return current; // The person already cleared or left this place.
+  if (outcome === "refused") return current.filter((entry) => entry !== pick);
+  return current.filter((entry, i) =>
+    entry.sectionId !== pick.sectionId || i < index || (entry === pick && outcome === "accepted"),
+  );
+}
+
 export interface MiniAppSurfaceProps {
   view: CompositeSurfaceView;
   title?: string | undefined;
   /** Last local graph event covered by a completed live read, including any refused writes. */
   graphReadThrough?: number;
-  /** Every leaf interaction reports here. The container performs no effect itself. */
-  onIntent?: ((intent: SurfaceIntent) => void) | undefined;
+  /** Report the result of a mapped picture pick. A callback invoked without an argument still means refusal. */
+  onIntent?: ((intent: SurfaceIntent, onSettled?: (outcome?: PickOutcome) => void) => void) | undefined;
   /** Resolves an imported image reference to a fetchable URL. */
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
   /** Set while a change is in flight, so a control can be disabled rather than double-submitted. */
@@ -182,6 +204,13 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const { view, onIntent, busy } = props;
+  // A live read can replace every picture control in a region. Only recover focus lost with that region.
+  const focusedPictures = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const region = focusedPictures.current;
+    if (region?.dataset.availability !== "missing" || region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    region.querySelector("summary")?.focus();
+  }, [view.availability]);
   // Each section's view, and the values the page applied below: the surface's own view state, so it is still there
   // when the transcript row holding it is unmounted and mounted again (`surface-view-state.tsx`).
   const [state, setState] = useSurfaceViewState<Record<string, Record<string, unknown>>>("sections", {});
@@ -217,12 +246,35 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const values: GraphValues =
     graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);
 
-  /** Apply one wired event on the page. False when the graph refuses it, so nothing is sent for it either. */
-  const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): boolean => {
-    if (graph === undefined) return false;
-    const outcome = applyGraphEvent(graph, values, { sectionId: section.sectionId, definitionId: section.definitionRef.id, event, payload });
-    if (!outcome.ok) return false;
+  // A shared place cannot identify a particular photo. Remember a deliberate pick only during this selection,
+  // including after a successful read. Clearing the place or leaving it retires the pick permanently.
+  const [picks, setPicks] = useSurfaceViewState<PicturePick[]>("picturePicks", []);
+  const activePicks = picks.filter((pick) => values[pick.key] === pick.value);
+  // While an update is optimistic, a refused departure must be able to restore the earlier photo.
+  // On a fresh authoritative read, discard any picks that no longer belong to the selected place.
+  if (activePicks.length !== picks.length && (readOnly || local?.storedKey !== storedKey)) setPicks(activePicks);
+
+  /** An event refused on the page never reaches the node. History stays local even when the graph accepts it. */
+  const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): void => {
+    if (graph === undefined) return;
+    const outcome = applyGraphEvent(graph, values, {
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props, event, payload,
+    });
+    if (!outcome.ok) return;
     setLocal({ storedKey, values: outcome.values });
+    const send = !readOnly && graphBound.has(section.sectionId) ? onIntent : undefined;
+    // Capture identities now so an acknowledgement cannot discard a newer click on the same photo.
+    const departing = picks.filter((pick) => outcome.changed.includes(pick.key) && outcome.values[pick.key] !== pick.value);
+    let pending: PicturePick | undefined;
+    if (event === "media.select" && typeof payload.selectedIndex === "number") {
+      const mapped = graphRuleFor(graph, section.sectionId, event)?.steps.find((step) => step.op === "map-field");
+      if (mapped !== undefined) {
+        const pick = { sectionId: section.sectionId, key: mapped.key, value: outcome.values[mapped.key], selectedIndex: payload.selectedIndex };
+        // A snapshot has no pending writes. Its latest local choice replaces the previous one outright.
+        setPicks((current) => [pick, ...current.filter((entry) => send !== undefined || entry.sectionId !== section.sectionId)]);
+        pending = pick;
+      }
+    }
     const fed = graphFeedsReading(graph, outcome.changed);
     if (fed.length > 0) {
       // What a changed value drives starts on its first page, and a query a table typed into its own box gives way to the
@@ -236,7 +288,15 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         return next;
       });
     }
-    return true;
+    const settle = (answer: PickOutcome = "refused") => {
+      if (!pending && !departing.length) return;
+      setPicks((current) => {
+        const kept = answer === "refused" ? current : current.filter((entry) => !departing.includes(entry));
+        return pending ? settlePicturePick(kept, pending, answer) : kept;
+      });
+    };
+    if (send) send({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, settle);
+    else settle("accepted");
   };
 
   if (view.tombstone != null) {
@@ -298,7 +358,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const action = actionBySection.get(section.sectionId);
     const localState = state[section.sectionId];
     const fed = graphFeedState(graph, values, {
-      sectionId: section.sectionId, definitionId: section.definitionRef.id, selectedId: localState?.selectedId,
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props,
+      selectedId: localState?.selectedId, selectedIndex: activePicks.find((pick) => pick.sectionId === section.sectionId)?.selectedIndex,
     });
     const sectionState: Record<string, unknown> = {
       period: view.initialState.period,
@@ -307,8 +368,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       ...fed,
       ...filterLabelsOf(section),
       ...localState,
-      // Another control can change the linked selection while this map keeps its local camera.
+      // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
+      ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex, linkedPicture: true } : {}),
     };
 
     return (
@@ -318,6 +380,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         data-slot={section.slot}
         data-section-id={section.sectionId}
         data-availability={availability}
+        onFocusCapture={section.slot === "pictures" ? (event) => { focusedPictures.current = event.currentTarget; } : undefined}
+        onBlurCapture={section.slot === "pictures" ? () => { focusedPictures.current = null; } : undefined}
         aria-busy={availability === "loading"}
       >
         {message !== undefined ? (
@@ -355,11 +419,14 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             state={sectionState}
             statedAt={view.capturedAt}
             {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
+            {...(view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
             // Local view state stays interactive everywhere: which day is selected and which
             // period is on screen are presentation, not a change to the node. Only the action
             // channel is gated, because that is the one that would reach the server.
             onStateChange={(patch: Record<string, unknown>) => {
-              setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+              if (!("selectedIndex" in fed)) {
+                setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+              }
               /*
                * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
                * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
@@ -379,9 +446,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                     // A wired event changes the surface's state here and on the node; what it also does on its own, it
                     // still does below.
                     if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
-                      if (applyLocally(section, action, payload) && graphBound.has(section.sectionId)) {
-                        emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event: action, payload } });
-                      }
+                      applyLocally(section, action, payload);
                       // What the leaf also does on its own reaches the node only through a binding it has.
                       if (!actionBySection.has(section.sectionId)) return;
                     }
@@ -578,15 +643,23 @@ function LayoutCollapsible(props: { label: string; path: string; open: boolean; 
     </details>
   );
 }
-/**
- * Every imported picture a composed surface's sections ask for: an image leaf's one reference and a gallery's or
- * carousel's list. A renderer only draws a URL it is handed, so a reference missed here is a picture left unread.
- */
-export function composedImageRefs(sections: readonly { props: Record<string, unknown> }[]): string[] {
+
+type PictureSection = { props: Record<string, unknown>; slot?: string; rows?: Record<string, unknown>[] };
+
+/** Older live responses omit picture rows. An explicit empty list means every import was removed. */
+function resolvedPictures(section: PictureSection): Set<unknown> | undefined {
+  return section.slot === "pictures" && section.rows !== undefined ? new Set(section.rows.map((row) => row.imageId)) : undefined;
+}
+
+/** Only request pictures in the original layout that still exist, sharing one URL across leaves. */
+export function composedImageRefs(sections: readonly PictureSection[]): string[] {
   const refs = new Set<string>();
   for (const section of sections) {
+    const pictures = resolvedPictures(section);
     const listed: unknown[] = Array.isArray(section.props.imageRefs) ? section.props.imageRefs : [];
-    for (const ref of [section.props.imageRef, ...listed]) if (typeof ref === "string" && ref !== "") refs.add(ref);
+    for (const ref of [section.props.imageRef, ...listed]) {
+      if (typeof ref === "string" && ref !== "" && (pictures === undefined || pictures.has(ref))) refs.add(ref);
+    }
   }
   return [...refs];
 }

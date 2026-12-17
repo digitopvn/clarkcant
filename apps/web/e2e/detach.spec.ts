@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 import { compileAppearance } from "@clarkcant/design-tokens";
+import type { DetachedBridge, ImageView } from "@clarkcant/conversation-client";
 
 /**
  * The detached widget window, as a page.
@@ -533,6 +535,313 @@ function nodeAnswer(status: number, body: Record<string, unknown>): Record<strin
   if (status >= 200 && status < 300) return { ok: true, ...body };
   return { ok: false, code: String(body["code"] ?? "UNKNOWN"), refused: String(body["message"] ?? `status ${String(status)}`) };
 }
+
+test("a detached survey reads imported photos and reconciles refused and unconfirmed choices before the next write", async ({ page, request, context }) => {
+  test.setTimeout(120_000);
+  await openConversationWithDetachBridge(page);
+  const headers = { authorization: `Bearer ${token()}` };
+  const surveys = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
+  const before = await surveys.count();
+  await say(page, "bố cục bản đồ");
+  await expect(surveys).toHaveCount(before + 1, { timeout: 30_000 });
+  // The graph journey can already have imported these same map views. A description must identify just one import.
+  const { images } = await (await request.get(`${GATEWAY}/images`, { headers })).json() as { images: ImageView[] };
+  const added = new Set<string>();
+  const refs = new Set<string>();
+  for (const [key, altText] of [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const) {
+    let image = images.find((entry) => entry.alt === altText);
+    if (!image) {
+      await surveys.last().locator(`[data-map-select='${key}']`).click();
+      const viewport = surveys.last().locator("[data-map-viewport]");
+      if (altText === "Hà Nội xa") await viewport.press("-");
+      const uploaded = await request.post(`${GATEWAY}/images`, {
+        headers, data: { altText, mimeType: "image/png", dataBase64: (await viewport.screenshot()).toString("base64") },
+      });
+      expect(uploaded.status()).toBe(201);
+      image = (await uploaded.json() as { image: ImageView }).image;
+      added.add(image.url);
+    }
+    refs.add(image.imageId);
+  }
+  await say(page, "bố cục bản đồ nhiều ảnh");
+  await expect(surveys).toHaveCount(before + 2, { timeout: 30_000 });
+  const instanceRef = await surveys.last().locator("[data-open-live]").getAttribute("data-open-live");
+  const conversation = await page.evaluate(() => sessionStorage.getItem("cc_conversation"));
+  if (!instanceRef || !conversation) throw new Error("the survey has no live instance");
+  const widget = `${GATEWAY}/conversations/${conversation}/widgets/${instanceRef}`;
+  const ownerToken = randomUUID();
+  expect((await request.post(`${widget}/live-owner`, { headers, data: { ownerToken, surface: "detached", leaseMs: 90_000 } })).status()).toBe(200);
+
+  // Only this host stand-in has the node's token. The detached page receives image bytes and its own live composition.
+  const read = async () => {
+    const response = await request.get(`${widget}/live`, { headers });
+    expect(response.status()).toBe(200);
+    const { conversationId: _conversation, ...live } = await response.json() as {
+      conversationId: string; revision: number; bindings: { actionBindingId: string; bindingDigest: string }[]; state: { graph?: { place?: string } };
+    };
+    return live;
+  };
+  const initial = await read();
+  type Intent = Parameters<DetachedBridge["intent"]>[0];
+  const press = async ({ actionBindingId, expectedRevision, input }: Intent) => request.post(`${widget}/actions`, {
+    headers,
+    data: {
+      instanceId: instanceRef, actionBindingId, expectedRevision, input, invocationId: randomUUID(),
+      expectedBindingDigest: initial.bindings.find((entry) => entry.actionBindingId === actionBindingId)?.bindingDigest,
+    },
+  });
+  const detached = await context.newPage();
+  const statuses: number[] = [];
+  const pictures: string[] = [];
+  const revoked: string[] = [];
+  const direct: string[] = [];
+  let reads = 0;
+  let last!: Intent;
+  let loseReply = false;
+  let failRead = false;
+  let hold: Promise<void> | undefined;
+  detached.on("request", (sent) => { if (sent.url().startsWith(GATEWAY)) direct.push(sent.url()); });
+  await detached.clock.install();
+  await detached.exposeFunction("__surveyRevoked", (url: string) => { revoked.push(url); });
+  await detached.exposeFunction("__surveyRead", async () => {
+    reads += 1;
+    await hold;
+    if (failRead) throw new Error("connection lost");
+    return { ok: true, live: await read() };
+  });
+  await detached.exposeFunction("__surveyImage", async (ref: string) => {
+    pictures.push(ref);
+    if (!refs.has(ref)) throw new Error("unexpected image reference");
+    const response = await request.get(`${GATEWAY}/images/${ref}`, { headers });
+    return response.ok() ? { ok: true, bytes: [...await response.body()], mimeType: response.headers()["content-type"] } : { ok: false };
+  });
+  await detached.exposeFunction("__surveyIntent", async (intent: Intent) => {
+    last = intent;
+    const response = await press(intent);
+    statuses.push(response.status());
+    if (loseReply) {
+      loseReply = false;
+      throw new Error("reply lost after commit");
+    }
+    const body = await response.json() as Record<string, unknown>;
+    return response.ok() ? { ok: true, result: { revision: body["revision"] } } : nodeAnswer(response.status(), body);
+  });
+  await detached.addInitScript((bootstrap) => {
+    const host = window as unknown as {
+      __surveyRead: () => Promise<unknown>; __surveyIntent: (intent: unknown) => Promise<unknown>;
+      __surveyImage: (ref: string) => Promise<{ ok: boolean; bytes: number[] }>;
+      __surveyRevoked: (url: string) => Promise<void>;
+    };
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (url) => {
+      revoke(url);
+      void host.__surveyRevoked(url);
+    };
+    (window as unknown as { clarkcantDetached: unknown }).clarkcantDetached = {
+      bootstrap: async () => ({ ok: true, bootstrap }),
+      compositionRead: () => host.__surveyRead(),
+      intent: (intent: unknown) => host.__surveyIntent(intent),
+      imageRead: async (ref: string) => {
+        const answer = await host.__surveyImage(ref);
+        return answer.ok ? { ...answer, bytes: new Uint8Array(answer.bytes) } : answer;
+      },
+    };
+  }, { instanceRef, live: initial, widgetKind: "widget", title: "Khảo sát" });
+  try {
+    await detached.goto("/?detached=1");
+    const gallery = detached.locator(".cc-gallery-select");
+    const chosen = detached.locator(".cc-gallery-select[aria-pressed='true']");
+    const viewport = detached.locator("[data-map-viewport]");
+    const costs = detached.locator("[data-section-id='list-1'] [data-list-item]");
+    await expect(gallery).toHaveCount(3);
+    await expect(gallery.first().locator("img")).toHaveAttribute("src", /^blob:/u);
+    await expect.poll(() => gallery.first().locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    expect(pictures.sort()).toEqual([...refs].sort()); // Shared by the carousel and gallery, read once.
+
+    await gallery.last().press("Enter");
+    await expect.poll(() => statuses).toEqual([200]);
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    // A concurrent write keeps the same graph but moves the revision. Refusing a map change must reset the filter.
+    expect((await press({ ...last, expectedRevision: (await read()).revision })).status()).toBe(200);
+    await detached.locator("[data-map-select='danang']").click();
+    await expect.poll(() => statuses).toEqual([200, 409]);
+    await expect(costs).toHaveText([/Vé tàu/u]);
+    await expect(detached.locator("[data-map-select='hanoi']")).toHaveAttribute("aria-pressed", "true");
+    await expect(detached.locator("[data-detached-notice]")).toBeVisible();
+
+    // The next photo really commits. Its lost answer must not turn into a replay, or undo Escape during the read.
+    const beforeLoss = reads;
+    let release!: () => void;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    loseReply = true;
+    try {
+      await gallery.first().click();
+      await expect.poll(() => reads).toBe(beforeLoss + 1);
+      await expect(chosen).toHaveCount(0);
+      await viewport.press("Escape");
+      await expect(costs).toHaveCount(2);
+      expect(statuses).toEqual([200, 409, 200]);
+    } finally {
+      release();
+    }
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200]);
+    expect(last.input).toEqual({ event: "map.select", payload: { selectedId: "" } });
+    expect((await read()).state.graph?.place).toBe("");
+    await expect(chosen).toHaveCount(0);
+    await expect(costs).toHaveCount(2);
+
+    // With the node unreachable, stop accepting writes. Retrying only reads the confirmed selection.
+    await expect.poll(() => reads).toBe(beforeLoss + 2);
+    const selectedRef = await gallery.nth(1).locator("img").getAttribute("data-image-ref");
+    if (!selectedRef) throw new Error("no selected picture reference");
+    failRead = true;
+    loseReply = true;
+    await gallery.nth(1).click();
+    await expect(detached.locator("[data-detached-error]")).toBeVisible();
+    await expect(gallery).toHaveCount(0);
+    failRead = false;
+    await detached.locator("[data-detached-error] button").click();
+    await expect(gallery).toHaveCount(3);
+    await expect(chosen).toHaveAccessibleName("Đà Nẵng gần");
+    await expect(detached.locator(".cc-carousel img")).toHaveAttribute("data-image-ref", selectedRef);
+
+    // Delete while the bytes are displayed. Refocusing must retire just that URL and preserve the confirmed place.
+    const beforeRemoval = pictures.length;
+    const urls = await gallery.locator("img").evaluateAll((images) => images.map((image) => (image as HTMLImageElement).src));
+    const remove = async (ref: string) => {
+      const path = `/images/${ref}`;
+      expect((await request.delete(GATEWAY + path, { headers })).status()).toBe(200);
+      added.delete(path);
+    };
+    await chosen.focus();
+    await remove(selectedRef);
+    await detached.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(gallery).toHaveCount(2, { timeout: 3_000 });
+    await expect.poll(() => revoked).toContain(urls[1]);
+    const missing = detached.locator(".cc-gallery [aria-disabled='true']").filter({ hasText: "Đà Nẵng gần" });
+    await expect(missing).toBeFocused();
+    await missing.press("Enter");
+    await expect(chosen).toHaveCount(0);
+    await expect(detached.locator(".cc-carousel")).toContainText("Đà Nẵng gần");
+    await expect(detached.locator(".cc-carousel img")).toHaveCount(0);
+    await expect(detached.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
+    await expect(costs).toHaveText([/Thuê xe/u]);
+    expect(statuses).toEqual([200, 409, 200, 200, 200]);
+
+    // An idle window also notices removal. The surviving button still sends its original graph index.
+    await gallery.last().focus();
+    await remove((await gallery.first().locator("img").getAttribute("data-image-ref"))!);
+    await detached.clock.fastForward(30_000);
+    await expect(gallery).toHaveCount(1);
+    // The carousel lost its last image. Its description must not take focus from the gallery.
+    await expect(detached.locator("[data-slot='pictures'][data-availability='missing']")).toHaveCount(1);
+    await expect.poll(() => revoked).toContain(urls[0]);
+    await expect(gallery.locator("img")).toHaveAttribute("src", urls[2]!);
+    await expect(gallery).toBeFocused();
+    expect(pictures).toHaveLength(beforeRemoval);
+    await gallery.press("Enter");
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200]);
+    expect(last.input).toEqual({ event: "media.select", payload: { selectedIndex: 2 } });
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    await expect(costs).toHaveText([/Vé tàu/u]);
+
+    // A slow availability read shares the action queue. Repeated ticks and focus events cannot compete with Escape.
+    const beforeCheck = reads;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await detached.clock.fastForward(30_000);
+      await expect.poll(() => reads).toBe(beforeCheck + 1);
+      await detached.clock.fastForward(30_000);
+      await detached.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await viewport.press("Escape");
+      await expect(costs).toHaveCount(2);
+      expect(reads).toBe(beforeCheck + 1);
+      expect(statuses).toHaveLength(6);
+    } finally {
+      release();
+    }
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200, 200]);
+    await expect.poll(() => reads).toBe(beforeCheck + 2);
+    await expect(viewport).toBeFocused();
+    await expect(chosen).toHaveCount(0);
+    expect((await read()).state.graph?.place).toBe("");
+
+    // A failed background check must not discard a press queued behind it. Only the node confirms the press.
+    const beforeFailure = reads;
+    const stale = detached.locator("[data-detached-stale]");
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    failRead = true;
+    try {
+      await detached.clock.fastForward(30_000);
+      await expect.poll(() => reads).toBe(beforeFailure + 1);
+      await gallery.press("Enter");
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+      expect(statuses).toHaveLength(7);
+    } finally {
+      release();
+    }
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200, 200, 200]);
+    expect(last.input).toEqual({ event: "media.select", payload: { selectedIndex: 2 } });
+    expect((await read()).state.graph?.place).toBe("hanoi");
+    await expect(stale).toHaveText(/sẽ tự kiểm tra lại|will check again automatically/u);
+    await expect(detached.locator("[data-detached-error]")).toHaveCount(0);
+    await expect(gallery).toBeFocused();
+    await expect(gallery.locator("img")).toHaveAttribute("src", urls[2]!);
+    failRead = false;
+    await detached.clock.fastForward(15_000);
+    await expect(stale).toHaveCount(0);
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    await expect(gallery).toBeFocused();
+    expect(reads).toBe(beforeFailure + 2);
+    expect(statuses).toHaveLength(8);
+
+    // The passive check succeeds while Escape waits. Its follow-up is still just checking pictures.
+    const start = reads;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    let finish!: () => void;
+    try {
+      await detached.clock.fastForward(15_000);
+      await expect.poll(() => reads).toBe(start + 1);
+      await viewport.press("Escape");
+      await expect(chosen).toHaveCount(0);
+      hold = new Promise<void>((resolve) => { finish = resolve; });
+    } finally {
+      release();
+    }
+    try {
+      await expect.poll(() => reads).toBe(start + 2);
+      expect(statuses).toHaveLength(9);
+      failRead = true;
+      await gallery.press("Enter");
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    } finally {
+      finish();
+    }
+    await expect.poll(() => statuses.slice(8)).toEqual([200, 200]);
+    await expect(stale).toBeVisible();
+    failRead = false;
+    await detached.clock.fastForward(15_000);
+    await expect(stale).toHaveCount(0);
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    expect((await read()).state.graph?.place).toBe("hanoi");
+    // The final gallery button disappears with the last import. Keep the keyboard in that region.
+    const region = detached.locator("[data-slot='pictures']").first();
+    await gallery.focus();
+    await remove((await gallery.locator("img").getAttribute("data-image-ref"))!);
+    await detached.clock.fastForward(15_000);
+    await expect(region).toHaveAttribute("data-availability", "missing");
+    await expect(region.locator("summary")).toBeFocused();
+    await expect.poll(() => revoked).toContain(urls[2]);
+    expect(statuses).toHaveLength(10);
+    expect(pictures).toHaveLength(beforeRemoval);
+    expect(direct).toEqual([]);
+    expect(await detached.evaluate(() => [sessionStorage.getItem("cc_token"), localStorage.getItem("cc_token")])).toEqual([null, null]);
+  } finally {
+    await detached.close();
+    await request.delete(`${widget}/live-owner`, { headers, data: { ownerToken } });
+    for (const path of added) await request.delete(GATEWAY + path, { headers });
+  }
+});
 
 test("a widget in a detached window exports through the host and attaches into the conversation's composer", async ({ browser }, testInfo) => {
   test.setTimeout(180_000);

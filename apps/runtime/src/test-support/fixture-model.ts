@@ -3224,7 +3224,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * side by side, both reporting the picture picked to one declared key; `quá sâu`, `widget lạ` and `liên kết sai` are
      * proposals the host refuses.
      */
-    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm)$/iu.exec(input.text.trim());
+    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm|bản đồ ảnh|bản đồ nhiều ảnh)$/iu.exec(input.text.trim());
     if (arranged !== null) {
       const compose = deps.wiring.compose();
       if (compose === undefined) return undefined;
@@ -3286,6 +3286,38 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       const survey = {
         kind: "stack",
         children: [
+          ...(which === "bản đồ ảnh" ? [
+            {
+              ...leaf("canvas.gallery@1", { title: "Ảnh khảo sát" }),
+              pictureAlts: ["Khảo sát Hà Nội", "Khảo sát Đà Nẵng"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
+              ] }],
+            },
+            {
+              ...leaf("canvas.carousel@1"),
+              pictureAlts: ["Khảo sát Hà Nội"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi" } },
+              ] }],
+            },
+          ] : []),
+          ...(which === "bản đồ nhiều ảnh" ? [
+            {
+              ...leaf("canvas.gallery@1"),
+              pictureAlts: ["Hà Nội gần", "Đà Nẵng gần", "Hà Nội xa"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang", "2": "hanoi" } },
+              ] }],
+            },
+            {
+              ...leaf("canvas.carousel@1"),
+              pictureAlts: ["Hà Nội gần", "Đà Nẵng gần"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
+              ] }],
+            },
+          ] : []),
           wired(leaf("canvas.map@1", {
             title: "Điểm khảo sát",
             features: [

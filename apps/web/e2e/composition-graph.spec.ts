@@ -354,6 +354,190 @@ test.describe("a map linked to survey costs", () => {
     await page.screenshot({ path: testInfo.outputPath("graph-map-390.png") });
   });
 
+  test("the imported survey screenshots, map and costs follow one choice across reload", async ({ page, request }, testInfo) => {
+    test.setTimeout(120_000);
+    // Capture the real map twice. The newest import comes second in the requested order.
+    const source = await surveyHistory(page);
+    for (const [key, city] of [["hanoi", "Hà Nội"], ["danang", "Đà Nẵng"]] as const) {
+      await source.locator(`[data-map-select='${key}']`).tap();
+      const map = source.locator("[data-map-viewport]");
+      await expect(map.locator(`[data-map-shape='${key}']`)).toHaveAttribute("data-selected", "true");
+      const dataBase64 = (await map.screenshot()).toString("base64");
+      const imported = await request.post(`${GATEWAY}/images`, {
+        headers: { authorization: `Bearer ${token()}` },
+        data: { dataBase64, mimeType: "image/png", altText: `Khảo sát ${city}` },
+      });
+      expect(imported.ok()).toBe(true);
+    }
+
+    const history = await surveyHistory(page, "bố cục bản đồ ảnh");
+    // This carousel has exactly one stored import. Next can select it again after the map clears it.
+    const carousel = history.locator(".cc-carousel");
+    const next = carousel.getByRole("button", { name: "Ảnh sau" });
+    await history.locator("[data-map-select='hanoi']").tap();
+    await expect(carousel.locator("img")).toHaveAttribute("alt", "Khảo sát Hà Nội");
+    await history.locator("[data-map-viewport]").press("Escape");
+    await expect(carousel.locator("img")).toHaveCount(0);
+    await next.press("Enter");
+    await expect(carousel).toHaveAttribute("data-carousel-index", "0");
+    await expect(next).toBeFocused();
+    await expect(next).toBeDisabled();
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+
+    const { live, viewport } = await openSurvey(page, history);
+    const pictures = live.locator(".cc-gallery-select");
+    const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
+    await expect(pictures).toHaveCount(2, { timeout: 15_000 });
+    await expect(pictures.first()).toHaveAccessibleName("Khảo sát Hà Nội");
+    await expect(chosen).toHaveCount(0);
+    const posted = () => page.waitForResponse((response) => ACTION_ROUTE.test(response.url()) && response.request().method() === "POST");
+    const pick = posted();
+    await pictures.last().press("Enter");
+    expect((await pick).status()).toBe(200);
+    await expect(live.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
+    await expect(costs(live)).toHaveText([/Thuê xe/u]);
+    await expect(chosen).toHaveAccessibleName("Khảo sát Đà Nẵng");
+    const clear = posted();
+    await viewport.press("Escape");
+    expect((await clear).status()).toBe(200);
+    await expect(chosen).toHaveCount(0);
+    await expect(costs(live)).toHaveCount(2);
+    const back = posted();
+    await live.locator("[data-map-select='hanoi']").tap();
+    expect((await back).status()).toBe(200);
+    await expect(chosen).toHaveAccessibleName("Khảo sát Hà Nội");
+
+    await page.reload();
+    await expect(chosen).toHaveAccessibleName("Khảo sát Hà Nội", { timeout: 30_000 });
+    await expect(costs(live)).toHaveText([/Vé tàu/u]);
+    await expect(live.getByRole("list", { name: "Chưa có tọa độ" })).toContainText("In tài liệu");
+    await expect(live.locator("[data-map-shape]")).toHaveCount(2);
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    await chosen.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("graph-survey-pictures-390.png") });
+    await live.getByRole("list", { name: "Chưa có tọa độ" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("graph-survey-costs-390.png") });
+  });
+
+  test("a cleared photo stays cleared for a shared city and a carousel can pass a removed import", async ({ page, request }) => {
+    const source = await surveyHistory(page);
+    const map = source.locator("[data-map-viewport]");
+    const headers = { authorization: `Bearer ${token()}` };
+    let toRemove = "";
+    for (const [key, altText] of [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const) {
+      await source.locator(`[data-map-select='${key}']`).tap();
+      if (altText === "Hà Nội xa") await map.press("-");
+      const imported = await request.post(`${GATEWAY}/images`, {
+        headers, data: { dataBase64: (await map.screenshot()).toString("base64"), mimeType: "image/png", altText },
+      });
+      expect(imported.status()).toBe(201);
+      if (key === "danang") toRemove = ((await imported.json()) as { image: { url: string } }).image.url;
+    }
+    const history = await surveyHistory(page, "bố cục bản đồ nhiều ảnh");
+    const pressed = history.locator(".cc-gallery-select[aria-pressed='true']");
+    await history.getByRole("button", { name: "Hà Nội xa" }).tap();
+    await expect(pressed).toHaveAccessibleName("Hà Nội xa");
+    const viewport = history.locator("[data-map-viewport]");
+    await viewport.press("Escape");
+    await expect(pressed).toHaveCount(0);
+    await history.locator("[data-map-select='hanoi']").tap();
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+    await expect(pressed).toHaveCount(0);
+
+    await test.step("only a definite refusal restores the last accepted photo for the same city", async () => {
+      const { live, pin } = await openSurvey(page, history);
+      const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
+      const saved = page.waitForResponse(LIVE_ROUTE);
+      const original = page.waitForRequest(ACTION_ROUTE);
+      await live.getByRole("button", { name: "Hà Nội xa" }).tap();
+      expect((await saved).status()).toBe(200);
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+
+      for (const next of ["Hà Nội gần", "Đà Nẵng gần", "clear"]) {
+        const pick = await holdNext(page, ACTION_ROUTE);
+        const refused = page.waitForResponse(ACTION_ROUTE);
+        const refreshed = page.waitForResponse(LIVE_ROUTE);
+        try {
+          if (next === "clear") {
+            await live.locator("[data-map-viewport]").press("Escape");
+            await expect(chosen).toHaveCount(0);
+          } else {
+            await live.getByRole("button", { name: next }).tap();
+            await expect(chosen).toHaveAccessibleName(next);
+          }
+          const press = await pick.started;
+          // Another client saves the original picture again, making the pending pick or clear stale.
+          const other = await request.post(press.url(), {
+            headers,
+            data: {
+              ...((await original).postDataJSON() as Record<string, unknown>),
+              expectedRevision: (press.postDataJSON() as { expectedRevision: number }).expectedRevision,
+              invocationId: randomUUID(),
+            },
+          });
+          expect(other.status()).toBe(200);
+        } finally {
+          pick.release();
+        }
+        expect((await refused).status()).toBe(409);
+        expect((await refreshed).status()).toBe(200);
+        await expect(pin.locator("[data-live-notice]")).toBeVisible();
+        await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+        await expect(costs(live)).toHaveText([/Vé tàu/u]);
+      }
+
+      // The next write really lands. Without its reply, the saved city alone cannot confirm either photo.
+      await page.route(ACTION_ROUTE, async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort();
+      }, { times: 1 });
+      const afterLoss = page.waitForResponse(LIVE_ROUTE);
+      await live.getByRole("button", { name: "Hà Nội gần" }).tap();
+      expect((await afterLoss).status()).toBe(200);
+      await expect(chosen).toHaveCount(0);
+      await expect(costs(live)).toHaveText([/Vé tàu/u]);
+      await pin.locator("[data-close-live]").tap();
+      await expect(pin).toHaveCount(0);
+    });
+
+    expect(toRemove).toMatch(/^\/images\//u);
+    expect((await request.delete(GATEWAY + toRemove, { headers })).status()).toBe(200);
+    await page.reload();
+    await expect(history.locator(".cc-gallery-select")).toHaveCount(2, { timeout: 15_000 });
+    await history.locator("[data-map-select='danang']").tap();
+    const carousel = history.locator(".cc-carousel");
+    await expect(carousel).toHaveAttribute("data-carousel-index", "1");
+    await expect(carousel.locator("img")).toHaveCount(0);
+    const previous = carousel.locator(".cc-carousel-controls button").first();
+    await previous.press("Enter");
+    await expect(previous).toBeFocused();
+    await expect(previous).toBeDisabled();
+    await expect(carousel).toHaveAttribute("data-carousel-index", "0");
+    await expect(carousel.locator("img")).toHaveAttribute("alt", "Hà Nội gần");
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+
+    // A live read can replace only the carousel while the gallery still has a different picture.
+    const { live, viewport: liveMap } = await openSurvey(page, history);
+    const region = live.locator("[data-section-id='pictures-2']");
+    const ref = await region.locator("img").getAttribute("data-image-ref");
+    if (!ref) throw new Error("no remaining carousel picture");
+    const reading = await holdNext(page, LIVE_ROUTE);
+    try {
+      await liveMap.press("Escape");
+      await reading.started;
+      const next = region.getByRole("button", { name: "Ảnh sau" });
+      await next.focus();
+      await expect(next).toBeFocused();
+      expect((await request.delete(`${GATEWAY}/images/${ref}`, { headers })).status()).toBe(200);
+    } finally {
+      reading.release();
+    }
+    await expect(region).toHaveAttribute("data-availability", "missing");
+    await expect(region.locator("summary")).toBeFocused();
+    await expect(live.locator(".cc-gallery-select")).toHaveAccessibleName("Hà Nội xa");
+  });
+
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
     const history = await surveyHistory(page, "bố cục bản đồ nhóm");
     const station = history.locator("[data-map-select='station']");

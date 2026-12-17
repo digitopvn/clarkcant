@@ -18,7 +18,7 @@ import {
   type Timeline,
 } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { liveActionRefusal } from "./node-view-refusal.ts";
+import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { MiniAppSurface, STATE_EVENT_OPERATION, type CompositeSurfaceView, actionForIntent, composedImageRefs } from "./mini-app-surface.tsx";
@@ -941,9 +941,9 @@ export function PinnedLiveSurface({
         onIntent={
           readOnly
             ? undefined
-            : (intent) => {
+            : (intent, onSettled) => {
                 const action = actionForIntent(live.spec.actions, intent);
-                if (action === undefined) return;
+                if (action === undefined) return onSettled?.("refused");
                 if (intent.action === STATE_EVENT_OPERATION) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
@@ -957,10 +957,14 @@ export function PinnedLiveSurface({
                         input: intent.input,
                         invocationId: newOwnerToken(),
                       });
-                      queue.revision = result.revision;
+                      if (Number.isSafeInteger(result.revision)) {
+                        queue.revision = result.revision;
+                        onSettled?.("accepted");
+                      } else {
+                        onSettled?.("unknown");
+                      }
                     } catch (cause: unknown) {
-                      // The node kept what it holds; the re-read below shows it, so the page does not keep a value the
-                      // node refused.
+                      onSettled?.(nodeDecidedRefusal(cause) ? "refused" : "unknown");
                       setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
@@ -1004,7 +1008,7 @@ export function PinnedLiveSurface({
  * Kept next to the pin because it is the pin's read path: history uses the bundle, and this uses
  * current records. Both produce the same view shape, so there is one renderer.
  */
-export function toSurfaceViewFromLive(live: LiveWidgetResponse, readOnly: boolean): CompositeSurfaceView {
+export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversationId">, readOnly: boolean): CompositeSurfaceView {
   return {
     compositionId: live.compositionId,
     instanceId: live.spec.instanceId,

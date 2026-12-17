@@ -1385,8 +1385,11 @@ A composed layout lists a widget only when the node has a real source for it. Fo
 and now a gallery or carousel too: a `canvas.gallery@1` or `canvas.carousel@1` leaf shows the person's own imported
 pictures, newest first, the same references `/images` serves, cut to what the widget holds (48 for a gallery, 24 for a
 carousel). The set is the pictures present when the layout is composed: a picture imported later appears only in a
-newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts`; a model names only the widget, its title and its wiring, and any
-pictures it names are ignored. A layout that asks for one when the node holds no picture is refused with the reason,
+newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts` itself.
+A gallery or carousel can request an ordered subset by putting `pictureAlts` beside `props` on its layout leaf.
+Each description must match exactly one of the owner's newest 48 imports. Blank, repeated, missing or ambiguous
+descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
+does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
 and a placed set whose pictures were all removed is shown as missing rather than as broken images. A video or a YouTube
 embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
@@ -1396,6 +1399,14 @@ value is the stored index, counted from 0: the second picture is held and report
 semantic summary counts from 1 (`selectedNumber`, "showing picture 2 of 3"); a graph key fed by `media.select` does
 not, so a model reading one must add 1 to name the picture as a person counts it. An unwired gallery or carousel in a
 composed surface keeps its choice on the page only.
+
+To link pictures to a map, use a `media.select` step such as
+`{"op":"map-field","key":"place","field":"selectedIndex","map":{"0":"a","1":"b"}}`.
+Use the same string key for the map's feature ID and the cost list's filter. The host checks each index against
+that section's stored pictures before applying any fallback. Map keys are zero-based indices in the requested
+order. Cover every index or provide a fallback, with at most 20 map entries. A unique reverse match selects
+the picture when the place changes. Clearing the place clears its highlight. If several pictures share a place,
+the viewer can keep a matching explicit pick. Without one it leaves the choice open.
 
 `canvas.video@1` stores `status`, `position` and `duration` through the same host binding (state version 2; an old
 version-1 state migrates to paused at 0). Position writes go through one shared playback coalescer
@@ -2356,6 +2367,17 @@ A detached window holds the instance's live-owner lease as the `detached` surfac
 open. It closes, and hands the instance back, when the conversation view that opened it goes away, when the
 conversation window closes, when the app quits, or when another surface has taken the lease. Handing the instance back waits for the node to confirm the release for at most a few seconds: a node that does
 not answer does not leave the widget read-only with no window open, and the window's lease then lapses on its own.
+
+A detached composition can display imported images, galleries and carousels. The desktop host checks each
+reference against the current live section and its saved definition before reading the image. Live picture
+sections list surviving imports as `{imageId, altText}` rows. The original indices and descriptions stay in
+`props`. The node refuses a selection if the import has gone. While it has pictures, the window rechecks on
+focus and every 15 seconds. It releases the removed picture's URL and keeps its text alternative. Older nodes
+that omit these rows cannot report a partial removal this way. A missed background check marks the view
+as stale until the next successful check. The window receives image bytes and the revision after a successful
+action. The conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
+reads the current selection before sending another action. If that read fails, retry the read without replaying
+the action.
 
 A widget that runs in its own (isolated) frame can be detached on the desktop too. The window still holds no
 credential. The desktop host relays each request the frame makes, against the one instance it opened the window for

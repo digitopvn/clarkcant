@@ -988,7 +988,10 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
         const name = (parsed as { name?: unknown }).name;
         const rawPayload = (parsed as { payload?: unknown }).payload;
         if (typeof name === "string" && declaredCompositionEvents(source.definitionId).some((event) => event.name === name)) {
-          const result = validateCompositionEvent(source.definitionId, name, rawPayload);
+          const props = root === undefined
+            ? catalogTarget({ definitionId: source.definitionId, fixtureId: state.fixture })?.fixture.props
+            : source.fixtureProps[state.fixture];
+          const result = validateCompositionEvent(source.definitionId, name, rawPayload, props);
           response.writeHead(result.ok ? 200 : 400, { "content-type": "application/json", "cache-control": "no-store" });
           response.end(JSON.stringify(result));
           return;

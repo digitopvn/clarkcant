@@ -120,6 +120,24 @@ describe("checking a graph", () => {
     expect(run("gallery-1", "media.select", { index: 2 }).ok).toBe(false);
   });
 
+  it("requires each picture to have a mapping or a fallback and keys to name actual pictures", () => {
+    const gallery = { sectionId: "gallery-1", definitionId: "canvas.gallery@1", props: { imageRefs: ["a", "b"] } };
+    const problems = (map: Record<string, string>, fallback?: string) => checkCompositionGraph({
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: gallery.sectionId, event: "media.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedIndex", map, fallback }],
+      }],
+      feed: [],
+    }, [gallery]);
+    expect(problems({ 0: "pier", 1: "quay" })).toEqual([]);
+    expect(problems({ 0: "pier" }, "")).toEqual([]);
+    expect(problems({ 0: "pier" }).join()).toContain("every picture");
+    for (const key of ["", "-1", "01", "1.5", "2", "1e0"]) {
+      expect(problems({ [key]: "pier" }, "").join()).toContain("picture index");
+    }
+  });
+
   it("refuses an event a leaf does not emit, and says what it does emit", () => {
     const problems = checkCompositionGraph(
       { state: { q: { type: "string", initial: "" } }, on: [{ sectionId: "search-1", event: "click", steps: [{ op: "set", key: "q", value: "x" }] }], feed: [] },
@@ -328,6 +346,60 @@ describe("applying an event", () => {
     expect(graphFeedState(graph, { query: "Đà Nẵng" }, picked)).toEqual({ selectedId: "bridge" });
     expect(graphFeedState(graph, { query: "" }, picked)).toEqual({ selectedId: "" });
     expect(graphFeedState(graph, { query: "Hà Nội" }, picked)).toEqual({ selectedId: "ha-noi" });
+  });
+
+  it.each(["canvas.gallery@1", "canvas.carousel@1"])("checks and restores a linked picture in %s", (definitionId) => {
+    const pictures = { sectionId: "pictures", definitionId, props: { imageRefs: ["a", "b", "c", "d"] } };
+    const graph: CompositionGraph = {
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: pictures.sectionId, event: "media.select",
+        steps: [{
+          op: "map-field", key: "place", field: "selectedIndex", fallback: "other",
+          map: { 0: "quay", 1: "depot", 2: "quay", 3: "other" },
+        }],
+      }],
+      feed: [],
+    };
+    const pick = (selectedIndex: unknown) => applyGraphEvent(graph, graphValues(graph), {
+      ...pictures, event: "media.select", payload: { selectedIndex },
+    });
+    const result = pick(1);
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.values).toEqual({ place: "depot" });
+    expect(graphFeedState(graph, result.values, pictures)).toEqual({ selectedIndex: 1 });
+    for (const place of ["quay", "other", "", "unknown", ["depot"]]) {
+      expect(graphFeedState(graph, { place }, pictures)).toEqual({ selectedIndex: null });
+    }
+    const picked = { ...pictures, selectedIndex: 2 };
+    expect(graphFeedState(graph, { place: "quay" }, picked)).toEqual({ selectedIndex: 2 });
+    expect(graphFeedState(graph, { place: "" }, picked)).toEqual({ selectedIndex: null });
+    expect(graphFeedState(graph, { place: "depot" }, picked)).toEqual({ selectedIndex: 1 });
+    const shortened = { ...pictures, props: { imageRefs: ["a"] } };
+    expect(graphFeedState(graph, result.values, shortened)).toEqual({ selectedIndex: null });
+    for (const index of ["1", false, 0.5, -1, 4, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+      expect(pick(index)).toMatchObject({ ok: false, problem: expect.stringContaining("selectedIndex") });
+    }
+  });
+
+  it("keeps an explicit carousel position through an empty fallback without inferring it on reload", () => {
+    const pictures = { sectionId: "pictures", definitionId: "canvas.carousel@1", props: { imageRefs: ["a", "b", "c"] } };
+    const graph: CompositionGraph = {
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: pictures.sectionId, event: "media.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedIndex", map: { 1: "depot" }, fallback: "" }],
+      }],
+      feed: [],
+    };
+    for (const selectedIndex of [0, 2]) {
+      const outcome = applyGraphEvent(graph, graphValues(graph), { ...pictures, event: "media.select", payload: { selectedIndex } });
+      if (!outcome.ok) throw new Error(outcome.problem);
+      expect(outcome.values).toEqual({ place: "" });
+      expect(graphFeedState(graph, outcome.values, { ...pictures, selectedIndex })).toEqual({ selectedIndex });
+      expect(graphFeedState(graph, outcome.values, pictures)).toEqual({ selectedIndex: null });
+      expect(graphFeedState(graph, { place: "depot" }, { ...pictures, selectedIndex })).toEqual({ selectedIndex: 1 });
+    }
   });
 
   it("requires a mapped selection to handle every point and clearing the map", () => {

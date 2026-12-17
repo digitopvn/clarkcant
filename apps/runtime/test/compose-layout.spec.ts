@@ -222,13 +222,13 @@ describe("placing a map in a layout", () => {
 
 describe("placing the person's pictures in a layout", () => {
   /** Imported pictures, oldest first, so the newest is the last one named here. */
-  function importPictures(count: number): string[] {
+  function importPictures(count: number, descriptions: string[] = [], ownerPrincipalId: string = PRINCIPAL): string[] {
     const ids: string[] = [];
     for (let index = 0; index < count; index += 1) {
-      const imageId = `image_layout_${String(index).padStart(2, "0")}`;
+      const imageId = `image_layout_${ownerPrincipalId}_${String(index).padStart(2, "0")}`;
       insertLocalImage(db(), {
         imageId,
-        ownerPrincipalId: PRINCIPAL,
+        ownerPrincipalId,
         nodeId: services.runtime.identity.nodeId,
         artifactId: `art_${imageId}`,
         mimeType: "image/png",
@@ -236,7 +236,7 @@ describe("placing the person's pictures in a layout", () => {
         width: 1,
         height: 1,
         digest: `sha256:${imageId}`,
-        altText: `Picture ${String(index)}`,
+        altText: descriptions[index] ?? `Picture ${String(index)}`,
         blobPath: `unused-${imageId}`,
         createdAt: new Date(Date.parse(AT) + index * 1000).toISOString() as Instant,
       });
@@ -279,6 +279,73 @@ describe("placing the person's pictures in a layout", () => {
     expect(carousel?.textAlternative).not.toContain("Picture 5");
     expect(gallery?.rows).toHaveLength(30);
     expect(gallery?.textAlternative).toContain("Hình ảnh đã nhập: Picture 29; Picture 28");
+  });
+
+  it("stores each leaf's chosen imports in order, including pictures older than the carousel's default set", async () => {
+    const ids = importPictures(30, ["Cầu tàu", "Đồng lúa", "Hải đăng"]);
+    const overview = buildViewCatalog(services.conductor, compose).find((view) => view.id === "canvas.overview@1");
+    if (overview === undefined) throw new Error("no composed view");
+    const pick = { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "pier", "1": "lighthouse" } };
+    const layout = {
+      kind: "stack",
+      children: [
+        {
+          ...leaf("canvas.carousel@1", { title: "Bờ biển", imageRefs: ["image_someone_else"], alts: ["Wrong"] }),
+          pictureAlts: ["Cầu tàu", "Hải đăng"],
+          on: [{ event: "media.select", steps: [pick] }],
+        },
+        { ...leaf("canvas.gallery@1"), pictureAlts: ["Đồng lúa"] },
+      ],
+    };
+    await overview.build({
+      props: { layout, state: { place: { type: "string", initial: "" } } },
+      caption: "",
+      at: AT,
+      principal: { principalId: PRINCIPAL, kind: "user", nodeId: services.runtime.identity.nodeId as never },
+      messageId: "msg_chosen_pictures",
+      conversationId: CONVERSATION,
+    });
+    const bundle = findBundleForMessage(db(), "msg_chosen_pictures", PRINCIPAL);
+    expect(bundle?.sections[0]?.props).toEqual({ title: "Bờ biển", imageRefs: [ids[0], ids[2]], alts: ["Cầu tàu", "Hải đăng"] });
+    expect(bundle?.sections[0]?.rows).toEqual([{ imageId: ids[0], altText: "Cầu tàu" }, { imageId: ids[2], altText: "Hải đăng" }]);
+    expect(bundle?.sections[0]?.textAlternative).toBe("Hình ảnh đã nhập: Cầu tàu; Hải đăng");
+    expect(bundle?.sections[1]?.props).toEqual({ imageRefs: [ids[1]], alts: ["Đồng lúa"] });
+    expect(bundle?.sections[1]?.rows).toEqual([{ imageId: ids[1], altText: "Đồng lúa" }]);
+    expect(bundle?.sections[1]?.textAlternative).toBe("Hình ảnh đã nhập: Đồng lúa");
+    expect(bundle?.composition.graph?.on).toEqual([{ sectionId: "pictures-1", event: "media.select", steps: [pick] }]);
+    expect(JSON.stringify(bundle)).not.toContain("pictureAlts");
+  });
+
+  it("refuses invalid, missing or ambiguous choices without substituting recent pictures", () => {
+    const ids = importPictures(49, ["Outside the published set", "Harbor", "Harbor"]);
+    const gallery = (pictureAlts: unknown) => ({ ...leaf("canvas.gallery@1"), pictureAlts });
+    for (const invalid of [null, "Picture 3", [], [" "], [3], [ids[3]], ["picture 3"], ["Picture 3", "Missing"], ["Outside the published set"]]) {
+      expect(problemsOf(gallery(invalid))).toContain("pictureAlts");
+    }
+    expect(problemsOf(gallery(["Harbor"]))).toContain("ambiguous");
+    expect(problemsOf(gallery(["Picture 3", "Picture 3"]))).toContain("repeat");
+    expect(problemsOf({ ...leaf("canvas.metrics@1"), pictureAlts: ["Picture 3"] })).toContain("gallery or carousel");
+    const many = Array.from({ length: 49 }, (_, index) => `Picture ${String(index)}`);
+    expect(problemsOf(gallery(many))).toContain("48");
+    expect(problemsOf({ ...leaf("canvas.carousel@1"), pictureAlts: many.slice(3, 28) })).toContain("24");
+  });
+
+  it("only matches the requesting person's descriptions and keeps no partial layout on a miss", () => {
+    const [own] = importPictures(1, ["Station"]);
+    importPictures(2, ["Station", "Beach"], "prin_other");
+    const gallery = { ...leaf("canvas.gallery@1"), pictureAlts: ["Station"] };
+    const result = compile(gallery);
+    expect(result).toMatchObject({ ok: true, sections: [{ props: { imageRefs: [own] } }] });
+    const outcome = composeLayout(compose, {
+      principalId: PRINCIPAL,
+      conversationId: CONVERSATION,
+      messageId: "msg_other_picture",
+      intent: "",
+      layout: { kind: "stack", children: [gallery, { ...gallery, pictureAlts: ["Beach"] }] },
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "COMPILE_FAILED", problems: [expect.stringContaining("layout.2 pictureAlts[0]")] });
+    expect(findCompositionByMessage(db(), "msg_other_picture", PRINCIPAL)).toBeUndefined();
+    expect(findBundleForMessage(db(), "msg_other_picture", PRINCIPAL)).toBeUndefined();
   });
 
   it("refuses a gallery or carousel when the node holds no picture to show", () => {
@@ -574,6 +641,8 @@ describe("a model proposing a layout through show_view", () => {
     expect(overview?.notes).toContain("canvas.table@1");
     expect(overview?.notes).toMatch(/<one of [^>]*canvas\.map@1/u);
     expect(overview?.notes).toContain("canvas.map@1 map.select {selectedId}");
+    expect(overview?.notes).toContain("pictureAlts");
+    expect(overview?.notes).toContain("media.select {selectedIndex}");
     expect(overview?.notes).not.toContain("canvas.action@1");
     expect(overview?.notes).toContain(`At most ${String(MAX_LAYOUT_DEPTH)} levels`);
   });

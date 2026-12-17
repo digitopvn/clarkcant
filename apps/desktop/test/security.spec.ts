@@ -364,8 +364,10 @@ describe("IPC is answered only for the shell document (sender validation)", () =
       "detached:artifacts.read",
       "detached:artifacts.write",
       "detached:bootstrap",
+      "detached:composition.read",
       "detached:dev.session",
       "detached:frame.read",
+      "detached:image.read",
       "detached:intent",
       "detached:jobs.cancel",
       "detached:jobs.get",
@@ -382,6 +384,8 @@ describe("IPC is answered only for the shell document (sender validation)", () =
   it("lets only the detached document use each detached channel, and refuses it every desktop channel", () => {
     const detachedUrl = "file:///Applications/clarkcant/shell.html?detached=1";
     const relays = [
+      "detached:composition.read",
+      "detached:image.read",
       "detached:frame.read",
       "detached:state.save",
       "detached:semantic.publish",

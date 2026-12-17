@@ -62,6 +62,14 @@ contextBridge.exposeInMainWorld("clarkcantDetached", {
   intent(input) {
     return ipcRenderer.invoke("detached:intent", input);
   },
+  /** Reconcile this composition with the node after an uncertain write. */
+  compositionRead() {
+    return ipcRenderer.invoke("detached:composition.read");
+  },
+  /** The host checks the import against the current composition before reading its bytes. */
+  imageRead(imageRef) {
+    return ipcRenderer.invoke("detached:image.read", imageRef);
+  },
   /*
    * The relays a widget in its own frame needs. Each takes only what the frame said — never an instance, a
    * conversation, a gateway or a token — and the host performs it against the instance it opened this window for.

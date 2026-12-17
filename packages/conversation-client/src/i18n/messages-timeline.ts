@@ -564,6 +564,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.carousel.title": "Bộ ảnh",
   "widgets.carousel.previous": "Ảnh trước",
   "widgets.carousel.next": "Ảnh sau",
+  "widgets.carousel.noSelection": "Chưa chọn ảnh",
   "widgets.gallery.title": "Thư viện ảnh",
   "widgets.gallery.pictureOf": "Ảnh {number}/{count}",
   "widgets.video.youtubeTitle": "Video YouTube",
@@ -880,6 +881,9 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.detached.reattach": "Gắn lại vào hội thoại",
   "widgets.detached.actionDetached": "Hành động này không còn được gắn với widget.",
   "widgets.detached.serverRefused": "Máy chủ từ chối hành động này.",
+  "widgets.detached.actionUnknown": "Chưa xác nhận được thay đổi. Clark sẽ không tự gửi lại.",
+  "widgets.detached.checkFailed": "Chưa kiểm tra được thay đổi. Dữ liệu đang hiển thị có thể đã cũ. Clark sẽ tự kiểm tra lại.",
+  "widgets.detached.refreshFailed": "Không tải được dữ liệu mới nhất của widget. Hãy thử tải lại hoặc gắn lại vào hội thoại.",
   "widgets.detached.isolatedFrame": "Cửa sổ này không chạy được widget có khung riêng; hãy gắn lại để xem trong hội thoại.",
 
   // ConversationPinSurfaces.tsx
@@ -1648,6 +1652,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.carousel.title": "Album",
   "widgets.carousel.previous": "Previous picture",
   "widgets.carousel.next": "Next picture",
+  "widgets.carousel.noSelection": "No picture selected",
   "widgets.gallery.title": "Picture gallery",
   "widgets.gallery.pictureOf": "Picture {number} of {count}",
   "widgets.video.youtubeTitle": "YouTube video",
@@ -1957,6 +1962,9 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.detached.reattach": "Reattach to the conversation",
   "widgets.detached.actionDetached": "This action is no longer attached to the widget.",
   "widgets.detached.serverRefused": "The server refused this action.",
+  "widgets.detached.actionUnknown": "Couldn’t confirm the change. Clark won’t send it again automatically.",
+  "widgets.detached.checkFailed": "Couldn’t check for changes. This view may be out of date. Clark will check again automatically.",
+  "widgets.detached.refreshFailed": "Couldn’t load the latest widget data. Try again or reattach it to the conversation.",
   "widgets.detached.isolatedFrame": "This window cannot run a widget in its own frame; reattach it to show it in the conversation.",
 
   "widgets.pins.unpin": "Unpin",

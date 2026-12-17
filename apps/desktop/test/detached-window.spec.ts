@@ -1049,7 +1049,7 @@ const BROKER_REFUSED: Record<string, Array<Record<string, unknown>>> = {
 describe("the file, job and token relays", () => {
   it("cover every verb, each in its own bucket with a bound in time", () => {
     expect([...BROKER_RELAY_VERBS].sort()).toEqual(Object.keys(BROKER_ACCEPTED).sort());
-    expect(Object.keys(RELAY_BUCKETS).sort()).toEqual([...BROKER_RELAY_VERBS].sort());
+    expect(Object.keys(RELAY_BUCKETS).sort()).toEqual([...BROKER_RELAY_VERBS, "composition.read", "image.read"].sort());
     for (const verb of BROKER_RELAY_VERBS) {
       // The first bucket a verb names is the one whose time limit its node calls get.
       const [bucket] = RELAY_BUCKETS[verb as keyof typeof RELAY_BUCKETS];

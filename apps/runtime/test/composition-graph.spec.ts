@@ -335,21 +335,45 @@ describe("a person changing a linked surface", () => {
     const reloaded = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(reloaded.semanticState?.values).toMatchObject({ picture: 2 });
 
-    // A picked picture that is not a number is not what the surface declared, and is refused.
-    const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+    for (const [index, selectedIndex] of ["two", "1", -1, 0.5, 3].entries()) {
+      const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+        instanceId,
+        actionBindingId: binding.actionBindingId,
+        expectedRevision: reloaded.revision,
+        expectedBindingDigest: binding.bindingDigest,
+        input: { event: "media.select", payload: { selectedIndex } },
+        invocationId: `inv_picture_invalid_${String(index)}`,
+      });
+      expect(wrong.status, String(selectedIndex)).toBe(400);
+    }
+    const unchanged = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    expect(unchanged.revision).toBe(reloaded.revision);
+    expect(unchanged.semanticState?.values).toMatchObject({ picture: 2 });
+
+    // A deletion changes the available rows, never the positions the graph uses. A stale click cannot select the hole.
+    deleteLocalImage(db(), "image_graph_1", owner, AT);
+    const partial = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    const pictures = {
+      props: { imageRefs: ["image_graph_2", "image_graph_1", "image_graph_0"], alts: ["Ngọn hải đăng", "Cánh đồng", "Bến cảng"] },
+      rows: [{ imageId: "image_graph_2", altText: "Ngọn hải đăng" }, { imageId: "image_graph_0", altText: "Bến cảng" }],
+    };
+    expect(partial).toMatchObject({ revision: reloaded.revision, availability: live.availability, sections: [pictures, pictures] });
+    const removed = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
       instanceId,
       actionBindingId: binding.actionBindingId,
-      expectedRevision: reloaded.revision,
+      expectedRevision: partial.revision,
       expectedBindingDigest: binding.bindingDigest,
-      input: { event: "media.select", payload: { selectedIndex: "two" } },
-      invocationId: "inv_picture_text",
+      input: { event: "media.select", payload: { selectedIndex: 1 } },
+      invocationId: "inv_picture_removed",
     });
-    expect(wrong.status).toBe(400);
+    expect(removed.status).toBe(400);
+    expect(removed.body).toMatchObject({ code: "INVALID_INPUT" });
 
-    // Pictures the person removed are not drawn as broken images: the set says it is missing.
-    for (const index of [0, 1, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
+    for (const index of [0, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
     const emptied = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(emptied.availability).toEqual({ "pictures-1": "missing", "pictures-2": "missing" });
+    expect(emptied.revision).toBe(reloaded.revision);
+    expect(emptied.semanticState?.values).toMatchObject({ picture: 2 });
   });
 
   it("refuses an event its rules do not allow, and keeps nothing of it", async () => {
