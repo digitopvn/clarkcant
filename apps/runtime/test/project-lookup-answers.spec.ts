@@ -124,7 +124,7 @@ for (const surface of ["composer", "voice"] as const) {
   it("keeps non-Git answers unresolved and respects a new path-led request on " + surface, async () => {
     const adapter = await model("A new task.");
     await request("Find the local Git project OldPine.", surface);
-    for (const value of ["Pine", "~/Pine", "I meant Pine Forest.", "Ý mình là Pine Forest.", "I meant North Pine Forest."]) {
+    for (const value of ["Pine", "~/Pine", "I meant Pine Forest.", "Ý mình là Pine Forest.", "I meant North Pine Forest.", "Ý mình là dự án thông xanh.", "I mean the project pine forest."]) {
       await request(value, surface);
       expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
         type: "text", content: expect.not.stringContaining("“Pine”"),
@@ -187,11 +187,15 @@ for (const surface of ["composer", "voice"] as const) {
   });
 
   it("leaves a change of intent after a miss to the normal handler on " + surface, async () => {
-    const adapter = await model("A short poem.");
-    await request("Find the local Git project OldPine.", surface);
-    await request("I mean write a poem.", surface);
-    expect(adapter.allPrompts()).toHaveLength(1);
+    const adapter = await model("A short poem.", "Inbox summary", { callTool: search, reply: "Searched." });
+    for (const followup of ["I mean write a poem.", "Ý mình là tóm tắt hộp thư.", "I meant search all drives for outside-marker."]) {
+      await request("Find the local Git project OldPine.", surface);
+      await request(followup, surface);
+    }
+    expect(adapter.allPrompts()).toHaveLength(3);
     expect(transcript()).toContain("A short poem.");
+    expect(transcript()).toContain("Inbox summary");
+    expect(scans).toBe(1);
   });
 
   it("requires disambiguation for a repeated name and accepts its approved relative path on " + surface, async () => {

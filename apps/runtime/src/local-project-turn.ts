@@ -27,9 +27,13 @@ export function projectCorrection(
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;
-  // “I mean” also introduces a new request. Only a known name or a name explicitly
-  // marked as a correction can bind several unquoted words.
-  if (words !== target && !/^i mean[,\s]/iu.test(words) && /^[\p{L}\p{M}\p{N}_. -]+$/u.test(target)) return target;
+  // A correction prefix can also introduce an unrelated request. For unknown
+  // multiword names require a project noun, a quoted name or a proper name.
+  if (words !== target) {
+    const explicit = /^(?:(?:the )?project|dự án) +(.+)$/iu.exec(target);
+    if (explicit) return explicit[1];
+    if (/^[\p{Lu}\p{N}][\p{L}\p{M}\p{N}_.-]*(?: +[\p{Lu}\p{N}][\p{L}\p{M}\p{N}_.-]*)+$/u.test(target)) return target;
+  }
   return namedProjects(projects, target).length ? target : undefined;
 }
 
