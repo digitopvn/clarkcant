@@ -583,6 +583,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and
         // given only folders this node owns — the same set the dispatcher checks again before a worker starts.
         automations: {
+          origin: turn.origin,
+          ...(turn.userMessageId && { userMessageId: turn.userMessageId }),
           db: deps.services().runtime.db,
           nodeId: deps.services().runtime.identity.nodeId,
           principalId: search.principalId,

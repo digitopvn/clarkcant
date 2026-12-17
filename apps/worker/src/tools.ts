@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, sep } from "node:path";
 
 import { READ_CONTEXT_PARAMETERS, READ_CONTEXT_TOOL, readContextDescription } from "@clarkcant/contracts";
 import { canonicalRoots, resolveInsideRoots, type ApprovedRoot, type ToolDefinition } from "@clarkcant/pi-adapter";
@@ -47,6 +47,8 @@ export const USE_BROWSER_TOOL = "use_browser";
 const MAX_READ_BYTES = 64 * 1024;
 /** A single call cannot write more than this many characters, so one call cannot flood the run's evidence. */
 const MAX_WRITE_CHARS = 64 * 1024;
+// Windows also accepts short names, trailing dots or spaces, and alternate data streams.
+const gitMetadataName = process.platform === "win32" ? /^(?:\.git|git~1)[. ]*(?::|$)/i : /^\.git$/i;
 
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -184,7 +186,7 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
       label: "Write project file",
       description:
         "Overwrite a text file inside an approved project root with new contents. Creates the file " +
-        "(and any missing parent directories inside the root) if it does not already exist.",
+        "(and any missing parent directories inside the root) if it does not already exist. Git metadata is reserved.",
       capabilityRef: CAPABILITY_PROJECT_CODE_CHANGE,
       // A before/after digest pair over a confined path: re-checkable by reading the file back, which
       // is exactly what `read-after-write` evidence promises.
@@ -204,6 +206,10 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
           throw new Error(`refused: contents exceed the ${MAX_WRITE_CHARS}-character limit for one write`);
         }
         const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
+        // A linked checkout's .git is itself a writable file. Check the resolved path so an in-root link cannot hide it.
+        if (target.split(sep).some((part) => gitMetadataName.test(part))) {
+          throw new Error("refused: project file writes cannot change Git metadata");
+        }
         const before = await readFile(target, "utf8").then(
           (text) => ({ existed: true, digest: sha256(text) }),
           () => ({ existed: false, digest: undefined as string | undefined }),

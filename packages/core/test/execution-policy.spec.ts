@@ -12,6 +12,7 @@ import { migrate, openDatabase, allRows } from "@clarkcant/storage";
 import {
   type ExecutionIntent,
   decideExecution,
+  decideScheduledEdit,
   executionIntentOf,
   guardrailCovers,
   intentCovers,
@@ -32,6 +33,30 @@ import { setPreference, type PreferenceDeps } from "../src/preferences.ts";
  */
 
 const DIGEST = "sha256:0123456789abcdef0123456789abcdef01234567";
+
+describe("authority for model-proposed scheduled edits", () => {
+  const allowWrite = { effectCategory: "local-write", decision: "execute" } as const;
+  const policy = (rules: ExecutionRule[], mode: ExecutionMode = "autonomous") =>
+    decideScheduledEdit({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode, rules }, DIGEST);
+
+  it("never treats a model's request as an owner grant", () => {
+    expect(policy([]).kind).toBe("ask");
+    expect(policy([], "guarded").kind).toBe("ask");
+    expect(policy([allowWrite]).kind).toBe("execute");
+    expect(policy([allowWrite, { effectCategory: "read", decision: "execute" }], "ask").kind).toBe("ask");
+  });
+
+  it("combines the read and edit into a single decision with either denial taking priority", () => {
+    for (const effectCategory of ["read", "local-write"] as const) {
+      const other = effectCategory === "read" ? allowWrite : { effectCategory: "read", decision: "execute" } as const;
+      expect(policy([other, { effectCategory, decision: "ask" }])).toMatchObject({
+        kind: "ask", approvalSpec: { operationDigest: DIGEST, effectCategory: "local-write" },
+      });
+      expect(policy([other, { effectCategory, decision: "deny" }]).kind).toBe("deny");
+    }
+    expect(policy([{ effectCategory: "read", decision: "ask" }, { effectCategory: "local-write", decision: "deny" }]).kind).toBe("deny");
+  });
+});
 
 const RISKY: readonly EffectCategory[] = [
   "external-write",

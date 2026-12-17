@@ -36,8 +36,20 @@ export function nodeWorkerModel(input: {
   /** The node's stored credential with this name, read at the moment a worker starts. */
   storedCredential: (name: string) => string | undefined;
 }): WorkerModelSource {
+  const credentialFor = (provider: string) => {
+    const variable = keyVariableFor(provider);
+    return resolveProviderCredential({
+      stored: input.storedCredential(provider), env: input.env, variables: variable === undefined ? [] : [variable],
+    });
+  };
   return {
     available: () => input.modelTurn !== undefined,
+    // This can justify an attempt, never an assertion that the provider has accepted a credential.
+    configuredForAttempt: (launch) => input.modelTurn !== undefined && input.candidates?.().some(({ provider, id }) => {
+      if (launch && (launch.model.provider !== provider || launch.model.id !== id || launch.toolCalls === false)) return false;
+      const key = credentialFor(provider).value;
+      return Boolean(key) && (!launch || key === launch.credential);
+    }) === true,
     toolCalls: async (): Promise<boolean | undefined> => {
       const turn = input.modelTurn;
       if (turn === undefined || input.candidates === undefined) return undefined;
@@ -55,12 +67,7 @@ export function nodeWorkerModel(input: {
       const chosen = await turn.workerModel(work);
       const catalogue = await catalogueOf(turn);
       const toolCalls = catalogue === undefined ? undefined : toolCallsIn(catalogue, chosen.provider, chosen.id);
-      const variable = keyVariableFor(chosen.provider);
-      const key = resolveProviderCredential({
-        stored: input.storedCredential(chosen.provider),
-        env: input.env,
-        variables: variable === undefined ? [] : [variable],
-      });
+      const key = credentialFor(chosen.provider);
       const credential = key.value;
       const agentDir = nonEmpty(input.env[MODEL_CONFIG_DIR_VARIABLE]);
       const budget = workerBudgetFromEnv(input.env);

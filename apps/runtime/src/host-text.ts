@@ -115,6 +115,7 @@ export interface HostText {
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
     waitingForCapability: (capabilityRef: string) => string;
+    scheduledWait: Record<import("./scheduled-project.ts").ScheduledWait, string>;
     /** Why a run is refused: the folder it would work in cannot be checked, or is a clone of another repository. */
     noOriginRemote: (path: string, repository: string) => string;
     wrongClone: (path: string, where: string, expected: string) => string;
@@ -536,6 +537,14 @@ const VI: HostText = {
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Task ${taskId} sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
     waitingForCapability: (capabilityRef) => `đang chờ capability ${capabilityRef}`,
+    scheduledWait: {
+      scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
+      project: "hãy kiểm tra kho Git đã được lập chỉ mục và quyền truy cập thư mục",
+      model: "hãy chọn mô hình và cấu hình khóa nhà cung cấp cho tác vụ lập trình",
+      loading: "công cụ lập trình trên máy chưa nạp xong",
+      busy: "một tác vụ khác đang dùng kho mã hoặc công cụ lập trình",
+      policy: "chính sách hiện tại chưa cho phép đọc hoặc sửa dự án",
+    },
     noOriginRemote: (path, repository) => `${path} không có remote origin nên không thể đối chiếu với ${repository}`,
     wrongClone: (path, where, expected) => `${path} là bản clone của ${where}, không phải ${expected}`,
     notGitHubRemote: "một remote không phải repository GitHub",
@@ -867,6 +876,14 @@ const EN: HostText = {
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. Task ${taskId} carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
     waitingForCapability: (capabilityRef) => `waiting for capability ${capabilityRef}`,
+    scheduledWait: {
+      scope: "check the schedule and the read and local write permissions for one repository",
+      project: "check that the Git repository is indexed and its folder is accessible",
+      model: "choose a model and configure its provider key for coding tasks",
+      loading: "the local coding tools have yet to load",
+      busy: "another task is using the repository or coding tools",
+      policy: "the current policy does not allow reading or changing the project",
+    },
     noOriginRemote: (path, repository) => `${path} has no origin remote, so it cannot be checked against ${repository}`,
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",

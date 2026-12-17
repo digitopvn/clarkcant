@@ -10,6 +10,7 @@ import type {
   Instant,
   Principal,
   TaskId,
+  TaskRecord,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
@@ -26,6 +27,7 @@ import {
   cancelTask,
   decideApproval,
   decideExecution,
+  decideScheduledEdit,
   executionIntentOf,
   turnOriginOfIntent,
   getCapability,
@@ -42,6 +44,7 @@ import {
 } from "@clarkcant/core";
 import {
   CONTROLLED_CODE_TASK,
+  READ_FILE_QUESTION,
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
@@ -59,7 +62,8 @@ import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
-import { currentReadmeSource, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
+import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
+import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
@@ -192,6 +196,8 @@ export interface WorkerModelLaunch {
  */
 export interface WorkerModelSource {
   available(): boolean;
+  /** Check local configuration only, without routing, prompting or claiming provider authentication. */
+  configuredForAttempt?(launch?: WorkerModelLaunch): boolean;
   /**
    * `work.dataClass` is how sensitive the task's own request reads: routing prefers a model allowed to receive it, and
    * never refuses the work for it.
@@ -209,6 +215,7 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
+  scheduledProjects?: ProjectFinderDeps;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -332,6 +339,8 @@ type RootPlan =
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
+  /** Evaluate a local scheduled project before consuming its pending run. */
+  scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -642,6 +651,42 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     return tracked;
   };
 
+  // Route with the same data ceiling as dispatch. Keep credentials only for the synchronous
+  // recheck and handoff, never in a saved run or a queue waiting for another worker.
+  const routing = new Set<string>();
+  let selected: { taskId: string; launch?: WorkerModelLaunch; wait?: ScheduledWait } | undefined;
+  const localWait = (task: TaskRecord, resume?: () => void): ScheduledWait | "checking" | undefined => {
+    const route = selected?.taskId === task.taskId ? selected : undefined;
+    const wait = scheduledProjectWait(deps, task, "pending", route?.launch);
+    if (wait) return wait;
+    if (closing || running >= maxConcurrent) return "busy";
+    if (route) return route.wait;
+    if (resume && !routing.has(task.taskId)) {
+      routing.add(task.taskId);
+      const check = async () => {
+        let launch: WorkerModelLaunch | undefined;
+        let wait: ScheduledWait = "model";
+        try {
+          launch = await deps.workerModel?.launch({ dataClass: dataClassOfText(task.goal) });
+        } catch (cause) {
+          if (isDataClassUnavailable(cause)) wait = "policy";
+        }
+        if (closing || !deps.conductor.db.isOpen) return;
+        selected = { taskId: task.taskId, ...(launch ? { launch } : { wait }) };
+        try {
+          resume();
+        } finally {
+          selected = undefined;
+        }
+      };
+      void track(check().catch(() => {
+        // Leave an unacknowledged run pending. Never log credentials or the task's private instructions.
+        process.stderr.write("automation: could not recheck the scheduled project route\n");
+      }).finally(() => routing.delete(task.taskId)));
+    }
+    return "checking";
+  };
+
   const journal = (write: (journal: NonNullable<TaskDispatcherDeps["journal"]>) => void): void => {
     if (deps.journal === undefined) return;
     try {
@@ -772,6 +817,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    const scheduled = isScheduledProject(deps, task);
+    const changedSchedule = { code: "worker-failed", detail: "Check the timer, model, project access and execution policy." } as const;
+    if (scheduled && (job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
+        scheduledProjectWait(deps, task, "started"))) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
+
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
     const undo = task.origin?.kind === "interactive" ? task.origin.readmeUndo : undefined;
     const hostDraft = gallery || undo;
@@ -805,7 +859,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     if (!hostDraft && !website && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
-        launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
+        launch = scheduled && selected?.taskId === job.taskId
+          ? selected.launch
+          : await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
       } catch (cause) {
         // No model the worker could start on may receive the task: refused with what to change, and nothing is sent.
         if (isDataClassUnavailable(cause)) {
@@ -869,7 +925,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
          * before the user tightened their policy would still wave a later run through it. Calling it here,
          * unconditionally, is what makes `deny` win over any grant this task ever collected.
          */
-        const policyDecision: PolicyDecision = decideExecution({
+        const policyDecision: PolicyDecision = scheduled ? decideScheduledEdit(policy, operationDigest) : decideExecution({
           policy,
           action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
           // Whose intent the task carries out, from why it was created: a person asking in the conversation, an
@@ -907,11 +963,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
+            scheduled ? (locale === "vi"
+              ? `Đọc kho Git ${plan.repositories[0]} và sửa tệp trong một bản làm việc riêng cho lượt hẹn này.\n${task.goal}`
+              : `Read the Git repository ${plan.repositories[0]} and edit files in a separate checkout for this occurrence.\n${task.goal}`) :
             website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake) :
             hostDraft ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
-          const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
+          // The task's short status is bounded. The host inbox carries the full repository and goal.
+          const parkedReason = scheduled
+            ? locale === "vi" ? "Mở hộp thư để duyệt việc đọc và sửa kho Git cho lượt hẹn này."
+              : "Open the inbox to review reading and editing the Git repository for this occurrence."
+            : hostText(locale).approvals.needsApproval(effectDescription);
           // Park first, and only request the approval - and tell the conversation - if the park itself
           // lands. A task that is no longer `running` when this gate reaches it (stopped, or parked by some
           // other path in the meantime) must not gain an approval nobody can ever decide for real: an
@@ -960,12 +1023,20 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
-    const draftOwner = hostDraft && deps.ownerPrincipalId?.();
-    const grant = draftOwner && admission ? {
-      task, principalId: draftOwner, leaseId, epoch: lease.lease.epoch,
+    const writeOwner = (hostDraft || scheduled) && deps.ownerPrincipalId?.();
+    const grant = writeOwner && admission ? {
+      task, principalId: writeOwner, leaseId, epoch: lease.lease.epoch,
       deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       signal: stopped, granted: admission === "granted",
     } : undefined;
+    const stillAuthorized = () => !scheduled || Boolean(launch && grant &&
+      !scheduledProjectWait(deps, task, "started", launch, admission) &&
+      hasDraftGrant(grant, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`));
+    if (!stillAuthorized()) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
     const draftAdmission = grant && gallery ? { ...grant, request: gallery } : undefined;
     const draftGit = async (args: readonly string[], cwd: string) => {
       if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
@@ -984,6 +1055,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         return;
       }
     }
+    const checkout = scheduled && plan.repositories[0]
+      ? await scheduledCheckout(plan.repositories[0], stopped, stillAuthorized).catch(() => undefined)
+      : undefined;
+    if (scheduled && !checkout) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
@@ -992,7 +1071,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
           : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
-              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : {}) });
+              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
@@ -1041,7 +1120,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1155,6 +1234,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
+      if (!stillAuthorized()) {
+        await refuse(job, changedSchedule);
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1167,7 +1250,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // A browser task reads and writes no project: its worker is given the browser and nothing on this disk.
           projectRoots: browsing ? [] : read,
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
-          allowedCapabilityRefs: [...workerCapabilitiesFor(job.capabilityRef)],
+          // The timer's read and local-write permissions do not grant a command channel.
+          allowedCapabilityRefs: scheduled
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(context === undefined ? {} : { contextItems: context.items }),
@@ -1232,6 +1317,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       liveChildren.delete(runId);
 
+      let verifiedCheckout = false;
       // Pin what the host actually saw, separately from the worker's claims and the single observation
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
       if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
@@ -1248,12 +1334,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
         const current = getTask(deps.conductor.db, job.taskId);
         if (current !== undefined) {
+          const currentRun = matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
+            && current.state === "running" && current.executionNodeId === job.executionNodeId;
+          verifiedCheckout = currentRun && observations.length === 1 && observations[0]?.verdict === "verified";
           recordRun(deps.conductor.db, {
             runId, taskId: job.taskId, taskRevision: task.revision, executionNodeId: job.executionNodeId,
             leaseEpoch: lease.lease.epoch, startedAt, endedAt: at(),
-            evidence: matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
-              && current.state === "running" && current.executionNodeId === job.executionNodeId
-              ? observations
+            evidence: currentRun ? observations
               : [{ kind: "file-diff", verdict: "not-verified", observedAt: at(), summary: "The host could not verify the diff for this run." }],
           });
         }
@@ -1284,6 +1371,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const outcome = await runDispatchedTask(deps.conductor, {
         taskId: job.taskId,
         collectEvidence: async () => {
+          if (scheduled && !verifiedCheckout) {
+            return { kind: "exit-status", summary: "The host could not verify the scheduled task's checkout.", verified: false };
+          }
           const settling = settlingEvidence(result.record.evidence);
           if (settling === undefined) return undefined;
           return { kind: narrowEvidenceKind(settling.kind), summary: settling.summary, verified: settling.verdict === "verified" };
@@ -1461,6 +1551,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
 
   return {
+    ...(deps.scheduledProjects ? {
+      scheduledProjectWait: localWait,
+    } : {}),
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.
       if (!deps.conductor.db.isOpen) return false;

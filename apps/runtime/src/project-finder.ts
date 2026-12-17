@@ -128,6 +128,8 @@ const MEDIA_EXTENSIONS = [...IMAGE_EXTENSIONS, ".mp4", ".mov", ".mkv", ".mp3", "
 
 export interface ScanOptions {
   roots: readonly string[];
+  /** Only a previously indexed Git repository can be both a search root and a project. */
+  isIndexedGitRoot?: (path: string) => boolean;
   /** Additional ignored directory names, from the user's own preferences. */
   ignore?: readonly string[];
   maxDepth?: number;
@@ -278,12 +280,15 @@ export async function scanProjects(options: ScanOptions): Promise<ScanOutcome> {
 
     const hasMarker = markers.length > 0;
     const kind = kindFrom({ markers, extensionCounts });
-    const isRootItself = options.roots.some((root) => resolve(root) === resolve(path));
+    const isRootItself = options.roots.some((root) => resolve(root) === key);
 
-    // A directory is a candidate when something marks it as one, or when it holds enough media to be
-    // a folder a user would name. An unmarked, unremarkable directory is not indexed: a home
-    // directory has hundreds, and offering them is noise rather than help.
-    if (!isRootItself && (hasMarker || (kind === "media" && extensionCounts.size > 0))) {
+    // Home and drive roots are search locations. A repository registered at the root itself
+    // stays a project, so a refresh keeps its identity and stops before indexing its packages.
+    const candidate = isRootItself
+      ? entries.some((entry) => entry.name === ".git" && entry.isDirectory() && !entry.isSymbolicLink()) &&
+        options.isIndexedGitRoot?.(key)
+      : hasMarker || (kind === "media" && extensionCounts.size > 0);
+    if (candidate) {
       let mtime: number;
       try {
         mtime = statSync(path).mtimeMs;
@@ -294,8 +299,8 @@ export async function scanProjects(options: ScanOptions): Promise<ScanOutcome> {
       }
       const remote = markers.includes(".git") ? readGitRemote(path) : undefined;
       projects.push({
-        path,
-        name: basename(path),
+        path: isRootItself ? key : path,
+        name: basename(key),
         kind,
         markers,
         mtime,
@@ -380,9 +385,17 @@ export async function refreshProjectIndex(
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
   const known = new Map(listProjects(deps.db, deps.nodeId, 10_000).map((project) => [project.path, project]));
+  const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
     roots,
+    isIndexedGitRoot: (path) => {
+      if (findProjectByPath(deps.db, deps.nodeId, path)) return true;
+      // An explicit registration can land after we visit the root but before the walk finishes.
+      // Including its path in the prune set preserves that row without creating one on discovery.
+      unregisteredGitRoots.push(path);
+      return false;
+    },
     ignore: deps.ignore(),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     // Between roots, not between entries: yielding per entry would make the scan an order of
@@ -427,7 +440,7 @@ export async function refreshProjectIndex(
   // last-use times a rescan cannot reconstruct.
   const removed =
     (options.full === true || !scan.truncated) && !scan.stoppedEarly
-      ? pruneProjects(deps.db, deps.nodeId, scan.projects.map((project) => project.path))
+      ? pruneProjects(deps.db, deps.nodeId, [...scan.projects.map((project) => project.path), ...unregisteredGitRoots])
       : 0;
 
   return {
