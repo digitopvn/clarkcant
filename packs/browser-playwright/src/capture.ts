@@ -62,6 +62,21 @@ const DOCUMENT_REVISION = `(() => {
     const changes = { dom: 0, nestedScroll: 0, fonts: 0, generated: 0 };
     globalThis.captureChanges = changes;
     new MutationObserver(records => {
+      // The pinned Playwright mask temporarily attaches one overlay. Only a scriptless protected
+      // screenshot arms this exception, and its removal must be the very same node.
+      const mask = changes.passwordMask;
+      const record = records[0];
+      if (mask && records.length === 1 && record.type === "childList" && record.target === document.documentElement) {
+        const { addedNodes: added, removedNodes: removed } = record;
+        if (!mask.overlay && added.length === 1 && !removed.length && added[0].matches?.('x-pw-glass[popover="manual"]')) {
+          mask.overlay = added[0];
+          return;
+        }
+        if (!added.length && removed.length === 1 && removed[0] === mask.overlay) {
+          delete changes.passwordMask;
+          return;
+        }
+      }
       // Observation stamps its own references between the two geometry reads.
       if (records.some(record => record.attributeName !== "${REF_ATTRIBUTE}")) changes.dom++;
     }).observe(document, {
@@ -155,7 +170,8 @@ const DOCUMENT_REVISION = `(() => {
   }
   return {
     changes: globalThis.captureChanges, scale: window.devicePixelRatio, geometry, textGeometry, references, regions,
-    stable: document.fonts.status === "loaded" && !document.getAnimations().some(animation => animation.playState === "running")
+    stable: !globalThis.captureChanges.passwordMask && document.fonts.status === "loaded" &&
+      !document.getAnimations().some(animation => animation.playState === "running")
   };
 })()`;
 
@@ -240,9 +256,23 @@ function fits(rect: Rect, area: { width: number; height: number }): boolean {
     x + width <= area.width && y + height <= area.height;
 }
 
+const PASSWORDS = 'input[type="password"]';
+const CHALLENGES = '[autocomplete~="one-time-code" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i]';
+
+/** A server-rendered settings page can include unrelated password controls below the viewport. */
+export async function protectedInputsSafe(page: Page): Promise<boolean> {
+  if (await page.locator(CHALLENGES).count()) return false;
+  return page.locator(PASSWORDS).evaluateAll((nodes) => nodes.every((node) => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 &&
+      (box.top >= innerHeight || box.bottom <= 0 || box.left >= innerWidth || box.right <= 0);
+  }));
+}
+
 export async function capturePng(input: {
   page: Page;
   staticDocument?: boolean;
+  protectedViewport?: boolean;
   session: CDPSession;
   observed: CaptureObservation;
   args: Record<string, unknown>;
@@ -253,6 +283,7 @@ export async function capturePng(input: {
   const { observation, layout, version } = observed;
   const source = sourceFor(input.args);
   if (!source) return refuseCapture("supply a supported screenshot source and coordinate space", false);
+  const protectedViewport = input.protectedViewport && input.staticDocument && source.kind === "viewport";
   const viewport = observation.viewport;
   if (!layout.stable) return refuseCapture("the page is still moving or loading fonts; observe again when it settles");
   if (!viewport || layout.scale !== 1 || !isDeepStrictEqual(viewport, layout.viewport)) {
@@ -281,11 +312,9 @@ export async function capturePng(input: {
     const stale = (reason: string) => refuseCapture(`${reason} ${stage} the screenshot; observe again before capturing`);
     if (!stillCurrent()) return stale("the browser session changed");
     // A child frame may contain a credential prompt that the main document cannot inspect.
-    const secrets = page.locator(
-      'input[type="password"], [autocomplete~="one-time-code" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i]',
-    );
     if (page.frames().length !== 1) return stale("a nested frame was present");
-    if ((await secrets.count()) > 0) return stale("a sensitive input was present");
+    const safe = protectedViewport ? await protectedInputsSafe(page) : (await page.locator(PASSWORDS + ", " + CHALLENGES).count()) === 0;
+    if (!safe) return stale("a sensitive input was present");
     // Without page scripts a visible canvas can be completely empty while the surrounding text
     // still passes a nonblank pixel check. Ignore missing assets outside the proposed crop.
     if (input.staticDocument && await page.evaluate(({ bounds, fullPage }) => {
@@ -330,8 +359,13 @@ export async function capturePng(input: {
   };
   const before = await invalid("before");
   if (before) return before;
+  const mask = protectedViewport && await page.locator(PASSWORDS).count() ? [page.locator(PASSWORDS)] : [];
+  if (mask.length) {
+    await session.send("Runtime.evaluate", { contextId: layout.context, expression: "globalThis.captureChanges.passwordMask = {}" });
+    if (!stillCurrent()) return refuseCapture("the browser session changed");
+  }
   const capturedAt = nowInstant();
-  const bytes = await page.screenshot({ type: "png", scale: "css", fullPage, clip: bounds, caret: "initial", timeout: 5000 });
+  const bytes = await page.screenshot({ type: "png", scale: "css", fullPage, clip: bounds, caret: "initial", mask, timeout: 5000 });
   const after = await invalid("after");
   if (after) return after;
 
