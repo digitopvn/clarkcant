@@ -757,12 +757,43 @@ export class RealPiAdapter implements PiAdapter {
     // `agentDir` makes `reload()` throw deep inside the loader — which the P0.1 probe
     // caught rather than a user.
     //
-    // A brief with a context guard gets a loader of its own, built with that guard: what it may load is decided for
-    // this session's model, and a loader shared with a session on another model would hold every session to whichever
-    // guard built it. The loader is reloaded for every session anyway, so a new one costs no extra read.
+    // A guard and the file tools' working directory belong to one brief. Neither may follow a shared loader
+    // into another session. The loader is reloaded for every session anyway, so a new one costs no extra read.
     const guard = brief.contextGuard;
+    const projectRelativePaths = this.#options.isolated === true && brief.projectRelativePaths === true &&
+      brief.projectRoots.length === 1;
+    const shareLoader = guard === undefined && !projectRelativePaths;
+    const extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = [];
+    if (projectRelativePaths) {
+      extensionFactories.push({
+        name: "clark-project-relative-paths",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event) => {
+            // Change only the rendered cwd, before any personal instructions render the full prompt.
+            // Pi's resource loader, settings and session must stay in the worker's scratch directory.
+            event.systemPromptOptions.cwd = ".";
+          });
+        },
+      });
+    }
+    if (this.#options.personalInstructions !== undefined) {
+      extensionFactories.push({
+        name: "clark-personal-instructions",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event, ctx) => ({
+            systemPrompt: composePersonalInstructions({
+              base: event.systemPrompt,
+              // Read on every turn, using the session ID the host checked for this model.
+              text: this.#options.personalInstructions?.(ctx?.sessionManager?.getSessionId?.()),
+            }),
+          }));
+        },
+      });
+    }
     const loader =
-      (guard === undefined ? this.#loader : undefined) ??
+      (shareLoader ? this.#loader : undefined) ??
       new sdk.DefaultResourceLoader({
         cwd: this.#options.cwd,
         agentDir: this.#options.agentDir ?? sdk.getAgentDir(),
@@ -770,50 +801,9 @@ export class RealPiAdapter implements PiAdapter {
           ? { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }
           : {}),
         ...(guard === undefined ? {} : contextGuardOverrides(guard)),
-        /*
-         * The personal-instructions section, registered as a trusted inline extension.
-         *
-         * `before_agent_start` is the only seam in this SDK version that can reach the system prompt, and
-         * it exposes the prompt the SDK itself composed. The handler appends one section to it and returns
-         * the result, so the product's invariants and the tool and security instructions are still the
-         * ones pi assembled — this cannot replace them, only follow them.
-         *
-         * The handler reads the callback on every call rather than capturing its value, which is what makes
-         * a preference change take effect on the next turn instead of at the next session.
-         *
-         * `hidden` so the extension is not presented as one of the user's own: it is part of the product,
-         * and a list of "extensions on this machine" that included it would invite somebody to disable the
-         * feature they just configured.
-         */
-        ...(this.#options.personalInstructions === undefined
-          ? {}
-          : {
-              extensionFactories: [
-                {
-                  name: "clark-personal-instructions",
-                  hidden: true,
-                  factory: (api: {
-                    on: (
-                      event: string,
-                      handler: (
-                        event: { systemPrompt: string },
-                        ctx?: { sessionManager?: { getSessionId?: () => string } },
-                      ) => { systemPrompt: string },
-                    ) => void;
-                  }) => {
-                    api.on("before_agent_start", (event, ctx) => ({
-                      systemPrompt: composePersonalInstructions({
-                        base: event.systemPrompt,
-                        // The SDK's session id is the one `createWorkerSession` returned for this session.
-                        text: this.#options.personalInstructions?.(ctx?.sessionManager?.getSessionId?.()),
-                      }),
-                    }));
-                  },
-                },
-              ],
-            }),
+        ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
       } as never);
-    if (guard === undefined) this.#loader = loader;
+    if (shareLoader) this.#loader = loader;
     await loader.reload();
 
     const selection = await this.#resolveModel(sdk, brief.model ?? this.#options.model);

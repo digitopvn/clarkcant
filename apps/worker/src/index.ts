@@ -40,6 +40,7 @@ import type {
   WorkerUsage,
 } from "@clarkcant/pi-adapter";
 import { z } from "zod";
+import { LIST_PROJECT_FILES_TOOL, READ_PROJECT_FILE_TOOL, WRITE_PROJECT_FILE_TOOL } from "./tools.ts";
 
 /** Evidence is capped by the contract; one slot is reserved for a truncation note. */
 const MAX_EVIDENCE = 64;
@@ -353,6 +354,17 @@ export async function runWorker(
   const contextTools = (deps.contextTools ?? []).filter((tool) => !permittedNames.has(tool.name));
   customTools.push(...contextTools);
 
+  // A single "." describes the whole run only when every active tool uses the same project folder.
+  const writesAtProjectRoot = envelope.writableRoots === undefined ||
+    (envelope.writableRoots.length === 1 && envelope.writableRoots[0] === envelope.projectRoots[0]);
+  const projectRelativePaths =
+    envelope.projectRoots.length === 1 &&
+    customTools.length > 0 &&
+    customTools.every(
+      ({ name }) => name === READ_PROJECT_FILE_TOOL || name === LIST_PROJECT_FILES_TOOL ||
+        (name === WRITE_PROJECT_FILE_TOOL && writesAtProjectRoot),
+    );
+
   // The goal and the guidance, checked before a session exists: a brief its model may not be sent is not run at all.
   const prompt = envelope.instructions === undefined ? envelope.goal : `${envelope.goal}\n\n${envelope.instructions}`;
   if (allowed !== undefined) {
@@ -369,6 +381,7 @@ export async function runWorker(
     projectRoots: envelope.projectRoots,
     allowedCapabilityRefs: envelope.allowedCapabilityRefs,
     customTools,
+    ...(projectRelativePaths ? { projectRelativePaths } : {}),
     ...(allowed === undefined ? {} : { toolResultGuard }),
     ...(envelope.maxWallClockMs === undefined ? {} : { maxWallClockMs: envelope.maxWallClockMs }),
     ...(envelope.maxTokens === undefined ? {} : { maxTokens: envelope.maxTokens }),

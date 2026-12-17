@@ -116,13 +116,17 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
       name: READ_PROJECT_FILE_TOOL,
       label: "Read project file",
       description: "Read a text file from inside the approved project roots.",
+      promptSnippet: "Read a text file relative to the first approved project root.",
       capabilityRef: CAPABILITY_PROJECT_READ,
       // The file's contents at a known version: the kind of evidence that can be re-checked.
       proves: "file-version",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Path to read, inside an approved root." },
+          path: {
+            type: "string",
+            description: "Prefer a path relative to the first approved project root. Absolute paths must stay inside an approved root.",
+          },
         },
         required: ["path"],
         additionalProperties: false,
@@ -144,12 +148,16 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
       name: LIST_PROJECT_FILES_TOOL,
       label: "List project files",
       description: "List the file names in one directory inside the approved project roots.",
+      promptSnippet: "List a project directory. Use . for the first approved project root.",
       capabilityRef: CAPABILITY_PROJECT_READ,
       proves: "file-version",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Directory to list, inside an approved root." },
+          path: {
+            type: "string",
+            description: "Directory relative to the first approved project root (. for the root), or an absolute path inside an approved root.",
+          },
         },
         required: ["path"],
         additionalProperties: false,
@@ -184,6 +192,7 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
     {
       name: WRITE_PROJECT_FILE_TOOL,
       label: "Write project file",
+      promptSnippet: "Write a complete text file relative to the first writable project root.",
       description:
         "Overwrite a text file inside an approved project root with new contents. Creates the file " +
         "(and any missing parent directories inside the root) if it does not already exist. Git metadata is reserved.",
@@ -194,7 +203,10 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Path to write, inside an approved root." },
+          path: {
+            type: "string",
+            description: "Prefer a path relative to the first writable project root. Absolute paths must stay inside a writable root.",
+          },
           contents: { type: "string", description: "The file's new, complete contents." },
         },
         required: ["path", "contents"],

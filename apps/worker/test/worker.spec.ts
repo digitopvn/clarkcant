@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FakePiAdapter, type WorkerBrief } from "@clarkcant/pi-adapter";
 import type { Evidence } from "@clarkcant/contracts";
+import { inspectWorkerPrompt } from "../../../packages/pi-adapter/test/inspect-worker-prompt.ts";
 
 import {
   runWorker,
@@ -19,10 +20,12 @@ import {
 import {
   allWorkerTools,
   CAPABILITY_PROJECT_CODE_CHANGE,
+  CAPABILITY_PROJECT_COMMAND,
   createBrowserTools,
   createCodeChangeTools,
   createCommandTools,
   createContextTool,
+  LIST_PROJECT_FILES_TOOL,
   READ_CONTEXT_TOOL,
   READ_PROJECT_FILE_TOOL,
   RUN_COMMAND_TOOL,
@@ -453,9 +456,9 @@ describe("the run record is a record, not a task update", () => {
 });
 
 describe("file tools stay inside the approved roots", () => {
-  it("protects the Git worktree marker and metadata while allowing project dotfiles", async () => {
+  function isolatedCheckout() {
     const repo = mkdtempSync(join(root, "repository-"));
-    const checkout = join(root, "checkout");
+    const checkout = mkdtempSync(join(root, "checkout-"));
     const git = (...args: string[]) => execFileSync("git", args, {
       cwd: repo, windowsHide: true,
       env: {
@@ -467,6 +470,101 @@ describe("file tools stay inside the approved roots", () => {
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
     // Make the marker writable even on Windows, where Git normally gives it the hidden attribute.
     git("-c", "core.hideDotFiles=false", "worktree", "add", "--quiet", "--detach", checkout);
+    return { repo, checkout };
+  }
+
+  it("shows the checkout as . for file-only work while keeping Pi in scratch", async () => {
+    const { checkout } = isolatedCheckout();
+    const scratch = mkdtempSync(join(root, "scratch-"));
+    const probe = await inspectWorkerPrompt(scratch, mkdtempSync(join(root, "agent-")));
+    const file = "report.txt";
+    writeFileSync(join(checkout, file), "original");
+    writeFileSync(join(scratch, file), "unrelated");
+    writeFileSync(join(checkout, "AGENTS.md"), "PROJECT-INSTRUCTIONS");
+    mkdirSync(join(checkout, ".pi", "prompts"), { recursive: true });
+    writeFileSync(join(checkout, ".pi", "SYSTEM.md"), "PROJECT-SYSTEM");
+    writeFileSync(join(checkout, ".pi", "prompts", "leak.md"), "PROJECT-TEMPLATE");
+    const projectRoots = [checkout];
+    const allowedCapabilityRefs = [CAPABILITY_READ, CAPABILITY_PROJECT_CODE_CHANGE];
+    let view: Awaited<ReturnType<typeof probe.inspect>> | undefined;
+    const result = await runWorker(brief({ projectRoots, writableRoots: projectRoots, allowedCapabilityRefs }), {
+      adapter: probe.adapter, nodeId: "node_test", availableTools: allWorkerTools(projectRoots),
+      drive: async (_, goal) => {
+        view = await probe.inspect(goal);
+        await probe.call(LIST_PROJECT_FILES_TOOL, { path: "." });
+        await probe.call(READ_PROJECT_FILE_TOOL, { path: file });
+        await probe.call(WRITE_PROJECT_FILE_TOOL, { path: file, contents: "corrected" });
+        await probe.call(READ_PROJECT_FILE_TOOL, { path: file });
+      },
+    });
+    expect(result.stopReason).toBe("settled");
+    expect(result.record.evidence.map((entry) => entry.summary)).toEqual([
+      expect.stringContaining(file), expect.stringContaining("original"),
+      expect.stringContaining("overwrote"), expect.stringContaining("corrected"),
+    ]);
+    expect(readFileSync(join(checkout, file), "utf8")).toBe("corrected");
+    expect(readFileSync(join(scratch, file), "utf8")).toBe("unrelated");
+    expect(view?.cwd).toBe(scratch);
+    expect(view?.tools).toEqual([READ_PROJECT_FILE_TOOL, LIST_PROJECT_FILES_TOOL, WRITE_PROJECT_FILE_TOOL]);
+    expect(view?.templates).toEqual([]);
+    expect(view?.skills).toEqual([]);
+    expect(view?.prompt).not.toContain("PROJECT-");
+    expect(view?.prompt).toContain("<cwd>\n.\n</cwd>");
+    for (const name of view!.tools) expect(view?.prompt).toContain(`- ${name}:`);
+    expect(view?.prompt).toContain("relative to the first approved project root");
+    expect(view?.prompt).toContain("relative to the first writable project root");
+
+    const outside = join(scratch, file);
+    const denied = await runWorker(brief({ projectRoots, allowedCapabilityRefs }), {
+      adapter: probe.adapter, nodeId: "node_test", availableTools: allWorkerTools(projectRoots),
+      drive: async () => {
+        for (const path of [outside, relative(checkout, outside)]) {
+          await probe.call(READ_PROJECT_FILE_TOOL, { path }).catch(() => undefined);
+          await probe.call(WRITE_PROJECT_FILE_TOOL, { path, contents: "outside" }).catch(() => undefined);
+        }
+      },
+    });
+    expect(denied.record.evidence.map((entry) => entry.verdict)).toEqual(Array(4).fill("contradicted"));
+    expect(denied.outputs).toEqual([]);
+    expect(readFileSync(outside, "utf8")).toBe("unrelated");
+    expect(readFileSync(join(checkout, file), "utf8")).toBe("corrected");
+  });
+
+  it("keeps the prompt cwd local to one file-only session and preserves separate read and write roots", async () => {
+    const scratch = mkdtempSync(join(root, "scratch-"));
+    const probe = await inspectWorkerPrompt(scratch, mkdtempSync(join(root, "agent-")));
+    const commands = { request: async (): Promise<never> => { throw new Error("unexpected command"); } };
+    const promptFor = async (projectRoots: string[], writableRoots: string[], allowedCapabilityRefs: string[]) => {
+      let prompt = "";
+      const result = await runWorker(brief({ projectRoots, writableRoots, allowedCapabilityRefs }), {
+        adapter: probe.adapter, nodeId: "node_test",
+        availableTools: allWorkerTools(projectRoots, { writableRoots, commands }),
+        drive: async (_, goal) => { prompt = (await probe.inspect(goal)).prompt; },
+      });
+      expect(result.stopReason).toBe("settled");
+      return prompt;
+    };
+    const scratchCwd = `<cwd>\n${scratch.replaceAll("\\", "/")}\n</cwd>`;
+    const edit = [CAPABILITY_READ, CAPABILITY_PROJECT_CODE_CHANGE];
+    expect(await promptFor([root], [root], [...edit, CAPABILITY_PROJECT_COMMAND])).toContain(scratchCwd);
+    const readOnly = await promptFor([root], [], [CAPABILITY_READ]);
+    expect(readOnly).toContain("<cwd>\n.\n</cwd>");
+    expect(readOnly).not.toContain(WRITE_PROJECT_FILE_TOOL);
+    expect(await promptFor([root, elsewhere], [elsewhere], edit)).toContain(scratchCwd);
+    expect(await promptFor([root], [], edit)).toContain(scratchCwd);
+
+    const tools = allWorkerTools([root, elsewhere], { writableRoots: [elsewhere] });
+    const read = tools.find((tool) => tool.name === READ_PROJECT_FILE_TOOL)!;
+    const write = tools.find((tool) => tool.name === WRITE_PROJECT_FILE_TOOL)!;
+    await write.execute({ path: "report.txt", contents: "writable" });
+    expect((await read.execute({ path: "report.txt" })).text).toContain("three records");
+    expect((await read.execute({ path: join(elsewhere, "report.txt") })).text).toContain("writable");
+    await expect(write.execute({ path: join(root, "report.txt"), contents: "" })).rejects.toThrow(/refused/);
+    expect(readFileSync(join(root, "report.txt"), "utf8")).toBe("three records\n");
+  });
+
+  it("protects the Git worktree marker and metadata while allowing project dotfiles", async () => {
+    const { repo, checkout } = isolatedCheckout();
     const marker = join(checkout, ".git");
     const original = readFileSync(marker, "utf8");
     const write = createCodeChangeTools([checkout, repo])[0]!;
