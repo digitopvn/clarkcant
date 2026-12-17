@@ -235,6 +235,37 @@ describe("sending audio", () => {
 });
 
 describe("state", () => {
+  it.each(["activity", "transcription"])("marks microphone output pending before reporting %s", async (source) => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    const pending: boolean[] = [];
+    adapter.onVoiceActivity(() => pending.push(adapter.outputPending));
+    adapter.onTranscript(() => pending.push(adapter.outputPending));
+    adapter.sendAudio(new Uint8Array([0, 0]));
+    expect(adapter.outputPending).toBe(false);
+    if (source === "activity") socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
+    else socket.deliver({ serverContent: { inputTranscription: { text: "first", finished: true } } });
+    expect(pending).toEqual([true]);
+    expect(adapter.state).toBe("listening");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(adapter.outputPending).toBe(false);
+  });
+
+  it("keeps microphone output pending across the interrupted reply's completion", async () => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    adapter.speak("previous reply");
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "2s" } });
+    socket.deliver({ serverContent: { interrupted: true, waitingForInput: true, turnComplete: true } });
+    expect(adapter.outputPending).toBe(true);
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(adapter.outputPending).toBe(false);
+  });
+
   it("signals interrupted playback even when already listening, but lets completed audio drain", async () => {
     const { adapter, socket, connected } = await begin();
     socket.open();

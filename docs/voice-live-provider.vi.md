@@ -53,6 +53,8 @@ Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh
 
 Có lúc câu trả lời bằng chữ đã hiện ra trong khi Gemini vẫn đang tạo âm thanh mà Clark không yêu cầu. Clark bỏ phần âm thanh đó và chờ lượt này kết thúc rồi mới yêu cầu Gemini đọc câu trả lời mới nhất. Kiểm tra xem bạn có nghe đúng mỗi câu trả lời đó không. Thử hỏi câu mới khi câu trước vẫn còn chờ đọc. Kiểm tra nội dung câu trước còn trong cuộc trò chuyện và Clark bỏ qua phần đọc đang chờ. Kết thúc phiên rồi mở phiên khác để kiểm tra xem có tiếng từ phiên trước hay không.
 
+Khi micro và loa dùng chung kết nối, [bộ điều hợp](../packages/voice-adapters/src/provider.ts) có thể báo còn âm thanh của lượt trước ngay cả khi chưa nhận được khung đầu tiên. [Cổng giọng nói](../apps/runtime/src/voice-session.ts) chỉ giữ tối đa một câu chờ đọc. Nếu hết 30 giây mà vẫn chưa xác định được lượt trước đã kết thúc, Clark bỏ qua phần đọc và giữ lại nội dung bằng chữ. Việc bạn cất tiếng, ngắt lời hoặc kết thúc phiên có thể khiến Clark bỏ phần đọc đó sớm hơn.
+
 Chỉ nhận được một khung âm thanh chưa đủ để xác nhận loa đã phát đúng lời. Khi đo độ trễ, hãy ghi cả thời điểm có câu trả lời hoàn chỉnh bằng chữ và thời điểm nhận khung âm thanh đầu tiên. Tính cả thời gian chờ lượt trước kết thúc.
 
 ## Ngắt tiếng khi Clark đang đọc câu hỏi

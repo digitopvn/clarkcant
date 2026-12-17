@@ -53,6 +53,8 @@ An attachment receipt measures delivery. Audio arriving at a socket cannot estab
 
 A final text answer can arrive while Gemini is still producing audio that Clark did not request. Clark discards that audio and waits for the turn to finish before asking Gemini to read the latest answer. Check that you hear only that answer. Start another question while the first answer is waiting, then check that its text stays in the conversation and Clark skips the pending reading. End the session and start another one to check for delayed speech.
 
+On a shared microphone and playback connection, the [adapter](../packages/voice-adapters/src/provider.ts) can report pending output even before the first audio frame. The [gateway](../apps/runtime/src/voice-session.ts) holds at most one reading during that wait. If the provider gives no clear boundary within 30 seconds, Clark skips the reading and keeps the text. A fresh voice onset, interruption or session end can discard it earlier.
+
 A returned audio frame alone cannot establish which words reached the speaker. When reproducing a delay, record both the final text time and the first returned audio time. Include any wait for the preceding turn.
 
 ## Interrupt a spoken question

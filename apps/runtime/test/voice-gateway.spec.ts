@@ -14,7 +14,7 @@ import {
 } from "@clarkcant/storage";
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
@@ -1467,22 +1467,62 @@ describe("a spoken sentence the agent answers", () => {
     expect(adapter.spoken).toEqual(["answer to second"]);
   });
 
-  it("does not defer a late answer over a sentence already in progress", async () => {
+  it("leaves an expired reply in the transcript and keeps the next turn usable", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const { adapter, client } = await answerDuringProviderSpeech();
+      vi.advanceTimersByTime(30_001);
+      adapter.finishSpeaking();
+      expect(adapter.spoken).toEqual([]);
+      say(adapter, "second");
+      await client.waitFor((m) => !m.binary && m.control["text"] === "answer to second", "the next reply");
+      expect(adapter.spoken).toEqual(["answer to second"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { onset: "words", quiet: false },
+    { onset: "words", quiet: true },
+    { onset: "activity", quiet: false },
+    { onset: "activity", quiet: true },
+  ])("keeps a late answer silent after fresh $onset (already listening $quiet)", async ({ onset, quiet }) => {
     const adapter = new FakeAdapter();
     const client = await opened({
       answer: async ({ text }) => {
-        if (text === "first") adapter.emitTranscript("second", "user");
+        if (text === "first") {
+          if (onset === "activity") adapter.activity({ kind: "start", sample: 16_000 });
+          else adapter.emitTranscript("se", "user");
+          if (quiet) adapter.finishSpeaking();
+        }
         return { reply: `answer to ${text}`, recordedMessages: 1 };
       },
     }, adapter);
     say(adapter, "first");
     adapter.startSpeaking(new Uint8Array([1, 2]));
     await client.waitFor((m) => !m.binary && m.control["text"] === "answer to first", "the late answer");
-    adapter.finishSpeaking();
+    if (!quiet) adapter.finishSpeaking();
     expect(adapter.spoken).toEqual([]);
-    adapter.emitTranscript("", "user", true);
+    if (onset === "activity") adapter.emitTranscript("se", "user");
+    adapter.emitTranscript("cond", "user", true);
     await client.waitFor((m) => !m.binary && m.control["text"] === "answer to second", "the new answer");
     expect(adapter.spoken).toEqual(["answer to second"]);
+  });
+
+  it("revokes a submitted reply when fresh activity precedes its first audio", async () => {
+    const { adapter, client, requests } = await answerDuringProviderSpeech();
+    adapter.finishSpeaking();
+    expect(adapter.spoken).toEqual(["answer to first"]);
+    adapter.activity({ kind: "start", sample: 16_000 });
+    adapter.startSpeaking(new Uint8Array([3, 4]));
+    adapter.finishSpeaking();
+    say(adapter, "stop");
+    say(adapter, "next");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to next", "the new answer");
+    expect(client.received.filter((m) => m.binary)).toEqual([]);
+    expect(requests).toEqual(["first", "next"]);
+    expect(adapter.spoken).toEqual(["answer to first", "answer to next"]);
   });
 
   it("sends the utterance to the agent and reads its answer back", async () => {

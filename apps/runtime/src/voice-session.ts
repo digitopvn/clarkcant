@@ -139,6 +139,9 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  */
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
+// Without a clean provider boundary, keep the transcript and let the spoken reply expire.
+const MAX_DEFERRED_SPEECH_MS = 30_000;
+
 /**
  * Hands a `widget-perform` to the page this voice session runs on. `true` when it went out on the open socket; `false`
  * when the session had already closed, so nothing reached a frame and nothing can have run.
@@ -664,7 +667,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let providerState: VoiceState = "idle";
-    let speech: { deferred: string } | "requested" | undefined;
+    let speech: { deferred: string; expiresAt: number } | "requested" | "playing" | undefined;
+    const activeSpeech = () => typeof speech === "object" && performance.now() >= speech.expiresAt ? undefined : speech;
+    // Detection can precede any words, and a final can wait in the recognition queue.
+    // Neither a provider state change nor a late answer ends the new input.
+    let inputEpoch = 0;
+    let finalEpoch = 0;
     let replyNumber = 0;
     let outputFrames = 0;
     let reportsPlayback = false;
@@ -680,38 +688,42 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
       }
     };
-    const speakerFor = (turn: number) => (text: string): void => {
+    const speakerFor = (turn: number, epoch = finalEpoch) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
-      // The next sentence can start before an earlier answer even reaches the deferred slot.
-      if (providerState === "speaking" && (turn !== sentence || liveText.trim() || pendingInterim.trim())) return;
+      const busy = providerState === "speaking" || adapter?.outputPending;
+      if (epoch !== inputEpoch || (busy && turn !== sentence)) return;
       replyNumber += 1;
       interruptedAt = undefined;
       // Sending text into an active turn interrupts it. Keep only the latest reply,
       // with playback closed to the rest of that turn, until the provider is quiet.
-      if (providerState === "speaking") speech = { deferred: text };
+      if (busy) speech = { deferred: text, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
       else requestSpeech(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
-    const playing = (): boolean => speech !== undefined || performance.now() < queuedUntil;
+    const playing = (): boolean => activeSpeech() !== undefined || performance.now() < queuedUntil;
     const interruptPlayback = (): void => {
       speech = undefined;
       queuedUntil = 0;
       if (!closing) send({ type: "playback-interrupted" });
     };
-    const discardDeferredSpeech = (): void => {
-      if (typeof speech !== "object") return;
+    const noteInput = (source: "activity" | "words"): void => {
+      inputEpoch++;
+      // Activity can interrupt a submitted request before its first frame. Once
+      // audio is playing, keep the provider's barge-in and spoken Stop paths.
+      if (typeof activeSpeech() !== "object" && !(source === "activity" && speech === "requested")) return;
       interruptedAt = performance.now();
       interruptPlayback();
     };
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): number | null => {
-      discardDeferredSpeech();
+      noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
       return playing() || interrupted ? replyNumber : null;
     };
     const silencePlayback = (raw: string, onset: number | null = playbackAtOnset()): boolean => {
+      finalEpoch = inputEpoch;
       interruptedAt = undefined;
       if (onset === null || !bareStop(raw)) return false;
       // A late final still refers to the original speech, even after drain or a subsequent reply.
@@ -1764,10 +1776,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (picks) return discardPicks();
         }
         providerState = state;
-        const deferred = state === "listening" && typeof speech === "object" ? speech.deferred : undefined;
-        if (state !== "speaking") speech = undefined;
         send({ type: "state", state });
-        if (deferred !== undefined) requestSpeech(deferred);
+        if (state === "speaking" || (state === "listening" && adapter?.outputPending)) return;
+        const pending = activeSpeech();
+        speech = undefined;
+        if (state === "listening" && typeof pending === "object") requestSpeech(pending.deferred);
       });
       if (!currentSession()) return;
       adapter.onPlaybackInterrupted?.(() => {
@@ -1780,7 +1793,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       adapter.onAudio((pcm16) => {
         // Not ours to play: the agent did not ask for this to be said, so it is not said.
-        if (!currentSession() || speech !== "requested") return;
+        if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
+        speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
         if (ws.readyState === ws.OPEN) {
@@ -1907,7 +1921,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (picks && !input.onVoiceActivity) return discardPicks();
       input.onVoiceActivity?.((event) => {
         if (!currentSession()) return;
-        if (event.kind === "start") discardDeferredSpeech();
+        if (event.kind === "start") noteInput("activity");
         if (picks && !picks.activity(event)) discardPicks();
       });
       gatewayReady = send({

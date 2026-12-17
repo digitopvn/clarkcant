@@ -160,6 +160,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #sequence = 0;
   #interrupted = false;
   #speechRequested = false;
+  #microphoneTurn = false;
   readonly #utterances = { user: 0, assistant: 0, system: 0 };
   readonly #fragmentCounts = new Map<VoiceRole, number>();
   #audioFramesSent = 0;
@@ -191,6 +192,10 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   /** The state the provider currently reports. */
   get state(): VoiceState {
     return this.#state;
+  }
+
+  get outputPending(): boolean {
+    return this.#microphoneTurn || this.#speechRequested;
   }
 
   /**
@@ -368,8 +373,11 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      for (const event of parseServerMessage(payload)) {
+      const events = parseServerMessage(payload);
+      for (const event of events) {
         if (this.#socket !== socket) return;
+        // A boundary can synchronously start the next request. Close this frame just once.
+        if (event.kind === "waitingForInput" && events.some((item) => item.kind === "turnComplete")) continue;
         this.#apply(event);
       }
     });
@@ -416,6 +424,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "voiceActivity": {
+        if (event.activity.kind === "start") this.#microphoneTurn = true;
         for (const listener of this.#activityListeners) listener(event.activity);
         return;
       }
@@ -430,6 +439,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "transcript": {
+        if (event.role === "user" && event.text.trim()) this.#microphoneTurn = true;
         // The provider's own end-of-utterance flag is passed through: it is what closes a sentence when
         // the model says nothing, which is the normal case here.
         this.#emitFragment(event.role, event.text, event.final);
@@ -438,13 +448,12 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       case "turnComplete": {
         // Completion of the interrupted output says nothing about the person still speaking.
         this.#closeUtterance("assistant");
-        if (!this.#interrupted) this.#closeUtterance("user");
-        // Even a silent reply must close the gateway's playback permission. A late
-        // completion of interrupted output belongs to the previous request.
-        const requested = this.#speechRequested && !this.#interrupted;
-        if (requested) this.#speechRequested = false;
-        this.#interrupted = false;
-        this.#setState("listening", requested);
+        if (this.#interrupted) {
+          this.#interrupted = false;
+          return;
+        }
+        this.#closeUtterance("user");
+        this.#finishOutput();
         return;
       }
       case "interrupted": {
@@ -457,7 +466,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "waitingForInput": {
-        if (this.#state !== "speaking") this.#setState("listening");
+        if (!this.#interrupted && this.#state !== "speaking") this.#finishOutput();
         return;
       }
       case "providerError": {
@@ -478,6 +487,15 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
     }
+  }
+
+  #finishOutput(): void {
+    // A silent microphone turn releases a deferred reply. A silent requested
+    // turn closes playback so the next turn cannot inherit it.
+    const pending = this.outputPending;
+    this.#microphoneTurn = false;
+    this.#speechRequested = false;
+    this.#setState("listening", pending);
   }
 
   #setState(next: VoiceState, repeat = false): void {

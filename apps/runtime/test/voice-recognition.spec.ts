@@ -14,10 +14,12 @@ import {
 } from "@clarkcant/contracts";
 import { createConversation, messagesSince, migrate, openDatabase } from "@clarkcant/storage";
 import {
+  GeminiLiveAdapter,
   GeminiTranscribeLiveAdapter,
   type LiveSocket,
   type SpeechRecognitionAdapter,
   type UtteranceRetry,
+  type VoiceActivity,
   type VoiceProviderAdapter,
   buildRecognitionContext,
 } from "@clarkcant/voice-adapters";
@@ -138,6 +140,11 @@ class FakeRecognizer implements SpeechRecognitionAdapter {
   /** A provider that accepts the connection and never completes setup: start waits until stopped. */
   hangStart = false;
   #utterance: ((utterance: RecognizedUtterance) => void) | undefined;
+  activity: (event: VoiceActivity) => void = () => {};
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.activity = listener;
+    return () => { this.activity = () => {}; };
+  }
   #state: ((state: VoiceState) => void) | undefined;
   #sequence = 0;
   #release: ((cause: Error) => void) | undefined;
@@ -250,7 +257,7 @@ afterEach(async () => {
   running = undefined;
 });
 
-async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: FakeLive, conversation = true) {
+async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: VoiceProviderAdapter, conversation = true) {
   const db = openDatabase({ path: ":memory:" });
   migrate(db);
   createConversation(db, { conversationId: CONVERSATION, homeNodeId: NODE, title: "voice", at: AT });
@@ -270,9 +277,13 @@ async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: Fake
 
   const ws = new WebSocket(`ws://127.0.0.1:${port}/voice`);
   const received: Control[] = [];
+  const audio: number[][] = [];
   const waiters: Array<{ match: (control: Control) => boolean; resolve: (control: Control) => void }> = [];
   ws.on("message", (data: Buffer, isBinary: boolean) => {
-    if (isBinary) return;
+    if (isBinary) {
+      audio.push([...data]);
+      return;
+    }
     const control = JSON.parse(data.toString()) as Control;
     received.push(control);
     for (const waiter of [...waiters]) {
@@ -303,6 +314,7 @@ async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: Fake
     ws,
     db,
     received,
+    audio,
     waitFor,
     userLines: (): Array<{ text: unknown; final: unknown }> =>
       received.filter((control) => control["type"] === "transcript" && control["role"] === "user").map((control) => ({ text: control["text"], final: control["final"] })),
@@ -311,7 +323,7 @@ async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: Fake
   };
 }
 
-async function open(options: Partial<VoiceGatewayOptions>, live: FakeLive, conversation = true) {
+async function open(options: Partial<VoiceGatewayOptions>, live: VoiceProviderAdapter, conversation = true) {
   const client = await openBeforeReady(options, live, conversation);
   await client.waitFor((control) => control["type"] === "ready", "ready");
   return client;
@@ -330,6 +342,47 @@ function recordingAgent(): { asked: string[]; answer: NonNullable<VoiceGatewayOp
 }
 
 const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("a microphone turn on the same socket as the spoken answer", () => {
+  it.each(["audio", "silent", "waiting", "both"])(
+    "keeps the first unsolicited frame out even when the agent answers before it (%s)", async (boundary) => {
+      const socket = new TranscribeSocket();
+      const live = new GeminiLiveAdapter({
+        createSocket: () => {
+          queueMicrotask(() => {
+            socket.open();
+            socket.deliver({ setupComplete: {} });
+          });
+          return socket;
+        },
+      });
+      const client = await open({ answer: recordingAgent().answer }, live);
+      const turns = () => socket.sent.filter((frame) => frame.includes('"clientContent"'));
+      const audio = (data: string) => socket.deliver({
+        serverContent: { modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] } },
+      });
+      socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
+      socket.deliver({ serverContent: { inputTranscription: { text: "first", finished: true } } });
+      socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "1s" } });
+      await client.waitFor((control) => control["text"] === "ok 1", "the fast answer");
+      if (boundary === "audio") audio("AQI=");
+      const earlyTurns = turns();
+      socket.deliver({ serverContent: {
+        waitingForInput: boundary === "waiting" || boundary === "both",
+        turnComplete: boundary !== "waiting",
+      } });
+      expect(turns()).toEqual([expect.stringContaining("ok 1")]);
+      audio("AwQ=");
+      socket.deliver({ serverContent: { turnComplete: true } });
+      audio("BQY=");
+      client.send({ type: "end" });
+      await client.waitFor((control) => control["type"] === "ended", "the end");
+      expect(client.audio).toEqual([[3, 4]]);
+      expect(earlyTurns).toEqual([]);
+      expect(turns()).toHaveLength(1);
+    },
+  );
+});
 
 describe("a session with a dedicated recognizer", () => {
   it("never starts a recognizer when vocabulary arrives after the person ends the session", async () => {
@@ -479,6 +532,25 @@ describe("a session with a dedicated recognizer", () => {
     await settle(450);
     expect(agent.asked).toEqual(["sửa lỗi stale closure trong useEffect"]);
     expect(client.userLines().filter((line) => line.text === "sửa lỗi stay closer trong use effect")).toEqual([]);
+  });
+
+  it("remembers dedicated activity arriving while the previous final awaits dispatch", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    live.report("speaking");
+    recognizer.emit("voice-1:s0", "begin", true);
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
+    live.report("listening");
+    expect(live.spoken).toEqual([]);
+    recognizer.emit("voice-1:s1", "stop", false);
+    recognizer.emit("voice-1:s1", "stop Alpha", false);
+    recognizer.emit("voice-1:s1", "stop Alpha", true);
+    await client.waitFor((control) => control["text"] === "ok 2", "the named request");
+    expect(agent.asked).toEqual(["begin", "stop Alpha"]);
+    expect(live.spoken).toEqual(["ok 2"]);
   });
 
   it("discards a deferred reply at the first dedicated words and still answers the new request", async () => {

@@ -24,6 +24,12 @@ export interface VoiceProviderAdapter {
    * and the surface then shows no selector rather than one that changes nothing.
    */
   readonly capabilities: VoiceCapabilities;
+  /**
+   * A previous input may still produce audio, even before the first frame.
+   * Providers that report this notify listeners of "listening" when the turn
+   * clears, including when it produced no audio and the state did not change.
+   */
+  readonly outputPending?: boolean;
   connect(input: { sessionId: string; tokenProvider: () => Promise<string> }): Promise<void>;
   disconnect(): Promise<void>;
   sendAudio(frame: Uint8Array): void;
