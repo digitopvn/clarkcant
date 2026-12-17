@@ -10,7 +10,7 @@ import {
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
 import {
-  createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
+  allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
@@ -415,6 +415,68 @@ describe("one spoken turn with selected files", () => {
     await client.control("ready");
     return { client, questions };
   }
+
+  async function rejectFolder(questions: ReturnType<typeof interactionDepsFor>) {
+    const asked = createQuestion(questions, { kind: "text", question: "Which folder?" }, "project-lookup");
+    if (!asked.ok) throw new Error(asked.message);
+    const rejected = await answerSpokenQuestion(services, {
+      conversationId: CONVERSATION, questionId: asked.interaction.questionId, text: "~/unindexed",
+      commandLimit: { forbidden: false },
+    });
+    expect(rejected.message).toMatch(/thư mục được phép|approved folder/u);
+  }
+
+  it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
+    const { client, questions } = await openLookup("initial");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const requests: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      requests.push(text);
+      await held;
+      const reply = "Done.";
+      return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      await rejectFolder(questions);
+      sayFor(adapter, correction);
+      await client.waitFor((msg) => !msg.binary && msg.control["text"] === correction && msg.control["final"] === true, "queued correction");
+      release();
+      await expect.poll(() => adapter.spoken.length).toBe(2);
+      expect(adapter.spoken[1]).toContain("tìm lại dự án");
+      expect(requests).toEqual(["Explain recursion."]);
+      const db = services.runtime.db;
+      expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+      expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      expect(allRows(db, "SELECT task_id FROM tasks")).toEqual([]);
+      sayFor(adapter, "Search for my files.");
+      await expect.poll(() => requests).toEqual(["Explain recursion.", "Search for my files."]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("does not apply a final to a different folder retry that arrived while recognition was queued", async () => {
+    const { client, questions } = await openLookup("initial");
+    await rejectFolder(questions);
+    sayFor(adapter, "~/private-marker");
+    // A second client answers another lookup before this final leaves the recognition queue.
+    await rejectFolder(questions);
+    await expect.poll(() => adapter.spoken[0]).toContain("tìm lại dự án");
+    expect(spokenTurns()).toHaveLength(2);
+    sayFor(adapter, "~/current-marker");
+    await expect.poll(() => adapter.spoken[1]).toMatch(/thư mục được phép|approved folder/u);
+    expect(spokenTurns()).toHaveLength(3);
+    adapter.emitTranscript("~/partial-marker", "user");
+    client.send({ type: "end" });
+    await client.closed;
+    expect(spokenTurns()).toHaveLength(3);
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("-marker");
+  });
 
   it.each([["chat", false], ["stop", false], ["dừng lại", false], ["stop", true]] as const)(
     "stops a spoken project answer via %s even if another card opens (%s)", async (source, newer) => {

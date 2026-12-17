@@ -44,7 +44,7 @@ export function projectCorrection(
   if (name === undefined) return;
   const start = previous.messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
   const questionId = scope === FOLDER_RETRY && start >= 0 ? previous.messageId.slice(start + 1) : undefined;
-  return { scope, name, questionId };
+  return { scope, name, questionId, messageId: previous.messageId };
 }
 
 function correctionTarget(projects: ProjectFinderDeps, words: string) {

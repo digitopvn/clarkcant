@@ -71,6 +71,7 @@ import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
+import { projectCorrection } from "./local-project-turn.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -815,7 +816,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let interimPlayback: { id: string; onset: Onset } | undefined;
     let liveText = "";
     let userText = "";
+    // A correction belongs to the host reply visible when the provider finalized it.
+    // Both recognition and the answer itself may wait behind an unrelated turn.
+    const projectRetryId = (text: string) => {
+      const { conductor, projects, runtime } = options.services;
+      if (!conversationId || projectMode || selection || !conductor.resolveProjectCorrection) return;
+      const { ownerPrincipalId, nodeId } = runtime.identity;
+      return projectCorrection(projects, ownerPrincipalId, conversationId, {
+        principal: { kind: "user", principalId: ownerPrincipalId, nodeId }, text, origin: "person", surface: "voice",
+      })?.messageId;
+    };
     const keepUnanswered = (text: string): void => {
+      // An unfinished correction never passed the host's private folder receipt.
+      if (projectRetryId(text)) return;
       userText = userText === "" ? text : `${userText} ${text}`;
     };
     /**
@@ -1046,10 +1059,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number, retryId?: string): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
-        if (!playbackOnly) keepUnanswered(text);
+        if (!playbackOnly && !retryId) keepUnanswered(text);
         return;
       }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
@@ -1058,7 +1071,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       dispatchedEpoch = epoch;
       if (sentence !== 1 || playbackOnly) forgetReview();
       if (playbackOnly) previousImages = undefined;
-      else ask(text, at, epoch);
+      else ask(text, at, epoch, retryId);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -1080,10 +1093,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
       const playbackOnly = silencePlayback(heard, onset.reply);
+      const retryId = projectRetryId(heard);
       livePlayback = undefined;
       freezePicks();
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch, retryId);
       }).catch(dispatchFailed);
     };
 
@@ -1128,6 +1142,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       freezePicks();
       const onset = interim ?? playbackAtOnset();
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
+      const retryId = projectRetryId(utterance.text);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -1144,7 +1159,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             }
           }
           if (utterance.settledBy === "session-end" && (websiteReviewIntent(text) || websiteShotEditIntent(text))) return;
-          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch);
+          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch, retryId);
         })
         .catch(dispatchFailed);
     };
@@ -1297,7 +1312,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (text: string, at: Instant, epoch: number): void => {
+    const ask = (text: string, at: Instant, epoch: number, retryId?: string): void => {
       const turn = sentence;
       const say = speakerFor(turn, epoch);
       const previous = previousImages;
@@ -1330,6 +1345,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // queued answers immediately, even if the next answer must wait for the first to finish.
       const forbidden = forbidsCommands(text);
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
+      const staleCorrection = () => {
+        if (!currentSession()) return;
+        const said = locale() === "en"
+          ? "The conversation changed. I skipped that correction. Ask me to find the project again."
+          : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+      };
+      const correctionId = projectRetryId(text);
+      if (retryId && retryId !== correctionId) return staleCorrection();
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
@@ -1717,6 +1742,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               return;
             }
           }
+          // Recheck immediately before the host accepts the words. The same question can have
+          // several rejected attempts; a different retry must not inherit this answer.
+          if (correctionId && (!currentSession() || projectRetryId(text) !== correctionId)) return staleCorrection();
           // The answer so far, accumulated here so the surface showing it never has to decide whether two
           // updates overlap.
           let draft = "";
