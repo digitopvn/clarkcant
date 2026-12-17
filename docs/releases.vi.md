@@ -133,7 +133,7 @@ nên cổng merge (`.github/required-checks.json`) không đổi.
   - phần tóm tắt của job;
   - artifact `release-plan` (`plan.json`, `notes.md`).
 - **quality gate** chỉ chạy khi kế hoạch có phát hành. Nó đóng dấu phiên bản và lịch sử đã lên kế hoạch vào bản
-  checkout của mình, rồi chạy `pnpm run verify`.
+  checkout của mình, kiểm tra [sandbox của tiến trình Chromium](../tools/ci-chromium-sandbox.sh) trên máy chạy Linux do GitHub cung cấp, rồi chạy `pnpm run verify`.
 
 Không job nào có quyền ghi, environment hay secret, và không job nào tạo tag hay bản phát hành.
 
