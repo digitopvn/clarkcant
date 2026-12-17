@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, MACHINE_SURFACE_HEADER } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
+import { ensureManagedWorktree } from "@clarkcant/project-work";
 import { allRows, createConversation, getTask, listProjects, messagesSince } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
@@ -25,6 +26,7 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
 import { prepareVoiceProject } from "../src/voice-project.ts";
+import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { validSymbolEdit, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
@@ -349,6 +351,47 @@ it("binds a separate Pi instruction to the exact selected spelling, file and oth
   expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
   expect(git("branch", "--show-current")).toBe("main");
   expect(git("status", "--porcelain")).toBe("");
+});
+
+it("recovers the pinned checkout once after a restart without deleting normalized edits or claiming another branch", async () => {
+  git("checkout", "-q", "dev");
+  writeFileSync(join(path, ".gitattributes"), "*.ts text eol=lf\n");
+  git("add", ".gitattributes");
+  git("commit", "-qm", "normalize TypeScript");
+  git("checkout", "-q", "main");
+  await selectForEdit();
+  await edit();
+  expect(await services.taskDispatch!.drain(30_000)).toBe(true);
+  const db = services.runtime.db;
+  const [row] = allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks");
+  const task = getTask(db, row!.task_id)!;
+  if (task.state !== "failed" || task.origin?.kind !== "interactive" || !task.origin.symbolEdit) throw new Error("Missing edit");
+  const { pinnedBranch, head } = task.origin.symbolEdit;
+  const worktreesDir = join(dir, "worktrees");
+  const made = await ensureManagedWorktree({ repoPath: path, taskId: task.taskId, worktreesDir, pinnedBranch, freshAt: head });
+  if (!made.ok) throw new Error(made.message);
+  const tree = made.worktree;
+  const file = join(tree.path, "legacy.ts");
+  const bytes = readFileSync(file, "utf8").replaceAll(/\r?\n/g, "\r\n");
+  writeFileSync(file, bytes);
+  // Refresh the stat cache after conversion. Git still has exactly the original LF blob.
+  git("-C", tree.path, "add", "legacy.ts");
+  expect(git("-C", tree.path, "status", "--porcelain")).toBe("");
+  const sweep = () => sweepTaskWorktrees(services, { worktreesDir });
+  const mentions = () => messagesSince(db, conversationId, 0).flatMap(m => m.blocks)
+    .filter(b => b.type === "text" && b.content.includes(tree.path));
+  const location = { taskId: task.taskId, path: tree.path, branch: tree.branch };
+  expect(await sweep()).toEqual({ removed: [], kept: [location] });
+  expect(readFileSync(file, "utf8")).toBe(bytes);
+  await sweep();
+  expect(mentions()).toHaveLength(1);
+  git("-C", tree.path, "switch", "-qc", "other-owner");
+  expect(await sweep()).toEqual({ removed: [], kept: [] });
+  expect(existsSync(file)).toBe(true);
+  writeFileSync(file, "someone else's work");
+  expect(await sweep()).toEqual({ removed: [], kept: [] });
+  expect(mentions()).toHaveLength(1);
+  expect(readFileSync(file, "utf8")).toBe("someone else's work");
 });
 
 it("rejects a moved selected branch before queuing Pi and never retargets to the open project branch", async () => {

@@ -144,6 +144,7 @@ export {
   managedBranchFor,
   managedRepositoryId,
   managedWorktreePath,
+  pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   verifyFreshManagedWorktree,

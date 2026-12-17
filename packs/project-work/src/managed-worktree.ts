@@ -329,7 +329,13 @@ export async function ensureManagedWorktree(
         worktree.baseSha = start;
         await writeFile(baseFile(input.worktreesDir, input.taskId, repo), start, { mode: 0o600, flag: "wx" });
       }
-      await gitRun([...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
+      try {
+        await gitRun([...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
+      } catch (cause) {
+        // Git may already have registered the checkout by the time it receives Stop.
+        if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "Git did not finish creating the checkout.", ...recoveryLocation(worktree) };
+        throw cause;
+      }
       if (verifyLinks && enabled !== undefined) {
         try {
           verifyLinks(path, enabled);
@@ -364,7 +370,27 @@ export async function ensureManagedWorktree(
   }
 }
 
-export type RemoveOutcome = { removed: true } | ({ removed: false; reason: string } & RecoveryLocation);
+/** Git can normalize real edits away. Keep selected-file checkouts even when Git reports them clean.
+ * Reconstruct the location from the admitted task at settlement and on restart, never from a listing. */
+export function pinnedCheckoutLocation(input: {
+  repoPath: string; taskId: string; worktreesDir: string; pinnedBranch: PinnedProjectBranch; freshAt: string;
+}) {
+  const { repoPath, taskId, worktreesDir, pinnedBranch, freshAt } = input;
+  try {
+    checkDestination(repoPath, worktreesDir, taskId);
+    if (managedRepositoryId(pinnedBranch.projectId, repoPath) !== pinnedBranch.repositoryId ||
+        pointer(baseFile(worktreesDir, taskId, repoPath)) !== freshAt) return;
+    return recoveryLocation({
+      taskId, repoPath, repositoryId: managedRepositoryId(taskId, repoPath),
+      path: managedWorktreePath(worktreesDir, taskId, repoPath), branch: managedBranchFor(taskId),
+      baseSha: freshAt, reused: false,
+    }).retained;
+  } catch {
+    return;
+  }
+}
+
+export type RemoveOutcome = { removed: true } | { removed: false; reason: string };
 
 /**
  * Take a finished task's worktree away, keeping its branch.
@@ -373,27 +399,16 @@ export type RemoveOutcome = { removed: true } | ({ removed: false; reason: strin
  * exist nowhere else. The branch stays either way, so what the task committed is still in the repository.
  */
 export async function removeManagedWorktree(
-  input: { repoPath: string; path: string; pinned?: ManagedWorktree } & RepoSafetyOptions,
+  input: { repoPath: string; path: string } & RepoSafetyOptions,
 ): Promise<RemoveOutcome> {
   const gitRun = input.git ?? inspectionGit;
-  const { pinned } = input;
-  if (pinned && (pinned.repoPath !== input.repoPath || pinned.path !== input.path || !recoveryLocation(pinned).retained)) {
-    return { removed: false, reason: "The task checkout could not be identified." };
-  }
   try {
     await checkConfig(input.repoPath);
-    if (pinned) {
-      // A clean Git removal can still discard ignored files or remove another branch after a switch.
-      await verifyFreshManagedWorktree(pinned);
-      if (!recoveryLocation(pinned).retained) throw new Error("Checkout changed.");
-    } else {
-      await checkManagedCheckout(input.repoPath, input.path);
-    }
+    await checkManagedCheckout(input.repoPath, input.path);
     await gitRun(["worktree", "remove", input.path], resolve(input.repoPath));
     return { removed: true };
   } catch (cause) {
-    return { removed: false, reason: cause instanceof Error ? cause.message : String(cause),
-      ...(pinned ? recoveryLocation(pinned) : {}) };
+    return { removed: false, reason: cause instanceof Error ? cause.message : String(cause) };
   }
 }
 

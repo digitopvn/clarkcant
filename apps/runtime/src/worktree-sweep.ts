@@ -1,5 +1,5 @@
 import { isTerminal, type Instant } from "@clarkcant/contracts";
-import { findManagedWorktrees, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
+import { findManagedWorktrees, pinnedCheckoutLocation, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
 import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 
 import { ownerHostText } from "./host-text.ts";
@@ -7,7 +7,8 @@ import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
-import { hasDraftLocation } from "./task-reporting.ts";
+import { validSymbolEdit } from "./symbol-edit-scope.ts";
+import { hasDraftLocation, reportPinnedLocation } from "./task-reporting.ts";
 
 /**
  * What a crash left in the node's worktree folder, tidied at boot.
@@ -25,7 +26,7 @@ export interface WorktreeSweep {
 }
 
 export async function sweepTaskWorktrees(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
   input: { worktreesDir: string; now?: () => Instant },
 ): Promise<WorktreeSweep> {
   const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
@@ -35,6 +36,21 @@ export async function sweepTaskWorktrees(
   for (const worktree of await findManagedWorktrees({ worktreesDir: input.worktreesDir })) {
     const task = getTask(services.runtime.db, worktree.taskId);
     if (task === undefined || !isTerminal(task.state)) continue;
+    if (task.origin?.kind === "interactive" && task.origin.symbolEdit) {
+      // A clean Git status can hide physical changes. This copy stays available for review.
+      const resource = task.resources?.[0];
+      if (resource?.kind !== "repository" ||
+          !validSymbolEdit(services.conductor, services.projects, services.runtime.identity.ownerPrincipalId, task)) continue;
+      const { pinnedBranch, head } = task.origin.symbolEdit;
+      const location = pinnedCheckoutLocation({
+        taskId: task.taskId, worktreesDir: input.worktreesDir, repoPath: resource.path, pinnedBranch, freshAt: head,
+      });
+      if (location?.path === worktree.path && location.branch === worktree.branch) {
+        sweep.kept.push({ taskId: task.taskId, ...location });
+        reportPinnedLocation(services, { taskId: task.taskId, conversationId: task.conversationId, ...location });
+      }
+      continue;
+    }
     if (!worktree.dirty) {
       // An interrupted reverse patch can leave an apparently clean checkout pending reconciliation.
       if (task.origin?.kind === "interactive" && task.origin.readmeImages) {

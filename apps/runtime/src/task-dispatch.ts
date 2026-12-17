@@ -49,6 +49,7 @@ import {
   checkManagedDiff,
   ensureManagedWorktree,
   inspectionGit,
+  pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
   verifyFreshManagedWorktree,
@@ -886,6 +887,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const pin = edit && plan.repositories[0] ? {
       root: plan.repositories[0], pinnedBranch: edit.pinnedBranch, expectedHead: edit.head, signal: stopped,
     } : undefined;
+    const reportPinnedCheckout = () => {
+      if (!pin || !deps.worktreesDir) return;
+      const location = pinnedCheckoutLocation({
+        repoPath: pin.root, taskId: job.taskId, worktreesDir: deps.worktreesDir(),
+        pinnedBranch: pin.pinnedBranch, freshAt: pin.expectedHead,
+      });
+      if (location) deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...location });
+    };
     if (edit) {
       try {
         if (!pin) throw new Error("Missing selected repository.");
@@ -1177,7 +1186,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
         // The checkout failed verification after creation. Report its location without trying to remove it.
         if ("retained" in made && made.retained) {
-          deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...made.retained });
+          if (pin) reportPinnedCheckout();
+          else deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...made.retained });
         }
         return;
       }
@@ -1534,7 +1544,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       browsers.delete(job.taskId);
       liveChildren.delete(runId);
       freeLease();
-      await takeAwayWorktrees(job.taskId, task.conversationId, worktrees, !!pin);
+      if (pin) reportPinnedCheckout();
+      else await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
     }
   }
 
@@ -1600,14 +1611,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
 
   /** What the task committed stays on its branch; a worktree with uncommitted changes is kept and said so. */
-  async function takeAwayWorktrees(taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[], pinned = false): Promise<void> {
+  async function takeAwayWorktrees(taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[]): Promise<void> {
     for (const worktree of worktrees) {
-      const removed = await removeManagedWorktree({
-        repoPath: worktree.repoPath, path: worktree.path, ...(pinned ? { pinned: worktree } : {}),
-      });
-      if (!removed.removed && (!pinned || removed.retained)) {
-        deps.onWorktreeKept?.({ taskId, conversationId, path: worktree.path, branch: worktree.branch });
-      }
+      const removed = await removeManagedWorktree({ repoPath: worktree.repoPath, path: worktree.path });
+      if (!removed.removed) deps.onWorktreeKept?.({ taskId, conversationId, path: worktree.path, branch: worktree.branch });
     }
     if (worktrees.length > 0 && deps.worktreesDir !== undefined) {
       await removeEmptyTaskFolder({ worktreesDir: deps.worktreesDir(), taskId });
