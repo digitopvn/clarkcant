@@ -4972,7 +4972,11 @@ function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: Ren
       case "p": case "P": select(stepFeature(map.features, selectedId, -1), true); break;
       case "Escape":
         if (selectedId === undefined) handled = false;
-        else select(undefined, false);
+        else {
+          // Clear the map first. A second Escape can close the expanded surface containing it.
+          event.stopPropagation();
+          select(undefined, false);
+        }
         break;
       default: handled = false;
     }

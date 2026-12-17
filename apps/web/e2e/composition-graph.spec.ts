@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -21,6 +22,7 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 }
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 const ACTION_ROUTE = /\/widgets\/[^/]+\/actions$/u;
+const LIVE_ROUTE = /\/widgets\/[^/]+\/live$/u;
 
 function token(): string {
   const parsed = JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as { localToken?: unknown };
@@ -247,6 +249,186 @@ test("a picture picked in a composed gallery reaches the carousel beside it, the
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath(`graph-pictures-390-${colorScheme}.png`) });
   }
+});
+
+async function surveyHistory(page: Page, request = "bố cục bản đồ"): Promise<Locator> {
+  await openApp(page);
+  const snapshots = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
+  const before = await snapshots.count();
+  await say(page, request);
+  await expect(snapshots).toHaveCount(before + 1, { timeout: 30_000 });
+  return snapshots.last();
+}
+
+async function openSurvey(page: Page, history: Locator) {
+  await history.locator("[data-open-live]").click();
+  const pin = page.locator("[data-pin-live]").last();
+  await expect(pin.locator("[data-ownership='owner']")).toBeVisible({ timeout: 30_000 });
+  const live = pin.locator("[data-surface-composition]");
+  const viewport = live.getByRole("region", { name: "Bản đồ: Điểm khảo sát" });
+  await expect(viewport).toBeVisible({ timeout: 30_000 });
+  return { pin, live, viewport };
+}
+
+const costs = (surface: Locator): Locator => surface.locator("[data-section-id='list-1'] [data-list-item]");
+
+/** Pause one real request until the test has made the next choice. */
+async function holdNext(page: Page, url: RegExp) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  return { release, started: page.waitForRequest(url) };
+}
+
+test.describe("a map linked to survey costs", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+
+  test("history explores locally and the live map keeps the latest pick without hiding unmapped expenses", async ({ page, request }, testInfo) => {
+    test.setTimeout(120_000);
+    const history = await surveyHistory(page);
+    const unmapped = (surface: Locator): Locator => surface.getByRole("list", { name: "Chưa có tọa độ" }).locator("[data-list-item]");
+    const sent: unknown[] = [];
+    page.on("request", (press) => {
+      if (press.method() === "POST" && ACTION_ROUTE.test(press.url())) sent.push((press.postDataJSON() as { input: unknown }).input);
+    });
+
+    // Touch can explore the snapshot. The third expense has no coordinates and gets no pin.
+    await expect(history.locator("[data-map-tiles='off']")).toBeVisible();
+    await expect(history.locator("[data-map-shape]")).toHaveCount(2);
+    await expect(costs(history)).toHaveCount(2);
+    await history.locator("[data-map-select='hanoi']").tap();
+    await expect(costs(history)).toHaveText([/Vé tàu.*350\.000 ₫/u]);
+    await expect(unmapped(history)).toHaveText([/In tài liệu/u]);
+    expect(sent).toEqual([]);
+
+    const { live, viewport } = await openSurvey(page, history);
+    await expect(costs(live)).toHaveCount(2);
+    const zoom = Number(await viewport.getAttribute("data-map-zoom"));
+    await viewport.press("+");
+    await expect(live.locator("[data-map-status]")).toContainText(`mức phóng ${String(zoom + 1)}.`);
+    expect(sent).toEqual([]);
+
+    // Hold the first write until the second pick has already filtered the list.
+    const first = await holdNext(page, ACTION_ROUTE);
+    try {
+      await viewport.press("n");
+      await first.started;
+      await expect(costs(live)).toHaveText([/Vé tàu/u]);
+      await viewport.press("n");
+      await expect(live.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
+      await expect(costs(live)).toHaveText([/Thuê xe.*250\.000 ₫/u]);
+      await expect(unmapped(live)).toHaveText([/In tài liệu/u]);
+    } finally {
+      first.release();
+    }
+    const liveRoute = (await first.started).url().replace(/\/actions$/u, "/live");
+    const stored = async (): Promise<unknown> => {
+      const read = await request.get(liveRoute, { headers: { authorization: `Bearer ${token()}` } });
+      return ((await read.json()) as { semanticState?: { values?: unknown } }).semanticState?.values;
+    };
+    await expect.poll(stored).toEqual({ place: "danang" });
+    expect(sent).toEqual([
+      { event: "map.select", payload: { selectedId: "hanoi" } },
+      { event: "map.select", payload: { selectedId: "danang" } },
+    ]);
+
+    // Clear while this page holds the lease. The first Escape must leave the expanded pin open.
+    await viewport.press("Escape");
+    await expect(costs(live)).toHaveCount(2);
+    await expect.poll(stored).toEqual({ place: "" });
+    expect(sent.at(-1)).toEqual({ event: "map.select", payload: { selectedId: "" } });
+    await live.locator("[data-map-select='danang']").tap();
+    await expect.poll(stored).toEqual({ place: "danang" });
+
+    // Reload can leave the previous page's lease active. Even a read-only pin must restore the node's pick.
+    await page.reload();
+    await expect(live.locator("[data-map-shape='danang']")).toHaveAttribute("data-selected", "true", { timeout: 30_000 });
+    await expect(viewport).toHaveAttribute("data-map-zoom", String(zoom));
+    await expect(costs(live)).toHaveText([/Thuê xe/u]);
+    await expect(unmapped(live)).toHaveText([/In tài liệu/u]);
+    await expect(costs(history)).toHaveCount(2);
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: testInfo.outputPath("graph-map-390.png") });
+  });
+
+  test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
+    const history = await surveyHistory(page, "bố cục bản đồ nhóm");
+    const station = history.locator("[data-map-select='station']");
+    await station.tap();
+    await expect(station).toHaveAttribute("aria-pressed", "true");
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+    const city = history.locator("[data-search-input]");
+    await city.fill("hanoi");
+    await city.press("Enter");
+    await expect(station).toHaveAttribute("aria-pressed", "true");
+    await city.clear();
+    await city.press("Enter");
+    await expect(costs(history)).toHaveCount(2);
+    await expect(station).toHaveAttribute("aria-pressed", "false");
+    await expect(history.locator("[data-map-shape][data-selected='true']")).toHaveCount(0);
+  });
+
+  test("a refresh for the first pick cannot move the keyboard back while the second write is pending", async ({ page }) => {
+    const { live, viewport } = await openSurvey(page, await surveyHistory(page));
+    const firstRead = await holdNext(page, LIVE_ROUTE);
+    await viewport.press("n");
+    await firstRead.started;
+    const secondWrite = await holdNext(page, ACTION_ROUTE);
+    try {
+      await viewport.press("n");
+      await expect(costs(live)).toHaveText([/Thuê xe/u]);
+      firstRead.release();
+      await secondWrite.started;
+      await expect(live.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
+      await expect(costs(live)).toHaveText([/Thuê xe/u]);
+      await expect(viewport).toBeFocused();
+      await viewport.press("n");
+      await expect(costs(live)).toHaveText([/Vé tàu/u]);
+    } finally {
+      firstRead.release();
+      secondWrite.release();
+    }
+    const finalRead = await page.waitForResponse(LIVE_ROUTE);
+    expect((await finalRead.json() as { semanticState: { values: unknown } }).semanticState.values).toEqual({ place: "hanoi" });
+  });
+
+  test("a stale pick restores the same saved place and costs without resetting the camera", async ({ page, request }) => {
+    const { pin, live, viewport } = await openSurvey(page, await surveyHistory(page));
+    const saved = page.waitForResponse(LIVE_ROUTE);
+    await viewport.press("n");
+    const read = await saved;
+    await viewport.press("-");
+    const zoom = await viewport.getAttribute("data-map-zoom");
+    const pick = await holdNext(page, ACTION_ROUTE);
+    const refused = page.waitForResponse(ACTION_ROUTE);
+    try {
+      await viewport.press("n");
+      const press = await pick.started;
+      await expect(costs(live)).toHaveText([/Thuê xe/u]);
+      // A second client chooses the same saved location again. Only the revision changes.
+      const other = await request.post(press.url(), {
+        headers: { authorization: `Bearer ${token()}` },
+        data: {
+          ...(press.postDataJSON() as Record<string, unknown>),
+          invocationId: randomUUID(),
+          input: { event: "map.select", payload: { selectedId: "hanoi" } },
+        },
+      });
+      expect(other.status()).toBe(200);
+      expect((await other.json() as { revision: number }).revision).toBeGreaterThan((await read.json() as { revision: number }).revision);
+    } finally {
+      pick.release();
+    }
+    expect((await refused).status()).toBe(409);
+    await expect(pin.locator("[data-live-notice]")).toBeVisible();
+    await expect(live.locator("[data-map-select='hanoi']")).toHaveAttribute("aria-pressed", "true");
+    await expect(costs(live)).toHaveText([/Vé tàu/u]);
+    await expect(viewport).toHaveAttribute("data-map-zoom", zoom ?? "");
+    await expect(viewport).toBeFocused();
+  });
 });
 
 test("a graph the node cannot check is refused in the conversation, with the reason, and nothing is drawn", async ({ page }) => {

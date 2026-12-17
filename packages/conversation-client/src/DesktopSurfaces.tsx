@@ -342,7 +342,8 @@ export function PinnedLiveSurface({
    * re-read once they have all landed. Sent together they would race for one revision; re-read after each, a query typed
    * on would flicker back through every value it passed on the way.
    */
-  const graphQueue = useRef<{ chain: Promise<void>; pending: number; revision: number }>({ chain: Promise.resolve(), pending: 0, revision: -1 });
+  const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0 });
+  const [graphReadThrough, setGraphReadThrough] = useState(0);
   const latestRevision = useRef(-1);
   if (live !== undefined && "revision" in live) latestRevision.current = live.revision;
 
@@ -366,11 +367,18 @@ export function PinnedLiveSurface({
 
   /** Re-reads the surface; answers whether the read succeeded, so a caller recovering from `error` knows it may. */
   const load = useCallback(async (): Promise<boolean> => {
+    const queue = graphQueue.current;
+    const submitted = queue.pending === 0 ? queue.submitted : undefined;
     try {
       const resolved = await client.liveWidget(conversationId, instanceId);
+      // A pick can arrive during the previous pick's refresh. The queue reads again after the last write,
+      // so an earlier read must leave the newer choice and everything it filters on screen.
+      if (submitted !== queue.submitted) return true;
       setLive((previous) => keepMountedFrame(previous, resolved));
+      setGraphReadThrough(submitted);
       return true;
     } catch (cause) {
+      if (submitted !== queue.submitted) return false;
       setNotice(cause instanceof Error ? cause.message : String(cause));
       setOwnership("error");
       return false;
@@ -926,6 +934,7 @@ export function PinnedLiveSurface({
       )}
       <MiniAppSurface
         view={view}
+        graphReadThrough={graphReadThrough}
         title={title}
         busy={busy}
         imageUrl={imageUrl}
@@ -938,6 +947,7 @@ export function PinnedLiveSurface({
                 if (intent.action === STATE_EVENT_OPERATION) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
+                  queue.submitted += 1;
                   queue.chain = queue.chain.then(async () => {
                     try {
                       const result = await client.invokeAction(conversationId, instanceId, {

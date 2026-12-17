@@ -760,6 +760,7 @@ counts into a number. The graph is data the host owns and checks, built from thr
 | `canvas.table@1` | `row.select` | `rowIds` |
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
+| `canvas.map@1` | `map.select` | `selectedId` |
 
 ```json
 {
@@ -1657,9 +1658,19 @@ provider runs offline-only until the person enters the key again for it. A widge
 
 The key never reaches the page, props, state, logs, the cache key, an error message or the model. The attribution line
 under the map names the tile origin and its attribution, and the map shows no "live" badge.
-`map.select` carries `{ selectedId }` (empty to clear) and `map.view` carries `{ center, zoom }`. The node checks both
+
+On a standalone map, `map.select` carries `{ selectedId }` (empty to clear) and `map.view` carries `{ center, zoom }`. The node checks both
 against the current props and keeps them as widget state. A pan is written 400 ms after it settles, so a run of key
-presses is one write. `map.select` is also a composition-graph event with a `selectedId` field.
+presses is one write.
+
+A `canvas.map@1` leaf in a `canvas.overview@1` layout uses its own `props.features` and the offline basemap.
+Pan and zoom stay local. To filter a sibling list, wire `map.select` to `select-field` on `selectedId`, store it in
+a string key initially set to `""`, and feed that key to `filter-equals` on the list's `meta` field. Use feature
+IDs as the list values. Escape on the focused map clears the filter. Keep items with unknown locations visible in
+a separate list without this feed. The host checks a live selection against the source map's features before
+updating the graph. History and unwired selections stay local. Reopening a live surface restores the point from
+its ID. With `map-field`, map every feature ID and the empty ID for clearing, or supply a fallback such as
+`"fallback": ""`. A label can identify the point only if it is unique, nonempty and distinct from the fallback.
 
 The map region is focusable and works by keyboard:
 

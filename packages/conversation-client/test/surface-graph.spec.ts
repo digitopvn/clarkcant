@@ -1,14 +1,24 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI } from "../src/i18n/messages.ts";
-import { STATE_EVENT_OPERATION, actionForIntent, composedImageRefs, surfaceGraph } from "../src/mini-app-surface.tsx";
+import {
+  MiniAppSurface,
+  STATE_EVENT_OPERATION,
+  type CompositeSurfaceView,
+  type SurfaceIntent,
+  actionForIntent,
+  composedImageRefs,
+  emitSurfaceIntent,
+  surfaceGraph,
+} from "../src/mini-app-surface.tsx";
 
 /**
  * How a composed page routes what a leaf reports.
  *
  * A section can hold two bindings, one it acts through and one that reports to the surface's graph, and a press sent to
- * the wrong one is either refused by the node or, worse, performs the other. The rendering itself is asserted in the
- * browser journey.
+ * the wrong one is either refused by the node or, worse, performs the other.
  */
 
 const ACTIONS = [
@@ -30,6 +40,53 @@ describe("routing a leaf's report", () => {
     expect(actionForIntent(ACTIONS, { sectionId: "filter-1", action: "period.change" })?.actionBindingId).toBe("act_period");
     // A section with no graph binding has nothing to send a graph event to.
     expect(actionForIntent(ACTIONS, { sectionId: "filter-1", action: STATE_EVENT_OPERATION })).toBeUndefined();
+  });
+
+  it("keeps a map's camera and unwired selection local, forwarding only the graph event", () => {
+    const sent: SurfaceIntent[] = [];
+    const receive = (intent: SurfaceIntent): void => { sent.push(intent); };
+    const sectionId = "map-1";
+    const payload = { selectedId: "quay" };
+    emitSurfaceIntent(receive, { sectionId, action: "map.view", input: { center: [106, 16], zoom: 6 } });
+    emitSurfaceIntent(receive, { sectionId, action: "map.select", input: payload });
+    expect(sent).toEqual([]);
+    const wired = { sectionId, action: STATE_EVENT_OPERATION, input: { event: "map.select", payload } };
+    emitSurfaceIntent(receive, wired);
+    expect(sent).toEqual([wired]);
+  });
+
+  it("restores a map and the notes it filters from the same saved selection", () => {
+    const view: CompositeSurfaceView = {
+      compositionId: "survey", instanceId: "survey-1", catalogDigest: "sha256:x", revision: 2,
+      initialState: { period: "week", timezone: "UTC" }, actions: [],
+      sections: [
+        {
+          ...section("map-1", "canvas.map@1", {
+            features: [{ id: "quay", label: "Quay", geometry: { type: "Point", coordinates: [106, 16] } }],
+          }),
+          slot: "map", dataRefs: [], rows: [], textAlternative: "Quay",
+        },
+        {
+          ...section("list-1", "canvas.list@1", {
+            items: [{ id: "one", title: "Crane", meta: "quay" }, { id: "two", title: "Rail", meta: "depot" }],
+          }),
+          slot: "list", dataRefs: [], rows: [], textAlternative: "Crane, Rail",
+        },
+      ],
+      graph: {
+        state: { place: { type: "string", initial: "" } },
+        on: [{ sectionId: "map-1", event: "map.select", steps: [{ op: "select-field", key: "place", field: "selectedId" }] }],
+        feed: [{ sectionId: "list-1", op: "filter-equals", field: "meta", key: "place" }],
+      },
+      graphState: { place: "quay" },
+    };
+    const live = renderToStaticMarkup(createElement(MiniAppSurface, { view }));
+    expect(live).toContain('data-map-feature="quay" data-selected="true"');
+    expect(live).toContain('data-list-item="one"');
+    expect(live).not.toContain('data-list-item="two"');
+    const history = renderToStaticMarkup(createElement(MiniAppSurface, { view: { ...view, graphState: undefined, readOnly: true } }));
+    expect(history).not.toContain('data-selected="true"');
+    expect(history).toContain('data-list-item="two"');
   });
 
   it("runs the graph a surface declares, or the one its search box implies on a surface stored before graphs", () => {

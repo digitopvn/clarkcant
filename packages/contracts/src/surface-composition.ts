@@ -62,6 +62,7 @@ export const compositionSlotSchema = z.enum([
   "list",
   "calendar",
   "timeline",
+  "map",
   "image",
   "pictures",
   "note",
@@ -400,7 +401,7 @@ export function checkSurfaceCompositionSpec(
     problems.push(
       ...checkCompositionGraph(
         spec.graph,
-        spec.sections.map((section) => ({ sectionId: section.sectionId, definitionId: section.definitionRef.id })),
+        spec.sections.map((section) => ({ sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props })),
       ),
     );
   }

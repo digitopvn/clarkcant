@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type Instant, LAYOUT_COMPOSITION_SCHEMA_VERSION, MAX_LAYOUT_DEPTH } from "@clarkcant/contracts";
+import { type Instant, LAYOUT_COMPOSITION_SCHEMA_VERSION, MAP_ID, MAX_LAYOUT_DEPTH, MAX_MAP_VERTICES, SECTION_TEXT_LIMIT } from "@clarkcant/contracts";
 import { appendMessage, findBundleForMessage, findCompositionByMessage, insertLocalImage, type Database } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
@@ -166,6 +166,40 @@ describe("compiling a proposed layout", () => {
   });
 });
 
+describe("placing a map in a layout", () => {
+  const point = { id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } };
+
+  it("keeps the features and a bounded, readable alternative in history without adding actions", () => {
+    const features = Array.from({ length: 50 }, (_, index) => ({ ...point, id: `place-${String(index)}` }));
+    const props = { title: "Places", features };
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION,
+      messageId: "msg_map",
+      principalId: PRINCIPAL,
+      intent: "",
+      layout: leaf(MAP_ID, props),
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    const bundle = findBundleForMessage(db(), "msg_map", PRINCIPAL);
+    expect(bundle?.composition.actions).toEqual([]);
+    const section = bundle?.sections[0];
+    expect(section).toMatchObject({ sectionId: "map-1", slot: "map", definitionRef: { id: MAP_ID }, props, dataRefs: [] });
+    expect(section?.textAlternative).toContain("Places:\n- Hà Nội (point) — lat 21.0278, lon 105.8342");
+    expect(section?.textAlternative).toContain("… (shortened)");
+    expect(section?.textAlternative.length).toBeLessThanOrEqual(SECTION_TEXT_LIMIT);
+  });
+
+  it("refuses invalid geometry, ambiguous feature ids and URLs even in otherwise valid text fields", () => {
+    const invalid = { ...point, geometry: { type: "Point", coordinates: [181, 21] } };
+    const line = { ...point, geometry: { type: "LineString", coordinates: Array.from({ length: MAX_MAP_VERTICES + 1 }, () => [105, 21]) } };
+    expect(problemsOf(leaf(MAP_ID, { features: [invalid] }))).toContain("longitude");
+    expect(problemsOf(leaf(MAP_ID, { features: [line] }))).toContain(`at most ${String(MAX_MAP_VERTICES)} positions`);
+    expect(problemsOf(leaf(MAP_ID, { features: [point, point] }))).toContain("feature ids repeat");
+    expect(problemsOf(leaf(MAP_ID, { features: [point], tileUrl: "https://tiles.example/" }))).toContain("tileUrl");
+    expect(problemsOf(leaf(MAP_ID, { features: [{ ...point, description: "https://example.test/" }] }))).toContain("map props carry no URLs");
+  });
+});
+
 describe("placing the person's pictures in a layout", () => {
   /** Imported pictures, oldest first, so the newest is the last one named here. */
   function importPictures(count: number): string[] {
@@ -324,6 +358,8 @@ describe("a model proposing a layout through show_view", () => {
     const overview = buildViewCatalog(services.conductor, compose).find((view) => view.id === "canvas.overview@1");
     expect(overview?.notes).toContain("props.layout");
     expect(overview?.notes).toContain("canvas.table@1");
+    expect(overview?.notes).toMatch(/<one of [^>]*canvas\.map@1/u);
+    expect(overview?.notes).toContain("canvas.map@1 map.select {selectedId}");
     expect(overview?.notes).not.toContain("canvas.action@1");
     expect(overview?.notes).toContain(`At most ${String(MAX_LAYOUT_DEPTH)} levels`);
   });

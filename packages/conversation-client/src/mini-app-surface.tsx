@@ -7,6 +7,8 @@ import {
   type LayoutContainerNode,
   type LayoutNode,
   GRAPH_EVENTS,
+  MAP_SELECT_OPERATION,
+  MAP_VIEW_OPERATION,
   applyGraphEvent,
   describeLayout,
   graphFeedState,
@@ -108,6 +110,8 @@ export interface SurfaceIntent {
 export interface MiniAppSurfaceProps {
   view: CompositeSurfaceView;
   title?: string | undefined;
+  /** Last local graph event covered by a completed live read, including any refused writes. */
+  graphReadThrough?: number;
   /** Every leaf interaction reports here. The container performs no effect itself. */
   onIntent?: ((intent: SurfaceIntent) => void) | undefined;
   /** Resolves an imported image reference to a fetchable URL. */
@@ -129,12 +133,18 @@ const AVAILABILITY_TEXT_KEY: Record<RegionAvailability, MessageKey | undefined> 
 export const STATE_EVENT_OPERATION = "state.event";
 
 /**
- * Events that only describe the view: a search's settled query, a list's selection, a calendar's view, a timeline's
- * selected entry and a gallery's or carousel's picture. Unless the surface's graph listens to them they stay on the page, like the table sort, because nothing
- * on the node answers them; forwarding one would reach the action route as if a person had pressed something. A calendar's selected day is still
- * sent as `date.select`, which the surface itself answers.
+ * These events describe the local view. Only a declared graph rule can report one to the node, through
+ * `state.event`. For maps this keeps the camera local even when a selection drives another section.
+ * A calendar's selected day still goes to `date.select`, which the surface itself answers.
  */
-const VIEW_EVENTS: ReadonlySet<string> = new Set(["query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select", "media.select"]);
+const VIEW_EVENTS: ReadonlySet<string> = new Set([
+  "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select",
+  "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION,
+]);
+
+export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], intent: SurfaceIntent): void {
+  if (!VIEW_EVENTS.has(intent.action)) onIntent?.(intent);
+}
 
 /**
  * The binding an intent goes to: a section's `state.event` binding for a graph event, and its other binding for
@@ -195,16 +205,14 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     [view.actions],
   );
 
-  const emit = (sectionId: string, action: string, input: Record<string, unknown>): void => {
-    onIntent?.({ sectionId, action, input });
-  };
-
   /*
    * The surface's state. The page applies an event at once, by the same rules the node applies it with, so the tables and
    * charts it feeds answer without a round trip; the node's values replace the page's whenever the node reports new ones.
    */
   const graph = useMemo(() => surfaceGraph(view), [view.graph, view.sections]);
-  const storedKey = JSON.stringify(view.graphState ?? null);
+  // A refusal can leave every value unchanged. The read after that attempt still replaces the optimistic graph,
+  // without remounting the controls or losing local state such as a map's camera.
+  const storedKey = JSON.stringify([props.graphReadThrough, view.graphState]);
   const [local, setLocal] = useSurfaceViewState<{ storedKey: string; values: GraphValues } | undefined>("graph", undefined);
   const values: GraphValues =
     graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);
@@ -288,13 +296,19 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const availabilityKey = AVAILABILITY_TEXT_KEY[availability];
     const message = availabilityKey === undefined ? undefined : t(availabilityKey);
     const action = actionBySection.get(section.sectionId);
+    const localState = state[section.sectionId];
+    const fed = graphFeedState(graph, values, {
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, selectedId: localState?.selectedId,
+    });
     const sectionState: Record<string, unknown> = {
       period: view.initialState.period,
       ...(view.initialState.selectedDate === undefined ? {} : { selectedDate: view.initialState.selectedDate }),
       ...(busy === true ? { pending: true } : {}),
-      ...graphFeedState(graph, values, { sectionId: section.sectionId, definitionId: section.definitionRef.id }),
+      ...fed,
       ...filterLabelsOf(section),
-      ...(state[section.sectionId] ?? {}),
+      ...localState,
+      // Another control can change the linked selection while this map keeps its local camera.
+      ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
     };
 
     return (
@@ -366,13 +380,12 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                     // still does below.
                     if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
                       if (applyLocally(section, action, payload) && graphBound.has(section.sectionId)) {
-                        emit(section.sectionId, STATE_EVENT_OPERATION, { event: action, payload });
+                        emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event: action, payload } });
                       }
                       // What the leaf also does on its own reaches the node only through a binding it has.
                       if (!actionBySection.has(section.sectionId)) return;
                     }
-                    if (VIEW_EVENTS.has(action)) return;
-                    emit(section.sectionId, action, payload);
+                    emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action, input: payload });
                   },
                 })}
           />

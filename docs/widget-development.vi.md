@@ -765,6 +765,7 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 | `canvas.table@1` | `row.select` | `rowIds` |
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
+| `canvas.map@1` | `map.select` | `selectedId` |
 
 ```json
 {
@@ -1654,9 +1655,20 @@ phần nào ở đây.
 
 Khóa không bao giờ đến trang, props, state, log, khóa cache, thông báo lỗi hay model. Dòng attribution dưới bản đồ nêu
 origin của ô và attribution của nó, và bản đồ không có huy hiệu "live".
-`map.select` mang `{ selectedId }` (rỗng để bỏ chọn), `map.view` mang `{ center, zoom }`. Node kiểm tra cả hai theo props
+
+Trên bản đồ độc lập, `map.select` mang `{ selectedId }` (rỗng để bỏ chọn), `map.view` mang `{ center, zoom }`. Node kiểm tra cả hai theo props
 hiện tại và giữ chúng làm state của widget. Một lần kéo bản đồ được ghi 400 ms sau khi dừng, nên một chuỗi phím chỉ là
-một lần ghi. `map.select` cũng là một sự kiện của composition graph, có trường `selectedId`.
+một lần ghi.
+
+Trong bố cục `canvas.overview@1`, mỗi `canvas.map@1` dùng `props.features` riêng và bản đồ nền ngoại tuyến.
+Thao tác di chuyển và thu phóng chỉ có hiệu lực trên máy đang xem. Để lọc danh sách bên cạnh, nối `map.select`
+với `select-field` trên trường `selectedId`, lưu vào khóa kiểu chuỗi có giá trị ban đầu là `""`, rồi dùng khóa đó
+với `filter-equals` trên trường `meta` của danh sách. Giá trị trong danh sách là mã địa điểm. Nhấn Escape khi
+đang ở vùng bản đồ để bỏ lọc. Giữ các mục chưa rõ vị trí trong danh sách riêng không gắn bộ lọc này.
+Trước khi cập nhật đồ thị, máy chủ kiểm tra mã đã chọn có thuộc bản đồ phát sự kiện hay không. Trong lịch sử
+hoặc khi chưa nối sự kiện, lựa chọn chỉ có hiệu lực tại chỗ. Mở lại giao diện đang hoạt động sẽ khôi phục điểm
+theo mã. Khi dùng `map-field`, hãy ánh xạ tất cả các mã và cả chuỗi rỗng để bỏ chọn, hoặc đặt giá trị dự phòng
+như `"fallback": ""`. Chỉ có thể xác định điểm khi nhãn là duy nhất, khác rỗng và khác giá trị dự phòng.
 
 Vùng bản đồ nhận focus và dùng được bằng bàn phím:
 
