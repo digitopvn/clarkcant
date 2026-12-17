@@ -74,6 +74,9 @@ describe("hints", () => {
     expect([...hintedFamilies("chay git log giup minh")]).toEqual(["terminal"]);
     expect([...hintedFamilies("Open settings and switch to the dark theme")]).toEqual(["interface"]);
     expect(hintedFamilies("Mỗi ngày nhắc mình uống nước").has("automation")).toBe(true);
+    for (const words of ["Một phút nữa, sửa tệp", "5 giờ nữa", "In five minutes, add a file", "In 1 hour, edit Atlas"]) {
+      expect(hintedFamilies(words).has("automation")).toBe(true);
+    }
     // "runtime" contains "run", but not as a word.
     expect(hintedFamilies("what is a runtime").has("terminal")).toBe(false);
   });
@@ -96,6 +99,15 @@ describe("one turn's plan", () => {
     const plan = await planToolDisclosure({ mode: "all", registered: REGISTERED, current: undefined, text: "chạy git log", usedLastTurn: [] });
     expect(plan).toEqual({ active: undefined, families: [], reason: "all" });
   });
+
+  it.each(["After five minutes, edit README.md in the Atlas project", "One hour from now, edit the Atlas README"])(
+    "offers scheduled work for a relative delay (%s)", async (text) => {
+      const plan = await planToolDisclosure({
+        mode: "progressive", registered: ["find_project", "create_automation", "run_command"], current: undefined, text, usedLastTurn: [],
+      });
+      expect(plan.active).toContain("create_automation");
+    },
+  );
 
   it("offers the core, tools in no family and the hinted family on a session's first turn", async () => {
     const plan = await planToolDisclosure({ mode: "progressive", registered: REGISTERED, current: undefined, text: "chạy git log", usedLastTurn: [] });

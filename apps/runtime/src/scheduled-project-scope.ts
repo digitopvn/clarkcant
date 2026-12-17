@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -5,9 +7,12 @@ import {
   type PersistentIntent, type Signal, type TaskRecord,
 } from "@clarkcant/contracts";
 import { automationCapabilityFor, matchIntent, nextTimerSlot, timerProvenance, TIMER_TOPIC, type TaskServiceDeps } from "@clarkcant/core";
-import { getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, messageById, oneRow } from "@clarkcant/storage";
+import { managedRepositoryId } from "@clarkcant/project-work";
+import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery, getTask, listProjects, messageById, oneRow } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
+import { verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
+import { ownsReadmeProject } from "./readme-images-tool.ts";
 
 type LocalNode = Pick<TaskServiceDeps, "db" | "nodeId">;
 
@@ -31,6 +36,47 @@ function ownerMessage({ db, nodeId }: LocalNode, conversationId: string, ownerPr
 /** New bindings require an explicit person turn. Only a previously bound message may predate the origin field. */
 export function ownerProjectRequest(deps: LocalNode, conversationId: string, ownerPrincipalId: string, messageId: string): boolean {
   return ownerMessage(deps, conversationId, ownerPrincipalId, messageId)?.origin === "person";
+}
+
+/** A relative path from the finder is for display. Only the local index resolves a named repository. */
+export function namedTimerProject(
+  projects: ProjectFinderDeps, conversationId: string, owner: string, messageId: string, name: string,
+) {
+  const message = ownerMessage(projects, conversationId, owner, messageId);
+  if (message?.origin !== "person") return;
+  const normalize = (text: string) => text.normalize().toLowerCase();
+  const requested = normalize(name.trim());
+  const text = normalize(personTextOf([message], projects.nodeId));
+  if (!requested || requested.length > 128 || !text.includes(requested)) return;
+  // Keep punctuation within identifiers significant. "atlas" alone cannot stand in for "atlas-ui".
+  const exactName = (word: string) => {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "gu");
+  };
+  const mentions = [...text.matchAll(exactName(requested))];
+  if (!mentions.length) return;
+  // Even an unindexed alternative makes a named edit ambiguous. Delimiters around
+  // a complete name don't change that, and a file sharing its prefix isn't a mention.
+  const ungroup = (s: string) => s.replace(/["'“”‘’`()[\]{}]/gu, "");
+  for (const mention of mentions) {
+    const prefix = ungroup(text.slice(0, mention.index));
+    const suffix = ungroup(text.slice(mention.index + requested.length));
+    if (/(?:^|\s)(?:or|either|hoặc|hoac|hay)\s+(?:(?:the|in|project|git|repository|repo|kho|dự án)\s+)*$/u.test(prefix) ||
+        /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
+    if (/(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
+  }
+  const named = (value: string) => {
+    const word = normalize(value);
+    return word && text.includes(word) && exactName(word).test(text);
+  };
+  const matches = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
+    [project.name, ...project.aliases].some(named));
+  const [project] = matches;
+  if (matches.length !== 1 || !project || ![project.name, ...project.aliases].some((value) => normalize(value) === requested)) return;
+  const current = verifyProjectLocation(projects, project.projectId);
+  if (!current.ok || !ownsReadmeProject(projects, project.path) ||
+      !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) return;
+  return { projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
 }
 
 /** Only the node's timer consumes a slot and writes this particular delivery in the same transaction. */
@@ -94,6 +140,13 @@ export function scheduledProjectScope(
     if ((current.state === "waiting_capability" || current.waitingCapabilityRef !== undefined) &&
       current.waitingCapabilityRef !== automationCapabilityFor(action)) return;
 
+    if (intent.namedProject) {
+      const { projectId, repositoryId } = intent.namedProject;
+      const project = getProject(db, projectId);
+      if (!project || project.nodeId !== nodeId || project.path !== repository.path ||
+          !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory() ||
+          managedRepositoryId(projectId, project.path) !== repositoryId) return;
+    }
     const delivery = getSignalDelivery(db, run.signalId);
     if (delivery?.state !== "processed" || delivery.settledAt !== run.createdAt) return;
     const signal = signalSchema.safeParse(delivery.signal).data;

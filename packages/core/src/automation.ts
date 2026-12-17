@@ -559,6 +559,7 @@ export function settleIntentRun(
  * ------------------------------------------------------------------ */
 
 export interface AutomationInput {
+  namedProject?: PersistentIntent["namedProject"];
   localProjectRequest?: PersistentIntent["localProjectRequest"];
   summary: string;
   /** The topic to answer. Absent for a timer, which answers its own. */
@@ -616,6 +617,7 @@ export function createAutomation(
     match: input.match ?? [],
     do: input.do,
     ...(input.localProjectRequest ? { localProjectRequest: input.localProjectRequest } : {}),
+    ...(input.namedProject ? { namedProject: input.namedProject } : {}),
     ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
     state: "active",
     allowSelfTriggered: input.allowSelfTriggered ?? false,

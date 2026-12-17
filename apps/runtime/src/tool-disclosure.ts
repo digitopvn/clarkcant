@@ -102,6 +102,7 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     hints: [
       "automation", "tu dong", "lich", "schedule", "hang ngay", "moi ngay", "hang tuan", "daily", "weekly", "every",
       "nhắc", "remind", "peer", "may khac", "thiet bi khac", "cron",
+      "phut nua", "gio nua", "phut sau", "minutes from now", "minute from now", "hours from now", "hour from now",
     ],
     about: "scheduled automations and other machines allowed to send tasks",
   },
@@ -145,6 +146,7 @@ export function hintedFamilies(text: string): Set<string> {
     );
     if (hit) families.add(family);
   }
+  if (/\b(?:in|after) (?:a|an|\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b/u.test(folded)) families.add("automation");
   return families;
 }
 
