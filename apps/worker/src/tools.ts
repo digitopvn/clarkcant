@@ -9,15 +9,16 @@
  * the operation rather than by inspecting the model's arguments afterwards. A worker that
  * refuses to read outside its approved roots is that wrapper.
  *
- * Containment is delegated to `@clarkcant/pi-adapter`'s `scoped-fs` primitive rather than
- * reimplemented here: that module canonicalises both the root and the candidate with
+ * Ordinary project tools use `@clarkcant/pi-adapter`'s `scoped-fs` primitive. Selected-file
+ * runs also forbid probing paths outside the checkout or following links within it, so those
+ * tools use `pinned-file-reader`. The general resolver canonicalises both root and candidate with
  * `fs.realpath` and walks the path component by component, so a symlink inside an approved
  * root cannot resolve to a target outside it. A lexical `path.relative` comparison, which this
  * module used before, cannot see through a symlink and would admit that escape.
  */
 
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, sep } from "node:path";
 
 import { READ_CONTEXT_PARAMETERS, READ_CONTEXT_TOOL, readContextDescription } from "@clarkcant/contracts";
@@ -25,6 +26,7 @@ import { canonicalRoots, resolveInsideRoots, type ApprovedRoot, type ToolDefinit
 
 import type { WorkerTool } from "./index.ts";
 import { pinWritableFile } from "./pinned-file.ts";
+import { listPinnedDirectory, pinnedFilePath, readPinnedFile, type PinnedCheckout } from "./pinned-file-reader.ts";
 
 /**
  * Capability refs granted to this worker, matching the refs `packs/project-work` declares
@@ -114,7 +116,7 @@ export function createFileTools(projectRoots: readonly string[]): WorkerTool[] {
   return readTools(approvedRootsOf(projectRoots));
 }
 
-function readTools(getRoots: ReturnType<typeof approvedRootsOf>): WorkerTool[] {
+function readTools(getRoots: ReturnType<typeof approvedRootsOf>, pinned?: PinnedCheckout): WorkerTool[] {
   return [
     {
       name: READ_PROJECT_FILE_TOOL,
@@ -136,8 +138,9 @@ function readTools(getRoots: ReturnType<typeof approvedRootsOf>): WorkerTool[] {
         additionalProperties: false,
       },
       async execute(params: Record<string, unknown>) {
-        const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
-        const contents = await readFile(target, "utf8");
+        const path = stringParameter(params, "path");
+        const target = pinned ? path : await resolveWithinRoots(path, getRoots);
+        const contents = pinned ? await readPinnedFile(pinned, path, MAX_READ_BYTES) : await readFile(target, "utf8");
         // Bounded so one large file cannot consume the run's whole context. The truncation is
         // stated in the output rather than applied silently.
         const exceeded = contents.length > MAX_READ_BYTES;
@@ -167,9 +170,9 @@ function readTools(getRoots: ReturnType<typeof approvedRootsOf>): WorkerTool[] {
         additionalProperties: false,
       },
       async execute(params: Record<string, unknown>) {
-        const target = await resolveWithinRoots(stringParameter(params, "path"), getRoots);
-        const { readdir } = await import("node:fs/promises");
-        const entries = await readdir(target, { withFileTypes: true });
+        const path = stringParameter(params, "path");
+        const target = pinned ? path : await resolveWithinRoots(path, getRoots);
+        const entries = pinned ? await listPinnedDirectory(pinned, path) : await readdir(target, { withFileTypes: true });
         const names = entries.map((entry) => `${entry.isDirectory() ? "d" : "f"} ${entry.name}`);
         return { text: `${target} contains ${names.length} entries\n${names.join("\n")}` };
       },
@@ -196,11 +199,13 @@ export function createCodeChangeTools(projectRoots: readonly string[]): WorkerTo
 
 /** Both readers and the writer use the checkout identity captured before this session starts. */
 export async function createPinnedFileTools(root: string, path: string): Promise<WorkerTool[]> {
-  if (!(await lstat(root)).isDirectory()) throw new Error("refused: the selected checkout is not a directory");
+  const identity = await lstat(root, { bigint: true });
+  if (!identity.isDirectory()) throw new Error("refused: the selected checkout is not a directory");
   const getRoots = approvedRootsOf([root]);
   const [approved] = await getRoots();
-  const pin = await pinWritableFile(approved!.path, path, MAX_READ_BYTES);
-  return [...readTools(getRoots), ...writeTools(getRoots, pin)];
+  const checkout = { path: approved!.path, identity };
+  const pin = await pinWritableFile(checkout.path, path, MAX_READ_BYTES);
+  return [...readTools(getRoots, checkout), ...writeTools(getRoots, { ...pin, checkout })];
 }
 
 async function writeInsideRoot(target: string, contents: string) {
@@ -210,7 +215,10 @@ async function writeInsideRoot(target: string, contents: string) {
   return before;
 }
 
-function writeTools(getRoots: ReturnType<typeof approvedRootsOf>, pin?: Awaited<ReturnType<typeof pinWritableFile>>): WorkerTool[] {
+function writeTools(
+  getRoots: ReturnType<typeof approvedRootsOf>,
+  pin?: Awaited<ReturnType<typeof pinWritableFile>> & { checkout: PinnedCheckout },
+): WorkerTool[] {
   const restriction = pin && `Overwrite only the selected file using its exact relative path: ${pin.path}`;
   return [
     {
@@ -243,7 +251,7 @@ function writeTools(getRoots: ReturnType<typeof approvedRootsOf>, pin?: Awaited<
         }
         const path = stringParameter(params, "path");
         if (pin && path !== pin.path) throw new Error("refused: only the exact selected path can be written");
-        const target = await resolveWithinRoots(path, getRoots);
+        const target = pin ? await pinnedFilePath(pin.checkout, path) : await resolveWithinRoots(path, getRoots);
         // A linked checkout's .git is itself a writable file. Check the resolved path so an in-root link cannot hide it.
         if (target.split(sep).some((part) => gitMetadataName.test(part))) {
           throw new Error("refused: project file writes cannot change Git metadata");

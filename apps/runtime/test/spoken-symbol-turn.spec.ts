@@ -26,6 +26,7 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
 import { prepareVoiceProject } from "../src/voice-project.ts";
+import { recoverUnfinishedWork } from "../src/work-recovery.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
@@ -309,7 +310,7 @@ it("accepts ordinary prepositions but declines another branch or project in an e
 });
 
 const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
-async function selectForEdit() {
+async function selectForEdit(maxConcurrent = 1) {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
   if (!voiceProject) throw new Error("Missing local project");
   const result = await answerSpokenSentence(services, { conversationId, text: selectedEdit, voiceProject, at: services.conductor.now() });
@@ -319,7 +320,7 @@ async function selectForEdit() {
   noWork();
   const { conductor, projects } = services;
   services.taskDispatch = createTaskDispatcher({
-    conductor, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots, ownedRoots: projects.roots,
+    conductor, maxConcurrent, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots, ownedRoots: projects.roots,
     ownerPrincipalId: () => services.runtime.identity.ownerPrincipalId, worktreesDir: () => join(dir, "worktrees"),
   });
 }
@@ -359,13 +360,13 @@ it("recovers the pinned checkout once after a restart without deleting normalize
   git("add", ".gitattributes");
   git("commit", "-qm", "normalize TypeScript");
   git("checkout", "-q", "main");
-  await selectForEdit();
+  // Keep the admitted task running while preparing the checkout left by an interrupted worker.
+  await selectForEdit(0);
   await edit();
-  expect(await services.taskDispatch!.drain(30_000)).toBe(true);
-  const db = services.runtime.db;
-  const [row] = allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks");
-  const task = getTask(db, row!.task_id)!;
-  if (task.state !== "failed" || task.origin?.kind !== "interactive" || !task.origin.symbolEdit) throw new Error("Missing edit");
+  services.taskDispatch!.close();
+  const [row] = allRows<{ task_id: string }>(services.runtime.db, "SELECT task_id FROM tasks");
+  const task = getTask(services.runtime.db, row!.task_id)!;
+  if (task.state !== "running" || task.origin?.kind !== "interactive" || !task.origin.symbolEdit) throw new Error("Missing edit");
   const { pinnedBranch, head } = task.origin.symbolEdit;
   const worktreesDir = join(dir, "worktrees");
   const made = await ensureManagedWorktree({ repoPath: path, taskId: task.taskId, worktreesDir, pinnedBranch, freshAt: head });
@@ -377,6 +378,18 @@ it("recovers the pinned checkout once after a restart without deleting normalize
   // Refresh the stat cache after conversion. Git still has exactly the original LF blob.
   git("-C", tree.path, "add", "legacy.ts");
   expect(git("-C", tree.path, "status", "--porcelain")).toBe("");
+  services.runtime.close();
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "spoken symbol" });
+  services.projects = { ...services.conductor, home: () => dir, roots: () => [join(dir, "projects")], ignore: () => [] };
+  const { db, nodeId, newId, now } = services.conductor;
+  const reports: string[] = [];
+  const recovery = recoverUnfinishedWork({
+    db, nodeId, newId, now, nodeBootId: randomUUID(), machineBootId: undefined,
+    policyMode: () => "autonomous", report: (_, text) => reports.push(text),
+    rerun: () => { throw new Error("An interrupted edit must not run again"); },
+  });
+  expect(recovery.uncertainTasks).toBe(1);
+  expect(reports).toHaveLength(1);
   const sweep = () => sweepTaskWorktrees(services, { worktreesDir });
   const mentions = () => messagesSince(db, conversationId, 0).flatMap(m => m.blocks)
     .filter(b => b.type === "text" && b.content.includes(tree.path));
@@ -392,6 +405,8 @@ it("recovers the pinned checkout once after a restart without deleting normalize
   expect(await sweep()).toEqual({ removed: [], kept: [] });
   expect(mentions()).toHaveLength(1);
   expect(readFileSync(file, "utf8")).toBe("someone else's work");
+  expect(getTask(db, task.taskId)?.state).toBe("uncertain");
+  expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(1);
 });
 
 it("rejects a moved selected branch before queuing Pi and never retargets to the open project branch", async () => {

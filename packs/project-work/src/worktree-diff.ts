@@ -90,20 +90,22 @@ async function diffDigest(
       review.assets = [];
       if (head === base && !staged.length) review.tracked = tracked;
     }
+    const selected = tree.expectedEdit?.relativePath ?? tree.selectedFile;
     const status = decode(await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames",
-      "--untracked-files=all", "--ignore-submodules=none", ...(tree.expectedEdit === undefined ? [] : ["--ignored=matching"])], signal));
+      "--untracked-files=all", "--ignore-submodules=none", ...(selected === undefined ? [] : ["--ignored=matching"])], signal));
     if (tree.expectedEdit !== undefined) {
       // One porcelain-v2 record, modified only in the working tree, with the same regular-file mode.
       const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
       if (!tracked.length || staged.length || modified?.[2] !== tree.expectedEdit.relativePath) throw new Error("Unexpected draft changes");
     }
     // Git may normalize line endings. Include the physical bytes for drafts that verified a worker write.
-    const selected = tree.expectedEdit?.relativePath ?? tree.selectedFile;
     if (selected !== undefined) {
       hash.update(sha256(Buffer.from(selected))).update(await fileDigest(cwd, selected, signal, tree.expectedEdit?.output));
     }
     for (const entry of status.split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
+      // A verified single-file checkout had no ignored additions. Invalidate it without reading their contents.
+      if (entry.startsWith("! ")) hash.update(sha256(Buffer.from(entry)));
       if (!entry.startsWith("? ")) continue;
       if (entry.endsWith("/")) throw new Error("Nested repository");
       const path = entry.slice(2);

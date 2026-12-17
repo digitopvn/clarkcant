@@ -518,6 +518,54 @@ describe("file tools stay inside the approved roots", () => {
     await expect(lstat(join(checkout, "new"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("keeps selected-file reads and listings inside the checkout without disclosing other paths", async () => {
+    const { checkout } = isolatedCheckout();
+    const selected = "src/Exact.ts";
+    const tools = await createPinnedFileTools(checkout, selected);
+    const read = tools.find((tool) => tool.name === READ_PROJECT_FILE_TOOL)!;
+    const list = tools.find((tool) => tool.name === LIST_PROJECT_FILES_TOOL)!;
+    const outside = join(elsewhere, "secret.txt");
+    writeFileSync(join(checkout, "src", "Other.ts"), "local dependency");
+    writeFileSync(join(checkout, ".gitignore"), "dist/");
+    await symlink(elsewhere, join(checkout, "external"), "junction");
+    await symlink(join(checkout, "src"), join(checkout, "internal"), "junction");
+    await link(outside, join(checkout, "linked.txt"));
+
+    expect((await read.execute({ path: selected })).text).toContain("export const Exact = 1;");
+    expect((await read.execute({ path: "./src/Other.ts" })).text).toContain("local dependency");
+    expect((await read.execute({ path: realpathSync.native(join(checkout, ".gitignore")) })).text).toContain("dist/");
+    const listing = (await list.execute({ path: "." })).text.split("\n");
+    expect(listing).toContain("d src");
+    expect(listing).toContain("f .gitignore");
+    expect(listing).not.toContain("f .git");
+    expect(listing.join("\n")).not.toMatch(/internal|external/);
+    expect((await list.execute({ path: "src" })).text).toContain("f Other.ts");
+
+    const refusal = /^refused: use an existing, unlinked path in the selected checkout outside Git metadata$/;
+    for (const tool of [read, list]) {
+      for (const path of [
+        outside, join(outside, "child"), relative(checkout, outside), relative(checkout, join(outside, "child")),
+        "src/../src/Exact.ts", "external", "external/secret.txt", "internal", "internal/Exact.ts",
+        ".git", ".GIT/config", "git~1", ".git::$DATA", "linked.txt", "missing",
+      ]) {
+        await expect(tool.execute({ path })).rejects.toThrow(refusal);
+      }
+    }
+  });
+
+  it("refuses a replaced selected checkout for both reads and directory listings", async () => {
+    const { checkout } = isolatedCheckout();
+    const path = "src/Exact.ts";
+    const tools = await createPinnedFileTools(checkout, path);
+    await rename(checkout, checkout + "-saved");
+    mkdirSync(join(checkout, "src"), { recursive: true });
+    writeFileSync(join(checkout, path), "replacement");
+    for (const tool of tools.filter((tool) => tool.capabilityRef === CAPABILITY_READ)) {
+      const requested = tool.name === READ_PROJECT_FILE_TOOL ? path : ".";
+      await expect(tool.execute({ path: requested })).rejects.toThrow(/^refused/);
+    }
+  });
+
   it("rejects missing, wrongly cased, linked and replaced selected files without creating or truncating anything", async () => {
     const { checkout } = isolatedCheckout();
     const path = "src/Exact.ts";
@@ -531,6 +579,12 @@ describe("file tools stay inside the approved roots", () => {
     await rename(join(checkout, "src"), saved);
     await attempt();
     await expect(lstat(join(checkout, "src"))).rejects.toMatchObject({ code: "ENOENT" });
+    const outside = join(elsewhere, "Exact.ts");
+    writeFileSync(outside, "private");
+    await symlink(elsewhere, join(checkout, "src"), "junction");
+    await expect(write.execute({ path, contents: "wrong" })).rejects.toThrow(/^refused: use an existing, unlinked path/);
+    expect(readFileSync(outside, "utf8")).toBe("private");
+    await unlink(join(checkout, "src"));
     await symlink(saved, join(checkout, "src"), "junction");
     await attempt();
     await expect(createPinnedFileTools(checkout, path)).rejects.toThrow(/refused/);
@@ -546,6 +600,18 @@ describe("file tools stay inside the approved roots", () => {
     await attempt();
     expect(readFileSync(target, "utf8")).toBe("replacement");
     expect(readFileSync(join(saved, "Exact.ts"), "utf8")).toBe("export const Exact = 1;");
+  });
+
+  it("bounds selected-file reads before allocation and still returns multibyte text within the limit", async () => {
+    const checkout = mkdtempSync(join(root, "bounded-"));
+    const selected = "selected.ts";
+    const text = "ế".repeat(64 * 1024);
+    writeFileSync(join(checkout, selected), text);
+    writeFileSync(join(checkout, "large.txt"), Buffer.alloc(4 * 64 * 1024 + 1));
+    const tools = await createPinnedFileTools(checkout, selected);
+    const read = tools.find((tool) => tool.name === READ_PROJECT_FILE_TOOL)!;
+    expect((await read.execute({ path: selected })).text.endsWith(text)).toBe(true);
+    await expect(read.execute({ path: "large.txt" })).rejects.toThrow(/read limit/);
   });
 
   it("preserves a selected file too long for the worker to read in full", async () => {

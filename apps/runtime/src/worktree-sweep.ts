@@ -35,8 +35,9 @@ export async function sweepTaskWorktrees(
   const keptByTask = new Map<string, { task: NonNullable<ReturnType<typeof getTask>>; worktrees: FoundWorktree[] }>();
   for (const worktree of await findManagedWorktrees({ worktreesDir: input.worktreesDir })) {
     const task = getTask(services.runtime.db, worktree.taskId);
-    if (task === undefined || !isTerminal(task.state)) continue;
+    if (task === undefined) continue;
     if (task.origin?.kind === "interactive" && task.origin.symbolEdit) {
+      if (!isTerminal(task.state) && task.state !== "uncertain") continue;
       // A clean Git status can hide physical changes. This copy stays available for review.
       const resource = task.resources?.[0];
       if (resource?.kind !== "repository" ||
@@ -51,6 +52,7 @@ export async function sweepTaskWorktrees(
       }
       continue;
     }
+    if (!isTerminal(task.state)) continue;
     if (!worktree.dirty) {
       // An interrupted reverse patch can leave an apparently clean checkout pending reconciliation.
       if (task.origin?.kind === "interactive" && task.origin.readmeImages) {

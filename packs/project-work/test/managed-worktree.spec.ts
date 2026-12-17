@@ -562,6 +562,12 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     const run = { ...id, executionNodeId: "local", leaseEpoch: 1, startedAt: evidence.observedAt, evidence: [evidence] };
     const input = { ...id, repoPath, worktreesDir, selectedFile: relativePath };
     expect((await checkManagedDiff(run, input, now)).status).toBe("current");
+    const hidden = join(made.worktree.path, "local.cache");
+    writeFileSync(join(repoPath, ".git", "info", "exclude"), "local.cache\n");
+    writeFileSync(hidden, "ignored extra");
+    expect((await checkManagedDiff(run, input, now)).status).toBe("stale");
+    renameSync(hidden, join(worktreesDir, "moved.cache"));
+    expect((await checkManagedDiff(run, input, now)).status).toBe("current");
     const patch = git(made.worktree.path, ["diff", "--binary"]);
     writeFileSync(file, contents.replace("\n", "\r\n"));
     expect(git(made.worktree.path, ["diff", "--binary"])).toBe(patch);
