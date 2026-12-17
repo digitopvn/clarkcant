@@ -9,6 +9,7 @@ import type { ConversationId, Instant, Principal, TaskRecord } from "@clarkcant/
 import { advanceResolving, applyTaskEvent, createTask, type ConductorDeps } from "@clarkcant/core";
 import { getTask } from "@clarkcant/storage";
 
+import { validateArgs } from "../src/application/capability-invoke.ts";
 import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { createTaskDispatcher, settlingEvidence } from "../src/task-dispatch.ts";
@@ -298,6 +299,10 @@ describe("dispatching a task runs a worker", () => {
       const other = workers.get(second);
       if (target === undefined || other === undefined) throw new Error("both workers should have started");
 
+      expect(validateArgs(stop.parameters, {})).toEqual({ ok: true });
+      expect(validateArgs(stop.parameters, { workId: first })).toEqual({ ok: true });
+      expect(validateArgs(stop.parameters, { workId: [first, second] }).ok).toBe(false);
+      expect(validateArgs(stop.parameters, { all: true }).ok).toBe(false);
       const choice = await stop.execute({});
       expect(choice.text).toContain(first);
       expect(choice.text).toContain(second);
