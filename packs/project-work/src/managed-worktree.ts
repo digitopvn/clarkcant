@@ -202,7 +202,7 @@ function checkDestination(repo: string, worktreesDir: string, taskId: string) {
   }
 }
 
-/** Only after a successful add. Even after Stop, bounded metadata reads can identify the checkout without running Git. */
+/** Even after Stop, bounded metadata reads can identify the checkout without running Git. */
 function recoveryLocation(tree: ManagedWorktree): RecoveryLocation {
   const { repoPath, taskId, path, branch } = tree;
   try {
@@ -364,7 +364,7 @@ export async function ensureManagedWorktree(
   }
 }
 
-export type RemoveOutcome = { removed: true } | { removed: false; reason: string };
+export type RemoveOutcome = { removed: true } | ({ removed: false; reason: string } & RecoveryLocation);
 
 /**
  * Take a finished task's worktree away, keeping its branch.
@@ -373,16 +373,27 @@ export type RemoveOutcome = { removed: true } | { removed: false; reason: string
  * exist nowhere else. The branch stays either way, so what the task committed is still in the repository.
  */
 export async function removeManagedWorktree(
-  input: { repoPath: string; path: string } & RepoSafetyOptions,
+  input: { repoPath: string; path: string; pinned?: ManagedWorktree } & RepoSafetyOptions,
 ): Promise<RemoveOutcome> {
   const gitRun = input.git ?? inspectionGit;
+  const { pinned } = input;
+  if (pinned && (pinned.repoPath !== input.repoPath || pinned.path !== input.path || !recoveryLocation(pinned).retained)) {
+    return { removed: false, reason: "The task checkout could not be identified." };
+  }
   try {
     await checkConfig(input.repoPath);
-    await checkManagedCheckout(input.repoPath, input.path);
+    if (pinned) {
+      // A clean Git removal can still discard ignored files or remove another branch after a switch.
+      await verifyFreshManagedWorktree(pinned);
+      if (!recoveryLocation(pinned).retained) throw new Error("Checkout changed.");
+    } else {
+      await checkManagedCheckout(input.repoPath, input.path);
+    }
     await gitRun(["worktree", "remove", input.path], resolve(input.repoPath));
     return { removed: true };
   } catch (cause) {
-    return { removed: false, reason: cause instanceof Error ? cause.message : String(cause) };
+    return { removed: false, reason: cause instanceof Error ? cause.message : String(cause),
+      ...(pinned ? recoveryLocation(pinned) : {}) };
   }
 }
 

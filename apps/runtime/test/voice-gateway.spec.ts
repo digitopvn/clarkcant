@@ -2586,6 +2586,44 @@ describe("a spoken command to the application", () => {
     }
   });
 
+  it.each([
+    ["en", "Ask Pi to edit the selected file to return null",
+      "I skipped the new request. Check the conversation to see if Pi's edit was queued. If it wasn't, choose the code name again and retry."],
+    ["vi", "Giao Pi sửa tệp vừa chọn để trả về null",
+      "Đã bỏ qua yêu cầu mới. Hãy xem trong cuộc trò chuyện yêu cầu Pi sửa tệp đã được xếp hàng chưa. Nếu chưa, hãy chọn lại tên mã rồi thử lại."],
+  ] as const)("explains an interrupted Pi edit without claiming the task stopped (%s)", async (locale, request, notice) => {
+    const adapter = new FakeAdapter();
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    let signal: AbortSignal | undefined;
+    const turns: string[] = [];
+    const client = await opened({
+      speechLocale: () => locale,
+      resolveAppIntent: () => OPEN_SETTINGS,
+      answer: async ({ text, symbolSignal }) => {
+        turns.push(text);
+        signal = symbolSignal;
+        await held;
+        return { reply: "Late edit response", recordedMessages: 0 };
+      },
+    }, adapter);
+    try {
+      say(adapter, request);
+      await expect.poll(() => signal?.aborted).toBe(false);
+      say(adapter, "open settings");
+      const frame = await client.waitFor((message) => !message.binary && message.control["type"] === "transcript" &&
+        message.control["role"] === "assistant" && message.control["final"] === true, "the interruption notice");
+      expect(signal?.aborted).toBe(true);
+      expect(frame.binary === false && frame.control["text"]).toBe(notice);
+    } finally {
+      resume();
+    }
+    await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+    expect(adapter.spoken).toEqual([notice]);
+    expect(turns).toEqual([request]);
+    expect(executableFrames(client)).toEqual([]);
+  });
+
   it("answers with the intent frame and never asks the agent", async () => {
     const adapter = new FakeAdapter();
     let asked = 0;

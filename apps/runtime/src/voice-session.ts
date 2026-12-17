@@ -813,7 +813,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** What the agent asked for and is waiting on, if the person has not answered yet. */
     let waiting: PendingVoiceInteraction | undefined;
     // Reserve the whole exchange before another final can become an unrelated agent or widget turn.
-    let checkingSymbol: AbortController | undefined;
+    let checkingSymbol: { controller: AbortController; kind: "lookup" | "edit" } | undefined;
     /**
      * A token for a command that asked a question first.
      *
@@ -862,7 +862,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     const rejectProject = () => {
       if (closing) return;
-      checkingSymbol?.abort();
+      checkingSymbol?.controller.abort();
       deny("VOICE_PROJECT_UNAVAILABLE", locale() === "en"
         ? "I couldn't verify this project lookup. Your draft is unchanged. Select the project again to retry."
         : "Chưa xác minh được lần tra tên này. Bản nháp vẫn còn. Hãy chọn lại dự án để thử lại.");
@@ -1310,12 +1310,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const forbidden = forbidsCommands(text);
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
       if (checkingSymbol) {
-        checkingSymbol.abort();
-        const stopped = projectMode ? voiceProjectRetry(locale() === "en") : locale() === "en"
-          ? "Stopped checking the name. Repeat the request to start again."
-          : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
-        send({ type: "transcript", role: "assistant", text: stopped, final: true });
-        say(stopped);
+        checkingSymbol.controller.abort();
+        const english = locale() === "en";
+        // Aborting the check cannot recall a task that Pi already received.
+        const notice = checkingSymbol.kind === "edit"
+          ? english
+            ? "I skipped the new request. Check the conversation to see if Pi's edit was queued. If it wasn't, choose the code name again and retry."
+            : "Đã bỏ qua yêu cầu mới. Hãy xem trong cuộc trò chuyện yêu cầu Pi sửa tệp đã được xếp hàng chưa. Nếu chưa, hãy chọn lại tên mã rồi thử lại."
+          : projectMode ? voiceProjectRetry(english) : english
+            ? "Stopped checking the name. Repeat the request to start again."
+            : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
+        send({ type: "transcript", role: "assistant", text: notice, final: true });
+        say(notice);
         return;
       }
 
@@ -1489,7 +1495,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
         waiting = undefined;
         const check = symbolChoice && !cancel ? new AbortController() : undefined;
-        checkingSymbol = check;
+        checkingSymbol = check ? { controller: check, kind: "lookup" } : undefined;
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           const recorded = await record({
             conversationId: askIn,
@@ -1620,7 +1626,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const check = editRun ? beginActionRun({ invocationId: editRun, conversationId: askIn })
         : opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
       if (editRun && !check) return;
-      checkingSymbol = check;
+      checkingSymbol = check ? { controller: check, kind: editRun ? "edit" : "lookup" } : undefined;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -1754,7 +1760,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       finishing = true;
       closing = true;
       cancelRecognizerStart?.();
-      if (projectMode) checkingSymbol?.abort();
+      if (projectMode) checkingSymbol?.controller.abort();
       forgetReview();
       picks?.cancel();
       selectionLifetime.abort();

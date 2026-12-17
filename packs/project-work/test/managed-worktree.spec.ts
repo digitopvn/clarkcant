@@ -241,6 +241,44 @@ describe("pinned local project revisions", () => {
     expect(existsSync(join(input.repoPath, "new-folder"))).toBe(false);
   });
 
+  it("does not remove or advertise a pinned checkout that changed hands after creation", async () => {
+    const input = await pinned();
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const cleanup = () => removeManagedWorktree({ repoPath: tree.repoPath, path: tree.path, pinned: tree });
+    git(tree.path, ["switch", "-qc", "another-owner"]);
+    const switched = await cleanup();
+    expect(switched.removed).toBe(false);
+    expect(switched).not.toHaveProperty("retained");
+    expect(git(tree.path, ["branch", "--show-current"])).toBe("another-owner");
+    renameSync(tree.path, tree.path + "-moved");
+    const missing = await cleanup();
+    expect(missing.removed).toBe(false);
+    expect(missing).not.toHaveProperty("retained");
+    mkdirSync(tree.path);
+    const note = join(tree.path, "unrelated.txt");
+    writeFileSync(note, "keep");
+    expect(await cleanup()).not.toHaveProperty("retained");
+    expect(readFileSync(note, "utf8")).toBe("keep");
+  });
+
+  it("preserves untracked and ignored work but removes an untouched pinned checkout", async () => {
+    const made = await ensureManagedWorktree(await pinned());
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const cleanup = () => removeManagedWorktree({ repoPath: tree.repoPath, path: tree.path, pinned: tree });
+    for (const file of ["new.txt", "hidden.txt"]) {
+      const path = join(tree.path, file);
+      writeFileSync(path, "keep");
+      expect(await cleanup()).toMatchObject({ removed: false, retained: { path: tree.path, branch: tree.branch } });
+      expect(readFileSync(path, "utf8")).toBe("keep");
+      renameSync(path, join(dirname(tree.path), file));
+    }
+    expect(await cleanup()).toEqual({ removed: true });
+    expect(existsSync(tree.path)).toBe(false);
+  });
+
   it("refuses handoff after an ignored file, hidden edit, branch switch or altered base", async () => {
     const input = await pinned();
     const made = await ensureManagedWorktree(input);
