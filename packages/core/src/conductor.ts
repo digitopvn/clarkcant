@@ -128,6 +128,9 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * for real.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
+  /** Read a correction against the preceding host reply before a private path can enter the transcript. */
+  resolveProjectCorrection?: (input: UserMessageInput, locale: AppIntentLocale) =>
+    { text: string; messageId?: string; userText?: string } | undefined;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
     { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
@@ -412,8 +415,12 @@ export interface ModelTurnFailure {
   model: string;
 }
 
+/** The next correction can verify an indexed folder without requiring a Git checkout. */
+export const FOLDER_RETRY = "msg_folder_retry";
+
 interface AcceptedReply {
   text: string;
+  messageId?: string;
   question?: Extract<MessageBlock, { type: "question-card" }>;
   taskId?: string;
   /** Begin a local handoff only once its instructions are in the transcript. */
@@ -767,10 +774,11 @@ export async function handleUserMessage(
   const at = input.at ?? nowInstant();
   const locale = deps.locale?.(input.principal.principalId) ?? "vi";
   const say = conductorText(locale);
+  const correction = input.resolveAccepted || input.projectLookupOnly ? undefined : deps.resolveProjectCorrection?.(input, locale);
   const userMessage = appendUser(
     deps,
     input.conversationId,
-    input.text,
+    correction?.userText ?? input.text,
     at,
     [...attachmentBlocks(input.attachmentRefs ?? []), ...referenceBlocks(input.referenceBlocks ?? [])],
     input.surface,
@@ -786,21 +794,22 @@ export async function handleUserMessage(
   if (input.projectLookupOnly) {
     if (deps.respondWithModel) return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale);
     const text = say.projectLookupUnavailable;
-    const message = appendAssistant(deps, input.conversationId, [{ type: "text", format: "plain", content: text, streaming: false }], { at });
+    const message = appendAssistant(deps, input.conversationId, [{ type: "text", format: "plain", content: text, streaming: false }],
+      { at, ...(input.origin === "person" ? { messageId: deps.newId(FOLDER_RETRY) } : {}) });
     input.emit?.({ type: "text-delta", text });
     return { messages: [message], taskId: undefined, resolution: "clarification" };
   }
-  const local = input.resolveAccepted ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
+  const local = input.resolveAccepted || correction ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
   if (local?.timer && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
   const accepted = input.resolveAccepted?.(userMessage);
-  const resolved: AcceptedReply | undefined = accepted instanceof Promise ? await accepted : accepted ?? local;
+  const resolved: AcceptedReply | undefined = accepted instanceof Promise ? await accepted : accepted ?? correction ?? local;
   if (resolved) {
     const { text, taskId, afterReply } = resolved;
     const message = appendAssistant(deps, input.conversationId,
       [resolved.question ?? { type: "text", format: "plain", content: text, streaming: false }],
-      { at, ...(taskId ? { taskId } : {}), ...(local?.messageId ? { messageId: local.messageId } : {}) });
+      { at, ...(taskId ? { taskId } : {}), ...(resolved.messageId ? { messageId: resolved.messageId } : {}) });
     afterReply?.();
     input.emit?.({ type: "text-delta", text });
     return { messages: [message], taskId, resolution: taskId ? "task-dispatched" : "clarification" };

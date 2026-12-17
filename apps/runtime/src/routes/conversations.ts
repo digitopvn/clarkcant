@@ -124,7 +124,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
-import { projectCorrection } from "../local-project-turn.ts";
+import { folderRetryId, projectCorrection } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
@@ -763,9 +763,12 @@ export async function answerQuestionForNode(
       input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
     const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
     const english = deps.language?.() === "en";
-    if (!location) return { text: english
-      ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
-      : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép." };
+    if (!location) return {
+      ...(owner ? { messageId: folderRetryId(services.projects, input.questionId) } : {}),
+      text: english
+        ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
+        : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
+    };
     return { text: english
       ? `Verified “${location}” in the approved folder. No work started.`
       : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };

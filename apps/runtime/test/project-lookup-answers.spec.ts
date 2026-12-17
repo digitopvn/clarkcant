@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -98,17 +98,25 @@ function send(text: string) {
   return handleUserMessage(services.conductor, { conversationId, text, principal: { nodeId, principalId, kind: "user" } });
 }
 
-async function request(text: string, surface: "composer" | "voice") {
+async function request(text: string, surface: "composer" | "voice" | "stream") {
   if (surface === "voice") {
     await answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
     return;
   }
   const result = await handleRequest({ services, now: services.conductor.now, newConversationId: () => conversationId }, {
-    method: "POST", path: `/conversations/${conversationId}/messages`, query: {},
+    method: "POST", path: `/conversations/${conversationId}/messages${surface === "stream" ? "/stream" : ""}`, query: {},
     headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "x-clarkcant-surface": "composer" },
     body: JSON.stringify({ text }),
   });
   expect([200, 202]).toContain(result.status);
+  if (surface === "stream") {
+    if (!result.stream) throw new Error("Expected a streamed reply");
+    const chunks: string[] = [];
+    await result.stream.run((chunk) => chunks.push(chunk));
+    expect(chunks[0]).toMatch(/^event: delta/u);
+    expect(chunks[1]).toMatch(/^event: done/u);
+    expect(chunks.join("")).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+  }
 }
 
 function initCheckout(path: string) {
@@ -279,6 +287,10 @@ it("does not park work when a named lookup's answer arrives without a model", as
   expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
     type: "text", content: expect.stringMatching(/thư mục được phép|approved folder/u),
   });
+  await request("Try again.", "composer");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  await request("~/Pine", "voice");
+  expect(latestReply()).toContain("“Pine”");
 });
 
 function indexCopy() {
@@ -335,6 +347,17 @@ it("refuses an old unbound folder choice even when a matching relative location 
   expect(scans).toBe(0);
 });
 
+function installTaskRunner() {
+  // Exercise real routing and task storage without ever launching a worker on a regression.
+  delete services.conductor.runTask;
+  registerCapability(services.conductor, {
+    ref: capabilityRefSchema.parse("project.code.change@1"), executionNodeId: services.conductor.nodeId,
+    summary: "Apply changes", resourceKinds: ["workspace"], effectCategory: "local-write",
+    supportsCancellation: true, requiresConnection: false, uiAffordances: [],
+    readiness: { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true },
+  });
+}
+
 it("verifies the chosen command folder locally without handing work to a newly installed task runner", async () => {
   indexCopy();
   await model(
@@ -344,14 +367,7 @@ it("verifies the chosen command folder locally without handing work to a newly i
   await send("Check Pine.");
   const asked = pending();
   expect(asked.options).toHaveLength(2);
-  // Exercise real routing and task storage without ever launching a worker on a regression.
-  delete services.conductor.runTask;
-  registerCapability(services.conductor, {
-    ref: capabilityRefSchema.parse("project.code.change@1"), executionNodeId: services.conductor.nodeId,
-    summary: "Apply changes", resourceKinds: ["workspace"], effectCategory: "local-write",
-    supportsCancellation: true, requiresConnection: false, uiAffordances: [],
-    readiness: { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true },
-  });
+  installTaskRunner();
   const chosen = asked.options.find((option) => option.label === "copies/Pine")!;
   expect((await answer(asked.questionId, { optionIds: [chosen.id] })).status).toBe(200);
   expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
@@ -385,8 +401,73 @@ for (const change of ["revoked", "replaced", "moved", "ambiguous"]) it(`rejects 
   });
   expect(latestReply()).not.toMatch(/Pine|outside-marker/u);
   expect((await answerSpokenQuestion(services, spoken)).ok).toBe(false);
+  await request("Thử lại.", "voice");
+  expect(scans).toBe(0);
+  expect(latestReply()).not.toMatch(/Pine|outside-marker/u);
+  if (change === "replaced") {
+    await turn!.dispose();
+    services.runtime.close();
+    services = boot();
+    await model({ callTool: search, reply: "Searched." });
+  }
+  await request("~/copies/Pine", "composer");
+  expect(latestReply()).not.toMatch(/Pine|outside-marker/u);
+  if (change !== "revoked") {
+    await request("~/Pine", "voice");
+    expect(latestReply()).toContain("“Pine”");
+  }
   expect(scans).toBe(0);
   expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+for (const surface of ["composer", "voice"] as const) {
+  it("keeps corrections to a rejected folder local after restart on " + surface, async () => {
+    indexCopy();
+    const asked = createQuestion(interactions(), question.params, "project-lookup");
+    if (!asked.ok) throw new Error(asked.message);
+    expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+    services.runtime.close();
+    services = boot();
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    for (const correction of ["Try again.", "Thử lại.", "Pine", `"${other}"`, `"${join(other, "find", "project")}"`, "."]) {
+      await request(correction, surface);
+      expect(scans).toBe(0);
+      expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+      expect(latestReply()).not.toContain("Pine");
+    }
+    expect(transcript()).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+    await request("~/copies/Pine", surface);
+    expect(latestReply()).toContain("“copies/Pine”");
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(readdirSync(other)).toEqual(["outside-marker.txt"]);
+    expect(readFileSync(join(other, "outside-marker.txt"), "utf8")).toBe("marker");
+  });
+
+  it("permits a separate search immediately after a rejected folder on " + surface, async () => {
+    const asked = createQuestion(interactions(), question.params, "project-lookup");
+    if (!asked.ok) throw new Error(asked.message);
+    expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+    await model({ callTool: search, reply: "Searched." });
+    await request("Search all drives for outside-marker.", surface);
+    expect(scans).toBe(1);
+    expect(transcript()).toContain("outside-marker.txt");
+  });
+}
+
+it("keeps folder corrections out of a running turn and a newly available task runner", async () => {
+  const asked = createQuestion(interactions(), question.params, "project-lookup");
+  if (!asked.ok) throw new Error(asked.message);
+  expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+  installTaskRunner();
+  const unexpected = (): never => { throw new Error("A folder correction changed another turn"); };
+  services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
+  await request("Try again.", "composer");
+  await request(`"${other}"`, "stream");
+  await request("Pine", "voice");
+  expect(latestReply()).toContain("“Pine”");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
 });
 
 for (const kind of ["relative", "absolute", "outside"]) it(`keeps a typed ${kind} folder answer local`, async () => {
