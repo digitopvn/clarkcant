@@ -2450,9 +2450,11 @@ export async function createModelTurn(options: {
     /*
      * Only bare words can join a running turn. A message with guidance (an approval's continuation, an answered
      * question), data, attachments or references is read for a prompt of its own, and a steer would carry its words
-     * without them; a spoken one is answered as speech, not folded into a typed reply.
+     * without them. A spoken message is answered as speech. A provider retry with a pending
+     * or failed project lookup must also keep its own dispatch limits.
      */
     const steerable =
+      projectLookups.unresolved === 0 &&
       !input.projectTimer && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
