@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -30,6 +30,7 @@ import {
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { stopTurnOnNode } from "../src/application/stop-turn.ts";
 import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
 import { png } from "./fixtures/selected-images.ts";
 
@@ -399,6 +400,152 @@ describe("one spoken turn with selected files", () => {
       expect(client.received.some((msg) => !msg.binary && "commandLimit" in msg.control)).toBe(false);
       client.ws.close();
       await client.closed;
+  });
+
+  async function openLookup(start: "initial" | "continuation" = "continuation") {
+    const questions = interactionDepsFor(services, CONVERSATION);
+    if (start === "continuation") {
+      const asked = createQuestion(questions, { kind: "text", question: "Which project?" }, "project-lookup");
+      if (!asked.ok) throw new Error(asked.message);
+    }
+    const client = connect(url);
+    await client.opened;
+    client.auth(token, CONVERSATION);
+    await client.control("ready");
+    return { client, questions };
+  }
+
+  it.each([["chat", false], ["stop", false], ["dừng lại", false], ["stop", true]] as const)(
+    "stops a spoken project answer via %s even if another card opens (%s)", async (source, newer) => {
+    const { client, questions } = await openLookup("initial");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const requests: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      requests.push(text);
+      await held;
+      const reply = "Finished.";
+      return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests.length).toBe(1);
+      const asked = createQuestion(questions, { kind: "text", question: "Which project?" }, "project-lookup");
+      if (!asked.ok) throw new Error(asked.message);
+      sayFor(adapter, "Pine");
+      await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Pine" && msg.control["final"] === true, "queued answer");
+      if (newer) {
+        const extra = createQuestion(questions, { kind: "text", question: "Which other project?" }, "project-lookup");
+        if (!extra.ok) throw new Error(extra.message);
+      }
+      const waiting = pendingForConversation(questions);
+      expect(waiting).toHaveLength(newer ? 2 : 1);
+      if (source === "chat") {
+        expect(stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" }).stopped).toBe(true);
+      } else {
+        sayFor(adapter, source);
+        await client.waitFor((msg) => !msg.binary && msg.control["text"] === source && msg.control["final"] === true, "spoken Stop");
+      }
+      release();
+      await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
+      await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+      expect(requests).toHaveLength(1);
+      expect(pendingForConversation(questions)).toEqual(waiting);
+      sayFor(adapter, "Maple");
+      await expect.poll(() => requests.length).toBe(2);
+      expect(requests[1]).toContain("Maple");
+      expect(pendingForConversation(questions)).toEqual(waiting.slice(0, -1));
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it.each(["initial", "continuation"] as const)("redacts the %s lookup prompt and respects Stop before selection", async (start) => {
+    const { client, questions } = await openLookup(start);
+    const next = buildQuestionCard(questions, {
+      kind: "single-choice", question: "Which folder?", voicePrompt: "private narration",
+      options: [
+        { id: "app", label: "App" }, { id: "mail", label: "private@example.test" },
+        { id: "path", label: "/private/folder" }, { id: "site", label: "Site" },
+      ],
+    });
+    if (!next.ok) throw new Error(next.message);
+    next.card.questionId = PROJECT_LOOKUP_QUESTION + next.card.questionId;
+    const seen: boolean[] = [];
+    services.conductor.respondWithModel = async ({ projectLookupOnly, channel }) => {
+      seen.push(projectLookupOnly === true && channel === "voice");
+      const text = seen.length === 1 ? "I need a folder." : "Found Pine at site/Pine.";
+      return {
+        text, provider: "private-provider", model: "private-model", elapsedMs: 1, withheldNote: "private system detail",
+        segments: seen.length === 1
+          ? [{ kind: "text", text }, { kind: "host-card", block: next.card }]
+          : [
+              { kind: "block", block: { type: "reasoning", content: "private reasoning", startedAt: AT, endedAt: AT } },
+              { kind: "block", block: {
+                type: "tool-activity", toolCallId: "call_find", name: "find_project", label: "Search", status: "done",
+                args: { query: "Pine" }, result: "private tool details", startedAt: AT, endedAt: AT,
+              } },
+              { kind: "text", text },
+            ],
+      };
+    };
+    sayFor(adapter, start === "initial" ? "Where is Pine?" : "Pine");
+    const prompt = "Which folder? App, [redacted], <path> hay Site?";
+    await client.waitFor((msg) => !msg.binary && msg.control["text"] === prompt, "the redacted question");
+    const replies = client.received.flatMap((msg) =>
+      !msg.binary && msg.control["role"] === "assistant" ? [msg.control["text"]] : []);
+    expect(replies).toEqual([prompt]);
+    expect(adapter.spoken).toEqual([prompt]);
+    sayFor(adapter, "stop");
+    await client.waitFor((msg) => !msg.binary && msg.control["text"] === "stop" && msg.control["final"] === true, "Stop");
+    sayFor(adapter, "Elsewhere");
+    await expect.poll(() => adapter.spoken[1]).toContain(prompt);
+    expect(pendingForConversation(questions)).toMatchObject([{ questionId: next.card.questionId }]);
+    sayFor(adapter, "Site");
+    await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Found Pine at site/Pine.", "the lookup result");
+    expect(adapter.spoken).toEqual([prompt, expect.stringContaining(prompt), "Found Pine at site/Pine."]);
+    expect(adapter.spoken.join(" ")).not.toContain("private");
+    expect(JSON.stringify(client.received)).not.toContain("private");
+    expect(seen).toEqual([start === "continuation", true]);
+    expect(pendingForConversation(questions)).toEqual([]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it.each(["missing", "failed"])("speaks a retry after answering a lookup when the model is %s", async (kind) => {
+    const { client, questions } = await openLookup();
+    if (kind === "missing") delete services.conductor.respondWithModel;
+    else services.conductor.respondWithModel = async () => { throw new Error("private failure detail"); };
+    sayFor(adapter, "Pine");
+    await client.waitFor((msg) => !msg.binary && msg.control["role"] === "assistant" && msg.control["final"] === true, "retry");
+    expect(adapter.spoken).toEqual([expect.stringMatching(/thư mục được phép|approved folder/u)]);
+    expect(JSON.stringify(client.received)).not.toContain("private");
+    const stored = messagesSince(services.runtime.db, CONVERSATION, 0).at(-1)?.blocks[0];
+    if (kind === "missing") expect(stored).toMatchObject({ type: "text", content: adapter.spoken[0] });
+    else expect(stored).toMatchObject({ type: "system-card", status: "blocked" });
+    expect(pendingForConversation(questions)).toEqual([]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it("keeps a stopped lookup's partial answer in chat and out of subsequent speech", async () => {
+    const { client, questions } = await openLookup();
+    services.conductor.respondWithModel = async ({ projectLookupOnly }) => {
+      const text = projectLookupOnly ? "Partial lookup" : "Next reply";
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1,
+        ...(projectLookupOnly ? { stopped: true as const } : {}) };
+    };
+    sayFor(adapter, "Pine");
+    await expect.poll(() => pendingForConversation(questions)).toEqual([]);
+    sayFor(adapter, "Hello");
+    await client.waitFor((msg) => !msg.binary && String(msg.control["text"]).startsWith("Next reply"), "the next reply");
+    expect(adapter.spoken.map((reply) => reply.split("\n")[0])).toEqual(["Next reply"]);
+    expect(JSON.stringify(client.received)).not.toContain("Partial lookup");
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).toContain("Partial lookup");
+    client.ws.close();
+    await client.closed;
   });
 
   it("keeps a spoken condition when a confirmation is reduced to a choice", async () => {

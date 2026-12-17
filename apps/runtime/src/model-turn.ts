@@ -30,8 +30,10 @@ import {
   type TurnOrigin,
   type WidgetSemanticDoc,
   modelChangeNeedsGeneration,
+  questionCardBlockSchema,
   redactSecrets,
   uiContextNote,
+  voicePromptFor,
 } from "@clarkcant/contracts";
 
 import {
@@ -65,6 +67,9 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
+import { fitHead } from "./card-text.ts";
+import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
+import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
@@ -203,8 +208,7 @@ export interface ModelTurn {
   /** Whether a view catalog is available, so the interface can say so rather than guess. */
   viewCatalogSize: () => number;
   /**
-   * The conversations a Stop can reach: a turn answering, or one still being set up (a session being created or a model
-   * switch pending).
+   * The conversations a Stop can reach, including a pending setup or a provider retry.
    */
   running: () => string[];
   /**
@@ -428,7 +432,7 @@ interface Turn {
   projectTimer: ModelTurnInput["projectTimer"];
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
-  projectLookups: { unresolved: number; lookupOnly: boolean };
+  projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -761,6 +765,47 @@ const PROJECT_LOOKUP_NOTE =
   "Use find_project to locate the named project in approved folders. Ask for clarification if needed. " +
   "Even after a match, do not search files, run commands or delegate.";
 
+function bindLookupQuestion(block: Record<string, unknown>): Record<string, unknown> {
+  const id = block.questionId;
+  if (block.type !== "question-card" || typeof id !== "string" || id.startsWith(PROJECT_LOOKUP_QUESTION)) return block;
+  return { ...block, questionId: PROJECT_LOOKUP_QUESTION + id };
+}
+
+// A provider can ask before calling the finder. A form cannot be offered until the final
+// lookup restriction is known, so its live receipt and the saved receipt settle together.
+function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean, emit: Turn["onEvent"]): void {
+  const { segments, projectLookups } = turn;
+  const { projects } = projectLookups;
+  const restricted = projectLookups.lookupOnly || projectLookups.unresolved > 0;
+  for (const [index, segment] of segments.entries()) {
+    if (segment.kind !== "host-card") continue;
+    if (restricted) segment.block = bindLookupQuestion(segment.block);
+    if (projects && segment.block.type === "question-card") {
+      const card = questionCardBlockSchema.safeParse(segment.block).data;
+      if (card?.questionId.startsWith(PROJECT_LOOKUP_QUESTION) && card.options.length) {
+        // A provider may offer one folder twice, with and without the finder's "~/" prefix.
+        const options = card.options.map((option) => bindProjectOption(projects, option))
+          .filter(({ id }, i, all) => all.findIndex((option) => option.id === id) === i);
+        const { prompt, questionType } = card;
+        segment.block = { ...card, options, voicePrompt: fitHead(voicePromptFor({ prompt, questionType, options }), 500) };
+      }
+    }
+    if (segment.block.type !== "form-card") continue;
+
+    const receipt = segments[index + 1];
+    const refused = !replied || turn.stopped
+      ? language === "en" ? "The form was not sent." : "Biểu mẫu chưa được gửi."
+      : !restricted ? undefined : language === "en"
+        ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
+        : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+    if (refused) segments[index] = { kind: "text", text: refused };
+    if (receipt?.kind !== "block" || receipt.block.type !== "tool-activity" || receipt.block.name !== "ask_user") continue;
+    const { toolCallId, result } = receipt.block;
+    if (refused) segments[index + 1] = { kind: "block", block: { ...receipt.block, status: "failed", result: refused } };
+    emit?.({ type: "tool-end", toolCallId, status: refused ? "failed" : "done", result: refused ?? result ?? "" });
+  }
+}
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -797,9 +842,16 @@ function withActivity(
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
       const { lookupOnly, unresolved } = turn.projectLookups;
-      if ((lookupOnly || unresolved > 0) && !PROJECT_LOOKUP_TOOLS.has(tool.name)) {
-        return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
-          "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+      const restrictedLookup = lookupOnly || unresolved > 0;
+      if (restrictedLookup) {
+        // A form is submitted as an unrelated message and has no question id to carry the scope.
+        if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
+          return { text: "Use ask_user_question to clarify the approved folder. Do not request a form." };
+        }
+        if (!PROJECT_LOOKUP_TOOLS.has(tool.name)) {
+          return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
+            "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+        }
       }
       if (turn.projectTimer) {
         const { name, current } = turn.projectTimer;
@@ -844,15 +896,17 @@ function withActivity(
         // A participant's call beyond the conversation is decided before it runs: only what the owner opened runs.
         const held = channelHold(turn, tool.name, label, params, rowLanguage(), gate);
         const answer = held ?? (await tool.execute(params));
-        turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+        if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
+          turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+        }
         // A card the host built during the call goes in before the call's own receipt: it is the thing the
         // user has to act on, and the receipt is the record that it was asked.
-        if (answer.hostCard !== undefined) {
-          turn.segments.push({ kind: "host-card", block: answer.hostCard });
-        }
-        for (const block of answer.hostBlocks ?? []) {
-          turn.segments.push({ kind: "host-card", block });
-        }
+        const appendCard = (block: Record<string, unknown>) => {
+          // A concurrent exact match can clear the pending check before this reply settles.
+          turn.segments.push({ kind: "host-card", block: restrictedLookup ? bindLookupQuestion(block) : block });
+        };
+        if (answer.hostCard !== undefined) appendCard(answer.hostCard);
+        for (const block of answer.hostBlocks ?? []) appendCard(block);
         turn.segments.push({ kind: "block", block: record("done", answer.text) });
         // A participant's turn is never handed the owner's project instructions, which is what `afterCall` adds.
         const extra = held !== undefined || turn.channelAuthority?.standing === "participant" ? "" : (afterCall?.(tool.name, params) ?? "");
@@ -1146,8 +1200,8 @@ export async function createModelTurn(options: {
     origin: () => TurnOrigin | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
     commandsForbidden: () => boolean;
-    /** Only a single exact live match settles this lookup. A retry cannot settle an earlier miss. */
-    beginProjectLookup: () => () => void;
+    /** The finder binds displayed choices. Only a single exact live match settles this lookup. */
+    beginProjectLookup: (projects?: ProjectFinderDeps) => () => void;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
   }) => readonly ToolDefinition[];
@@ -1305,8 +1359,11 @@ export async function createModelTurn(options: {
   };
   /** The fallbacks, read when a refusal is first met and kept until the next one; the environment's model is last. */
   let fallbackChain: readonly ModelSelection[] = [];
-  const readFallbackChain = async (): Promise<readonly ModelSelection[]> => {
-    const pool = await (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+  const readFallbackChain = async (stop: AbortSignal): Promise<readonly ModelSelection[] | "stopped"> => {
+    if (stop.aborted) return "stopped";
+    const reading = (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+    const pool = await Promise.race([reading, untilAborted(stop, reading)]);
+    if (pool === "stopped") return "stopped";
     const fromEnv = modelFromEnv(options.env);
     const seen = new Set<string>();
     return [...pool, ...(fromEnv === undefined ? [] : [fromEnv])].filter((model) => {
@@ -1340,9 +1397,10 @@ export async function createModelTurn(options: {
       origin: () => turn.origin,
       commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
         turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
-      beginProjectLookup: () => {
+      beginProjectLookup: (projects) => {
         // A session survives the message. Capture its counter before any asynchronous refresh.
         const lookups = turn.projectLookups;
+        if (projects) lookups.projects = projects;
         lookups.unresolved++;
         return () => { lookups.unresolved--; };
       },
@@ -2288,34 +2346,22 @@ export async function createModelTurn(options: {
    * conversation, and replaced by a new one. A message records the scope when it arrives; one whose scope was aborted
    * while it waited was sent before the Stop, and never starts its turn.
    */
-  const stops = new Map<string, AbortController>();
-  /** How many messages of each conversation are in a turn, waiting included; the scope goes when none is. */
-  const stopHolders = new Map<string, number>();
+  const stops = new Map<string, { controller: AbortController; startedAtMs: number; holders: number }>();
   /** Set by `dispose`: from then on every message is stopped before it starts. */
   let shuttingDown = false;
-  const holdStopScope = (conversationId: string): (() => void) => {
-    stopHolders.set(conversationId, (stopHolders.get(conversationId) ?? 0) + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (stopHolders.get(conversationId) ?? 1) - 1;
-      if (left > 0) {
-        stopHolders.set(conversationId, left);
-        return;
-      }
-      stopHolders.delete(conversationId);
-      stops.delete(conversationId);
+  const holdStopScope = (conversationId: string): { stop: AbortSignal; release: () => void } => {
+    if (shuttingDown) return { stop: AbortSignal.abort(), release: () => undefined };
+    const scope = stops.get(conversationId) ?? { controller: new AbortController(), startedAtMs: Date.now(), holders: 0 };
+    scope.holders++;
+    stops.set(conversationId, scope);
+    return {
+      stop: scope.controller.signal,
+      release: () => {
+        // A newer message may already hold a fresh scope after a Stop.
+        scope.holders--;
+        if (scope.holders === 0 && stops.get(conversationId) === scope) stops.delete(conversationId);
+      },
     };
-  };
-  const stopScope = (conversationId: string): AbortSignal => {
-    if (shuttingDown) return AbortSignal.abort();
-    let scope = stops.get(conversationId);
-    if (scope === undefined) {
-      scope = new AbortController();
-      stops.set(conversationId, scope);
-    }
-    return scope.signal;
   };
 
   /**
@@ -2424,7 +2470,7 @@ export async function createModelTurn(options: {
 
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
   const answerHeld = async (
-    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"],
+    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
   ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
@@ -2443,8 +2489,6 @@ export async function createModelTurn(options: {
      * message or a Stop arriving meanwhile must see a turn in flight: a second message is steered rather than started
      * alongside, and a Stop is honoured — the prompt below is then never sent.
      */
-    // The Stop scope this message arrived under: a Stop from here on means it never starts.
-    const stop = stopScope(input.conversationId);
     const stoppedBeforeStart = (): ModelTurnReply => ({
       text: "",
       segments: [],
@@ -2462,7 +2506,7 @@ export async function createModelTurn(options: {
      * or failed project lookup must also keep its own dispatch limits.
      */
     const steerable =
-      projectLookups.unresolved === 0 &&
+      !projectLookups.lookupOnly && projectLookups.unresolved === 0 &&
       !input.projectTimer && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
@@ -2861,6 +2905,7 @@ export async function createModelTurn(options: {
         turn.lastLatencyMs = Date.now() - startedAt;
         turn.recentTexts.push(input.text.slice(0, 2_000));
         if (turn.recentTexts.length > SESSION_POLICY_LIMITS.recentTexts) turn.recentTexts.shift();
+        settleQuestionCards(turn, language(), replied, input.onEvent);
       }
 
       // Trailing prose after the last view, and reasoning that never got closed by a later block.
@@ -2951,13 +2996,8 @@ export async function createModelTurn(options: {
     skills: (): Promise<readonly PiSkill[]> => adapter.skills(),
     skillBody: (name: string, revision: string): Promise<PiSkillBody> => adapter.skillBody(name, revision),
 
-    /** The conversations a Stop can reach: answering, or still being set up. */
-    running: (): string[] => [
-      ...new Set([
-        ...[...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
-        ...setups.keys(),
-      ]),
-    ],
+    /** A Stop can also reach a message between attempts, while no session is answering or being set up. */
+    running: (): string[] => [...stops.keys()],
 
     /** The conversations whose turn is answering; a setup alone is not one. */
     answering: (): string[] => [...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
@@ -2975,16 +3015,24 @@ export async function createModelTurn(options: {
      */
     interrupt: (conversationId: string): boolean => {
       // Every message waiting for this conversation was sent before the Stop: none of them starts its turn.
-      stops.get(conversationId)?.abort();
+      const scope = stops.get(conversationId);
+      if (scope === undefined) return false;
       stops.delete(conversationId);
+      scope.controller.abort();
       // A setup still finding or creating the session ends here, and lets that session go when it arrives.
       const setup = setups.get(conversationId);
       setup?.controller.abort();
       const turn = turns.get(conversationId);
-      if (turn === undefined || !turn.inFlight) return setup !== undefined;
+      if (turn === undefined || (!turn.inFlight && !turn.refused)) return true;
       turn.stopped = true;
       turn.abort.abort();
       turns.delete(conversationId);
+      if (!turn.inFlight) {
+        // The refused prompt already settled. No running turn remains to retire its tools and session.
+        turn.unsubscribe();
+        void disposeSession(turn.sessionId).catch(() => undefined);
+        return true;
+      }
       turn.stopping = adapter.abort(turn.sessionId, "người dùng đã dừng lượt này").catch(() => undefined);
       turn.settleStop?.();
       return true;
@@ -3008,8 +3056,8 @@ export async function createModelTurn(options: {
     runningMs: (conversationId: string): number | undefined => {
       const turn = turns.get(conversationId);
       if (turn?.inFlight === true && turn.startedAtMs !== undefined) return Date.now() - turn.startedAtMs;
-      const setup = setups.get(conversationId);
-      return setup === undefined ? undefined : Date.now() - setup.startedAtMs;
+      const startedAt = setups.get(conversationId)?.startedAtMs ?? stops.get(conversationId)?.startedAtMs;
+      return startedAt === undefined ? undefined : Date.now() - startedAt;
     },
 
     workerModel: async (
@@ -3209,16 +3257,17 @@ export async function createModelTurn(options: {
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go
       // once nothing holds it: an idle conversation keeps no scope.
-      const release = holdStopScope(input.conversationId);
+      const { stop, release } = holdStopScope(input.conversationId);
+      const startedAt = Date.now();
       try {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
         commandLimit.forbidden ||= forbidsCommands(input.text);
-        const projectLookups = { unresolved: 0, lookupOnly: false };
+        const projectLookups = { unresolved: 0, lookupOnly: input.projectLookupOnly === true };
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input, commandLimit, projectLookups);
+            reply = await answerHeld(input, commandLimit, projectLookups, stop);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a
@@ -3235,7 +3284,12 @@ export async function createModelTurn(options: {
             if (!(cause instanceof ProviderRefusal)) throw cause;
             tried.push({ model: cause.model, reason: cause.reason });
             refusals.set(cause.model, { reason: cause.reason, untilMs: Date.now() + REFUSAL_COOLDOWN_MS });
-            fallbackChain = await readFallbackChain();
+            const { provider, id } = runningModel(input.conversationId);
+            const chain = await readFallbackChain(stop);
+            if (chain === "stopped" || stop.aborted) {
+              return { text: "", segments: [], provider, model: id, elapsedMs: Date.now() - startedAt, stopped: true };
+            }
+            fallbackChain = chain;
             const next = chosenModel() ?? selection;
             // Nothing left that has not refused, or as many models as one message may cost: the person hears all of it.
             if (refusalOf(next) !== undefined || tried.length >= MAX_MODELS_PER_MESSAGE) {
@@ -3270,7 +3324,7 @@ export async function createModelTurn(options: {
       // Every message still waiting is stopped before it starts, and none that arrives now starts: nothing begins
       // during shutdown.
       shuttingDown = true;
-      for (const scope of stops.values()) scope.abort();
+      for (const scope of stops.values()) scope.controller.abort();
       stops.clear();
       // A setup still under way lets its session go when the adapter hands it over, rather than adopting it.
       for (const setup of setups.values()) setup.controller.abort();

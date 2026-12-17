@@ -1,0 +1,331 @@
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, expect } from "vitest";
+
+import { answerFromUtterance, capabilityRefSchema, conversationIdSchema, instantSchema } from "@clarkcant/contracts";
+import { handleUserMessage, readExecutionPolicy, registerCapability } from "@clarkcant/core";
+import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
+import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { answerSpokenQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { handleRequest } from "../src/gateway.ts";
+import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { createModelTurn } from "../src/model-turn.ts";
+import { createNodeTools } from "../src/node-tools.ts";
+import { ownedResources } from "../src/preflight.ts";
+import { indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
+import { interactionDepsFor } from "../src/routes/conversations.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+
+const { it, settled } = trackedTests(30_000);
+const conversationId = conversationIdSchema.parse("conv_lookup_answer");
+let dir: string;
+let approved: string;
+let other: string;
+let services: NodeServices;
+let turn: Awaited<ReturnType<typeof createModelTurn>>;
+let scans: number;
+
+function boot() {
+  const node = bootNodeServices({ dataDir: join(dir, "node"), label: "Project lookup answers" });
+  node.projects.roots = () => [approved];
+  node.projects.home = () => dir;
+  return node;
+}
+const interactions = () => interactionDepsFor(services, conversationId);
+const transcript = () => JSON.stringify(messagesSince(services.runtime.db, conversationId, 0));
+const find = (query: string) => ({ name: "find_project", params: { query } });
+const question = { name: "ask_user_question", params: { question: "Which folder?", kind: "text" } };
+const choice = { name: "ask_user", params: { question: "Which one?", options: [{ label: "Pine" }, { label: "Elm" }] } };
+const form = { name: "ask_user", params: { question: "Where?", fields: [{ label: "Folder" }] } };
+const search = { name: "search_files", params: { query: "outside-marker", namesOnly: true } };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "cc-lookup-answer-"));
+  approved = join(dir, "approved");
+  other = join(dir, "other");
+  mkdirSync(join(approved, "Pine"), { recursive: true });
+  mkdirSync(other);
+  writeFileSync(join(approved, "Pine", "package.json"), "{}");
+  writeFileSync(join(other, "outside-marker.txt"), "marker");
+  services = boot();
+  scans = 0;
+  createConversation(services.runtime.db, { conversationId, homeNodeId: services.conductor.nodeId, at: services.conductor.now() });
+  expect(indexDirectoryPath({ ...services.projects, roots: () => [approved] }, join(approved, "Pine")).ok).toBe(true);
+});
+
+afterEach(async () => {
+  await settled();
+  await turn?.dispose();
+  services.runtime.close();
+  await removeTestDirectory(dir);
+});
+
+async function model(...script: ScriptedTurn[]) {
+  // Exercise dispatch even if the adapter fails to hide tools from a provider.
+  class Adapter extends FakePiAdapter {
+    override async setActiveTools() { throw new Error("Cannot change active tools"); }
+  }
+  const { conductor, search, projects } = services;
+  const adapter = new Adapter({ script });
+  turn = await createModelTurn({
+    env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" }, cwd: approved, adapter,
+    extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
+      search, projects, beginProjectLookup, commandsForbidden, interactions: interactions(), questions: conductor,
+      roots: () => { scans++; return [approved, other]; },
+      command: {
+        autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+        fallbackCwd: () => approved, newId: () => conductor.newId("run"),
+      },
+      resolveFolder: async (intent) => {
+        const result = await resolveProject(projects, { intent });
+        if (result.status !== "clarify") throw new Error("Expected more than one folder");
+        return { status: "ask", message: result.question, options: result.options };
+      },
+    }),
+  });
+  if (!turn) throw new Error("No model turn");
+  conductor.respondWithModel = turn.answer;
+  return adapter;
+}
+
+function send(text: string) {
+  const { nodeId, ownerPrincipalId: principalId } = services.runtime.identity;
+  return handleUserMessage(services.conductor, { conversationId, text, principal: { nodeId, principalId, kind: "user" } });
+}
+
+function pending() {
+  const questions = pendingForConversation(interactions());
+  expect(questions).toHaveLength(1);
+  return questions[0]!;
+}
+
+async function answer(questionId: string, body: { text: string } | { optionIds: string[] }) {
+  return handleRequest({ services, now: services.conductor.now, newConversationId: () => conversationId }, {
+    method: "POST", path: `/conversations/${conversationId}/questions/${questionId}/answer`, query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "x-clarkcant-surface": "composer" },
+    body: JSON.stringify(body),
+  });
+}
+
+it("keeps HTTP and spoken clarifications inside the approved index after a miss, restart and reissue", async () => {
+  await model({ callTools: [find("Missing"), question], reply: "Which folder?" });
+  await send("Where is Missing?");
+  const first = pending();
+  await turn!.dispose();
+  services.runtime.close();
+  services = boot();
+  await model(
+    { callTools: [search, find("Pine"), search, choice], reply: "Which one?" },
+    { callTool: search, reply: "Searched." },
+  );
+  expect((await answer(first.questionId, { text: "Pine" })).status).toBe(200);
+  expect(scans).toBe(0);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks).toContainEqual(
+    expect.objectContaining({ type: "tool-activity", name: "find_project", status: "done",
+      result: expect.stringMatching(/^1 match\(es\):\n- Pine .* at ~\/Pine$/u) }),
+  );
+  const second = pending();
+  const reissued = askQuestionAgain({ ...interactions(), now: () => instantSchema.parse("2099-01-01T00:00:00.000Z") }, second.questionId);
+  if (!reissued.ok) throw new Error(reissued.message);
+  const spoken = { conversationId, questionId: reissued.questionId, optionIds: [second.options[0]!.id], commandLimit: { forbidden: true } };
+  expect(await answerSpokenQuestion(services, spoken)).toMatchObject({ ok: true, message: expect.stringContaining("“Pine”") });
+  expect((await answerSpokenQuestion(services, spoken)).ok).toBe(false);
+  expect(scans).toBe(0);
+  expect(transcript()).not.toContain("outside-marker.txt");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  await send("Search all drives for outside-marker.");
+  expect(scans).toBe(1);
+  expect(transcript()).toContain("outside-marker.txt");
+});
+
+it("does not park work when a named lookup's answer arrives without a model", async () => {
+  await model({ callTool: choice, reply: "Which one?" });
+  await send("Locate the Pine project");
+  delete services.conductor.respondWithModel;
+  expect((await answer(pending().questionId, { optionIds: ["option-1"] })).status).toBe(200);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+    type: "text", content: expect.stringMatching(/thư mục được phép|approved folder/u),
+  });
+});
+
+function indexCopy() {
+  const second = join(approved, "copies", "Pine");
+  mkdirSync(second, { recursive: true });
+  expect(indexDirectoryPath(services.projects, second).ok).toBe(true);
+  return second;
+}
+
+function latestReply() {
+  const blocks = messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks ?? [];
+  return blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n");
+}
+
+it("keeps a finder choice bound across restart without reading a location from the provider's option ID", async () => {
+  indexCopy();
+  const folders = { name: "ask_user_question", params: {
+    question: "Which folder?", kind: "single-choice",
+    options: [{ id: "copies", label: "~/Pine" }, { id: "original", label: "~/copies/Pine" }, { id: "again", label: "copies/Pine" }],
+  } };
+  await model({ callTools: [find("Pine"), folders], reply: "Which one?" });
+  await send("Where is Pine?");
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks).toContainEqual(
+    expect.objectContaining({ type: "tool-activity", name: "find_project",
+      result: expect.stringMatching(/Ask which approved directory[\s\S]*~\/copies\/Pine/u) }),
+  );
+  await turn!.dispose();
+  services.runtime.close();
+  services = boot();
+  const asked = pending();
+  expect(asked.options.map((option) => option.label)).toEqual(["Pine", "copies/Pine"]);
+  expect((await answer(asked.questionId, { optionIds: ["original"] })).status).toBe(409);
+  const chosen = answerFromUtterance(asked, "copies Pine");
+  expect(chosen).toEqual({ optionIds: [asked.options[1]!.id] });
+  const spoken = { conversationId, questionId: asked.questionId, ...chosen, commandLimit: { forbidden: true } };
+  expect(await answerSpokenQuestion(services, spoken)).toMatchObject({ ok: true, message: expect.stringContaining("“copies/Pine”") });
+  expect(latestReply()).toContain("“copies/Pine”");
+  expect(transcript()).not.toContain("cc-lookup-answer-");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("refuses an old unbound folder choice even when a matching relative location is available", async () => {
+  indexCopy();
+  const asked = createQuestion(interactions(), {
+    kind: "single-choice", question: "Which folder?",
+    options: [{ id: "folder-1", label: "Pine" }, { id: "folder-2", label: "copies/Pine" }],
+  }, "project-lookup");
+  if (!asked.ok) throw new Error(asked.message);
+  const adapter = await model({ callTools: [search, find("Pine")], reply: "Found a different project." });
+  expect((await answer(asked.interaction.questionId, { optionIds: ["folder-2"] })).status).toBe(200);
+  expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+  expect(latestReply()).not.toContain("Pine");
+  expect(adapter.allPrompts()).toHaveLength(0);
+  expect(scans).toBe(0);
+});
+
+it("verifies the chosen command folder locally without handing work to a newly installed task runner", async () => {
+  indexCopy();
+  await model(
+    { callTool: { name: "run_command", params: { where: "Pine", command: "check" } }, reply: "Which one?" },
+    { callTools: [search, find("copies/Pine")], reply: "Checked the index." },
+  );
+  await send("Check Pine.");
+  const asked = pending();
+  expect(asked.options).toHaveLength(2);
+  // Exercise real routing and task storage without ever launching a worker on a regression.
+  delete services.conductor.runTask;
+  registerCapability(services.conductor, {
+    ref: capabilityRefSchema.parse("project.code.change@1"), executionNodeId: services.conductor.nodeId,
+    summary: "Apply changes", resourceKinds: ["workspace"], effectCategory: "local-write",
+    supportsCancellation: true, requiresConnection: false, uiAffordances: [],
+    readiness: { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true },
+  });
+  const chosen = asked.options.find((option) => option.label === "copies/Pine")!;
+  expect((await answer(asked.questionId, { optionIds: [chosen.id] })).status).toBe(200);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  expect(scans).toBe(0);
+  expect(latestReply()).toContain("copies/Pine");
+  expect(transcript()).not.toContain("Checked the index.");
+  expect(transcript()).not.toContain("Ask which approved directory");
+});
+
+for (const change of ["revoked", "replaced", "moved", "ambiguous"]) it(`rejects the ${change} choice without switching to the other Pine`, async () => {
+  const second = indexCopy();
+  await model(
+    { callTool: { name: "run_command", params: { where: "Pine", command: "check" } }, reply: "Which one?" },
+    { callTools: [search, find("Pine")], reply: "Found the other Pine." },
+  );
+  await send("Check Pine.");
+  const asked = pending();
+  const chosen = asked.options.find((option) => option.label === "copies/Pine")!;
+  if (change === "revoked" || change === "ambiguous") {
+    const duplicate = join(other, "copies", "Pine");
+    mkdirSync(duplicate, { recursive: true });
+    services.projects.roots = () => change === "revoked" ? [other] : [other, approved];
+    expect(indexDirectoryPath(services.projects, duplicate).ok).toBe(true);
+  } else {
+    renameSync(second, join(approved, "moved"));
+    if (change === "replaced") mkdirSync(second);
+  }
+  const spoken = { conversationId, questionId: asked.questionId, optionIds: [chosen.id], commandLimit: { forbidden: false } };
+  expect(await answerSpokenQuestion(services, spoken)).toMatchObject({
+    ok: true, message: expect.stringMatching(/thư mục được phép|approved folder/u),
+  });
+  expect(latestReply()).not.toMatch(/Pine|outside-marker/u);
+  expect((await answerSpokenQuestion(services, spoken)).ok).toBe(false);
+  expect(scans).toBe(0);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+for (const kind of ["relative", "absolute", "outside"]) it(`keeps a typed ${kind} folder answer local`, async () => {
+  const second = indexCopy();
+  const adapter = await model(
+    { callTools: [find("Pine"), question], reply: "Which folder?" },
+    { callTools: [search, find("Pine")], reply: "Ambiguous." },
+  );
+  await send("Where is Pine?");
+  const text = kind === "relative" ? "copies/Pine" : kind === "absolute" ? second : other;
+  expect((await answer(pending().questionId, { text })).status).toBe(200);
+  if (kind === "outside") expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+  else expect(latestReply()).toContain("copies/Pine");
+  expect(transcript()).not.toContain("Ambiguous.");
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(transcript()).not.toContain("cc-lookup-answer-");
+  expect(scans).toBe(0);
+});
+
+for (const state of ["live", "moved", "revoked", "ambiguous"]) it(`checks the copied finder location when it is ${state}`, async () => {
+  const original = indexCopy();
+  const home = state === "ambiguous" ? other : join(other, "person");
+  const homonym = join(home, "copies", "Pine");
+  mkdirSync(homonym, { recursive: true });
+  services.projects.home = () => home;
+  services.projects.roots = () => [approved, other];
+  expect(indexDirectoryPath(services.projects, homonym).ok).toBe(true);
+  const adapter = await model({ callTools: [find("Pine"), question], reply: "Which folder?" });
+  const result = await send("Where is Pine?");
+  const lookup = result.messages.flatMap((message) => message.blocks)
+    .find((block) => block.type === "tool-activity" && block.name === "find_project");
+  if (lookup?.type !== "tool-activity") throw new Error("Missing project lookup");
+  const displayed = lookup.result?.match(/ at (~\/copies\/Pine)$/mu)?.[1];
+  if (!displayed) throw new Error("The lookup did not display the indexed location");
+  if (state === "moved") renameSync(original, join(approved, "moved"));
+  if (state === "revoked") services.projects.roots = () => [other];
+  expect((await answer(pending().questionId, { text: displayed })).status).toBe(200);
+  if (state === "live") expect(latestReply()).toContain("“copies/Pine”");
+  else expect(latestReply()).not.toContain("Pine");
+  expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(scans).toBe(0);
+});
+
+it("bounds questions in a reply even when a provider asks before completing its lookup", async () => {
+  await model(
+    { callTools: [form, question, find("Unknown")], reply: "Which one?" },
+    { callTool: search, reply: "Asked." },
+  );
+  await send("Where is Unknown?");
+  expect(transcript()).not.toContain("form-card");
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks).toContainEqual(
+    expect.objectContaining({ type: "tool-activity", name: "ask_user", status: "failed" }),
+  );
+  expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+  expect(scans).toBe(0);
+});
+
+it("only allows forms on independent requests, including after an ordinary question", async () => {
+  await model(
+    { callTools: [find("Unknown"), form], reply: "Which folder?" },
+    { callTool: question, reply: "Which folder?" },
+    { callTool: form, reply: "Fill this in." },
+  );
+  await send("Where is Unknown?");
+  expect(transcript()).not.toContain("form-card");
+  await send("Help me with a questionnaire.");
+  expect((await answer(pending().questionId, { text: "Home" })).status).toBe(200);
+  expect(transcript()).toContain("form-card");
+});

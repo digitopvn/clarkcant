@@ -248,6 +248,8 @@ export function rejectedHostCardDiagnostic(
 
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
+  /** See UserMessageInput.projectLookupOnly. */
+  projectLookupOnly?: true;
   /** Host-only binding for a file-only timer. Recheck on dispatch, even after a queued turn or retry. */
   projectTimer?: { name: string; current: () => boolean };
   /** See UserMessageInput.commandLimit. */
@@ -419,6 +421,8 @@ interface AcceptedReply {
 }
 
 export interface UserMessageInput {
+  /** Only the host sets this, after validating an answer to a scoped project question. */
+  projectLookupOnly?: true;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
   conversationId: ConversationId;
@@ -575,6 +579,8 @@ export type ConductorEmit = ModelTurnEvent;
 export interface ConductorOutcome {
   /** Messages the host appended, in timeline order. */
   messages: MessageRecord[];
+  /** A stopped model's partial reply stays in the timeline but must not start new playback. */
+  stopped?: true;
   /** Set when a durable task was created rather than answered immediately. */
   taskId: string | undefined;
   /** How the utterance was resolved, for tests and for the UI's honest labelling. */
@@ -776,6 +782,14 @@ export async function handleUserMessage(
     },
   );
   input.onAccepted?.(userMessage);
+  // A clarification narrows the target. Its words never select a composer, timer or task runner.
+  if (input.projectLookupOnly) {
+    if (deps.respondWithModel) return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale);
+    const text = say.projectLookupUnavailable;
+    const message = appendAssistant(deps, input.conversationId, [{ type: "text", format: "plain", content: text, streaming: false }], { at });
+    input.emit?.({ type: "text-delta", text });
+    return { messages: [message], taskId: undefined, resolution: "clarification" };
+  }
   const local = input.resolveAccepted ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
   if (local?.timer && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
@@ -1028,6 +1042,7 @@ async function runModelTurn(
       text: input.text,
       messageId,
       userMessageId,
+      ...(input.projectLookupOnly ? { projectLookupOnly: true as const } : {}),
       ...(input.commandLimit ? { commandLimit: input.commandLimit } : {}),
       ...(projectTimer ? { projectTimer } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),
@@ -1099,7 +1114,7 @@ async function runModelTurn(
     { at: input.at, messageId },
   );
 
-  return { messages: [message], taskId: undefined, resolution: "model" };
+  return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
 }
 
 /**

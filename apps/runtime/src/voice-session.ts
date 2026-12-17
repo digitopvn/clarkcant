@@ -67,8 +67,9 @@ import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
-import { SYMBOL_QUESTION } from "./interactions.ts";
+import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
@@ -266,7 +267,7 @@ export interface VoiceGatewayOptions {
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
-  }) => Promise<{ ok: boolean; message: string }>;
+  }) => Promise<VoiceQuestionResult>;
   /**
    * What the conversation is still waiting for, when this session is not the one that asked.
    *
@@ -418,6 +419,16 @@ export type PendingVoiceInteraction =
       /** Spoken by the host, derived from the options so the words cannot drift from the card. */
       voicePrompt: string;
     };
+
+/** A lookup returns its spoken result or the next question in place of an acknowledgement. */
+export interface VoiceQuestionResult {
+  ok: boolean;
+  message: string;
+  lookup?: {
+    recordedMessages: number;
+    question?: Extract<PendingVoiceInteraction, { kind: "question" }>;
+  };
+}
 
 /** What the agent answered, and what its turn added to the conversation. */
 export interface VoiceAnswerResult {
@@ -842,6 +853,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let answerQueue: Promise<void> = Promise.resolve();
     const outstandingAnswers = new Set<{ forbidden: boolean }>();
+    const queuedLookups = new Set<AbortSignal>();
     const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
       const limit = { forbidden };
       outstandingAnswers.add(limit);
@@ -1331,7 +1343,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An approval this session remembers may have been decided by a click, or expired, since it was asked: then it no
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
-      if (waiting?.kind === "question" && waiting.questionId.startsWith(SYMBOL_QUESTION) && options.pendingFor) {
+      if (waiting?.kind === "question" && options.pendingFor &&
+          (waiting.questionId.startsWith(SYMBOL_QUESTION) || waiting.questionId.startsWith(PROJECT_LOOKUP_QUESTION))) {
         const current = options.pendingFor(askIn);
         if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
       }
@@ -1364,7 +1377,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       // A delayed transcript or a page's playback report cannot decide a pending question.
-      if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
+      if ((pending || waitingWidget || waitingIntent) && bareStop(text)) {
+        // Playback interruptions were consumed at speech onset. An idle card must stay unanswered.
+        // A newer card may now be visible, but Stop applies to this conversation’s entire queue.
+        if ([...queuedLookups].some((signal) => !signal.aborted)) {
+          stopTurnOnNode(options.services, { conversationId: askIn, source: "voice" });
+        }
+        return;
+      }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1485,9 +1505,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           const english = locale() === "en";
           const choices = pending.options.map((option) => option.label).join(", ");
           const named = pending.options.length === 0 ? "" : english ? ` It could be: ${choices}.` : ` Có thể là: ${choices}.`;
+          const prompt = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? pending.voicePrompt : pending.prompt + named;
           const again = english
-            ? `I could not match that to the question. ${pending.prompt}${named}`
-            : `Tui chưa khớp được câu trả lời với câu hỏi. ${pending.prompt}${named}`;
+            ? `I could not match that to the question. ${prompt}`
+            : `Tui chưa khớp được câu trả lời với câu hỏi. ${prompt}`;
           send({ type: "transcript", role: "assistant", text: again, final: true });
           say(symbolChoice ? symbolSpeech(pending.options, english) : again);
           return;
@@ -1496,7 +1517,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         waiting = undefined;
         const check = symbolChoice && !cancel ? new AbortController() : undefined;
         checkingSymbol = check ? { controller: check, kind: "lookup" } : undefined;
+        // A card can open in chat while the microphone is still waiting for an earlier reply.
+        // Stop reaches the queued answer here, then the model's own turn once record takes over.
+        const queuedId = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
+        const queued = queuedId ? beginActionRun({ invocationId: queuedId, conversationId: askIn }) : undefined;
+        if (queuedId && !queued) return;
+        if (queued) queuedLookups.add(queued.signal);
+        const releaseQueue = () => {
+          if (queuedId && queued && queuedLookups.delete(queued.signal)) endActionRun(queuedId);
+        };
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
+          releaseQueue();
+          if (queued && (queued.signal.aborted || !currentSession())) return;
           const recorded = await record({
             conversationId: askIn,
             commandLimit,
@@ -1508,7 +1540,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),
           });
           if (check?.signal.aborted) return;
-          const said = symbolChoice && recorded.ok ? recorded.message : recorded.ok
+          if (recorded.lookup) {
+            answeredMessages += recorded.lookup.recordedMessages;
+            waiting = recorded.lookup.question;
+            if (!recorded.message) return;
+          }
+          const said = (symbolChoice || recorded.lookup) && recorded.ok ? recorded.message : recorded.ok
             ? locale() === "en"
               ? "I recorded your answer."
               : "Đã ghi câu trả lời của bạn."
@@ -1520,7 +1557,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(symbolChoice && recorded.ok && !cancel
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
-        }).finally(() => { if (check) checkingSymbol = undefined; });
+        }).finally(() => {
+          releaseQueue();
+          if (check) checkingSymbol = undefined;
+        }).catch(dispatchFailed);
         return;
       }
 

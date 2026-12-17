@@ -48,6 +48,7 @@ import {
   getActionBinding,
   getInstance,
   handleUserMessage,
+  type ConductorOutcome,
   type UserMessageInput,
   settleApprovedInvokeJob,
   invocationPreflight,
@@ -115,7 +116,9 @@ import {
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
 import { resolveComposerReferences } from "../composer-references.ts";
-import { type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, SYMBOL_QUESTION } from "../interactions.ts";
+import {
+  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION,
+} from "../interactions.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -129,7 +132,7 @@ import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { type OwnedResources, ownedResources } from "../preflight.ts";
-import { markProjectUsed, projectContext, resolveProject } from "../project-finder.ts";
+import { markProjectUsed, projectContext, resolveProject, verifiedProjectAnswer } from "../project-finder.ts";
 import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -730,7 +733,7 @@ export async function answerQuestionForNode(
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
   },
-): Promise<{ ok: true; note: string } | { ok: false; code: string; message: string }> {
+): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
@@ -744,21 +747,39 @@ export async function answerQuestionForNode(
   /*
    * What the person sees, and what the model gets.
    *
-   * The visible message states the answer; the note carries the same sentence plus the instruction to carry on.
+   * The visible message states the answer. Ordinary questions add an instruction to carry on.
+   * A verified lookup card instead passes the host restriction independently of the answer's words.
    * The note travels to the model rather than into the transcript, for the same reason the command receipt does:
    * the transcript already says what happened, and saying it twice is what made a reader complain about a receipt
    * printed twice.
    */
-  await handleUserMessage(services.conductor, {
+  const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
+  const { folder } = answered;
+  const resolveFolder = () => {
+    const owner = (input.origin ?? "person") === "person" &&
+      input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
+    const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
+    const english = deps.language?.() === "en";
+    if (!location) return { text: english
+      ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
+      : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép." };
+    return { text: english
+      ? `Verified “${location}” in the approved folder. No work started.`
+      : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };
+  };
+  const outcome = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
-    note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.`,
+    ...(folder ? { resolveAccepted: resolveFolder } : lookup
+      ? { projectLookupOnly: true as const }
+      : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
   });
-  return { ok: true, note: answered.note };
+  // Only the live session needs the result. Reading the latest message could pick up a different turn.
+  return { ok: true, note: answered.note, ...(lookup && input.viaVoice && input.commandLimit ? { lookup: outcome } : {}) };
 }
 
 /**

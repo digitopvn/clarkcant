@@ -9,7 +9,7 @@ import { type ModelTurnEvent } from "@clarkcant/core";
 import { FakePiAdapter, type ToolDefinition, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle } from "@clarkcant/pi-adapter";
 
 import { createModelTurn } from "../src/model-turn.ts";
-import { createSearchFilesTool } from "../src/node-tools.ts";
+import { createAskUserTool, createSearchFilesTool } from "../src/node-tools.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { planToolDisclosure } from "../src/tool-disclosure.ts";
@@ -131,6 +131,56 @@ describe("a named local project request that reaches the model", () => {
   const tool = (name: string): ToolDefinition => ({
     name, label: name, description: name, parameters: { type: "object", properties: {} },
     execute: async () => ({ text: name }),
+  });
+
+  it.each([true, false])("streams the same form receipt that is saved after a later lookup (miss = %s)", async (miss) => {
+    const dir = mkdtempSync(join(tmpdir(), "clark-form-lookup-"));
+    const services = bootNodeServices({ dataDir: join(dir, "node"), label: "form lookup" });
+    try {
+      const projects = { ...services.projects, roots: () => [dir] };
+      const form = createAskUserTool(services.conductor.newId);
+      const params = { question: "Where?", fields: [{ label: "Folder" }] };
+      const prepared = await form.execute(params);
+      expect(prepared.text).not.toContain("Đã gửi");
+      const adapter = new FakePiAdapter({ script: [{
+        callTools: [{ name: "ask_user", params }, ...(miss ? [{ name: "find_project", params: { query: "Missing" } }] : [])],
+        reply: "Which folder?",
+      }] });
+      const turn = await createModelTurn({
+        env: BOOT, cwd: dir, adapter,
+        extraTools: ({ beginProjectLookup }) => [form, createFindProjectTool(projects, beginProjectLookup)],
+      });
+      const ends: ModelTurnEvent[] = [];
+      const reply = await turn!.answer({
+        ...message, text: "Help me with a questionnaire.", messageId: "m1",
+        onEvent: event => { if (event.type === "tool-end" && event.toolCallId.startsWith("ask_user-")) ends.push(event); },
+      });
+      const card = reply.segments?.find(s => s.kind === "host-card" && s.block.type === "form-card");
+      expect(!!card).toBe(!miss);
+      const receipt = reply.segments?.find(s => s.kind === "block" && s.block.type === "tool-activity" && s.block.name === "ask_user");
+      if (receipt?.kind !== "block" || receipt.block.type !== "tool-activity") throw new Error("Missing form receipt");
+      expect(receipt.block.status).toBe(miss ? "failed" : "done");
+      expect(ends).toEqual([{ type: "tool-end", toolCallId: receipt.block.toolCallId, status: receipt.block.status, result: receipt.block.result }]);
+      await turn!.dispose();
+    } finally {
+      services.runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a folder answer restricted on a provider retry even when its words suggest a wider search", async () => {
+    const adapter = new RefusingAdapter({ script: ["Which folder?"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: () => ["find_project", ...recovery, "search_files", ...otherTools].map(tool),
+    });
+    const reply = await turn!.answer({
+      ...message, messageId: "m1", text: "Search every drive for Pine", projectLookupOnly: true,
+    });
+    expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(adapter.activeToolNames("fake-session-2")).toEqual(["find_project", ...recovery]);
+    expect(adapter.allPrompts()[0]).toContain("Use find_project");
   });
 
   it.each(["voice", "chat"] as const)("blocks a first scan and a scan after a match, even on a %s provider retry", async (channel) => {
@@ -256,12 +306,68 @@ describe("a named local project request that reaches the model", () => {
 });
 
 describe("falling back when the chosen model refuses", () => {
+  function gate() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it("stops a project answer while selecting a fallback and lets a later message run", async () => {
+    const selecting = gate();
+    const choose = gate();
+    const backup = { provider: BOOT.CC_MODEL_PROVIDER, id: BOOT.CC_MODEL_ID };
+    let current = CHOSEN;
+    const lookups: string[] = [];
+    const adapter = new RefusingAdapter({ script: [{
+      callTool: { name: "find_project", params: {} }, reply: "Found it",
+    }] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => current, adapter,
+      fallbackModels: async () => {
+        selecting.resolve();
+        await choose.promise;
+        return [backup];
+      },
+      extraTools: ({ messageId }) => [{
+        name: "find_project", label: "Find", description: "Find", parameters: { type: "object", properties: {} },
+        execute: async () => {
+          lookups.push(messageId?.() ?? "");
+          return { text: "Found it" };
+        },
+      }],
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, projectLookupOnly: true as const };
+    const pending = turn!.answer({ ...input, messageId: "m1", text: "The Pine folder" });
+    await selecting.promise;
+    const running = turn!.running();
+    expect(turn!.runningMs(CONVERSATION)).toBeTypeOf("number");
+    expect(turn!.answering()).toEqual([]);
+    const interrupted = turn!.interrupt(CONVERSATION);
+    const settled = await Promise.race([pending, new Promise<void>((resolve) => setImmediate(resolve))]);
+    choose.resolve();
+    const reply = await pending;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(adapter.prompted).toEqual(["anthropic/claude-opus-5-5"]);
+    await expect(adapter.callTool("fake-session-1", "find_project", {})).rejects.toThrow(/disposed session/);
+    expect(lookups).toEqual([]);
+    expect(running).toEqual([CONVERSATION]);
+    expect(interrupted).toBe(true);
+    expect(settled).toBe(reply);
+    expect(reply).toMatchObject({ stopped: true, text: "", segments: [] });
+    expect(reply.fallback).toBeUndefined();
+    expect(turn!.running()).toEqual([]);
+    expect(turn!.interrupt(CONVERSATION)).toBe(false);
+
+    current = backup;
+    const next = await turn!.answer({ ...input, messageId: "m2", text: "The Atlas folder" });
+    expect(next.text).toBe("Found it");
+    expect(lookups).toEqual(["m2"]);
+    expect(adapter.prompted).toEqual(["anthropic/claude-opus-5-5", "deepseek/deepseek-v4-flash"]);
+    await turn!.dispose();
+  });
+
   it("waits for a separate chat turn when a restricted provider retry overlaps a new request", async () => {
-    function gate() {
-      let resolve!: () => void;
-      const promise = new Promise<void>((done) => { resolve = done; });
-      return { promise, resolve };
-    }
     const selecting = gate();
     const choose = gate();
     const answering = gate();
