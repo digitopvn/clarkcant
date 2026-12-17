@@ -209,14 +209,17 @@ function postfixEditTarget(text: string): boolean {
   return name.length > 0 && !/^(?:a|this|that)$/u.test(name[0]!);
 }
 
-/** A project can be the topic of a search. Only an explicit, separate drive search widens its location. */
+/** A drive scope must belong directly to an affirmative search, never to an alternative or exclusion. */
 function separateSearch(line: string): boolean {
   const request = line.trim().replace(/^(?:(?:hey )?clark )?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
-  if (!/^(?:find|look for|locate|search|tim)(?: |$)/u.test(request)) return false;
-  if (/ (?:not|never|except|without|dont|don t|khong|dung|tru|but|nhung|then|roi|and|va) /u.test(line)) return false;
-  if (/^(?:search|look|find|locate|tim)(?: for| kiem)? (?:the |my )?(?:emails?|messages?|updates?|news|notes?|mail|thu|tin nhan|tin tuc) (?:about|regarding|concerning|on|ve) /u.test(request)) return true;
-  return / (?:on|across|in) (?:all drives|every drive|all disks|every disk)$/u.test(request) ||
-    / (?:tren|trong) (?:tat ca (?:cac )?|moi )o dia$/u.test(request);
+  if (/ (?:no|not|never|except|without|dont|don t|khong|dung|tru|but|nhung|then|roi|and|va) /u.test(line)) return false;
+  const object = request.replace(/^(?:search for|look for|find|locate|tim kiem|tim) /u, "");
+  if (object === request) return false;
+  if (/^(?:the |my )?(?:emails?|messages?|updates?|news|notes?|mail|thu|tin nhan|tin tuc) (?:about|regarding|concerning|on|ve) /u.test(object)) return true;
+  const target = object.replace(/ (?:(?:on|across|in) (?:all drives|every drive|all disks|every disk)|(?:tren|trong) (?:tat ca (?:cac )?|moi )o dia)$/u, "");
+  if (object === target) return false;
+  // For a longer or ambiguous phrase, keep the approved-folder boundary and allow a separate general search.
+  return /^(?:(?:the|my) )?(?:[\p{L}\p{N}]+ (?:project|repo|repository)|(?:project|repo|repository|du an|kho git) [\p{L}\p{N}]+)$/u.test(target);
 }
 
 /** Route explicit local lookups and named project timers before a provider chooses tools. */

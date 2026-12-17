@@ -210,6 +210,18 @@ describe("a named local project request that reaches the model", () => {
     expect(offered()).toEqual(expect.arrayContaining(["search_files", "run_command"]));
   });
 
+  it("keeps a rejected alternative drive scope out of the active tools", async () => {
+    const adapter = new FakePiAdapter({ script: ["OK", "OK"] });
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), adapter,
+      extraTools: () => ["find_project", ...recovery, "search_files", "run_command"].map(tool),
+    });
+    await turn!.answer({ ...message, text: "Find the Atlas project in approved folders rather than on all drives", messageId: "m1" });
+    expect(adapter.activeToolNames("fake-session-1")).toEqual(["find_project", ...recovery]);
+    await turn!.answer({ ...message, text: "Tìm dự án Atlas trên tất cả các ổ đĩa.", messageId: "m2" });
+    expect(adapter.activeToolNames("fake-session-1")).toContain("search_files");
+  });
+
   it("keeps a later inbox search about the same project on its own tool path", async () => {
     const searchMail = { name: "search_mail", params: {} };
     const adapter = new FakePiAdapter({ script: ["Found Atlas", { callTool: searchMail }] });

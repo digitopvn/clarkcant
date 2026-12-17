@@ -669,6 +669,11 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(localProjectRequest("Locate the Atlas project but not on all drives")).toBe("lookup");
     expect(localProjectRequest("Tìm dự án Atlas, đừng tìm trên mọi ổ đĩa.")).toBe("lookup");
     expect(localProjectRequest("Search for project All Drives")).toBe("lookup");
+    for (const denied of ["rather than on all drives", "instead of across all drives",
+      "with no search on all drives", "avoid searching across all drives"]) {
+      expect(localProjectRequest("Find the Atlas project in approved folders " + denied)).toBe("lookup");
+    }
+    expect(localProjectRequest("Tìm dự án Atlas trong thư mục đã duyệt thay vì trên mọi ổ đĩa")).toBe("lookup");
     expect(localProjectRequest("Find the screenshot in my website project")).toBeUndefined();
   });
 
