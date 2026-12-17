@@ -75,15 +75,3 @@ index e733dc065bb1838f9bb86cfe026ae9e64c2e10b1..2db5f55fb64e793f22c1cc9866ee794b
                  this.addResource(target, path, metadata, enabled);
              }
          };
-diff --git a/examples/extensions/custom-provider-anthropic/package-lock.json b/examples/extensions/custom-provider-anthropic/package-lock.json
-deleted file mode 100644
-index bd05ded4a4e3fa90b71cd5167e46fba1060c1822..0000000000000000000000000000000000000000
-diff --git a/examples/extensions/gondolin/package-lock.json b/examples/extensions/gondolin/package-lock.json
-deleted file mode 100644
-index cd411a5c669fa5020451ee5df7abea0fdf92b903..0000000000000000000000000000000000000000
-diff --git a/examples/extensions/sandbox/package-lock.json b/examples/extensions/sandbox/package-lock.json
-deleted file mode 100644
-index 8966a1ac64e89bbf59340c3eab342432926f5886..0000000000000000000000000000000000000000
-diff --git a/examples/extensions/with-deps/package-lock.json b/examples/extensions/with-deps/package-lock.json
-deleted file mode 100644
-index dff4bb95909145d4d7677322458af92b48f39371..0000000000000000000000000000000000000000
