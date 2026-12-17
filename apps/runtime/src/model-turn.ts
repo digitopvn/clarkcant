@@ -267,7 +267,7 @@ export interface ModelTurn {
   runningMs: (conversationId: string) => number | undefined;
 
   /**
-   * Stops every background worker this process started, answering how many there were.
+   * Stops remaining background workers, counting only cancellations this sweep starts.
    *
    * The other half of the emergency stop. A background request returns as soon as it is accepted, so this is the only
    * reference to a worker nobody is awaiting — without it a stop would reach the foreground and leave the rest
@@ -1546,6 +1546,7 @@ export async function createModelTurn(options: {
   const turns = new Map<string, Turn>();
   // Keep a stop handle per worker, including sessions started without a supervisor ID.
   const backgroundStops = new Set<(reason: string) => Promise<void>>();
+  const drainingWorkers = new Set<Promise<void>>();
   async function stopBackground(reason: string) {
     const workers = [...backgroundStops];
     await Promise.all(workers.map((stop) => stop(reason)));
@@ -3257,12 +3258,13 @@ export async function createModelTurn(options: {
       });
       // The supervisor and the emergency backstop can reach the same worker in one turn.
       // Keep the first reason and let shutdown join the abort before releasing the session.
-      let stopping: Promise<void> | undefined;
       const release = () => disposeSession(handle.sessionId).catch(() => undefined);
       const stop = (reason: string): Promise<void> => {
-        stopping ??= adapter.abort(handle.sessionId, reason).catch(() => undefined)
-          .then(release).finally(() => backgroundStops.delete(stop));
-        return stopping;
+        if (!backgroundStops.delete(stop)) return Promise.resolve();
+        const draining = adapter.abort(handle.sessionId, reason).catch(() => undefined)
+          .then(release).finally(() => drainingWorkers.delete(draining));
+        drainingWorkers.add(draining);
+        return draining;
       };
       backgroundStops.add(stop);
       const onAbort = (): void => {
@@ -3277,6 +3279,7 @@ export async function createModelTurn(options: {
         await adapter.prompt(handle.sessionId, promptForTurn({ text: input.text, ...(data === "" ? {} : { data }) }));
         // A prompt that settles quietly after an abort is still a stopped run, not a result to report.
         signal?.throwIfAborted();
+        if (!backgroundStops.has(stop)) throw new DOMException("The background worker was stopped.", "AbortError");
         // Pi can resolve a failed prompt after streaming partial text. Only a successful run may publish its reply.
         // Provider diagnostics can echo credentials. The conversation and inbox persist this message.
         if (providerFailed) throw new Error(language() === "vi"
@@ -3285,10 +3288,7 @@ export async function createModelTurn(options: {
       } finally {
         signal?.removeEventListener("abort", onAbort);
         unsubscribe();
-        if (!stopping) {
-          backgroundStops.delete(stop);
-          void release();
-        }
+        if (backgroundStops.delete(stop)) void release();
       }
       return said.trim();
     },
@@ -3384,6 +3384,7 @@ export async function createModelTurn(options: {
       }
       turns.clear();
       await stopBackground("node đang tắt");
+      await Promise.all(drainingWorkers);
     },
   };
 }

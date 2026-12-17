@@ -9,7 +9,9 @@ import type { ConversationId, Instant, Principal } from "@clarkcant/contracts";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import {
   type Database,
+  closeDatabase,
   getSecretMetadata,
+  listAuditEvents,
   migrate,
   nodeStoreSecretBackend,
   openDatabase,
@@ -19,7 +21,8 @@ import {
 import { createModelTurn } from "../src/model-turn.ts";
 import { createSecretBroker } from "../src/secret-broker.ts";
 import { describeCommandOutcome, runCommand, stopRunningCommands } from "../src/run-command.ts";
-import { WorkAbort } from "../src/work-supervisor.ts";
+import { performEmergencyStop } from "../src/application/emergency-stop.ts";
+import { createWorkSupervisor, WorkAbort } from "../src/work-supervisor.ts";
 
 /**
  * Stopping work, and writing down what happened.
@@ -103,7 +106,7 @@ describe("stopping a background worker", () => {
     expect(adapter.disposed).toEqual([sessionId]);
     expect(await turn.stopBackgroundSessions()).toBe(0);
     prompt.release();
-    await running;
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
     await turn.dispose();
     expect(adapter.aborted).toEqual([{ sessionId, reason: backstopReason }]);
     expect(adapter.disposed).toEqual([sessionId]);
@@ -126,14 +129,47 @@ describe("stopping a background worker", () => {
     prompt.release();
     // Let the prompt unwind while the provider still owns the cancellation.
     await setImmediate();
+    const repeated = turn.stopBackgroundSessions();
     const beforeDrain = { shutdownFinished, disposals: adapter.disposed.length };
     finishAbort();
     await Promise.all([stopped, backstop, shutdown]);
+    expect(await repeated).toBe(0);
 
     expect(adapter.aborted).toEqual([{ sessionId, reason: first === "supervisor" ? reason.message : backstopReason }]);
     expect(beforeDrain).toEqual({ shutdownFinished: false, disposals: 0 });
     expect(adapter.disposed).toEqual([sessionId]);
     expect(await turn.stopBackgroundSessions()).toBe(0);
+  });
+
+  it("counts supervised and independent cancellations once even when both sweeps overlap", async () => {
+    const db = openDatabase({ path: ":memory:" });
+    migrate(db);
+    const work = createWorkSupervisor();
+    const { turn, adapter, prompt, running } = await startWorker();
+    let finishAbort!: () => void;
+    adapter.holdAbort = new Promise<void>((resolve) => { finishAbort = resolve; });
+    const deps = {
+      db, work, turnControl: turn, nodeId: "n1", ownerPrincipalId: "p_owner", newId: () => "audit_stop",
+    };
+    try {
+      work.submitBackground({
+        conversationId: "c1", title: "supervised", requestText: "test",
+        run: (signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+      });
+      const first = performEmergencyStop(deps);
+      const repeat = performEmergencyStop(deps);
+      finishAbort();
+      const results = await Promise.all([first, repeat]);
+      expect(results.map(({ background }) => background)).toEqual([2, 0]);
+      expect(listAuditEvents(db, "p_owner").map(({ kind }) => kind)).toEqual(["stop"]);
+    } finally {
+      finishAbort();
+      prompt.release();
+      await running.catch(() => undefined);
+      await turn.dispose();
+      await work.drain(1000);
+      closeDatabase(db);
+    }
   });
 
   it("leaves a completed worker alone on stop and shutdown", async () => {

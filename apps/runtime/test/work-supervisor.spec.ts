@@ -89,6 +89,20 @@ describe("the work supervisor admits background work against a per-node limit", 
     expect(states[b.workId]).toBe("running");
   });
 
+  it("counts a running worker and a queued worker only once across overlapping stops", async () => {
+    const supervisor = createWorkSupervisor({ now: () => AT, backgroundLimit: () => 1 });
+    const first = heldRun();
+    const second = heldRun();
+    submit(supervisor, "conv-a", first.run);
+    submit(supervisor, "conv-a", second.run);
+
+    expect(supervisor.cancelBackground()).toBe(2);
+    expect(supervisor.cancelBackground("shutdown")).toBe(0);
+    await flush();
+    expect(first.aborted()).toMatchObject({ cause_: "stopped" });
+    expect(supervisor.background()).toMatchObject({ running: 0, queued: 0 });
+  });
+
   it("refuses in words when the queue is full, and names what is running", () => {
     const supervisor = createWorkSupervisor({ now: () => AT, backgroundLimit: () => 1, queueLimit: 1 });
     submit(supervisor, "conv-a", heldRun().run);
