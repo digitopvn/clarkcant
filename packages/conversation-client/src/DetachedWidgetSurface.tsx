@@ -69,6 +69,13 @@ export interface DetachedBridge {
   reportPerform?: DetachedFrameBridge["reportPerform"];
 }
 
+// The relay omits HTTP status. Only explicit refusals of the graph write establish that nothing changed.
+const GRAPH_REFUSALS = new Set([
+  "ACTION_UNBOUND", "ACTION_UNKNOWN", "BINDING_STALE", "INSTANCE_UNKNOWN", "INVALID_INPUT", "INVALID_SCHEMA",
+  "INVOCATION_KEY_REUSED", "NOT_AUTHORIZED", "POLICY_REFUSED", "REVISION_MISMATCH", "STATE_CONFLICT",
+  "TURN_IN_PROGRESS", "UNSUPPORTED_ACTION",
+]);
+
 /** The bridge, when it carries every relay a frame needs. */
 function frameBridge(bridge: DetachedBridge): DetachedFrameBridge | undefined {
   const { frameRead, saveState, publishSemantic, devSession, artifacts, jobs, tokens, onPackagesChanged, onPerform, reportPerform } = bridge;
@@ -448,10 +455,10 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
         view={view}
         title={loaded.title}
         busy={busy}
-        onIntent={(intent, onRefused) => {
+        onIntent={(intent, onSettled) => {
           const action = actionForIntent(live.spec.actions, intent);
           if (action === undefined) {
-            onRefused?.();
+            onSettled?.("refused");
             setNotice(t("widgets.detached.actionDetached"));
             return;
           }
@@ -474,11 +481,19 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
               .then((answer) => {
                 if (pressed) setBusy(false);
                 const revision = (answer.result as { revision?: unknown } | undefined)?.revision;
-                if (answer.ok && typeof revision === "number") queue.current.revision = revision;
-                if (!answer.ok) {
-                  onRefused?.();
+                if (answer.ok && typeof revision === "number" && Number.isSafeInteger(revision)) {
+                  queue.current.revision = revision;
+                  onSettled?.("accepted");
+                } else if (!answer.ok) {
+                  onSettled?.(GRAPH_REFUSALS.has(answer.code ?? "") ? "refused" : "unknown");
                   setNotice(answer.refused ?? t("widgets.detached.serverRefused"));
+                } else {
+                  onSettled?.("unknown");
                 }
+              }, (cause: unknown) => {
+                if (pressed) setBusy(false);
+                onSettled?.("unknown");
+                setNotice(cause instanceof Error ? cause.message : t("widgets.detached.serverRefused"));
               }),
           );
         }}

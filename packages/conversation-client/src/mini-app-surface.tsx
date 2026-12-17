@@ -114,13 +114,28 @@ interface PicturePick {
   selectedIndex: number;
 }
 
+type PickOutcome = "accepted" | "refused" | "unknown";
+
+/**
+ * Both live hosts send graph events in order. Keep the newest click first, then earlier pending clicks and
+ * the last accepted one. A refusal removes just its own click. A lost answer makes older choices unreliable.
+ */
+export function settlePicturePick(current: PicturePick[], pick: PicturePick, outcome: PickOutcome): PicturePick[] {
+  const index = current.indexOf(pick);
+  if (index === -1) return current; // The person already cleared or left this place.
+  if (outcome === "refused") return current.filter((entry) => entry !== pick);
+  return current.filter((entry, i) =>
+    entry.sectionId !== pick.sectionId || i < index || (entry === pick && outcome === "accepted"),
+  );
+}
+
 export interface MiniAppSurfaceProps {
   view: CompositeSurfaceView;
   title?: string | undefined;
   /** Last local graph event covered by a completed live read, including any refused writes. */
   graphReadThrough?: number;
-  /** Every leaf interaction reports here. The container performs no effect itself. */
-  onIntent?: ((intent: SurfaceIntent, onRefused?: () => void) => void) | undefined;
+  /** Report the result of a mapped picture pick. A callback invoked without an argument still means refusal. */
+  onIntent?: ((intent: SurfaceIntent, onSettled?: (outcome?: PickOutcome) => void) => void) | undefined;
   /** Resolves an imported image reference to a fetchable URL. */
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
   /** Set while a change is in flight, so a control can be disabled rather than double-submitted. */
@@ -238,14 +253,15 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     });
     if (!outcome.ok) return;
     setLocal({ storedKey, values: outcome.values });
-    let onRefused: (() => void) | undefined;
+    const send = !readOnly && graphBound.has(section.sectionId) ? onIntent : undefined;
+    let onSettled: ((outcome?: PickOutcome) => void) | undefined;
     if (event === "media.select" && typeof payload.selectedIndex === "number") {
       const mapped = graphRuleFor(graph, section.sectionId, event)?.steps.find((step) => step.op === "map-field");
       if (mapped !== undefined) {
         const pick = { sectionId: section.sectionId, key: mapped.key, value: outcome.values[mapped.key], selectedIndex: payload.selectedIndex };
-        setPicks((current) => [...current.filter((entry) => entry.sectionId !== section.sectionId), pick]);
-        // A delayed refusal must not undo a newer click, even on the very same picture.
-        onRefused = () => setPicks((current) => current.filter((entry) => entry !== pick));
+        // A snapshot has no pending writes. Its latest local choice replaces the previous one outright.
+        setPicks((current) => [pick, ...current.filter((entry) => send !== undefined || entry.sectionId !== section.sectionId)]);
+        onSettled = (outcome = "refused") => setPicks((current) => settlePicturePick(current, pick, outcome));
       }
     }
     const fed = graphFeedsReading(graph, outcome.changed);
@@ -261,9 +277,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         return next;
       });
     }
-    if (!readOnly && graphBound.has(section.sectionId)) {
-      onIntent?.({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, onRefused);
-    }
+    send?.({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, onSettled);
   };
 
   if (view.tombstone != null) {

@@ -11,6 +11,7 @@ import {
   actionForIntent,
   composedImageRefs,
   emitSurfaceIntent,
+  settlePicturePick,
   surfaceGraph,
 } from "../src/mini-app-surface.tsx";
 import { SurfaceViewScope, SurfaceViewStoreProvider, createSurfaceViewStore, surfaceViewKey } from "../src/surface-view-state.tsx";
@@ -137,6 +138,26 @@ describe("routing a leaf's report", () => {
       expect(draw(away)).not.toContain('aria-label="East quay" aria-pressed="true"');
       expect(draw("quay")).not.toContain('aria-pressed="true"');
     }
+  });
+
+  it("keeps newer clicks ahead of late answers and rolls back only to an accepted photo", () => {
+    const first = { sectionId: "gallery", key: "place", value: "quay", selectedIndex: 2 };
+    const second = { ...first, selectedIndex: 0 };
+    const third = { ...second };
+    const sibling = { ...first, sectionId: "carousel" };
+    const pending = [third, second, first, sibling];
+    const accepted = settlePicturePick(pending, first, "accepted");
+    const refused = settlePicturePick(accepted, second, "refused");
+    expect(refused[0]).toBe(third);
+    expect(settlePicturePick(refused, third, "refused")).toEqual([first, sibling]);
+    expect(settlePicturePick(refused, third, "accepted")).toEqual([third, sibling]);
+    const uncertain = settlePicturePick(accepted, second, "unknown");
+    expect(uncertain).toEqual([third, sibling]);
+    expect(settlePicturePick(uncertain, third, "refused")).toEqual([sibling]);
+    // A clear followed by a fresh pick of the same picture starts a new selection.
+    const fresh = [{ ...first }];
+    expect(settlePicturePick(fresh, first, "accepted")).toBe(fresh);
+    expect(settlePicturePick(fresh, first, "refused")).toBe(fresh);
   });
 
   it("runs the graph a surface declares, or the one its search box implies on a surface stored before graphs", () => {

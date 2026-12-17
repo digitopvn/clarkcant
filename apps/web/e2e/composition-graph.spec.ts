@@ -430,6 +430,56 @@ test.describe("a map linked to survey costs", () => {
     await history.locator("[data-map-select='hanoi']").tap();
     await expect(costs(history)).toHaveText([/Vé tàu/u]);
     await expect(pressed).toHaveCount(0);
+
+    await test.step("only a definite refusal restores the last accepted photo for the same city", async () => {
+      const { live, pin } = await openSurvey(page, history);
+      const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
+      const saved = page.waitForResponse(LIVE_ROUTE);
+      await live.getByRole("button", { name: "Hà Nội xa" }).tap();
+      expect((await saved).status()).toBe(200);
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+
+      const pick = await holdNext(page, ACTION_ROUTE);
+      const refused = page.waitForResponse(ACTION_ROUTE);
+      const refreshed = page.waitForResponse(LIVE_ROUTE);
+      try {
+        await live.getByRole("button", { name: "Hà Nội gần" }).tap();
+        const press = await pick.started;
+        await expect(chosen).toHaveAccessibleName("Hà Nội gần");
+        // Another client saves the original picture again, making the pending pick stale.
+        const other = await request.post(press.url(), {
+          headers,
+          data: {
+            ...(press.postDataJSON() as Record<string, unknown>),
+            invocationId: randomUUID(),
+            input: { event: "media.select", payload: { selectedIndex: 2 } },
+          },
+        });
+        expect(other.status()).toBe(200);
+      } finally {
+        pick.release();
+      }
+      expect((await refused).status()).toBe(409);
+      expect((await refreshed).status()).toBe(200);
+      await expect(pin.locator("[data-live-notice]")).toBeVisible();
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+      await expect(costs(live)).toHaveText([/Vé tàu/u]);
+
+      // The next write really lands. Without its reply, the saved city alone cannot confirm either photo.
+      await page.route(ACTION_ROUTE, async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort();
+      }, { times: 1 });
+      const afterLoss = page.waitForResponse(LIVE_ROUTE);
+      await live.getByRole("button", { name: "Hà Nội gần" }).tap();
+      expect((await afterLoss).status()).toBe(200);
+      await expect(chosen).toHaveCount(0);
+      await expect(costs(live)).toHaveText([/Vé tàu/u]);
+      await pin.locator("[data-close-live]").tap();
+      await expect(pin).toHaveCount(0);
+    });
+
     expect(toRemove).toMatch(/^\/images\//u);
     expect((await request.delete(GATEWAY + toRemove, { headers })).status()).toBe(200);
     await page.reload();
