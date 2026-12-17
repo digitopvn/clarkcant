@@ -39,7 +39,10 @@ export function websiteRetakeTurn(
       }
       return unavailable;
     }
-    if (!asked || asked === "clarify" || "dashboardRetry" in asked || !parsed.success || !taskDispatch ||
+    if (asked === "clarify") return { text: en
+      ? "No retake started. Keep one pair open and type “Retake screenshot” followed by 1 or 2. You can add “without the sidebar”. To try by voice, reopen the mic first."
+      : "Chưa chụp lại. Hãy mở một cặp ảnh và gõ “Chụp lại ảnh” kèm số 1 hoặc 2. Bạn có thể thêm “bỏ thanh bên”. Nếu muốn nói lại, hãy bật lại mic trước." };
+    if (!asked || "dashboardRetry" in asked || !parsed.success || !taskDispatch ||
       principalId !== services.runtime.identity.ownerPrincipalId) return clarify;
     const { messageId, conversationId } = message;
     const review = parsed.data;

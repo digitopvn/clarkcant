@@ -70,7 +70,7 @@ export function websiteRetakeIntent(text: string) {
 function numberedRetake(command: string): { index: 0 | 1; withoutSidebar: boolean; chartOnly?: true } | "clarify" | undefined {
   if (/^(?:retake(?: the)?|chụp lại)$/u.test(command)) return "clarify";
   if (!/^(?:retake (?:the )?(?:screen ?shot|shot|image|photo|picture|first|second|number|#?\d)|chụp lại (?:ảnh|hình|số|screen ?shot|thứ|#?\d))/u.test(command)) return;
-  const sidebarSuffix = /,? (?:without (?:the )?side ?bar|omit (?:the )?side ?bar|bỏ (?:thanh bên|sidebar)|không lấy (?:thanh bên|sidebar))$/u;
+  const sidebarSuffix = /,? (?:without (?:the )?side ?bar|omit (?:the )?side ?bar|(?:bỏ|không lấy) (?:thanh bên|side ?bar))$/u;
   const beforeSidebar = command.replace(sidebarSuffix, "");
   const request = beforeSidebar.replace(/,? (?:(?:only|just) the chart|(?:the )?chart only|chỉ lấy biểu đồ)$/u, "");
   const match = /^(?:retake (?:the )?(?:screen ?shot |shot |image |picture )?(?:number )?#?([12]|one|two)|retake (?:the )?(first|second) (?:screen ?shot|shot|image|picture)|chụp lại (?:(?:ảnh|hình)(?: màn hình)? |screen ?shot )?(?:thứ |số )?#?([12]|một|hai|nhất))$/u.exec(request);

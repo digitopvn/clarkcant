@@ -154,6 +154,8 @@ In source builds with this preview, say or type “Take a screenshot of the Atla
 
 For up to two images, ask “Take some screenshots of the Atlas website.” Only a request for multiple website screenshots triggers a [guide lookup](../apps/runtime/src/project-website.ts). Clark uses the first eligible inline Markdown link in the README to a public guide on the same HTTPS origin, such as `https://atlas.example/guides/setup`. If the guide is missing or fails to produce a distinct image, you may get just the homepage. Asking specifically for the homepage always limits capture to that page.
 
+You can pause before “and” or “for”, as in “Take a few screenshots of the Atlas website, and the dashboard, for the README.” Keep the project name intact. If a retake is unclear, leave the pair visible, reopen the mic and say “Retake screenshot two without the sidebar.” You can also type it.
+
 The report distinguishes a missing guide link from a guide image Clark could not verify. A public capture leaves any requested dashboard and README work to separate steps.
 
 Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Public capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.

@@ -26,6 +26,7 @@ import {
 const { it, settled } = trackedTests(45_000);
 const conversationId = conversationIdSchema.parse("conv_website");
 const request = "Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.";
+const paused = "Chụp một vài screenshot của Multix website, và Multix dashboard, để đưa vào Read Me.";
 const sharedName = "Chụp vài ảnh website và dashboard của Multix để đưa vào README.";
 const sharedNameVi = "Chụp vài ảnh trang web và bảng điều khiển của Multix để đưa vào README.";
 let root: string;
@@ -247,6 +248,34 @@ it("enables a private handoff only for the original explicit dashboard request",
   expect(asks(request)).toBeUndefined();
 });
 
+it("keeps the same capture scope across pauses between complete clauses", () => {
+  index();
+  index("Atlas");
+  for (const surface of ["voice", "composer"] as const) {
+    for (const text of [
+      paused,
+      "Chụp vài ảnh web site, và bảng điều khiển của Multix, để thêm vào README.",
+      "Take a few screen shots of the Multix web site, and the dashboard, for the README.",
+    ]) {
+      const id = message(text, { surface });
+      expect(captureRequest(projects, conversationId, principalId, id, "Multix"), text)
+        .toMatchObject({ multiple: true, dashboard: true, readme: true });
+      expect(requested(id, "Atlas")).toBeUndefined();
+    }
+  }
+  for (const text of [
+    "Chụp vài ảnh Multix website, và Atlas dashboard, để đưa vào README.",
+    "Chụp vài ảnh Multix website, không chụp dashboard, để đưa vào README.",
+    "Chụp vài ảnh Multix website, và Multix dashboard? Để đưa vào README.",
+    "Chụp vài ảnh Multix website, và Multix dashboard, để đưa vào README, rồi chia sẻ.",
+    "Take screenshots of Multix web site, or the dashboard, for the README.",
+    "Take screenshots of Multix web site, and the dashboard, for the README?",
+    "Take screenshots of Mul,tix website, and the dashboard.",
+  ]) expect(requested(message(text)), text).toBeUndefined();
+  index("Multix Web");
+  expect(requested(message("Take a screenshot of the Multix web site."))).toBeUndefined();
+});
+
 it("binds both views to one exact trailing Vietnamese project name in voice and chat", () => {
   index();
   index("Atlas");
@@ -318,6 +347,7 @@ it("binds a correction to the exact person request and deduplicates across surfa
   const id = message(retakeText);
   const taskId = resolve(id);
   expect(taskId).toMatch(/^task_[a-f0-9]{64}$/u);
+  expect(resolve(message("Chụp lại hình thứ hai, bỏ Side Bar.", { surface: "voice" }))).toBe(taskId);
   expect(resolve(message("Retake the second screenshot without the sidebar.", { surface: "voice" }),
     { ...change, review: { ...review, revision: "reopened" } })).toBe(taskId);
   expect(resolve(id, { ...change, index: 0 })).toBeUndefined();
@@ -370,6 +400,11 @@ it("clarifies missing, malformed and unknown selections on both message routes a
     conversationId, text: retakeText, at: services.conductor.now(), websiteReview: review,
   });
   expect(answer.reply).toContain("Chưa chụp lại");
+  const unclear = await answerSpokenSentence(services, {
+    conversationId, text: "Chụp lại hình thứ hai, bỏ sải đề ba.", at: services.conductor.now(),
+  });
+  expect(unclear.reply).toContain("bỏ thanh bên");
+  expect(unclear.reply).toContain("bật lại mic");
   policy("media-capture", "deny");
   const denied = await answerSpokenSentence(services, {
     conversationId, text: retakeText, at: services.conductor.now(), websiteReview: review,
@@ -490,7 +525,7 @@ it("queues one review-only task for a mixed voice request, retaining neither a c
 });
 
 for (const [text, pair] of [
-  [request, true], ["Chụp vài ảnh trang web của Multix.", true],
+  [request, true], [paused, true], ["Chụp vài ảnh trang web của Multix.", true],
   [sharedName, true], [sharedNameVi, true], ["Chụp ảnh website và dashboard của Multix.", false],
   ["Chụp vài ảnh trang chủ và bảng điều khiển của dự án Multix.", false],
   ["Take some screenshots of the Multix website.", true],
