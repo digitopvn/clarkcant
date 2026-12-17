@@ -55,6 +55,27 @@ Với [#788](https://github.com/digitopvn/clarkcant/issues/788), hãy so sánh b
 
 Nếu bộ nhận dạng trả về từng từ riêng và cả hai tên đều phù hợp, [bộ chuẩn hóa](../packages/voice-adapters/src/transcript-normalizer.ts) giữ nguyên cụm từ. Nếu giới hạn từ vựng khiến chỉ còn chỗ cho một tên, cả hai đều bị loại khỏi danh sách dùng để sửa. Nhà cung cấp cũng có thể trả về tên viết liền đã phân biệt hoa thường. Clark giữ nguyên cách viết đó. Ghi nhận riêng trường hợp này vì chữ hoa trong bản chép lời chưa đủ để xác định tệp hay tên mà người nói muốn chọn. Bài thử mở Cài đặt qua mic ở trên không kiểm tra tình huống này.
 
+### Đặt thêm tên gọi cho dự án
+
+Trong cuộc trò chuyện trên máy, gõ `@` rồi chọn một dự án Git được phép từ danh sách gợi ý. Sau tên dự án
+vừa chọn, gõ `thêm tên gọi Đám Mây`. Gửi riêng tin nhắn này. Clark lưu tên trong chỉ mục dự án trên máy.
+Tên gọi có thể dùng để tra cứu và xác định dự án cho các thao tác sau này, kể cả hẹn giờ, và giúp nhận dạng
+trong phiên thoại mới. Thư mục vẫn giữ nguyên tên và quyền truy cập. Hãy chọn tên có thể lưu trong lịch sử
+hội thoại. Kết quả nhận dạng vẫn phụ thuộc vào nhà cung cấp.
+
+Chọn lại dự án và gõ `xem tên gọi`. Tải lại trang rồi kiểm tra danh sách. Để hoàn tác, chọn dự án và gõ
+`bỏ tên gọi Đám Mây` theo đúng cách viết trong danh sách. Việc gỡ tên có hiệu lực cho các lượt tra cứu sau
+và giữ nguyên tin nhắn trước đó. Không thể thêm tên mà dự án khác trong chỉ mục đã dùng.
+
+Nếu ổ lưu trữ ngắt kết nối trong lúc quét, máy vẫn giữ các tên đã lưu. Bạn có thể dùng lại các tên đó
+khi bản làm việc ban đầu trở lại trong thư mục được phép. Nếu đã gỡ hẳn dự án, gõ riêng
+`quên tên gọi dự án Đám Mây` mà không chọn dự án bằng @. Hãy gõ đúng tên đã lưu. Clark chỉ bỏ tên
+nếu tên đó khớp duy nhất với một dự án không còn truy cập được. Sau đó bạn có thể dùng lại tên này.
+
+Hãy chọn bản làm việc chính có thư mục `.git`. Bạn không thể quản lý tên gọi từ worktree liên kết.
+Nếu bạn thay bản làm việc hoặc thư mục Git, Clark tạm ngưng các tên đã lưu. Chọn dự án theo tên thư mục,
+xem danh sách rồi bỏ từng tên cũ. Chỉ thêm lại tên nếu bạn muốn dùng tên đó cho bản làm việc mới.
+
 ### Chọn cách viết theo số
 
 Trong dự án thử Atlas đã được cấp quyền và lập chỉ mục, lưu một tên vào `account.ts` và tên còn lại vào `legacy.ts`, rồi tạo commit trên nhánh cục bộ `dev`. Nhắc đến cả hai tên trong cuộc trò chuyện và mở phiên thoại mới. Nói “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.” Thử thêm câu “Fix get user ID in project Atlas on branch dev.”

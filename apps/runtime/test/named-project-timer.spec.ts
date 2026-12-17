@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { attachmentRefSchema, instantSchema, type Instant } from "@clarkcant/contracts";
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { fireDueTimers, handleUserMessage, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
 import { appendMessage, createConversation, getTask, listPersistentIntents, messageById, nextMessageSequence } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { png } from "./fixtures/selected-images.ts";
 import { createAutomationTools, type AutomationToolDeps } from "../src/automation-tools.ts";
+import { projectAliases } from "../src/project-aliases.ts";
 import { indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
 import { githubSelfLogins } from "../src/routes/github-signals.ts";
 import { scheduledProjectScope } from "../src/scheduled-project-scope.ts";
@@ -249,6 +251,22 @@ async function expectRefusal(deps: AutomationToolDeps, overrides: Record<string,
   expect(text).not.toContain(dir);
   expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true }), text).toEqual([]);
 }
+
+it("does not bind an alias to a replacement Git directory at the same path", async () => {
+  const name = "Đám Mây";
+  const target = { projectId, name: "Atlas", path: repository, repositoryId: managedRepositoryId(projectId, repository) };
+  expect(projectAliases(services.projects, target, { kind: "add", alias: name }).ok).toBe(true);
+  const text = request.replace("Atlas", name);
+  renameSync(join(repository, ".git"), join(dir, "prior-git"));
+  expect(indexRepository(repository)).toBe(projectId);
+  await expectRefusal(turn(text, "voice"), { project: name });
+  await refreshProjectIndex(services.projects, { full: true });
+  await expectRefusal(turn(text), { project: name });
+  const replacement = { ...target, repositoryId: managedRepositoryId(projectId, repository) };
+  expect(projectAliases(services.projects, replacement, { kind: "remove", alias: name }).ok).toBe(true);
+  expect(projectAliases(services.projects, replacement, { kind: "add", alias: name }).ok).toBe(true);
+  expect((await tool(turn(text, "voice")).execute({ ...timer, project: name })).text).toContain("Set up.");
+});
 
 function later(ms: number) {
   return instantSchema.parse(new Date(Date.parse(now) + ms).toISOString());

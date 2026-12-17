@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { disambiguate } from "@clarkcant/core";
 import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
-import { mentionsProject } from "./project-name.ts";
+import { mentionsProject, projectNameMatcher } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
@@ -389,7 +390,6 @@ export async function refreshProjectIndex(
   options: { full?: boolean; signal?: AbortSignal } = {},
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
-  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
@@ -410,11 +410,11 @@ export async function refreshProjectIndex(
     },
   });
 
+  // The walk yields. Read names and registrations once it finishes, before the synchronous write loop.
+  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const at = deps.now();
   let kept = 0;
   for (const project of scan.projects) {
-    // Read again at write time when the snapshot misses: the walk yields, so a project indexed on request can land
-    // after the snapshot was taken, and a fresh id for its path would break the (node_id, path) constraint.
     const existing = known.get(project.path) ?? findProjectByPath(deps.db, deps.nodeId, project.path);
     // Incremental: a directory whose mtime has not moved is already indexed, and re-writing it would
     // churn the search index for nothing. A name or marker change moves the directory's mtime.
@@ -428,6 +428,7 @@ export async function refreshProjectIndex(
       path: project.path,
       name: project.name,
       aliases: existing?.aliases ?? [],
+      ...(existing?.aliasRepositoryId === undefined ? {} : { aliasRepositoryId: existing.aliasRepositoryId }),
       gitRemote: project.gitRemote,
       markers: project.markers,
       kind: project.kind,
@@ -520,15 +521,18 @@ function* cachedProjectMatches(deps: ProjectFinderDeps, query: string, size: num
   }
 }
 
+type CandidateMatch = { candidate: ProjectCandidate; names: string[]; aliasRepositoryId: string | undefined };
+
 function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery): {
   candidates: ProjectCandidate[];
+  matches: CandidateMatch[];
   recovery: Exclude<ProjectResolution, { status: "resolved" }> | undefined;
 } {
   const limit = input.limit ?? 8;
   const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
   const probeLimit = Math.max(64, window);
   const roots = deps.roots();
-  const available: { candidate: ProjectCandidate; names: string[] }[] = [];
+  const available: CandidateMatch[] = [];
   type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
   const staleNames = new Map<string, Refusal>();
   let probes = 0;
@@ -539,6 +543,7 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
     if (probes >= probeLimit) {
       return {
         candidates: [],
+        matches: [],
         recovery: {
           status: "ask-for-directory",
           question: "Tui chưa kiểm tra được hết các thư mục khớp. Bạn cho tui đường dẫn thư mục cần dùng được không?",
@@ -556,8 +561,20 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
       }
       // A lexical refusal did no filesystem work. It must not consume the probe budget.
       if (!roots.some((root) => isWithinRoot(root, project.path))) continue;
+    } else if (!aliasBindingCurrent(project)) {
+      // A stale full-text hit can have come from an alias. Only the directory's own name survives.
+      const [canonical, ...aliases] = names;
+      const refusal = { status: "rejected", code: "PROJECT_UNKNOWN", message: "the project checkout changed" } as const;
+      for (const alias of aliases) if (mentionsProject(input.query, alias)) staleNames.set(alias, refusal);
+      if (canonical && mentionsProject(input.query, canonical)) {
+        available.push({
+          candidate: toCandidate(checked.root, project, score, how), names: [canonical], aliasRepositoryId: undefined,
+        });
+      }
     } else {
-      available.push({ candidate: toCandidate(checked.root, project, score, how), names });
+      available.push({
+        candidate: toCandidate(checked.root, project, score, how), names, aliasRepositoryId: project.aliasRepositoryId,
+      });
     }
     probes++;
     if (available.length >= window) break;
@@ -571,9 +588,10 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
   const candidates = rankProjectCandidates(current.map((item) => item.candidate)).slice(0, limit);
   for (const [name, refusal] of staleNames) {
     if (current.some((item) => item.names.includes(name))) continue;
-    if (candidates.length === 0) return { candidates, recovery: refusal };
+    if (candidates.length === 0) return { candidates, matches: current, recovery: refusal };
     return {
       candidates,
+      matches: current,
       recovery: {
         status: "clarify",
         question: "Bạn muốn dùng thư mục nào?",
@@ -581,7 +599,7 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
       },
     };
   }
-  return { candidates, recovery: candidates.length === 0 ? rejected : undefined };
+  return { candidates, matches: current, recovery: candidates.length === 0 ? rejected : undefined };
 }
 
 function toCandidate(
@@ -650,6 +668,23 @@ export function rankProjectCandidates(candidates: readonly ProjectCandidate[]): 
   });
 }
 
+/** Call after confirming the path is inside the approved roots. Older imported names
+ * without a checkout binding retain their existing semantics. */
+export function aliasBindingCurrent(project: ProjectRecord): boolean {
+  if (project.aliasRepositoryId === undefined) return true;
+  try {
+    return lstatSync(join(project.path, ".git")).isDirectory() &&
+      managedRepositoryId(project.projectId, project.path) === project.aliasRepositoryId;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesProjectName(project: ProjectRecord, name: string): boolean {
+  const key = name.normalize().toLowerCase();
+  return [project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === key);
+}
+
 export type ProjectVerification =
   | { ok: true; project: ProjectRecord }
   | { ok: false; code: "PROJECT_UNKNOWN" | "PATH_MISSING" | "OUTSIDE_APPROVED_ROOTS" | "LEASED"; message: string };
@@ -672,7 +707,7 @@ export function verifyProjectLocation(deps: ProjectFinderDeps, projectId: string
     return checked.code === "NOT_A_DIRECTORY" ? { ...checked, code: "PATH_MISSING" } : checked;
   }
 
-  return { ok: true, project };
+  return { ok: true, project: aliasBindingCurrent(project) ? project : { ...project, aliases: [] } };
 }
 
 /** Starting a session also requires the source checkout to be free of other writers. */
@@ -704,6 +739,20 @@ export type ProjectResolution =
   | { status: "clarify"; question: string; options: string[] }
   | { status: "ask-for-directory"; question: string }
   | { status: "rejected"; code: string; message: string };
+
+// The selector sees directory labels, never the local evidence behind an alias.
+// A full-text hit can also come from part of an alias, without an exact mention.
+function aliasEvidence(matches: CandidateMatch[], candidates: ProjectCandidate[], query: string) {
+  const mentions = projectNameMatcher(query);
+  return matches.flatMap(({ candidate, names: [canonical, ...aliases], aliasRepositoryId }) => {
+    if (!aliases.length || candidate.how === "recent" || !candidates.includes(candidate)) return [];
+    const mentioned = aliases.filter(mentions);
+    // "Atlas Nimbus" can name an alias of Atlas. A mention of Atlas alone still
+    // works independently of its aliases, including when they are suspended.
+    if (canonical && mentions(canonical) && mentioned.every((name) => canonical.includes(name))) return [];
+    return [{ id: candidate.id, aliasRepositoryId, names: mentioned.length ? mentioned : aliases, mentioned }];
+  });
+}
 
 /**
  * A path the user typed, if their words contain one.
@@ -854,9 +903,40 @@ export async function resolveProject(
     };
   }
 
+  const aliases = aliasEvidence(result.matches, candidates, usableIntent);
+  const recheckAliases = (): Exclude<ProjectResolution, { status: "resolved" }> | undefined => {
+    if (!aliases.length) return undefined;
+    const current = currentProjectCandidates(deps, query);
+    if (current.recovery) return current.recovery;
+    for (const original of aliases) {
+      const match = current.matches.find(({ candidate }) => candidate.id === original.id);
+      if (!match || match.candidate.how === "recent" || match.aliasRepositoryId !== original.aliasRepositoryId ||
+          !original.names.every((name) => match.names.includes(name, 1))) {
+        return {
+          status: "rejected",
+          code: "PROJECT_UNKNOWN",
+          message: "The project alias or checkout changed. Choose the project again.",
+        };
+      }
+      for (const name of original.mentioned) {
+        const sameName = current.matches.filter((item) => item.names.includes(name));
+        if (sameName.length > 1) {
+          return {
+            status: "clarify",
+            question: "Bạn muốn dùng thư mục nào?",
+            options: sameName.slice(0, 5).map((item) => item.candidate.relPath),
+          };
+        }
+      }
+    }
+    return undefined;
+  };
+
   const pick = (id: string, mode: ProjectResolutionMode): ProjectResolution => {
     const verified = verifyProject(deps, id);
     if (!verified.ok) return { status: "rejected", code: verified.code, message: verified.message };
+    const changed = recheckAliases();
+    if (changed) return changed;
     return {
       status: "resolved",
       project: verified.project,
@@ -900,12 +980,14 @@ export async function resolveProject(
         kind: candidate.kind,
         markers: candidate.markers,
       })),
-      verify: (id) => verifyProject(deps, id).ok,
+      verify: (id) => verifyProject(deps, id).ok && !recheckAliases(),
     });
     if (decision.status === "selected") {
       const chosen = candidates.find((candidate) => candidate.id === decision.id);
       return chosen === undefined ? pick(decision.id, "jev") : resolve(chosen, "jev");
     }
+    const changed = recheckAliases();
+    if (changed) return changed;
     // The roots may have changed while the selector was deciding. A clarification also
     // discloses directory names, so check each option again before handing it to the caller.
     for (const candidate of candidates) {

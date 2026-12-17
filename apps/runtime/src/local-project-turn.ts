@@ -2,7 +2,7 @@ import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
-import { indexedProjectIdAtLocation, relativePaths, type ProjectFinderDeps } from "./project-finder.ts";
+import { indexedProjectIdAtLocation, matchesProjectName, relativePaths, type ProjectFinderDeps } from "./project-finder.ts";
 import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
 
@@ -38,9 +38,7 @@ export function projectCorrection(
 }
 
 function namedProjects(projects: ProjectFinderDeps, name: string) {
-  const key = name.normalize().toLowerCase();
-  return listProjects(projects.db, projects.nodeId, -1).filter((project) =>
-    [project.name, ...project.aliases].some((candidate) => candidate.normalize().toLowerCase() === key));
+  return listProjects(projects.db, projects.nodeId, -1).filter((project) => matchesProjectName(project, name));
 }
 
 function localCorrectionLocation(projects: ProjectFinderDeps, words: string) {
@@ -51,7 +49,7 @@ function localCorrectionLocation(projects: ProjectFinderDeps, words: string) {
     const matches = path ? [] : namedProjects(projects, name);
     const id = path ? indexedProjectIdAtLocation(projects, name) : matches.length === 1 ? matches[0]?.projectId : undefined;
     const project = id && verifiedLocalCheckout(projects, id);
-    return project ? relativePaths(projects, project.path) : undefined;
+    return project && (path || matchesProjectName(project, name)) ? relativePaths(projects, project.path) : undefined;
   } catch {
     // A checkout can disappear between the directory and metadata checks.
     return;

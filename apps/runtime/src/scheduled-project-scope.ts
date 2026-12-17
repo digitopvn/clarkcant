@@ -11,7 +11,7 @@ import { managedRepositoryId } from "@clarkcant/project-work";
 import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery, getTask, listProjects, messageById, oneRow } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
-import { verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
+import { matchesProjectName, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import { projectTarget } from "./project-name.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 
@@ -58,7 +58,7 @@ export function namedTimerProject(
   const target = projectTarget(text, listProjects(projects.db, projects.nodeId, -1));
   if (!target || (name !== undefined && normalize(name.trim()) !== normalize(target.name))) return;
   const project = verifiedLocalCheckout(projects, target.project.projectId);
-  if (!project) return;
+  if (!project || !matchesProjectName(project, target.name)) return;
   return { name: target.name, projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
 }
 

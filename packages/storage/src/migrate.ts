@@ -1849,6 +1849,15 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 47,
+    name: "project_alias_repository",
+    reversible: true,
+    up(db) {
+      // A path can be reused by a different checkout. Older aliases have no recorded repository identity.
+      db.exec("ALTER TABLE project_index ADD COLUMN alias_repository_id TEXT");
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

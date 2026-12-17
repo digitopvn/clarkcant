@@ -55,6 +55,27 @@ For [#788](https://github.com/digitopvn/clarkcant/issues/788), compare the provi
 
 When the recognizer returns separate words, the [normalizer](../packages/voice-adapters/src/transcript-normalizer.ts) leaves the phrase alone if both names fit. If a vocabulary limit splits the pair, neither spelling should supply a correction. A provider can also return a single, already capitalized identifier. Clark keeps that spelling. Record this separately because capitalization in a transcript cannot establish which file or symbol the speaker intended. The Settings microphone test above does not exercise this case.
 
+### Give a project another name
+
+In the local conversation, type `@` and choose one approved Git project from the suggestions. After the chip,
+type `add project alias Blue Cloud`. Send this as a message on its own. Clark saves the spelling in the local
+project index. The name is available for future lookups and actions, including timers, and for recognition
+in a new voice session. This does not rename the folder or grant access. Use a name you are comfortable
+leaving in conversation history. Recognition still depends on the provider.
+
+Select the project again and type `list project aliases`. Reload and check the same list. To undo, select
+the project and type `remove project alias Blue Cloud` with the spelling shown. Removal changes future lookups
+and leaves earlier messages intact. A name already used by another indexed project cannot be added.
+
+If a drive is disconnected during a scan, saved names stay on this device. They become usable again
+when the original checkout returns under an approved root. If you retired the project, type
+`forget project alias Blue Cloud` alone without an @ mention. Use the exact spelling you saved.
+Clark only removes a unique saved name for an unavailable checkout. This frees the name for reuse.
+
+Choose the main checkout with a `.git` directory. A linked worktree cannot manage aliases. If you replace
+the checkout or its Git directory, Clark suspends the names you saved. Select the project by its folder name,
+list the old names and remove each one. Add a name again only if you want it to identify the new checkout.
+
 ### Choose a spelling by number
 
 In an approved, indexed test project called Atlas, commit one spelling in `account.ts` and the other in `legacy.ts` on the local branch `dev`. Mention both names in the conversation and start a fresh voice session. Say “Fix get user ID in project Atlas on branch dev.” Also try “Trong dự án Atlas sửa get user ID trên main, à không, nhánh dev.”

@@ -227,6 +227,41 @@ function demoGit(...args: string[]) {
   }).trim();
 }
 
+test("a local project alias follows the chosen repository across reload and can be removed", async ({ page }) => {
+  const metadata = join(DEMO, ".git");
+  mkdirSync(metadata);
+  try {
+    demoGit("init", "--initial-branch=main");
+    demoGit("add", ".");
+    demoGit("commit", "-m", "initial");
+    await openApp(page);
+    const reply = page.locator('.cc-row[data-role="assistant"]').last();
+    async function ask(command: string) {
+      await composer(page).fill("@demo");
+      await option(page, "demo-app").click();
+      await expect(page.locator('[data-reference-chip="demo-app"]')).toBeVisible();
+      await composer(page).press("End");
+      await page.keyboard.insertText(command);
+      await expect(composer(page)).toHaveValue("@demo-app " + command);
+      const sent = nextMessage(page);
+      await composer(page).press("Enter");
+      expect((await (await sent).response())?.status()).toBe(200);
+    }
+    await ask("thêm tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã thêm tên gọi “Đám Mây” cho demo-app");
+    await page.reload();
+    await ask("list project aliases");
+    await expect(reply).toContainText("Tên gọi của demo-app gồm “Đám Mây”");
+    await ask("bỏ tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã bỏ tên gọi “Đám Mây” cho demo-app");
+    await ask("xem tên gọi");
+    await expect(reply).toContainText("demo-app chưa có tên gọi khác");
+    expect(demoGit("status", "--porcelain")).toBe("");
+  } finally {
+    await rm(metadata, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 // Chromium keeps recording while Git checks the branch. The fixture treats each second of
 // PCM16 at 16 kHz as another utterance, which would interrupt the lookup.
 async function limitMicrophoneToOneUtterance(page: Page) {
