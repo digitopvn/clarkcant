@@ -39,7 +39,7 @@ export interface OrbProps extends OrbOptions {
   appearanceRevision?: string;
   /** Rendered size. The orb is round, so this is both width and height. */
   size: number;
-  /** Scale applied by the enclosing stage when the hero changes size without a window resize. */
+  /** Scale applied by the enclosing stage as the orb moves between the hero and the composer. */
   layoutScale?: number;
   /** Class applied alongside the orb's own, for the fallback background and layout. */
   className?: string;
@@ -154,7 +154,7 @@ export function Orb({
    */
   const effective: OrbOptions = { ...orbOptionsFromProfile(profile), ...options };
 
-  // The setup card can change the hero's scale after mount. A CSS transform leaves the canvas's layout
+  // Both the setup card and docking can change the orb's scale. A CSS transform leaves the canvas's layout
   // box unchanged, so ResizeObserver cannot tell us when to match its buffer to the new size on screen.
   const resizeRef = useRef<(() => void) | null>(null);
   useEffect(() => {

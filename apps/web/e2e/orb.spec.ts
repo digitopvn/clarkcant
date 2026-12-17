@@ -667,6 +667,38 @@ async function gpuFrames(page: Page): Promise<{ rate: number; frames: number; dr
 test.describe("the orb's frame budget follows what draws its WebGL", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
+  for (const renderer of ["gpu", "software"] as const) {
+    for (const motion of ["full", "reduced"] as const) {
+      test(`the ${renderer} orb matches its buffer when docking and returning with ${motion} motion`, async ({ page }) => {
+        if (motion === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
+        await withRenderer(page, renderer === "gpu" ? "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)" : "Google SwiftShader");
+        await openApp(page);
+        const stage = page.locator(".cc-stage-orb");
+        const orb = stage.locator("canvas[data-orb='gl']");
+        await expect(orb).toHaveAttribute("data-orb-renderer", renderer);
+        await expect(orb).toHaveAttribute("data-orb-motion", motion);
+        const canvas = await orb.evaluateHandle((element) => element);
+        const settledSize = async (docked: boolean) => {
+          await expect(stage).toHaveAttribute("data-docked", String(docked));
+          await heroSettled(page);
+          expect(await orb.evaluate((element, original) => element === original, canvas)).toBe(true);
+          const size = await heroBuffer(page);
+          expect(size.buffer).toBe(Math.round(size.shown * (renderer === "gpu" ? 1 : 0.5)));
+          return size;
+        };
+
+        const hero = await settledSize(false);
+        const composer = page.locator("[data-composer]");
+        await composer.fill("xin chào");
+        await composer.press("Enter");
+        expect((await settledSize(true)).shown).toBeGreaterThan(hero.shown);
+        await composer.fill("/new");
+        await composer.press("Enter");
+        expect(await settledSize(false)).toEqual(hero);
+      });
+    }
+  }
+
   test("drawn by the CPU, the orb keeps moving on a reduced frame and resolution budget", async ({ page }) => {
     mkdirSync(EVIDENCE, { recursive: true });
     await withRenderer(page, "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)");
