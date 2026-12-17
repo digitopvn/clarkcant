@@ -1036,8 +1036,8 @@ export function createRunCommandTool(
     description:
       "Run one shell command. Whether it runs immediately or waits for the user to approve the exact " +
       "command and folder depends on this node's execution policy, and the result of this call says which " +
-      "happened — read it before telling the user anything ran. For a named project, use find_project first. " +
-      "Pass its exact name, alias or displayed ~/ location in `where`. If unclear, ask which approved folder " +
+      "happened — read it before telling the user anything ran. Pass a known full project name or saved alias directly " +
+      "in `where`. Use find_project for discovery only. If unclear, ask which approved folder " +
       "to use and wait for a new message. Pass `cwd` only when you " +
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run.",
     parameters: {
@@ -1049,7 +1049,7 @@ export function createRunCommandTool(
         where: {
           type: "string",
           description:
-            "Exact project name, alias or ~/ location from find_project. The prefix is relative to an approved root.",
+            "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root.",
         },
         cwd: { type: "string", description: "An exact directory, when you already know one." },
         why: { type: "string", description: "One sentence for the card: what this is for." },

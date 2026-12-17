@@ -588,6 +588,46 @@ describe("the model turn applies the plan through the adapter", () => {
     }
   });
 
+  it("runs in the exact named folder on a voice turn even with a similar search result", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clark-where-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "command target" });
+    try {
+      const approved = join(root, "approved");
+      const projects = { ...services.projects, roots: () => [approved] };
+      for (const folder of ["Archive-notes", "Archive"]) {
+        const path = join(approved, folder);
+        mkdirSync(path, { recursive: true });
+        expect(indexDirectoryPath(projects, path).ok).toBe(true);
+      }
+      const { search, conductor } = services;
+      const command = `node -e "process.stdout.write('folder=' + require('node:path').basename(process.cwd()) + '!')"`;
+      const adapter = new CountingAdapter({ script: [{
+        callTool: { name: "run_command", params: { command, where: "Archive" } }, reply: "Done",
+      }] });
+      const turn = await createModelTurn({
+        env: ENV, cwd: approved, adapter,
+        extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
+          search, projects, beginProjectLookup, commandsForbidden, roots: projects.roots,
+          command: {
+            autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+            fallbackCwd: () => approved, newId: () => conductor.newId("run"),
+          },
+          resolveFolder: (intent) => resolveCommandFolder(projects, intent),
+        }),
+      });
+      const results: string[] = [];
+      await turn!.answer({
+        ...message, text: "Run the folder check in Archive", messageId: "m1",
+        onEvent: (event) => { if (event.type === "tool-end") results.push(event.result); },
+      });
+      expect(results).toHaveLength(1);
+      expect(results[0]).toContain("folder=Archive!");
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["run_command", "terminal_open"].flatMap((name) => [
     { name, where: "UnknownCheckout", channel: "voice" as const },
     { name, where: "Archive", channel: "voice" as const },
