@@ -198,6 +198,17 @@ node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 
 Để kiểm tra thêm thao tác hủy, hãy thêm `--decline-dashboard /đường/dẫn/tuyệt/đối/review.json` vào cuối lệnh trong cửa sổ dòng lệnh tương tác. Dùng cấu hình cục bộ ở trên và nhấn Enter ở cả hai lần hỏi để từ chối. Hãy kiểm tra cả hai lần cửa sổ dòng lệnh hỏi quyền. Lệnh kiểm tra hai báo cáo và xác minh cặp ảnh công khai còn nguyên. Nếu gặp lỗi trước khi hỏi quyền, máy cũng có thể báo chưa chia sẻ ảnh. Bước này chưa xác minh việc chụp sau khi đăng nhập.
 
+#### Kiểm tra từ lúc chụp trang công khai đến khi hoàn tác README
+
+Chọn một kho GitHub công khai mà bạn tin cậy. Kho cần có README.md được Git theo dõi ở thư mục gốc, trang chủ và trang hướng dẫn công khai riêng phù hợp với bước chụp lại ở trên. Cài Chromium cho Playwright và đăng nhập `gh` trước. Để trống hai cổng cục bộ 34815 và 36815. Từ thư mục gốc của ClarkCant, chạy [lệnh kiểm tra trên trình duyệt](../tools/probe-public-readme.mjs).
+
+```sh
+corepack pnpm build
+node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
+```
+
+Cờ này cho phép sao chép kho công khai vào thư mục tạm, quan sát, chụp ảnh, đính kèm, tạo bản nháp cục bộ và hoàn tác trong lần thử này. Nút tạm tắt Jev và cho phép ghi cục bộ trong môi trường kiểm tra riêng. Lệnh dùng ô soạn tin trên web để yêu cầu hai ảnh, đổi chỗ, chụp lại ảnh thứ hai không có thanh bên, đính kèm cả hai rồi gửi yêu cầu sửa README riêng. Lệnh đối chiếu mã băm của tệp trong bản nháp với ảnh chụp và kiểm tra ảnh hiển thị ở chiều rộng 1280 và 390 pixel, kể cả sau khi tải lại. Sau khi hoàn tác, lệnh kiểm tra lại cả hai thư mục Git và từng byte của README gốc. Kho sao chép và nút tạm được xóa. Lệnh in đường dẫn tới thư mục tạm chứa hai ảnh chụp phần xem trước công khai. Hãy mở ảnh để kiểm tra bố cục và độ rõ của chữ. Bước này chưa kiểm tra mô hình trò chuyện, giọng nói hay dashboard sau đăng nhập.
+
 ## 6. Computer Use trên macOS
 
 App phải dẫn user cấp Accessibility và capture-related permissions qua OS-supported flow. Không dùng computer tool tự bấm cấp quyền. Signing/update có thể ảnh hưởng TCC, phải test binary đúng distribution, không chỉ CLI trong terminal dev [R15–R16].

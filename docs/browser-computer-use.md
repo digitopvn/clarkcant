@@ -198,6 +198,17 @@ node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 
 To check cancellation as well, append `--decline-dashboard /absolute/path/to/review.json` in an interactive terminal. Use the local configuration above and press Enter at both prompts to decline. Verify both terminal prompts yourself. The probe checks the two reports and the unchanged public pair. A failure before the prompt can also produce a report without a shared image. This does not verify an authenticated capture.
 
+#### Verify a public capture through README Undo
+
+Choose a trusted public GitHub repository with a tracked root README.md, a homepage and a separate public guide that support the retake above. Install Chromium for Playwright and sign in to `gh` first. Leave loopback ports 34815 and 36815 free. From the repository root, run the [browser check](../tools/probe-public-readme.mjs).
+
+```sh
+corepack pnpm build
+node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
+```
+
+The flag allows a temporary public clone, observation, capture, attachment, a local draft and Undo for this run. The disposable node disables Jev and allows local writes only in this isolated test setup. The script uses the web composer to request two pictures, swap them, retake the second without the sidebar, attach the pair and send a separate README request. It compares the draft files with the capture digests and checks the rendered images at 1280 and 390 pixels, including after reload. After Undo it rechecks both Git directories and the original README bytes. The script removes the clone and node, leaving two public gallery screenshots in the temporary evidence directory it prints. Inspect those images for framing and legibility. This check does not use a chat model, voice or a signed-in dashboard.
+
 ## 6. Computer Use on macOS
 
 The app must guide the user to grant Accessibility and capture-related permissions through the OS-supported flow. Never use the computer tool to click through permission grants itself. Signing/updates can affect TCC; test the binary from the actual distribution, not only the CLI in a dev terminal [R15–R16].
