@@ -465,6 +465,19 @@ describe("a model proposing a layout through show_view", () => {
     expect(blocks.find((block) => block.type === "tool-activity")?.toolCallId).toBe(starts[1]);
   });
 
+  it("keeps separate captures when a provider reuses its first call ID across responses", async () => {
+    const calls = [showLayout(table, "toolcall-0"), showLayout(map, "toolcall-0"), showLayout(table, "toolcall-0")];
+    const run = (callTools: typeof calls) => runViews("msg_reused", new FakePiAdapter({ script: [{ callTools }] }));
+    const first = await run(calls);
+    const surfaces = first.filter((block) => block.type === "surface");
+    expect(new Set(surfaces.map((view) => view.snapshot.snapshotId)).size).toBe(3);
+    expect(new Set(first.filter((b) => b.type === "tool-activity").map((b) => b.toolCallId)).size).toBe(3);
+    const replay = await run(calls);
+    expect(replay.filter((block) => block.type === "surface")).toEqual(surfaces);
+    const mapOnly = await run([calls[1]!]);
+    expect(mapOnly.filter((block) => block.type === "surface")).toEqual([surfaces[1]]);
+  });
+
   it("replays SDK calls by identity even when they arrive in reverse order", async () => {
     const calls = [showLayout(table, "private".repeat(50) + "1"), showLayout(map, "private".repeat(50) + "2")];
     const run = (callTools: typeof calls) => runViews("msg_reordered", new FakePiAdapter({ script: [{ callTools }] }));

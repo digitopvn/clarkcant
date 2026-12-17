@@ -75,7 +75,7 @@ import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
-import { channelToolWords } from "./channels/channel-tool-gate.ts";
+import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
 import { type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, readStatedData } from "./stated-data.ts";
 import { type ContextReader, type ContextSource, readContextTool } from "./context-bundle.ts";
@@ -369,6 +369,7 @@ interface Turn {
   providerAttempt: number;
   /** Position within this attempt, for adapters that supply no call ID. */
   toolSequence: number;
+  toolOccurrences: Map<string, number>;
   unsubscribe: () => void;
   /** Aborted when the turn is stopped, so an in-flight build knows not to commit. */
   abort: AbortController;
@@ -816,11 +817,17 @@ type TurnTool = Omit<ToolDefinition, "execute"> & {
 };
 
 /** Keep provider input out of the 128-character receipt. A string ID and a numeric position never alias. */
-function toolReceipt(turn: Turn, name: string, sdkCallId?: string): string {
+function toolReceipt(turn: Turn, name: string, params: Record<string, unknown>, sdkCallId?: string): string {
   turn.toolSequence += 1;
   const { provider, id } = turn.withheld.runs;
-  const key = JSON.stringify([provider, id, turn.providerAttempt, name, sdkCallId || turn.toolSequence]);
-  return `${name.slice(0, 63)}-${createHash("sha256").update(key).digest("hex")}`;
+  // Some adapters synthesize IDs from a position that resets in every model response.
+  // Include the view request so a retry of one of those views still identifies it in isolation.
+  const key = canonicalJson([provider, id, turn.providerAttempt, name, sdkCallId || turn.toolSequence,
+    name === "show_view" ? params : null]);
+  const digest = createHash("sha256").update(key).digest("hex");
+  const occurrence = (turn.toolOccurrences.get(digest) ?? 0) + 1;
+  turn.toolOccurrences.set(digest, occurrence);
+  return `${name.slice(0, 51)}-${digest}-${occurrence}`;
 }
 
 /**
@@ -886,7 +893,7 @@ function withActivity(
       if (tool.name === "draft_readme_images") turn.imageScope = "readme";
       if (tool.name === "capture_project_homepage") turn.imageScope = "website";
       turn.toolsUsed.add(tool.name);
-      const toolCallId = toolReceipt(turn, tool.name, sdkCallId);
+      const toolCallId = toolReceipt(turn, tool.name, params, sdkCallId);
       const startedAt = new Date().toISOString() as Instant;
       // Text written before the call belongs above it, and the call belongs above whatever the model
       // says next: flushing here is what keeps the transcript in the order the turn actually ran.
@@ -1945,6 +1952,7 @@ export async function createModelTurn(options: {
       sessionAudience: "owner",
       providerAttempt: 0,
       toolSequence: 0,
+      toolOccurrences: new Map(),
       unsubscribe: () => {},
       abort: new AbortController(),
       conversationId,
@@ -2590,6 +2598,7 @@ export async function createModelTurn(options: {
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;
       turn.toolSequence = 0;
+      turn.toolOccurrences.clear();
       turn.abort = new AbortController();
       turn.stopped = false;
       turn.stopping = undefined;
