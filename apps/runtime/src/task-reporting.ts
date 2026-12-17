@@ -2,6 +2,7 @@ import type { Instant, MessageBlock } from "@clarkcant/contracts";
 
 import { getTask } from "@clarkcant/storage";
 
+import { offerDashboardReview } from "./dashboard-review.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
@@ -51,6 +52,11 @@ export function taskDispatchReports(
       const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
       appendHostReply(services, { conversationId, blocks: [report, ...(blocks ?? [])], at });
+      if (review && origin?.kind === "interactive" && origin.websiteCapture && !origin.websiteCapture.retake) {
+        void offerDashboardReview(services, taskId, conversationId, language).catch(() => {
+          process.stderr.write("The dashboard review could not be reported.\n");
+        });
+      }
       // The pointer for a person who is not looking at that conversation. A task with an effect whose outcome is unknown
       // is reported as that effect, under the same key: it is the one thing the person has to do something about, and
       // the effect sweep would otherwise say it a second time.

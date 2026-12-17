@@ -106,7 +106,7 @@ Khi **người dùng tiếp quản**, [trình điều khiển trình duyệt](..
 
 Thao tác đã gửi vẫn có thể có hiệu lực. Nếu trình điều khiển không xác minh được kết quả bấm hoặc điền ô, [nhật ký tác vụ](../apps/runtime/src/browser-effects.ts) ghi nhận kết quả chưa rõ mà không lưu nội dung đã nhập. Dù đã quan sát lại, tác nhân phải đối soát kết quả trước khi bấm tiếp hoặc điền lại ô có kết quả chưa rõ.
 
-Các kiểm tra này áp dụng ở trình điều khiển. Tính năng chụp ảnh trang dự án chưa hỗ trợ đăng nhập tương tác. Người dùng phải tự nhập mật khẩu, chấp thuận OAuth và nhập mã xác minh. Không ghi lại phím người dùng bấm hoặc gửi thông tin đăng nhập cho mô hình.
+Các kiểm tra này áp dụng ở trình điều khiển. Tác vụ chụp trang công khai không đăng nhập. Bước duyệt cục bộ tùy chọn bên dưới cần cấp quyền riêng. Người dùng phải tự nhập mật khẩu, chấp thuận OAuth và nhập mã xác minh. Không ghi lại phím người dùng bấm hoặc gửi thông tin đăng nhập cho mô hình.
 
 Browser preview không reuse main conversation WebContents. Link/redirect đi qua URL policy; raw CDP endpoint không đưa cho widget hoặc peer không có session grant. Embedded mini-app và browser automation target là hai security contexts khác nhau.
 
@@ -124,13 +124,35 @@ node tools/probe-protected-view.mjs "SIGN_IN_URL" "READ_ONLY_URL" "ACCOUNT_SELEC
 
 Bỏ `--vi` để dùng tiếng Anh và gõ `READY` khi trả quyền. Nhấn Ctrl+C để dừng. Phiên thử kéo dài tối đa năm phút. Công cụ chưa hỗ trợ đăng nhập từ xa, ứng dụng cần JavaScript hoặc tự động che dữ liệu.
 
+### Chia sẻ ảnh đã che với cuộc trò chuyện
+
+Để thử trên máy này, khởi động runtime hoặc ứng dụng máy tính từ cửa sổ dòng lệnh tương tác với tùy chọn `--dashboard-review /đường/dẫn/tuyệt/đối/review.json`. Mặc định tính năng này tắt. Đặt tệp ngoài thư mục dự án. Thay cả sáu giá trị bằng thông tin của một dự án đã lập chỉ mục và dịch vụ cục bộ đáng tin cậy đáp ứng các yêu cầu trên. Dùng đường dẫn tuyệt đối, hai URL khác nhau không có chuỗi truy vấn và tài khoản dùng một lần. Không ghi thông tin bí mật hay tên tài khoản vào tệp.
+
+```json
+{
+  "projectDirectory": "/home/me/Atlas",
+  "repository": "example/atlas",
+  "signInUrl": "http://127.0.0.1:8123/login",
+  "documentUrl": "http://127.0.0.1:8123/reports",
+  "accountSelector": "header strong",
+  "signedOutSelector": "form[action='/login']"
+}
+```
+
+1. Nói “Chụp vài ảnh của Atlas website và Atlas dashboard.” Clark chỉ đề nghị bước này khi bạn yêu cầu rõ cả hai và đã chụp được trang công khai theo các điều kiện bên dưới. Quyền chụp trang công khai không cho phép mở trang riêng tư.
+2. Kiểm tra dự án, cuộc trò chuyện, tác vụ và máy trong cửa sổ dòng lệnh. Nhấn Enter để từ chối hoặc gõ `CHỤP` để cho phép quan sát và chụp. Đăng nhập và trả quyền theo hướng dẫn trên. Mỗi lần chỉ duyệt một ảnh, tối đa năm phút kể cả đăng nhập. Dừng khẩn cấp sẽ hủy phiên đang duyệt. Tắt tiếng Clark vẫn giữ phiên.
+3. Che ít nhất một vùng và kiểm tra toàn bộ ảnh. Nhấn Escape để bỏ ảnh hoặc chọn **Chia sẻ bản xem trước với cuộc trò chuyện này**. Ứng dụng có quyền truy cập cuộc trò chuyện có thể xem phiên bản này. Runtime chỉ nhận ảnh PNG đã duyệt và thông tin xác minh. Ảnh hết hạn cùng kết quả công khai, tối đa mười phút từ lúc chụp trang công khai. Ảnh cũng mất khi bị đẩy khỏi bộ nhớ tạm hoặc khi khởi động lại. Clark không tự đính kèm, lưu thành tệp hay gửi ảnh cho mô hình.
+4. Kiểm tra ảnh dashboard riêng và quyết định có đính kèm hay không. Khi đính kèm, máy lưu một bản sao. Khi gửi tin nhắn, mô hình có thể thấy ảnh. Lệnh chụp lại theo số chỉ áp dụng cho cặp ảnh công khai. Nếu dự án, quyền hoặc tài khoản thay đổi lúc duyệt, hãy yêu cầu chụp lại.
+
+Phạm vi thử nghiệm là dịch vụ cục bộ đã cấu hình. Chưa xác minh khả năng tự tìm trang riêng tư từ tên dự án hoặc đăng nhập bằng tài khoản thật trên hệ thống đang vận hành.
+
 ### Kiểm tra trang chủ công khai của dự án
 
 Trong bản dựng từ mã nguồn có tính năng thử nghiệm này, hãy nói hoặc gõ “Chụp ảnh trang chủ của Atlas.” Dùng đúng tên của một dự án đã lập chỉ mục trong thư mục được phép. Nếu Clark nghe sai tên, hãy nói lại cả câu hoặc gõ yêu cầu. [Công cụ của Clark](../apps/runtime/src/website-capture-tool.ts) cần tệp `README.md` ở thư mục gốc được Git theo dõi và chưa sửa, địa chỉ kho từ xa khớp với kho GitHub công khai có trang chủ HTTPS tại đường dẫn gốc, GitHub CLI đã lưu đăng nhập và Chromium chạy được trong môi trường cách ly. Yêu cầu trực tiếp kèm URL vẫn dùng trình duyệt dành cho địa chỉ được chỉ định.
 
 Để chụp tối đa hai ảnh, hãy yêu cầu “Chụp vài ảnh trang web của Atlas.” Chỉ khi bạn yêu cầu nhiều ảnh trang web, Clark mới [tìm trang hướng dẫn](../apps/runtime/src/project-website.ts). Clark dùng liên kết Markdown trực tiếp đầu tiên trong README đáp ứng điều kiện và trỏ đến trang hướng dẫn công khai cùng nguồn HTTPS, chẳng hạn `https://atlas.example/guides/setup`. Nếu không có trang phù hợp hoặc không xác minh được ảnh riêng cho trang hướng dẫn, bạn có thể chỉ nhận được ảnh trang chủ. Nếu bạn yêu cầu chụp trang chủ, Clark chỉ chụp trang đó.
 
-Clark chỉ tra cứu địa chỉ khi được phép đọc và không bị cấm chụp. Nếu chính sách yêu cầu phê duyệt, hãy kiểm tra các địa chỉ trước khi xác nhận. Với mỗi trang, Clark kiểm tra lại quyền rồi tải trang bằng một hồ sơ trình duyệt mới đã tắt JavaScript. Tác vụ chụp ảnh không đăng nhập, mở bảng điều khiển hay sửa kho mã. Dừng tác vụ sẽ loại bỏ ảnh chưa xác minh. Chỉ tắt tiếng trả lời thì tác vụ vẫn chạy.
+Clark chỉ tra cứu địa chỉ khi được phép đọc và không bị cấm chụp. Nếu chính sách yêu cầu phê duyệt, hãy kiểm tra các địa chỉ trước khi xác nhận. Với mỗi trang, Clark kiểm tra lại quyền rồi tải trang bằng một hồ sơ trình duyệt mới đã tắt JavaScript. Tác vụ chụp trang công khai không đăng nhập, mở bảng điều khiển hay sửa kho mã. Dừng tác vụ sẽ loại bỏ ảnh chưa xác minh. Chỉ tắt tiếng trả lời thì tác vụ vẫn chạy.
 
 Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem trước 2 ảnh chụp**. Kiểm tra từng ảnh xem có thông tin riêng tư hay không. Ban đầu, ảnh trang chủ đứng trước ảnh trang hướng dẫn. Bạn có thể chọn **Đổi thứ tự**, **Bỏ ảnh** hoặc **Hoàn tác** trước khi đính kèm. Máy chạy Clark giữ tối đa bốn ảnh xem trước trong bộ nhớ, mỗi ảnh tối đa mười phút. Một cặp được tính là hai ảnh và hết hạn cùng lúc. Khởi động lại sẽ xóa các ảnh xem trước. Cuộc trò chuyện lưu địa chỉ trang, kích thước, mã băm và hạn xem.
 

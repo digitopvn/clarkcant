@@ -2,6 +2,7 @@ import { nowInstant } from "@clarkcant/contracts";
 import { appendAuditEvent } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
+import { stopDashboardReview } from "../dashboard-review.ts";
 import { stopRunningCommands } from "../run-command.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { cancelAllActionRuns } from "./action-runs.ts";
@@ -59,6 +60,7 @@ export interface EmergencyStopReport {
 
 export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<EmergencyStopReport> {
   const shutdown = deps.reason === "shutdown";
+  const reviews = stopDashboardReview(deps.db, shutdown);
   const commands = stopRunningCommands();
   // The supervisor first: it owns the queue, and a queued request left behind would start the moment a place freed.
   let background = (deps.work ?? nodeWork()).cancelBackground(shutdown ? "shutdown" : "stopped");
@@ -80,7 +82,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   // Dispatched task workers are their own child processes, outside `stopRunningCommands`'s registry
   // (which only tracks the guarded-command path) and outside the turn control (which only tracks model
   // turns). A stop that reached everything else and left a worker running would not be an emergency stop.
-  const tasks = deps.taskDispatch?.stopAll() ?? 0;
+  const tasks = (deps.taskDispatch?.stopAll() ?? 0) + reviews;
   const terminals = deps.terminals?.stopAll() ?? 0;
   // Before the services go down: a widget's call withdrawn first is reported as stopped, with its effect unknown, rather
   // than as a service that vanished mid-call.

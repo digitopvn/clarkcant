@@ -31,7 +31,9 @@ const panel = `<!doctype html>
   :focus-visible { outline: 3px solid #d8d2f0; outline-offset: 3px }
   footer { border-top: 1px solid #27292d; padding-top: 16px }
   #hint { flex: 1 1 12rem }
-  #save, #apply:enabled { background: #b8aedc; border-color: #b8aedc; color: #111317 }
+  #release { flex-basis: 100%; overflow-wrap: anywhere; white-space: pre-wrap }
+  #save, #share, #apply:enabled { background: #b8aedc; border-color: #b8aedc; color: #111317 }
+  #share { height: auto; min-height: 44px }
   @media print { main { visibility: hidden } }
 </style>
 <main hidden>
@@ -49,16 +51,17 @@ const panel = `<!doctype html>
     <button id="apply" disabled></button>
   </form>
   <footer>
+    <div id="release" hidden><div id="destination"></div><p id="warning"></p></div>
     <button id="undo" disabled></button>
     <p id="hint" role="status"></p>
     <button id="cancel"></button>
-    <button id="save" disabled></button>
+    <button id="confirm" disabled></button>
   </footer>
 </main>`;
 
 /** One decision on one verified revision, in a dedicated offline page owned by the probe. */
 export async function reviewFrame(page, {
-  dataUrl, digest, width, height, maskCount, canSave, saveAfterMask = false, language,
+  dataUrl, digest, width, height, maskCount, action, destination, language,
 }) {
   const prefix = /^data:image\/(?:png|webp);base64,/.exec(dataUrl);
   if (page.url() !== "about:blank" || !prefix) return { type: "cancel" };
@@ -66,7 +69,7 @@ export async function reviewFrame(page, {
   if (digest !== hash && digest !== "sha256:" + hash) return { type: "cancel" };
   try {
     await page.setContent(panel);
-    return await page.evaluate(showPreview, { dataUrl, digest, width, height, maskCount, canSave, saveAfterMask, language });
+    return await page.evaluate(showPreview, { dataUrl, digest, width, height, maskCount, action, destination, language });
   } catch {
     if (page.isClosed()) return { type: "cancel" };
     // Playwright diagnostics can contain private data.
@@ -74,7 +77,7 @@ export async function reviewFrame(page, {
   }
 }
 
-async function showPreview({ dataUrl, digest, width, height, maskCount, canSave, saveAfterMask, language }) {
+async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language }) {
   const { document } = globalThis;
   const byId = (id) => document.getElementById(id);
   const preview = byId("preview");
@@ -92,6 +95,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, canSave,
   image.removeAttribute("src");
 
   const vi = language === "vi";
+  const sharing = action === "share";
+  const allowed = maskCount > 0 && (action === "save" || (sharing && !!destination));
   document.documentElement.lang = vi ? "vi" : "en";
   document.title = vi ? "Xem trước ảnh riêng tư" : "Private screenshot preview";
   const labels = {
@@ -102,16 +107,33 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, canSave,
     left: vi ? "Trái (x)" : "Left (x)", top: vi ? "Trên (y)" : "Top (y)",
     wide: vi ? "Chiều rộng" : "Width", tall: vi ? "Chiều cao" : "Height",
     clear: vi ? "Xóa tọa độ" : "Clear", apply: vi ? "Che vùng" : "Add mask",
-    undo: vi ? "Bỏ che vùng cuối" : "Undo last mask", save: vi ? "Lưu ảnh" : "Save image",
-    cancel: canSave ? (vi ? "Hủy" : "Cancel") : (vi ? "Đóng và bỏ ảnh" : "Done and discard"),
+    undo: vi ? "Bỏ che vùng cuối" : "Undo last mask",
+    confirm: sharing ? (vi ? "Chia sẻ bản xem trước với cuộc trò chuyện này" : "Share preview with this conversation")
+      : (vi ? "Lưu ảnh" : "Save image"),
+    cancel: allowed ? (vi ? "Hủy" : "Cancel") : (vi ? "Đóng và bỏ ảnh" : "Done and discard"),
   };
   for (const [id, label] of Object.entries(labels)) byId(id).textContent = label;
   const hint = byId("hint");
-  const idleHint = canSave ? (vi ? "Kiểm tra kỹ trước khi lưu vào máy." : "Check the image before saving it locally.")
-    : saveAfterMask ? (vi ? "Che thông tin riêng tư trước khi lưu." : "Mask private details before saving.")
+  const idleHint = sharing
+    ? (vi ? "Che thông tin riêng tư và kiểm tra toàn bộ ảnh trước khi chia sẻ."
+      : "Mask private details and check the whole image before sharing.")
+    : allowed ? (vi ? "Kiểm tra kỹ trước khi lưu vào máy." : "Check the image before saving it locally.")
+    : action === "save" ? (vi ? "Che thông tin riêng tư trước khi lưu." : "Mask private details before saving.")
     : (vi ? "Chỉ xem trước. Không được phép lưu." : "Preview only. Saving is not permitted.");
-  const save = byId("save");
-  if (canSave !== true) save.remove();
+  const confirm = byId("confirm");
+  const visibilityHint = sharing
+    ? (vi ? "Hiển thị toàn bộ ảnh trước khi chia sẻ." : "Show the whole image before sharing.")
+    : (vi ? "Hiển thị toàn bộ ảnh trước khi lưu." : "Show the whole image before saving.");
+  if (sharing) {
+    byId("release").hidden = false;
+    byId("destination").textContent = destination;
+    byId("warning").textContent = vi
+      ? "Ứng dụng có quyền truy cập cuộc trò chuyện này có thể xem ảnh PNG đã che. Khi bạn đính kèm, ảnh sẽ được lưu. Khi bạn gửi, mô hình AI có thể nhận ảnh."
+      : "Apps with access to this conversation can view the masked PNG. Attaching it later stores the image. Sending it may share it with a model.";
+    confirm.setAttribute("aria-describedby", "destination warning");
+  }
+  if (allowed) confirm.id = action;
+  else confirm.remove();
   const selection = byId("selection");
   const form = document.querySelector("form");
   const fields = [...form.querySelectorAll("input")];
@@ -128,7 +150,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, canSave,
       return !document.hidden && box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 &&
         box.right <= globalThis.innerWidth && box.bottom <= globalThis.innerHeight;
     };
-    const ready = () => canSave === true && armed && !pending() && fullyVisible();
+    const ready = () => allowed && armed && !pending() && fullyVisible();
     function update() {
       w.max = width - Number(x.value);
       h.max = height - Number(y.value);
@@ -143,11 +165,11 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, canSave,
       byId("clear").disabled = !pending() || !!drag;
       byId("apply").disabled = selection.hidden || !!drag;
       byId("undo").disabled = !maskCount || pending();
-      save.disabled = !ready();
-      if (save.disabled) pressed = false;
+      confirm.disabled = !ready();
+      if (confirm.disabled) pressed = false;
       const message = pending()
         ? (vi ? "Dùng số nguyên trong phạm vi ảnh hoặc xóa tọa độ." : "Use whole pixels within the image or clear the coordinates.")
-        : canSave && !fullyVisible() ? (vi ? "Hiển thị toàn bộ ảnh trước khi lưu." : "Show the whole image before saving.")
+        : allowed && !fullyVisible() ? visibilityHint
         : idleHint;
       if (message !== hint.textContent) hint.textContent = message;
     }
@@ -206,19 +228,19 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, canSave,
       if (event.key === "Escape") finish({ type: "cancel" });
     };
     // Chromium can send a click if a press starts on a disabled button and ends after it enables.
-    save.onpointerdown = (event) => { pressed = event.isTrusted && ready(); };
-    save.onclick = (event) => {
+    confirm.onpointerdown = (event) => { pressed = event.isTrusted && ready(); };
+    confirm.onclick = (event) => {
       const explicit = event.detail === 0 || (event.detail === 1 && pressed);
       pressed = false;
-      if (event.isTrusted && explicit && !save.disabled && ready()) {
-        finish({ type: "save", digest });
+      if (event.isTrusted && explicit && !confirm.disabled && ready()) {
+        finish({ type: action, digest });
       }
     };
     globalThis.onresize = globalThis.onscroll = document.onvisibilitychange = () => drag ? clear() : update();
     document.querySelector("main").hidden = false;
     byId("title").focus();
     update();
-    // A second press meant for the previous revision must not save a freshly replaced image.
+    // A second press meant for the previous revision must not release a freshly replaced image.
     const timer = setTimeout(() => { armed = true; update(); }, 600);
   });
 }

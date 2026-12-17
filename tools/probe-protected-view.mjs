@@ -64,8 +64,7 @@ async function saveReviewed(output, image, signal) {
 }
 
 /** Render only decoded pixels in a separate offline page. Never run review code on the signed-in origin. */
-export async function reviewProtectedCapture(page, artifact, { signal, language, output }) {
-  if (output) await verifyDirectory(output);
+async function reviewImage(page, artifact, { signal, language }, action, destination) {
   const browser = page.context().browser();
   if (!browser) throw new Error("The review browser is unavailable.");
   const rectangles = [];
@@ -75,22 +74,43 @@ export async function reviewProtectedCapture(page, artifact, { signal, language,
     if (!image?.ok || image.sourceDigest !== artifact.digest || signal.aborted) {
       throw new Error("The private image could not be verified.");
     }
-    const canSave = !!output && rectangles.length > 0;
     const decision = await reviewFrame(page, {
       dataUrl: "data:" + image.contentType + ";base64," + Buffer.from(image.bytes).toString("base64"),
-      width: image.width, height: image.height, digest: image.digest, maskCount: rectangles.length, canSave, saveAfterMask: !!output, language,
+      width: image.width, height: image.height, digest: image.digest, maskCount: rectangles.length,
+      language, action, destination,
     });
     if (signal.aborted || page.isClosed() || decision.type === "cancel") return;
     if (decision.type === "mask" && rectangles.length < 128) rectangles.push(decision.rectangle);
     else if (decision.type === "undo" && rectangles.length) rectangles.pop();
-    else if (decision.type === "save" && canSave && decision.digest === image.digest) {
-      return saveReviewed(output, image, signal);
+    else if (action && decision.type === action && rectangles.length > 0 && decision.digest === image.digest) {
+      return { image, maskCount: rectangles.length };
     } else return;
   }
 }
 
-async function localReview(artifact, options) {
-  const browser = await chromium.launch({ headless: false, chromiumSandbox: true, timeout: 10_000 });
+export async function reviewProtectedCapture(page, artifact, { signal, language, output }) {
+  if (output) await verifyDirectory(output);
+  const reviewed = await reviewImage(page, artifact, { signal, language }, output ? "save" : undefined);
+  if (reviewed && output) return saveReviewed(output, reviewed.image, signal);
+}
+
+// The dashboard path has no directory grant. Only the exact revision approved for this destination can leave.
+export async function reviewDashboardCapture(page, artifact, { signal, language, destination }) {
+  if (!destination) return;
+  const reviewed = await reviewImage(page, artifact, { signal, language }, "share", destination);
+  if (!reviewed || signal.aborted) return;
+  const { bytes, contentType, digest, width, height } = reviewed.image;
+  if (contentType !== "image/png") return;
+  return { digest, width, height, maskCount: reviewed.maskCount, png: Buffer.from(bytes).toString("base64") };
+}
+
+export async function localReview(artifact, options) {
+  if (options.destination && options.output) throw new Error("Choose one review action.");
+  options.signal.throwIfAborted();
+  // The dashboard helper must finish cleanup and send its refusal before exiting on Ctrl+C.
+  const browser = await chromium.launch({
+    headless: false, chromiumSandbox: true, timeout: 10_000, handleSIGINT: !options.destination,
+  });
   const stop = () => { void browser.close().catch(() => undefined); };
   options.signal.addEventListener("abort", stop, { once: true });
   try {
@@ -101,11 +121,29 @@ async function localReview(artifact, options) {
     await context.route("**/*", (route) => route.abort());
     const page = await context.newPage();
     context.on("page", stop);
-    return await reviewProtectedCapture(page, artifact, options);
+    return options.destination ? await reviewDashboardCapture(page, artifact, options)
+      : await reviewProtectedCapture(page, artifact, options);
   } finally {
     options.signal.removeEventListener("abort", stop);
     await browser.close();
   }
+}
+
+/** Ask for the displayed label before sign-in. Only the owner types it, and only the protected driver needs it. */
+export async function promptProtectedCapture(terminal, vi, scope, authorize) {
+  const { signal } = scope;
+  const expectedAccount = (await terminal.question(vi
+    ? "Tên tài khoản cần đối chiếu trên trang (không nhập mật khẩu) > "
+    : "Expected account label on the page (never enter a password here) > ", { signal })).trim();
+  return captureProtectedDocument({
+    ...scope, expectedAccount,
+    handback: async () => {
+      const answer = await terminal.question(vi
+        ? "Đăng nhập trong cửa sổ trình duyệt. Chỉ gõ XONG ở đây khi sẵn sàng trả quyền và chụp > "
+        : "Complete sign-in in the browser. Type READY here only to hand back control and capture > ", { signal });
+      return answer.trim() === (vi ? "XONG" : "READY") && !signal.aborted && await authorize();
+    },
+  });
 }
 
 async function main() {
@@ -137,19 +175,10 @@ async function main() {
     } else {
       console.log(vi ? "Chỉ xem trên máy này. Không lưu ảnh." : "Local review only. No image will be saved.");
     }
-    const expectedAccount = (await terminal.question(vi
-      ? "Tên tài khoản cần đối chiếu trên trang (không nhập mật khẩu) > "
-      : "Expected account label on the page (never enter a password here) > ", { signal })).trim();
-    const result = await captureProtectedDocument({
-      signInUrl, documentUrl, accountSelector, signedOutSelector, expectedAccount,
+    const result = await promptProtectedCapture(terminal, vi, {
+      signInUrl, documentUrl, accountSelector, signedOutSelector,
       nodeId: "node_" + randomUUID(), signal, captureAllowed: values.capture,
-      handback: async () => {
-        const answer = await terminal.question(vi
-          ? "Đăng nhập trong cửa sổ trình duyệt. Chỉ gõ XONG ở đây khi sẵn sàng trả quyền và chụp > "
-          : "Complete sign-in in the browser. Type READY here only to hand back control and capture > ", { signal });
-        return answer.trim() === (vi ? "XONG" : "READY");
-      },
-    });
+    }, () => true);
     if (!result.ok || signal.aborted) {
       console.error(vi ? "Chưa xác minh được phiên hoặc đã dừng. Không lưu ảnh." :
         "Session unverified or canceled. No image was saved.");

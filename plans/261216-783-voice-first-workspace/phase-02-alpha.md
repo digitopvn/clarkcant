@@ -9,4 +9,12 @@
 
 Sau [#837](https://github.com/digitopvn/clarkcant/pull/837), thử [duyệt ảnh cục bộ](../../docs/browser-computer-use.vi.md) với tài khoản dùng một lần. Kiểm tra nội dung trả về từ tiến trình trình duyệt, bàn giao sai phiên, nhãn sai, phiên hết hạn sau khi chụp, thư mục bị thay trong lúc đăng nhập, hủy, bỏ che và chỉ lưu ảnh đã duyệt. Đối chiếu pixel trong và ngoài vùng che. Sau đó chủ động thêm PNG vào danh sách hai ảnh công khai, kiểm tra ba mã băm trong bản nháp và hoàn tác. Bước riêng này chưa chứng minh tác nhân tự tìm và chụp dashboard từ yêu cầu ban đầu.
 
+### Nối ảnh đã duyệt vào cuộc trò chuyện
+
+Với #800, dùng cấu hình cục bộ do chủ máy chọn lúc khởi động để ràng buộc một thư mục Git với một dịch vụ thử nghiệm trên loopback. Chỉ bắt đầu nếu lời yêu cầu gốc có cả website lẫn dashboard, ảnh công khai đã được xác minh và dự án vẫn khớp. Quyền chụp công khai không cấp quyền cho phần riêng tư. Giữ nguyên giới hạn trang tĩnh và tài khoản thử.
+
+- Dùng kênh giữa hai tiến trình trong `packs/browser-playwright` và cửa sổ duyệt ngoại tuyến trong `tools`. Kiểm tra lại đích trước khi mở, khi chủ máy trả quyền điều khiển và trước khi đưa ảnh vào hội thoại. Không cho tác nhân, tệp trong dự án hay máy khách HTTP chọn URL hoặc bấm duyệt.
+- Ràng buộc ảnh có che với máy, tài khoản chủ máy, hội thoại, tác vụ và phiên bản mã gốc. Chỉ chuyển đúng một PNG đã được chủ máy chấp thuận và giữ tạm đến khi hết hạn. Dùng thẻ xem trước của ứng dụng. Người dùng vẫn phải chọn đính kèm và gửi yêu cầu sửa README riêng.
+- Kiểm tra sai phiên, thay đổi mã, chính sách từ chối, hủy khi đăng nhập, ngắt kênh, gửi lặp, chiếu lại sau khi khởi động và hết hạn. Thử đăng nhập bằng phiên cục bộ dùng một lần, so khớp điểm ảnh sau che, ảnh đính kèm và bản nháp. Dừng toàn cục phải hủy phần chờ mà không làm mất ảnh công khai. Bỏ tham số khởi động và khởi động lại để ngừng tính năng này.
+
 Khi phải dừng, giữ bản nháp và trạng thái từng ảnh. Khôi phục theo ID và hàm băm trước khi ghi tiếp. Tách kiểm chứng máy thật #3 và hai máy #5.

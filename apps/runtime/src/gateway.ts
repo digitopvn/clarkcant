@@ -17,6 +17,7 @@ import { handleVoiceRoutes } from "./routes/voice.ts";
 import { handleFrameGrantFixtureRoutes } from "./routes/frame-grant-fixture.ts";
 import { handleBrowserTokenFixtureRoutes, handleBrowserTokenRoutes } from "./routes/browser-tokens.ts";
 import { handleUpdateCheckFixtureRoutes } from "./routes/update-check-fixture.ts";
+import { dashboardPreviewBytes } from "./dashboard-review.ts";
 import { websitePreviewBytes } from "./website-capture-task.ts";
 import { handleControlRoutes } from "./routes/control.ts";
 import { handleTerminalRoutes } from "./routes/terminals.ts";
@@ -280,7 +281,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     const body = readJson(request);
     if (!body.ok) return body.response;
     const bytes = websitePreviewBytes(services.conductor, services.projects, services.runtime.identity.ownerPrincipalId,
-      segments[1] ?? "", body.value);
+      segments[1] ?? "", body.value) ?? dashboardPreviewBytes(services, segments[1] ?? "", body.value);
     if (!bytes) return fail(410, "PREVIEW_NOT_FOUND", "This preview is no longer available.");
     return { status: 200, body: null, binary: { bytes, contentType: "image/png", cache: "no-store" } };
   }

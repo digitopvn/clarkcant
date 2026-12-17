@@ -116,7 +116,9 @@ together, and the window reloads when the renderer changes:
 pnpm dev:desktop --data-dir ./.data [--env-file <path>]
 ```
 
-Stop it with Ctrl+C; it stops all three.
+Ctrl+C stops all three.
+
+To test a [private dashboard preview](browser-computer-use.md#return-a-masked-preview-to-a-conversation), append `--dashboard-review <absolute-json-path>` in an interactive terminal. A missing or invalid binding leaves public captures available.
 
 ## Running with Docker
 
