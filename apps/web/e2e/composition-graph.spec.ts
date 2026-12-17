@@ -277,7 +277,9 @@ test.describe("a map linked to survey costs", () => {
     expect(sent).toEqual([]);
 
     await history.locator("[data-open-live]").click();
-    const live = page.locator("[data-pin-live]").last().locator("[data-surface-composition]");
+    const pin = page.locator("[data-pin-live]").last();
+    await expect(pin.locator("[data-ownership='owner']")).toBeVisible({ timeout: 30_000 });
+    const live = pin.locator("[data-surface-composition]");
     const viewport = live.getByRole("region", { name: "Bản đồ: Điểm khảo sát" });
     await expect(viewport).toBeVisible({ timeout: 30_000 });
     await expect(costs(live)).toHaveCount(2);
@@ -316,6 +318,15 @@ test.describe("a map linked to survey costs", () => {
       { event: "map.select", payload: { selectedId: "danang" } },
     ]);
 
+    // Clear while this page holds the lease. The first Escape must leave the expanded pin open.
+    await viewport.press("Escape");
+    await expect(costs(live)).toHaveCount(2);
+    await expect.poll(stored).toEqual({ place: "" });
+    expect(sent.at(-1)).toEqual({ event: "map.select", payload: { selectedId: "" } });
+    await live.locator("[data-map-select='danang']").tap();
+    await expect.poll(stored).toEqual({ place: "danang" });
+
+    // Reload can leave the previous page's lease active. Even a read-only pin must restore the node's pick.
     await page.reload();
     await expect(live.locator("[data-map-shape='danang']")).toHaveAttribute("data-selected", "true", { timeout: 30_000 });
     await expect(viewport).toHaveAttribute("data-map-zoom", String(zoom));
@@ -324,12 +335,6 @@ test.describe("a map linked to survey costs", () => {
     await expect(costs(history)).toHaveCount(2);
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath("graph-map-390.png") });
-
-    // The first Escape clears the selection in place, leaving the expanded pin open.
-    await viewport.press("Escape");
-    await expect(costs(live)).toHaveCount(2);
-    await expect.poll(stored).toEqual({ place: "" });
-    expect(sent.at(-1)).toEqual({ event: "map.select", payload: { selectedId: "" } });
   });
 });
 
