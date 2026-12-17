@@ -122,6 +122,15 @@ function linkedProject(workspace: string) {
 }
 
 describe("the session vocabulary", () => {
+  it("keeps redacted assignments out of project selection and local symbol hints", async () => {
+    const services = servicesWith(projectDir(), {}, "password=" + "voice-lab, password=" + "ChangeMeNOW, getUserID ");
+    const terms = await vocabulary(services);
+    expect(terms).toContain("getUserID");
+    expect(terms).not.toContain("ChangeMeNOW");
+    expect(terms).not.toContain("@acme/voice-lab");
+    expect(terms).not.toContain("feat/468-code-switching");
+  });
+
   it("leaves a spoken identifier ambiguous when conversation text names two case variants", async () => {
     const services = servicesWith(projectDir(), {}, "src/auth.ts getUserId và src/auth-v2.ts getUserID. ");
     const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi" });

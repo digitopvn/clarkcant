@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import type { ConversationId, RecognitionContext } from "@clarkcant/contracts";
+import { type ConversationId, type RecognitionContext, redactSecrets } from "@clarkcant/contracts";
 import { type ApprovedRoot, canonicalRoots, resolveInsideRoots } from "@clarkcant/pi-adapter";
 import { type ProjectRecord, latestMessages, listProjects } from "@clarkcant/storage";
 import { type VocabularySources, buildRecognitionContext, vocabularyFromText } from "@clarkcant/voice-adapters";
@@ -56,7 +56,7 @@ export async function voiceRecognitionContext(services: NodeServices, input: Voi
     input.conversationId === undefined
       ? []
       : safely(() => latestMessages(db, input.conversationId as string, RECENT_MESSAGES), [])
-          .map((message) => textOfMessage(message))
+          .map((message) => redactSecrets(textOfMessage(message)))
           .filter((text) => text !== "")
           .reverse();
   // Choose the mention before checking access. A stale mention must not select an older, unrelated checkout.

@@ -97,6 +97,15 @@ describe("the session vocabulary", () => {
     expect(found.issues).toContain("#468");
   });
 
+  it("redacts complete assignments before extracting code-shaped fragments", () => {
+    const term = "ChangeMeNOW";
+    const found = vocabularyFromText(["password=" + term + " next to fetchUserID, password=" + "src/privateData.ts"]);
+    expect(found.symbols).toEqual(["fetchUserID"]);
+    expect(found.paths).toEqual([]);
+    const context = buildRecognitionContext(found);
+    expect(normalizeTranscript("sửa change me now", context).text).toBe("sửa change me now");
+  });
+
   it("finds acronym runs in mixed-case identifiers without treating prose or standalone acronyms as symbols", () => {
     const found = vocabularyFromText([
       "Ask Claude about the APIs. Dùng API lấy ID cho ViệtNam.",
@@ -129,6 +138,14 @@ describe("case collisions at vocabulary limits", () => {
   it.each(["`useEffect` `useEFFECT`", "otherSymbol useEffect useEFFECT"])("never restores a truncated spelling of %s from a second source or the glossary", (text) => {
     const found = vocabularyFromText([text], 1);
     const context = buildRecognitionContext({ ...found, tools: ["useEffect"] });
+    expect(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
+  });
+
+  it.each(["useEffect", "useEFFECT"])("never lets the glossary choose when %s and its rival both exceed separate limits", (name) => {
+    const rival = name === "useEffect" ? "useEFFECT" : "useEffect";
+    const tools = [...fillers, "lastName", rival];
+    const mentioned = vocabularyFromText(["fieldName " + name], 1, { tools });
+    const context = buildRecognitionContext({ ...mentioned, tools });
     expect(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
   });
 

@@ -200,9 +200,7 @@ export function buildRecognitionContext(sources: VocabularySources, options: Bui
       const term = cleanTerm(values[index]!);
       const key = term.toLowerCase();
       if (!eligible.has(key)) continue;
-      const spellings = sessionSpellings.get(key);
-      if (spellings === undefined) sessionSpellings.set(key, new Set([term]));
-      else if (!spellings.has(term)) eligible.delete(key);
+      if (!bySpelling.has(term)) eligible.delete(key);
     }
   }
   const ranked = [...bySpelling.values()]
@@ -252,7 +250,7 @@ export function vocabularyFromText(
   const incomplete = new Set<string>();
   // Track only retained names and possible fallbacks, even when both variants occur past the cutoff.
   const watched = new Map<string, Set<string>>();
-  for (const entry of CODING_GLOSSARY) watched.set(entry.text.toLowerCase(), new Set());
+  for (const entry of CODING_GLOSSARY) watch(entry.text);
   for (const [source] of SOURCE_KINDS) {
     for (const raw of otherSources[source]?.slice(0, MAX_PER_SOURCE) ?? []) {
       const term = vocabularyTerm(raw);
@@ -264,7 +262,9 @@ export function vocabularyFromText(
   const issues = collect();
   const branches = collect();
   // Newest last in the input; newest first in the output.
-  for (const text of [...texts].reverse()) {
+  for (const message of [...texts].reverse()) {
+    // A value can look like a safe identifier once separated from its credential field.
+    const text = redactSecrets(message);
     for (const match of text.matchAll(/`([^`\n]{2,80})`/gu)) classify(match[1]!.trim());
     for (const match of text.matchAll(/(?<![\w/.-])(?:[\w-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,6}\b/gu)) paths.add(match[0]);
     for (const match of text.matchAll(/(?<![\w/.-])[A-Za-z][\w-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|css|ya?ml|py|rs|go|sql|toml)\b/gu)) paths.add(match[0]);
@@ -312,8 +312,7 @@ export function vocabularyFromText(
         } else {
           const key = value.toLowerCase();
           const previous = watched.get(key);
-          if (previous?.size === 0) previous.add(value);
-          else if (previous && !previous.has(value)) incomplete.add(key);
+          if (previous && !previous.has(value)) incomplete.add(key);
         }
       },
       complete: () => [...kept].filter((value) => !incomplete.has(value.toLowerCase())),
