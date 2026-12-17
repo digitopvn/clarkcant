@@ -24,7 +24,7 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   const [previous] = latestMessages(projects.db, conversationId, 1);
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
-  if (scope) return { scope, messageId: previous.messageId };
+  return scope ? { scope, messageId: previous.messageId } : undefined;
 }
 
 /** A short correction to a host lookup stays local. A new request is still a new turn. */
