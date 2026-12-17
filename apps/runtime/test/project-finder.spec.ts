@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { listProjects, migrate, openDatabase, type Database } from "@clarkcant/storage";
 
+import { projectAliases } from "../src/project-aliases.ts";
 import {
   type ProjectFinderDeps,
   createFindProjectTool,
@@ -22,7 +24,7 @@ import {
   scanProjects,
   verifyProject,
 } from "../src/project-finder.ts";
-import type { JevTransport } from "../src/jev-selector.ts";
+import { jevConfigFromEnv, type JevTransport } from "../src/jev-selector.ts";
 
 /**
  * The workspace finder (Phase 11).
@@ -686,6 +688,95 @@ describe("the selector's view", () => {
       },
     };
   }
+
+  function pendingAliasLookup(intent: string, { decline = false, alias = "Nimbus" } = {}) {
+    const path = join(home, "Atlas");
+    mkdirSync(join(path, ".git"), { recursive: true });
+    mkdirSync(join(home, "Nimbus-notes"));
+    const project = indexDirectoryPath(deps, path);
+    const notes = indexDirectoryPath(deps, join(home, "Nimbus-notes"));
+    if (!project.ok || !notes.ok) throw new Error("Both directories must be indexed");
+    const target = { ...project, path, name: "Atlas", repositoryId: managedRepositoryId(project.projectId, path) };
+    expect(projectAliases(deps, target, { kind: "add", alias }).ok).toBe(true);
+    const answer = decline ? responder("none", {}) : responder(project.projectId, {
+      [project.projectId]: 0.94, [notes.projectId]: 0.04, none: 0.02,
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    deps.decider = {
+      jev: {
+        config: jevConfigFromEnv({ TYPESAFE_API_KEY: "sk-test-not-a-real-key" }),
+        transport: async (request) => {
+          const response = answer.transport(request);
+          await gate;
+          return response;
+        },
+      },
+      budget: () => ({ deadlineAt: Date.now() + 4000 }),
+    };
+    const pending = resolveProject(deps, { intent });
+    expect(answer.seen).toHaveLength(1);
+    expect(answer.seen[0]).not.toContain(target.repositoryId);
+    return { target, finish: () => { release(); return pending; } };
+  }
+
+  it.each(["replaced", "rebound"])("refuses a pending alias selection when the checkout is %s", async (change) => {
+    const { target, finish } = pendingAliasLookup("Nimbus");
+    renameSync(target.path, join(home, "original"));
+    mkdirSync(join(target.path, ".git"), { recursive: true });
+    if (change === "rebound") {
+      const replacement = { ...target, repositoryId: managedRepositoryId(target.projectId, target.path) };
+      expect(projectAliases(deps, replacement, { kind: "remove", alias: "Nimbus" }).ok).toBe(true);
+      expect(projectAliases(deps, replacement, { kind: "add", alias: "Nimbus" }).ok).toBe(true);
+    }
+    expect(await finish()).toMatchObject({ status: "rejected", code: "PROJECT_UNKNOWN" });
+    expect(await resolveProject(deps, { intent: "Atlas" })).toMatchObject({ status: "resolved", project: { path: target.path } });
+    expect(await resolveProject(deps, { intent: target.path })).toMatchObject({ status: "resolved", mode: "path" });
+  });
+
+  it.each(["selects", "declines"])("drops a removed alias despite a partial match when Jev %s", async (choice) => {
+    const { target, finish } = pendingAliasLookup("work on Nimbus", { decline: choice === "declines" });
+    expect(projectAliases(deps, target, { kind: "add", alias: "Nimbus Lab" }).ok).toBe(true);
+    expect(projectAliases(deps, target, { kind: "remove", alias: "Nimbus" }).ok).toBe(true);
+    expect(await finish()).toMatchObject({ status: "rejected", code: "PROJECT_UNKNOWN" });
+  });
+
+  it("rechecks a pending alias containing the project name after Jev verified its choice", async () => {
+    const alias = "Atlas Nimbus";
+    const { target, finish } = pendingAliasLookup(alias, { alias });
+    // The lease check is inside Jev's verification. Remove the alias on the next
+    // microtask, before resolveProject resumes to open the selected directory.
+    const now = deps.now;
+    let removed = false;
+    deps.now = () => {
+      deps.now = now;
+      queueMicrotask(() => { removed = projectAliases(deps, target, { kind: "remove", alias }).ok; });
+      return now();
+    };
+    const result = await finish();
+    expect(removed).toBe(true);
+    expect(result).toMatchObject({ status: "rejected", code: "PROJECT_UNKNOWN" });
+  });
+
+  it("rejects a pending alias outside the remaining approved root", async () => {
+    const { finish } = pendingAliasLookup("work on Nimbus");
+    deps.roots = () => [join(home, "Nimbus-notes")];
+    expect(await finish()).toMatchObject({ status: "rejected", code: "OUTSIDE_APPROVED_ROOTS" });
+  });
+
+  it("asks again if a new project shares the pending alias", async () => {
+    const { finish } = pendingAliasLookup("work on Nimbus");
+    const other = join(home, "Nimbus");
+    mkdirSync(other);
+    expect(indexDirectoryPath(deps, other).ok).toBe(true);
+    expect(await finish()).toMatchObject({ status: "clarify", options: expect.arrayContaining(["Atlas", "Nimbus"]) });
+  });
+
+  it("keeps a pending alias selection after an unrelated name is added", async () => {
+    const { target, finish } = pendingAliasLookup("work on Nimbus");
+    expect(projectAliases(deps, target, { kind: "add", alias: "Cloud" }).ok).toBe(true);
+    expect(await finish()).toMatchObject({ status: "resolved", mode: "jev", project: { projectId: target.projectId } });
+  });
 
   it("offers names and relative paths, never an absolute home path", async () => {
     const allowed = join(home, "allowed");

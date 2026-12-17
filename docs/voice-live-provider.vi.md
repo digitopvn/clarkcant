@@ -67,6 +67,9 @@ Chọn lại dự án và gõ `xem tên gọi`. Tải lại trang rồi kiểm t
 `bỏ tên gọi Đám Mây` theo đúng cách viết trong danh sách. Việc gỡ tên có hiệu lực cho các lượt tra cứu sau
 và giữ nguyên tin nhắn trước đó. Không thể thêm tên mà dự án khác trong chỉ mục đã dùng.
 
+Nếu ổ lưu trữ ngắt kết nối trong lúc quét, máy vẫn giữ các tên đã lưu. Bạn có thể dùng lại các tên đó
+khi bản làm việc ban đầu trở lại trong thư mục được phép.
+
 Hãy chọn bản làm việc chính có thư mục `.git`. Bạn không thể quản lý tên gọi từ worktree liên kết.
 Nếu bạn thay bản làm việc hoặc thư mục Git, Clark tạm ngưng các tên đã lưu. Chọn dự án theo tên thư mục,
 xem danh sách rồi bỏ từng tên cũ. Chỉ thêm lại tên nếu bạn muốn dùng tên đó cho bản làm việc mới.

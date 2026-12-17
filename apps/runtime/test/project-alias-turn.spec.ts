@@ -153,6 +153,19 @@ it("does not accept a machine's edit, removal or list request, even if the body 
   expect(aliases()).toEqual(["Đám Mây"]);
 });
 
+it("keeps saved names through a complete scan while the checkout is offline", async () => {
+  await reply(await request(add));
+  const path = join(dir, "projects", atlas.label);
+  const offline = join(dir, "offline");
+  renameSync(path, offline);
+  await refreshProjectIndex(services.projects, { full: true });
+  expect(findProjectCandidates(services.projects, { query: "Đám Mây" }).candidates).toEqual([]);
+  renameSync(offline, path);
+  await refreshProjectIndex(services.projects, { full: true });
+  expect(aliases()).toEqual(["Đám Mây"]);
+  expect(await request("Tìm dự án Đám Mây trên máy này.", { items: [] }).then(reply)).toContain("Atlas");
+});
+
 it("suspends old names when the checkout is replaced and lets the owner explicitly bind the new one", async () => {
   await reply(await request(add));
   const find = () => findProjectCandidates(services.projects, { query: "Đám Mây" }).candidates;

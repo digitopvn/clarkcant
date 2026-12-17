@@ -200,7 +200,9 @@ export function pruneProjects(db: Database, nodeId: string, survivingPaths: read
     const keep = new Set(survivingPaths);
     let removed = 0;
     for (const project of existing) {
-      if (keep.has(project.path)) continue;
+      // A scan cannot tell an unplugged drive from a removed project. Keep owner-saved
+      // names and their binding until explicitly removed. Lookup still checks the live path.
+      if (keep.has(project.path) || project.aliasRepositoryId !== undefined) continue;
       db.prepare("DELETE FROM project_fts WHERE project_id = ?").run(project.projectId);
       db.prepare("DELETE FROM project_index WHERE project_id = ?").run(project.projectId);
       removed += 1;
