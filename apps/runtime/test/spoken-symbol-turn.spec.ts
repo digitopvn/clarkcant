@@ -174,10 +174,11 @@ function projectSelection() {
 }
 
 for (const scenario of ["select", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
-  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer"]) {
+  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
     const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
+      : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
       : scenario === "plain command" ? "Open settings." : selectedEdit;
     const words = [text, "chọn số hai", "Open settings."];
     const server = createServer();
@@ -250,10 +251,11 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       }
       await expect.poll(() => frames.some((row) => row["role"] === "assistant" && row["final"]), response).toBe(true);
       const questions = () => pendingForConversation(interactionDepsFor(services, conversationId));
-      if (scenario === "select" || scenario === "moved before answer") {
+      if (scenario === "select" || scenario === "homophone" || scenario === "moved before answer") {
         expect(questions()[0]?.prompt).toContain("Atlas");
         expect(questions()[0]?.prompt).toContain("dev");
         const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
+        expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
         expect(stored.blocks[1]).toEqual({ type: "reference", note: git("rev-parse", "dev"), reference: {
           kind: "project", projectId: selection.projectId, label: "Atlas",
         } });
@@ -274,6 +276,7 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       } else {
         expect(questions()).toHaveLength(0);
         expect(JSON.stringify(frames)).not.toContain("legacy.ts");
+        expect(JSON.stringify(frames)).toContain("mở lại Tra tên mã bằng giọng nói");
       }
       expect(turns).toEqual([text]);
     } finally {

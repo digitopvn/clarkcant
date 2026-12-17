@@ -11,7 +11,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { actionRunning, beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversation, SYMBOL_QUESTION, type InteractionDeps } from "./interactions.ts";
 import { namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
-import { mayReadSymbols, selectedProject, type VoiceProject } from "./voice-project.ts";
+import { mayReadSymbols, selectedProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import type { NodeServices } from "./services.ts";
 
 type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
@@ -28,8 +28,10 @@ function requestedBranch(text: string) {
 // With a chip, accept only the edit and a single spoken identifier. Location clauses could
 // contradict the selection. Do not delete them and then search the project that was left over.
 function selectedIdentifier(request: string) {
+  // The Vietnamese imperative “giao” can be transcribed as its homophone “dao”. This prefix
+  // is only skipped for local lookup. Never rewrite the transcript or infer an agent assignment.
   const direct = request.replace(/^(?:please|hãy)\s+/iu, "")
-    .replace(/^(?:giao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
+    .replace(/^(?:giao|dao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
   const match = /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct);
   const name = match?.[1];
   if (!name || !/^[a-z_][a-z0-9_]*(?:\s+[a-z0-9_]+){0,7}$/iu.test(name) ||
@@ -106,7 +108,7 @@ export function spokenSymbolTurn(
     ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference, ...(note && { note }) }] } : {}),
     async resolveAccepted(message) {
       const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
-      const unclear = { text: en
+      const unclear = { text: voiceProject ? voiceProjectRetry(en) : en
         ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
         : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
       if (!isSymbolEdit(text) || (voiceProject ? !note : collisions?.length !== 1) ||
@@ -183,7 +185,8 @@ export async function answerSymbolQuestion(
   const spellings = [...new Set(question.options.map((option) => option.label.replace(/^\d\. /u, "")))];
   const current = await inspect(services, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length), spellings, input.symbolSignal);
   if (input.symbolSignal?.aborted || !current || !isDeepStrictEqual(current.options, question.options)) {
-    const message = en
+    const original = messageById(services.runtime.db, deps.conversationId, questionId.slice(SYMBOL_QUESTION.length));
+    const message = original?.blocks[1]?.type === "reference" ? voiceProjectRetry(en) : en
       ? "I couldn't recheck the same project, permissions and revision. Repeat the request. No work started."
       : "Chưa xác minh lại được dự án, quyền đọc và phiên bản mã. Hãy nói lại yêu cầu. Chưa chạy tác vụ.";
     cancelQuestion(deps, questionId, message);

@@ -20,6 +20,12 @@ export interface VoiceProject {
   heads: ReadonlyMap<string, string>;
 }
 
+export function voiceProjectRetry(en: boolean) {
+  return en
+    ? "Close voice and reopen Check code name by voice for this project. Say one code name and its exact branch. No work started."
+    : "Đóng phiên thoại rồi mở lại Tra tên mã bằng giọng nói cho dự án này. Chỉ nói một tên mã và tên nhánh chính xác. Chưa chạy tác vụ.";
+}
+
 export function mayReadSymbols(services: Host, id: string) {
   return decideExecution({
     policy: readExecutionPolicy(services.conductor, services.runtime.identity.ownerPrincipalId),

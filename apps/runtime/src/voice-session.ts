@@ -66,7 +66,7 @@ import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
-import { prepareVoiceProject, type VoiceProject } from "./voice-project.ts";
+import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { SYMBOL_QUESTION } from "./interactions.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
@@ -1308,7 +1308,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
       if (checkingSymbol) {
         checkingSymbol.abort();
-        const stopped = locale() === "en"
+        const stopped = projectMode ? voiceProjectRetry(locale() === "en") : locale() === "en"
           ? "Stopped checking the name. Repeat the request to start again."
           : "Đã dừng tra tên. Hãy nói lại yêu cầu để bắt đầu lại.";
         send({ type: "transcript", role: "assistant", text: stopped, final: true });
