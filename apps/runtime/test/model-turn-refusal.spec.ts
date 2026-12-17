@@ -115,6 +115,101 @@ describe("a turn the provider refused", () => {
 });
 
 describe("falling back when the chosen model refuses", () => {
+  it("waits for a separate chat turn when a restricted provider retry overlaps a new request", async () => {
+    function gate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => { resolve = done; });
+      return { promise, resolve };
+    }
+    const selecting = gate();
+    const choose = gate();
+    const answering = gate();
+    const finish = gate();
+    let begin!: () => () => void;
+    const steered: string[] = [];
+    const searches: string[] = [];
+    class OverlapAdapter extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string): Promise<void> {
+        if (this.prompted.length === 0) begin();
+        else if (this.prompted.length === 1) {
+          answering.resolve();
+          await finish.promise;
+        } else searches.push(await this.callTool(sessionId, "search_files", { query: "example" }));
+        await super.prompt(sessionId, text);
+      }
+      override async steer(_session: string, text: string) { steered.push(text); }
+    }
+    const adapter = new OverlapAdapter({ script: ["Other answer", "Which folder?"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const backup = { provider: BOOT.CC_MODEL_PROVIDER, id: BOOT.CC_MODEL_ID };
+    let current = CHOSEN;
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => current, adapter,
+      fallbackModels: async () => {
+        selecting.resolve();
+        await choose.promise;
+        return [backup];
+      },
+      extraTools: ({ beginProjectLookup }) => {
+        begin = beginProjectLookup;
+        return [{
+          name: "search_files", label: "Search", description: "Search", parameters: { type: "object", properties: {} },
+          execute: async () => ({ text: "search started" }),
+        }];
+      },
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL };
+    const retry = turn!.answer({ ...input, messageId: "m1", text: "Where is Willowshade?" });
+    await selecting.promise;
+    current = backup;
+    const other = turn!.answer({ ...input, messageId: "m2", text: "What time is it?" });
+    await answering.promise;
+    choose.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    finish.resolve();
+    await Promise.all([retry, other]);
+    expect(steered).toEqual([]);
+    expect(searches).toEqual([expect.stringContaining("lookup is unresolved")]);
+  });
+
+  it("holds the fallback during a project lookup and ignores a late match from the previous message", async () => {
+    let begin!: () => () => void;
+    let earlier!: () => void;
+    const answers: string[] = [];
+    class LookupRefusal extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string): Promise<void> {
+        if (this.prompted.length === 0) {
+          earlier = begin();
+        } else {
+          if (this.prompted.length === 2) {
+            begin();
+            earlier();
+          }
+          answers.push(await this.callTool(sessionId, "search_files", { query: "example" }));
+        }
+        await super.prompt(sessionId, text);
+      }
+    }
+    const adapter = new LookupRefusal({ script: ["OK", "OK", "OK"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: ({ beginProjectLookup }) => {
+        begin = beginProjectLookup;
+        return [{
+          name: "search_files", label: "Search", description: "Search", parameters: { type: "object", properties: {} },
+          execute: async () => ({ text: "search started" }),
+        }];
+      },
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, text: "Check my project" };
+    const result = await turn!.answer({ ...input, messageId: "m1" });
+    expect(result.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    await turn!.answer({ ...input, messageId: "m2" });
+    await turn!.answer({ ...input, messageId: "m3", text: "Search all drives for example" });
+    expect(answers).toEqual([expect.stringContaining("lookup is unresolved"), expect.stringContaining("lookup is unresolved"), "search started"]);
+  });
+
   it("keeps a command restriction from an accepted steer through a provider retry", async () => {
     class SteeredRefusal extends RefusingAdapter {
       override async prompt(sessionId: string, text: string): Promise<void> {

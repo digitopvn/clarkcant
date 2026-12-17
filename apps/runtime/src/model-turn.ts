@@ -428,6 +428,7 @@ interface Turn {
   projectTimer: ModelTurnInput["projectTimer"];
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
+  projectLookups: { unresolved: number };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -790,6 +791,10 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+      if (turn.projectLookups.unresolved > 0 && tool.name !== "find_project" && tool.name !== "ask_user" &&
+          tool.name !== "ask_user_question" && tool.name !== "stop_work") {
+        return { text: "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+      }
       if (turn.projectTimer) {
         const { name, current } = turn.projectTimer;
         if (tool.name !== "create_automation" || params.action !== "task" || typeof params.project !== "string" ||
@@ -1135,6 +1140,8 @@ export async function createModelTurn(options: {
     origin: () => TurnOrigin | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
     commandsForbidden: () => boolean;
+    /** Only a single exact live match settles this lookup. A retry cannot settle an earlier miss. */
+    beginProjectLookup: () => () => void;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
   }) => readonly ToolDefinition[];
@@ -1325,7 +1332,13 @@ export async function createModelTurn(options: {
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
-      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden,
+      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden || turn.projectLookups.unresolved > 0,
+      beginProjectLookup: () => {
+        // A session survives the message. Capture its counter before any asynchronous refresh.
+        const lookups = turn.projectLookups;
+        lookups.unresolved++;
+        return () => { lookups.unresolved--; };
+      },
       allowed: () => turn.allowed,
     }) ?? [];
   /*
@@ -1869,6 +1882,7 @@ export async function createModelTurn(options: {
       imageScope: undefined,
       projectTimer: undefined,
       commandLimit: { forbidden: false },
+      projectLookups: { unresolved: 0 },
       toolsUsed: new Set(),
       preparing: undefined,
       touched: [],
@@ -2401,7 +2415,9 @@ export async function createModelTurn(options: {
   }
 
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
-  const answerHeld = async (received: ModelTurnInput, commandLimit: Turn["commandLimit"]): Promise<ModelTurnReply> => {
+  const answerHeld = async (
+    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"],
+  ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
       throw new Error(
@@ -2434,9 +2450,11 @@ export async function createModelTurn(options: {
     /*
      * Only bare words can join a running turn. A message with guidance (an approval's continuation, an answered
      * question), data, attachments or references is read for a prompt of its own, and a steer would carry its words
-     * without them; a spoken one is answered as speech, not folded into a typed reply.
+     * without them. A spoken message is answered as speech. A provider retry with a pending
+     * or failed project lookup must also keep its own dispatch limits.
      */
     const steerable =
+      projectLookups.unresolved === 0 &&
       !input.projectTimer && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
@@ -2496,6 +2514,7 @@ export async function createModelTurn(options: {
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
       turn.commandLimit = commandLimit;
+      turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.channelAuthority = input.channelAuthority;
       turn.toolSequence = 0;
@@ -3182,10 +3201,11 @@ export async function createModelTurn(options: {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
         commandLimit.forbidden ||= forbidsCommands(input.text);
+        const projectLookups = { unresolved: 0 };
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input, commandLimit);
+            reply = await answerHeld(input, commandLimit, projectLookups);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a

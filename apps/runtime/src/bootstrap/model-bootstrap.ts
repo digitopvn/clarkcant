@@ -508,6 +508,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
       const tools = createNodeTools({
         search: historySearchFor(deps.env, search, turn.allowed),
         projects,
+        beginProjectLookup: turn.beginProjectLookup,
         command,
         // Who asked for the turn, read per call: the command and terminal tools hand it to the execution policy.
         origin: turn.origin,

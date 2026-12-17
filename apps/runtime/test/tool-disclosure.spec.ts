@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,6 +17,7 @@ import { type JevConfig, type JevTransport, createJevBudget } from "../src/jev-s
 import { createModelTurn, SHOW_VIEW_TOOL } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
@@ -223,7 +224,7 @@ describe("progressive disclosure of registered conversation tools", () => {
     // Exercise every optional registration. A new dependency must be wired here or explicitly
     // excluded as a refinement that does not register another tool.
     type Registration = Required<Omit<Parameters<typeof createNodeTools>[0],
-      "roots" | "commandsForbidden" | "approvals" | "effectAudit" | "resolveFolder" | "origin">>;
+      "roots" | "beginProjectLookup" | "commandsForbidden" | "approvals" | "effectAudit" | "resolveFolder" | "origin">>;
     const dataDir = mkdtempSync(join(tmpdir(), "cc-disclosure-"));
     const services = bootNodeServices({ dataDir, label: "tool disclosure" });
     try {
@@ -468,6 +469,69 @@ describe("the model turn applies the plan through the adapter", () => {
     await turn!.answer({ ...message, text: "Run date and grep for `no commands configured`.", messageId: "m2", onEvent });
     expect(ran.at(-1)).toBe("run_command");
   });
+  it.each(["voice", "chat"] as const)("limits recovery after a project miss in %s until a new request", async (channel) => {
+    const root = mkdtempSync(join(tmpdir(), "clark-lookup-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "lookup scope" });
+    try {
+      const approved = join(root, "approved");
+      const other = join(root, "other");
+      mkdirSync(join(approved, "Atlas"), { recursive: true });
+      mkdirSync(other);
+      writeFileSync(join(approved, "Atlas", "package.json"), "{}");
+      writeFileSync(join(other, "outside-canary.txt"), "outside");
+      const projects = { ...services.projects, roots: () => [approved] };
+      expect(indexDirectoryPath(projects, join(approved, "Atlas")).ok).toBe(true);
+      const find = (query: string) => ({ name: "find_project", params: { query } });
+      const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
+      const attempts = ["run_command", "terminal_open", "terminal_run", "terminal_read", "search_directory",
+        "create_automation", "invoke_capability", "start_browser_task", "another_shell_tool"];
+      const recovery = ["ask_user_question", "ask_user", "stop_work"];
+      const calls = (names: string[]) => names.map((name) => ({ name, params: {} }));
+      class ParallelAdapter extends CountingAdapter {
+        override async prompt(sessionId: string, text: string) {
+          if (this.promptsFor(sessionId).length === 2) {
+            const lookup = this.callTool(sessionId, "find_project", { query: "Atlas", refresh: true });
+            const concurrent = this.callTool(sessionId, "run_command", {});
+            await Promise.all([lookup, concurrent]);
+          }
+          await super.prompt(sessionId, text);
+        }
+      }
+      const adapter = new ParallelAdapter({ script: [
+        { callTools: [find("Missing"), search, find("Atlas"), ...calls(attempts), ...calls(recovery)], reply: "Which directory?" },
+        { callTool: search, reply: "Done" },
+        { callTool: calls(["run_command"])[0]!, reply: "Done" },
+      ] });
+      let scans = 0;
+      const turn = await createModelTurn({
+        env: ENV, cwd: approved, adapter,
+        extraTools: ({ beginProjectLookup }) => [
+          ...createNodeTools({ search: services.search, projects, beginProjectLookup, roots: () => { scans++; return [approved, other]; } }),
+          ...[...attempts, ...recovery].map(tool),
+        ],
+      });
+      const started: string[] = [];
+      const results: string[] = [];
+      const onEvent = (event: ModelTurnEvent) => {
+        if (event.type === "tool-start") started.push(event.name);
+        if (event.type === "tool-end") results.push(event.result);
+      };
+      await turn!.answer({ ...message, channel, text: "Where is Missing?", messageId: "m1", onEvent });
+      expect(scans).toBe(0);
+      expect(started).toEqual(["find_project", "find_project", ...recovery]);
+      expect(results.join(" ")).not.toContain("outside-canary.txt");
+      await turn!.answer({ ...message, channel, text: "Search all drives on this computer for outside-canary", messageId: "m2", onEvent });
+      expect(scans).toBe(1);
+      expect(results.at(-1)).toContain("outside-canary.txt");
+      started.length = 0;
+      await turn!.answer({ ...message, channel, text: "Run git status in Atlas", messageId: "m3", onEvent });
+      expect(started).toEqual(["find_project", "run_command"]);
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("applies the named project timer at dispatch even if the provider keeps all tools active", async () => {
     class FailingAdapter extends CountingAdapter {
       override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
