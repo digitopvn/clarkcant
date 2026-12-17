@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { constants, existsSync, realpathSync } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
-import type { Evidence, Instant, RunRecord } from "@clarkcant/contracts";
+import { projectRelativePathSchema, type Evidence, type Instant, type RunRecord } from "@clarkcant/contracts";
 
 import {
   checkManagedCheckout,
@@ -16,7 +17,11 @@ import {
 import { checkReadmeFile, readmeFiles, type ReadmePatch } from "./readme-patch.ts";
 
 const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"];
-type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha">;
+type ExpectedEdit = { relativePath: string; output: { path: string; sha256: string } };
+type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha"> & {
+  /** A single-file draft requires one unstaged content change, not just a readable Git diff. */
+  expectedEdit?: ExpectedEdit;
+};
 
 /** Never trim or decode patch bytes. An oversized or incomplete read cannot identify a diff. */
 async function git(cwd: string, args: string[], signal: AbortSignal): Promise<Buffer> {
@@ -33,10 +38,37 @@ async function git(cwd: string, args: string[], signal: AbortSignal): Promise<Bu
 const sha256 = (bytes: Buffer): Buffer => createHash("sha256").update(bytes).digest();
 const decode = (bytes: Buffer): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
+/** Only the host's selected path is opened. The worker's report must match its name and exact bytes. */
+async function checkEditOutput(root: string, { relativePath, output }: ExpectedEdit, signal: AbortSignal) {
+  const mismatch = new Error("The selected file no longer matches the worker's output.");
+  let file = await realpath(root);
+  for (const part of projectRelativePathSchema.parse(relativePath).split("/")) {
+    if (!(await lstat(file)).isDirectory()) throw mismatch;
+    file = join(file, part);
+  }
+  if (output.path !== file) throw mismatch;
+  const before = await lstat(file, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || before.size > 1024n * 1024n) throw mismatch;
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev ||
+        opened.ctimeNs !== before.ctimeNs || await realpath(file) !== file) throw mismatch;
+    signal.throwIfAborted();
+    const bytes = Buffer.alloc(Number(before.size));
+    if ((await handle.read(bytes)).bytesRead !== bytes.length || sha256(bytes).toString("hex") !== output.sha256) throw mismatch;
+    const after = await lstat(file, { bigint: true });
+    if (after.ino !== opened.ino || after.dev !== opened.dev || after.ctimeNs !== opened.ctimeNs) throw mismatch;
+  } finally {
+    await handle.close();
+  }
+}
+
 /** In a kept checkout include what is staged separately, even when an unstaged edit undoes it. */
 async function diffDigest(
   tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal, review?: ReadmePatch,
 ): Promise<string> {
+  if (tree.expectedEdit !== undefined && (!present || head !== base)) throw new Error("Expected an uncommitted draft");
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
   if (review && present) await checkReadmeFile(cwd, "README.md");
@@ -53,8 +85,15 @@ async function diffDigest(
       review.assets = [];
       if (head === base && !staged.length) review.tracked = tracked;
     }
-    const status = await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"], signal);
-    for (const entry of decode(status).split("\0")) {
+    const status = decode(await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames",
+      "--untracked-files=all", "--ignore-submodules=none", ...(tree.expectedEdit === undefined ? [] : ["--ignored=matching"])], signal));
+    if (tree.expectedEdit !== undefined) {
+      // One porcelain-v2 record, modified only in the working tree, with the same regular-file mode.
+      const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
+      if (!tracked.length || staged.length || modified?.[2] !== tree.expectedEdit.relativePath) throw new Error("Unexpected draft changes");
+      await checkEditOutput(cwd, tree.expectedEdit, signal);
+    }
+    for (const entry of status.split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
       if (!entry.startsWith("? ")) continue;
       if (entry.endsWith("/")) throw new Error("Nested repository");

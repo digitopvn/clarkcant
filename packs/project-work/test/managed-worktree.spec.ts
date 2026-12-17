@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect } from "vitest";
@@ -8,6 +9,7 @@ import type { Instant } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { draftLinks } from "../src/draft-links.ts";
+import { captureProjectRevision, managedRepositoryId, verifyFreshManagedWorktree, verifyProjectRevision } from "../src/index.ts";
 import {
   ensureManagedWorktree,
   findManagedWorktrees,
@@ -69,6 +71,153 @@ beforeEach(() => {
 afterEach(async () => {
   await settled();
   for (const path of dirs) await removeTestDirectory(path);
+});
+
+describe("pinned local project revisions", () => {
+  async function pinned() {
+    const repoPath = realpathSync.native(makeRepo());
+    const branch = "feature/dev";
+    git(repoPath, ["switch", "-qc", branch]);
+    writeFileSync(join(repoPath, "readme.txt"), "selected revision\n");
+    writeFileSync(join(repoPath, ".gitignore"), "hidden.txt\n");
+    git(repoPath, ["add", "."]);
+    git(repoPath, ["commit", "-m", "Development revision"]);
+    const freshAt = git(repoPath, ["rev-parse", "HEAD"]);
+    git(repoPath, ["switch", "-q", "main"]);
+    const pinnedBranch = await captureProjectRevision({ root: repoPath, projectId: "project_one", branch, expectedHead: freshAt });
+    return { repoPath, taskId: "task_pinned", worktreesDir: tempDir("managed-worktrees"), freshAt, pinnedBranch };
+  }
+
+  it("creates a clean task branch from the selected tip without touching the open branch, index or edits", async () => {
+    const input = await pinned();
+    const { repoPath, worktreesDir, taskId, freshAt, pinnedBranch } = input;
+    const sourceHead = git(repoPath, ["rev-parse", "HEAD"]);
+    expect(pinnedBranch).toEqual({
+      projectId: "project_one", repositoryId: managedRepositoryId("project_one", repoPath),
+      branch: "feature/dev", sourceBranch: "main", sourceHead,
+    });
+    writeFileSync(join(repoPath, "readme.txt"), "staged change\n");
+    git(repoPath, ["add", "readme.txt"]);
+    writeFileSync(join(repoPath, "readme.txt"), "local change\n");
+    const index = readFileSync(join(repoPath, ".git/index"));
+    writeFileSync(join(repoPath, ".git/hooks/post-checkout"), "#!/bin/sh\necho ran > hook-marker\n", { mode: 0o755 });
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const { path } = made.worktree;
+    expect(made.worktree).toMatchObject({ reused: false, baseSha: freshAt, branch: managedBranchFor(taskId) });
+    expect(await managedBaseSha(worktreesDir, taskId, repoPath)).toBe(freshAt);
+    expect(git(path, ["rev-parse", "HEAD"])).toBe(freshAt);
+    expect(readFileSync(join(path, "readme.txt"), "utf8")).toBe("selected revision\n");
+    expect(existsSync(join(path, "hook-marker"))).toBe(false);
+    await verifyFreshManagedWorktree(made.worktree);
+    expect(git(repoPath, ["branch", "--show-current"])).toBe("main");
+    expect(git(repoPath, ["rev-parse", "HEAD"])).toBe(sourceHead);
+    expect(readFileSync(join(repoPath, ".git/index"))).toEqual(index);
+    expect(readFileSync(join(repoPath, "readme.txt"), "utf8")).toBe("local change\n");
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false });
+    expect(await removeManagedWorktree(made.worktree)).toEqual({ removed: true });
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false });
+  });
+
+  it("refuses stale source and target refs, including a switch between branches at the same commit", async () => {
+    const input = await pinned();
+    const { repoPath, worktreesDir, taskId, freshAt, pinnedBranch } = input;
+    const revision = { root: repoPath, pinnedBranch, expectedHead: freshAt };
+    await verifyProjectRevision(revision);
+    git(repoPath, ["switch", "-qc", "also-main"]);
+    await expect(verifyProjectRevision(revision)).rejects.toThrow();
+    expect(await ensureManagedWorktree(input)).toMatchObject({ ok: false });
+    git(repoPath, ["switch", "-q", "main"]);
+    git(repoPath, ["commit", "--allow-empty", "-m", "New source tip"]);
+    await expect(verifyProjectRevision(revision)).rejects.toThrow();
+    const pin = await captureProjectRevision({ ...revision, projectId: pinnedBranch.projectId, branch: pinnedBranch.branch });
+    git(repoPath, ["branch", "-f", pinnedBranch.branch, "main"]);
+    expect(await ensureManagedWorktree({ ...input, pinnedBranch: pin })).toMatchObject({ ok: false });
+    expect(git(repoPath, ["branch", "--list", managedBranchFor(taskId)])).toBe("");
+    expect(await managedBaseSha(worktreesDir, taskId, repoPath)).toBeUndefined();
+  });
+
+  it("rejects ambiguous, symbolic, remote and malformed refs, detached sources and partial hashes", async () => {
+    const root = realpathSync.native(makeRepo());
+    const expectedHead = git(root, ["rev-parse", "HEAD"]);
+    const target = { root, projectId: "project_one", branch: "main", expectedHead };
+    expect(await captureProjectRevision(target)).toMatchObject({ branch: "main", sourceBranch: "main", sourceHead: expectedHead });
+    git(root, ["branch", "tagged"]);
+    git(root, ["tag", "tagged"]);
+    git(root, ["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    git(root, ["update-ref", "refs/remotes/origin/main", expectedHead]);
+    for (const branch of ["tagged", "alias", "origin/main", "MAIN", "HEAD", "refs/heads/main", "main^", "--all", "main@{0}", expectedHead]) {
+      await expect(captureProjectRevision({ ...target, branch })).rejects.toThrow();
+    }
+    await expect(captureProjectRevision({ ...target, expectedHead: expectedHead.slice(0, 10) })).rejects.toThrow();
+    await expect(captureProjectRevision({ ...target, signal: AbortSignal.abort() })).rejects.toThrow();
+    git(root, ["switch", "-q", "--detach"]);
+    await expect(captureProjectRevision(target)).rejects.toThrow();
+  });
+
+  it("rejects a different physical repository or project, linked roots, redirected Git logs and filters", async () => {
+    const root = realpathSync.native(makeRepo());
+    const target = { root, projectId: "project_one", branch: "main", expectedHead: git(root, ["rev-parse", "HEAD"]) };
+    const pinnedBranch = await captureProjectRevision(target);
+    const fixture = tempDir("managed-other");
+    const clone = join(fixture, "clone");
+    git(root, ["clone", "-q", "--no-local", root, clone]);
+    await expect(verifyProjectRevision({ ...target, root: clone, pinnedBranch })).rejects.toThrow();
+    await expect(verifyProjectRevision({ ...target, pinnedBranch: { ...pinnedBranch, projectId: "project_two" } })).rejects.toThrow();
+    const link = join(fixture, "linked");
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(root, link, kind);
+    await expect(captureProjectRevision({ ...target, root: link })).rejects.toThrow();
+    git(root, ["config", "filter.example.clean", "cat"]);
+    await expect(captureProjectRevision(target)).rejects.toThrow();
+    git(root, ["config", "--unset", "filter.example.clean"]);
+    const logs = join(root, ".git/logs/refs");
+    const relocated = join(fixture, "logs");
+    renameSync(logs, relocated);
+    symlinkSync(relocated, logs, kind);
+    await expect(captureProjectRevision(target)).rejects.toThrow();
+  });
+
+  it("holds the checkout back when the selected tip moves during creation", async () => {
+    const input = await pinned();
+    const { repoPath, worktreesDir, taskId, pinnedBranch, freshAt } = input;
+    const made = await ensureManagedWorktree({ ...input, git: async (args, cwd) => {
+      const output = await inspectionGit(args, cwd);
+      if (args.includes("add")) git(repoPath, ["branch", "-f", pinnedBranch.branch, "main"]);
+      return output;
+    } });
+    expect(made).toMatchObject({ ok: false, code: "WORKTREE_FAILED" });
+    expect(git(managedWorktreePath(worktreesDir, taskId, repoPath), ["rev-parse", "HEAD"])).toBe(freshAt);
+    expect(git(repoPath, ["branch", "--show-current"])).toBe("main");
+  });
+
+  it("never creates the task directory through a redirect into the person's checkout", async () => {
+    const input = await pinned();
+    const link = join(input.worktreesDir, "redirect");
+    symlinkSync(input.repoPath, link, process.platform === "win32" ? "junction" : "dir");
+    const made = await ensureManagedWorktree({ ...input, worktreesDir: join(link, "new-folder") });
+    expect(made).toMatchObject({ ok: false });
+    expect(existsSync(join(input.repoPath, "new-folder"))).toBe(false);
+  });
+
+  it("refuses handoff after an ignored file, hidden edit, branch switch or altered base", async () => {
+    const input = await pinned();
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const file = join(tree.path, "hidden.txt");
+    writeFileSync(file, "surprise\n");
+    expect(git(tree.path, ["status", "--porcelain"])).toBe("");
+    await expect(verifyFreshManagedWorktree(tree)).rejects.toThrow();
+    renameSync(file, join(input.worktreesDir, "saved.txt"));
+    await verifyFreshManagedWorktree(tree);
+    git(tree.path, ["update-index", "--skip-worktree", "readme.txt"]);
+    await expect(verifyFreshManagedWorktree(tree)).rejects.toThrow();
+    git(tree.path, ["update-index", "--no-skip-worktree", "readme.txt"]);
+    await expect(verifyFreshManagedWorktree({ ...tree, baseSha: input.pinnedBranch.sourceHead })).rejects.toThrow();
+    git(tree.path, ["switch", "-qc", "wrong"]);
+    await expect(verifyFreshManagedWorktree(tree)).rejects.toThrow();
+  });
 });
 
 const linkName = "packages/project-b/node_modules/project-a";
@@ -283,6 +432,39 @@ describe("tracked links in a fresh README draft", () => {
 });
 
 describe("a task works in its own worktree, never in the person's tree", () => {
+  it("verifies an uncommitted content change to the selected file alone, including exact case", async () => {
+    const repoPath = makeRepo();
+    const relativePath = "Selected name.ts";
+    writeFileSync(join(repoPath, relativePath), "export const total = 1;\n");
+    git(repoPath, ["add", relativePath]);
+    git(repoPath, ["commit", "-m", "add selection"]);
+    const made = await ensureManagedWorktree({ repoPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_edit" });
+    if (!made.ok) throw new Error(made.message);
+    const contents = "export const total = 2;\n";
+    const path = join(realpathSync.native(made.worktree.path), relativePath);
+    const output = { path, sha256: createHash("sha256").update(contents).digest("hex") };
+    const tree = { ...made.worktree, expectedEdit: { relativePath, output } };
+    expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+    writeFileSync(path, contents);
+    const wrongCase = { relativePath: relativePath.toLowerCase(), output };
+    expect((await captureManagedDiff({ ...tree, expectedEdit: wrongCase }, now)).verdict).toBe("not-verified");
+    const wrongRoot = { relativePath, output: { ...output, path: join(repoPath, relativePath) } };
+    expect((await captureManagedDiff({ ...tree, expectedEdit: wrongRoot }, now)).verdict).toBe("not-verified");
+    const observation = await captureManagedDiff(tree, now);
+    expect(observation.verdict).toBe("verified");
+    // Later review uses the ordinary managed diff format.
+    expect(await captureManagedDiff(made.worktree, now)).toMatchObject({ digest: observation.digest, ref: observation.ref });
+    // Same name and size, but someone else edited it between the worker's write and the host's observation.
+    writeFileSync(path, "export const total = 3;\n");
+    expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+    writeFileSync(path, contents);
+    git(tree.path, ["add", relativePath]);
+    expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+    git(tree.path, ["restore", "--staged", relativePath]);
+    writeFileSync(join(tree.path, "readme.txt"), "unrequested second edit\n");
+    expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
+  });
+
   it("admits a repository with an unused local filter setting while inspection stays conservative", async () => {
     const repoPath = makeRepo();
     git(repoPath, ["config", "filter.lfs.required", "true"]);
