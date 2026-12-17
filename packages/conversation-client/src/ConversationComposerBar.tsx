@@ -8,6 +8,7 @@ import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { LocalPhotoEditor, canEditPhoto, type PhotoHistory } from "./LocalPhotoEditor.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
@@ -81,9 +82,10 @@ async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
 }
 
 function AttachmentList({
-  chips, onMoveChip, onRemoveChip, composerInput, preview,
+  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit,
 }: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
   preview: (id: string) => string | undefined;
+  onEdit: (chip: AttachmentChip) => void;
 }): ReactElement {
   const t = useT();
   const [movedId, setMovedId] = useState<string>();
@@ -114,6 +116,21 @@ function AttachmentList({
                 <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
                 {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
               </span>
+              {canEditPhoto(chip) && (
+                <button
+                  type="button"
+                  data-photo-edit={chip.id}
+                  title={t("photo.title")}
+                  aria-label={fillMessage(t("photo.edit"), { name: chip.filename })}
+                  aria-description={position}
+                  onClick={() => onEdit(chip)}
+                >
+                  <LineIcon name="adjust">
+                    <path d="M4 7h5m4 0h7M4 17h9m4 0h3" />
+                    <circle cx="11" cy="7" r="2" /><circle cx="15" cy="17" r="2" />
+                  </LineIcon>
+                </button>
+              )}
               {chips.length > 1 && onMoveChip !== undefined && ([-1, 1] as const).map((by) => {
                 const blocked = index + by < 0 || index + by >= chips.length;
                 const label = fillMessage(t(by < 0 ? "composer.attachments.earlier" : "composer.attachments.later"), { name: chip.filename });
@@ -195,7 +212,7 @@ export function ConversationComposerBar({
   setDraft,
   placeholder,
   busy,
-  onSubmit,
+  onSubmit: send,
   onStop,
   onOpenVoice,
   voiceOpening = false,
@@ -208,6 +225,31 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const [editing, setEditing] = useState<AttachmentChip>();
+  // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
+  const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
+  const selected = editing && chips.includes(editing) && canEditPhoto(editing) ? editing : undefined;
+  useLayoutEffect(() => {
+    if (editing && !selected) setEditing(undefined);
+  }, [editing, selected]);
+  const [choosePhoto, setChoosePhoto] = useState(false);
+  const editPhoto = (chip: AttachmentChip) => {
+    setChoosePhoto(false);
+    setEditing(chip);
+  };
+  const onSubmit = () => {
+    const [only] = chips;
+    if (only && /^(?:chỉnh ảnh này|edit this photo)[.!]?$/iu.test(draft.normalize("NFC").trim())) {
+      if (chips.length === 1 && canEditPhoto(only) && !references?.live.length) {
+        setDraft("");
+        editPhoto(only);
+      } else {
+        setChoosePhoto(true);
+      }
+      return;
+    }
+    send();
+  };
   const files = voiceAttachments(chips);
   const fileCount = files?.attachmentIds.length ?? chips.length;
   // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
@@ -217,6 +259,10 @@ export function ConversationComposerBar({
   const mirror = useRef<HTMLDivElement>(null);
   useComposerMirror(composerInput, mirror, draft);
   return (
+    <>
+    {selected && (
+      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} onClose={() => setEditing(undefined)} />
+    )}
     <div
       className="cc-composer-wrap"
       ref={composerWrap}
@@ -289,7 +335,8 @@ export function ConversationComposerBar({
       )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
-          <AttachmentList chips={chips} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview} />
+          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
+          <AttachmentList chips={chips} onEdit={editPhoto} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview} />
           {onOpenVoiceWithFiles !== undefined && (
             <button
               type="button"
@@ -386,6 +433,7 @@ export function ConversationComposerBar({
                 ? { "aria-activedescendant": composerOptionId(references.activeIndex) }
                 : {})}
               onChange={(event) => {
+                setChoosePhoto(false);
                 setDraft(event.target.value);
                 references?.track(event.currentTarget);
               }}
@@ -491,5 +539,6 @@ export function ConversationComposerBar({
         )}
       </div>
     </div>
+    </>
   );
 }

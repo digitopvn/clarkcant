@@ -253,12 +253,12 @@ describe("what a save reports", () => {
     vi.unstubAllGlobals();
   });
 
-  const bridge = (answer: Record<string, unknown> | Error) => {
+  const bridge = (answer: Record<string, unknown> | Error, status?: Record<string, unknown>) => {
     const saveFile = vi.fn(async () => {
       if (answer instanceof Error) throw answer;
       return answer;
     });
-    vi.stubGlobal("window", { clarkcant: { pickFile: vi.fn(), saveFile }, setTimeout });
+    vi.stubGlobal("window", { clarkcant: { pickFile: vi.fn(), saveFile, status: async () => status }, setTimeout });
     return saveFile;
   };
 
@@ -274,9 +274,53 @@ describe("what a save reports", () => {
     });
 
     const outcome = await saveForPerson(new Blob(["abc"]), "Kế hoạch.md", { mimeType: "text/markdown" });
+    const copy = await saveForPerson(new Blob(["revision"]), "copy.png", { mimeType: "image/png", createOnly: true });
 
     expect(outcome).toEqual({ outcome: "downloaded", name: "Kế hoạch.md" });
-    expect(clicked).toEqual(["Kế hoạch.md"]);
+    expect(copy).toEqual({ outcome: "downloaded", name: "copy.png" });
+    expect(clicked).toEqual(["Kế hoạch.md", "copy.png"]);
+  });
+
+  it("requests exclusive creation for a copy and preserves a desktop name collision", async () => {
+    const status = { ok: true, supportsCreateOnlySave: true };
+    const saveFile = bridge({ ok: true, saved: true, name: "new.png" }, status);
+    const save = () => saveForPerson(new Blob(["abc"]), "copy.png", { mimeType: "image/png", createOnly: true });
+    await expect(save()).resolves.toEqual({ outcome: "saved", name: "new.png" });
+    expect(saveFile).toHaveBeenCalledWith({
+      suggestedName: "copy.png", contentBase64: "YWJj", mimeType: "image/png", createOnly: true,
+    });
+
+    bridge({ ok: false, refused: "WRITE_FAILED", errorCode: "EEXIST" }, status);
+    await expect(save()).rejects.toMatchObject({ code: "WRITE_FAILED", errorCode: "EEXIST" });
+  });
+
+  it("never sends a copy to a shell that might ignore the restriction, but still allows normal replacement", async () => {
+    const saveFile = bridge({ ok: true, saved: true }, { ok: true });
+    const blob = new Blob(["abc"]);
+    const options = { mimeType: "image/png" };
+    await expect(saveForPerson(blob, "copy.png", { ...options, createOnly: true })).rejects.toMatchObject({
+      code: "CREATE_ONLY_UNSUPPORTED",
+    });
+    expect(saveFile).not.toHaveBeenCalled();
+    const replaceHandle = `fh_${"a".repeat(32)}`;
+    await saveForPerson(blob, "original.png", { ...options, replaceHandle });
+    expect(saveFile).toHaveBeenCalledWith({
+      suggestedName: "original.png", contentBase64: "YWJj", mimeType: "image/png", replaceHandle,
+    });
+  });
+
+  it("refuses a conflicting request or an unavailable copy capability before sending any bytes", async () => {
+    const saveFile = vi.fn();
+    const copy = { mimeType: "image/png", createOnly: true };
+    const blob = new Blob(["abc"]);
+    const status = async () => { throw new Error(HOST_PATH); };
+    vi.stubGlobal("window", { clarkcant: { pickFile: vi.fn(), saveFile, status } });
+    await expect(saveForPerson(blob, "copy.png", { ...copy, replaceHandle: `fh_${"a".repeat(32)}` }))
+      .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    await expect(saveForPerson(blob, "copy.png", copy)).rejects.toMatchObject({ code: "CREATE_ONLY_UNSUPPORTED" });
+    vi.stubGlobal("window", { clarkcant: {} });
+    await expect(saveForPerson(blob, "copy.png", copy)).rejects.toMatchObject({ code: "CREATE_ONLY_UNSUPPORTED" });
+    expect(saveFile).not.toHaveBeenCalled();
   });
 
   it("hands the desktop the file's type and the dialogs' words, and reports what it did", async () => {

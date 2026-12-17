@@ -211,6 +211,16 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
+- A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
+  type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
+  The original has already been uploaded. Brightness, contrast and the rectangle measured in original
+  pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
+  a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
+  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
+  with sRGB or no color profile, without EXIF or an embedded ICC profile.
+  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total. The editor calls no image provider.
+  Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
+  bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more

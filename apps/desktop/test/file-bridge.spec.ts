@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,6 +73,15 @@ describe("what Save As may write", () => {
     expect(reviewSaveFileRequest({ suggestedName: "a.txt", mimeType: "text/plain", contentBase64: "aGk=", replaceHandle: `fh_${"a".repeat(32)}` }).allowed).toBe(true);
     expect(reviewSaveFileRequest({ suggestedName: "a.txt", mimeType: "text/plain", contentBase64: "not base64!" }).allowed).toBe(false);
     expect(reviewSaveFileRequest({ suggestedName: "a.txt", mimeType: "text/plain", contentBase64: "aGk=" })).toMatchObject({ allowed: true, suggestedName: "a.txt" });
+  });
+
+  it("allows a copy only as a new file and refuses malformed copy requests", () => {
+    const request = { suggestedName: "copy.png", mimeType: "image/png", contentBase64: "aGk=" };
+    const replaceHandle = `fh_${"a".repeat(32)}`;
+    expect(reviewSaveFileRequest({ ...request, createOnly: true })).toMatchObject({ allowed: true, createOnly: true });
+    expect(reviewSaveFileRequest({ ...request, createOnly: true, replaceHandle }).allowed).toBe(false);
+    expect(reviewSaveFileRequest({ ...request, createOnly: "true" }).allowed).toBe(false);
+    expect(reviewSaveFileRequest({ ...request, createOnly: false, replaceHandle })).toMatchObject({ allowed: true, replaceHandle });
   });
 
   it("keeps the path behind a handle in this process, bounded", () => {
@@ -169,6 +179,55 @@ describe("writing a file whole", () => {
     folders.push(made);
     return made;
   };
+
+  it("refuses to save a copy over the source and preserves its digest when saving elsewhere", async () => {
+    const dir = folder();
+    const source = join(dir, "original.png");
+    const copy = join(dir, "copy.png");
+    writeFileSync(source, "original");
+    const digest = () => createHash("sha256").update(readFileSync(source)).digest("hex");
+    const before = digest();
+    const bytes = Buffer.from("revision");
+
+    await expect(writeFileWhole(source, bytes, { createOnly: true })).rejects.toMatchObject({ code: "EEXIST" });
+    await writeFileWhole(copy, bytes, { createOnly: true });
+
+    expect(digest()).toBe(before);
+    expect(readFileSync(copy)).toEqual(bytes);
+    expect(readdirSync(dir).sort()).toEqual(["copy.png", "original.png"]);
+  });
+
+  it("publishes only one whole copy when two saves choose the same new name", async () => {
+    const dir = folder();
+    const target = join(dir, "copy.png");
+    const revisions = ["first", "second"];
+    const outcomes = await Promise.allSettled(revisions.map((revision) =>
+      writeFileWhole(target, Buffer.from(revision), { createOnly: true }),
+    ));
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({ reason: { code: "EEXIST" } });
+    expect(readFileSync(target, "utf8")).toBe(revisions[outcomes.findIndex((result) => result.status === "fulfilled")]);
+    expect(readdirSync(dir)).toEqual(["copy.png"]);
+  });
+
+  it("never follows or replaces a link when saving a copy, even if it dangles", async (context) => {
+    const dir = folder();
+    const source = join(dir, "original.png");
+    const alias = join(dir, "alias.png");
+    try {
+      symlinkSync(source, alias, "file");
+    } catch (cause) {
+      if (process.platform === "win32" && (cause as NodeJS.ErrnoException).code === "EPERM") return context.skip();
+      throw cause;
+    }
+    const save = () => writeFileWhole(alias, Buffer.from("revision"), { createOnly: true });
+    await expect(save()).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readdirSync(dir)).toEqual(["alias.png"]);
+    writeFileSync(source, "original");
+    await expect(save()).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readFileSync(source, "utf8")).toBe("original");
+    expect(lstatSync(alias).isSymbolicLink()).toBe(true);
+  });
 
   it("replaces the file's contents and leaves nothing else beside it", async () => {
     const dir = folder();

@@ -215,6 +215,17 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
   tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
   một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
+- Ảnh PNG chọn từ thiết bị có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
+  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
+  Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
+  trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
+  Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
+  bản đã chỉnh, hãy đính kèm riêng bản sao. Hãy dùng PNG tĩnh 8 bit, không xen kẽ,
+  màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC.
+  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng. Trình chỉnh sửa không gọi
+  nhà cung cấp xử lý ảnh. Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
+  Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
+  tệp được tải xuống theo cài đặt của trình duyệt.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
   hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.

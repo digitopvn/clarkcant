@@ -13,7 +13,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { chmod, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, link, open, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -171,8 +171,14 @@ export function reviewSaveFileRequest(input) {
   if (input.replaceHandle !== undefined && (typeof input.replaceHandle !== "string" || !/^fh_[a-f0-9]{32}$/.test(input.replaceHandle))) {
     return { allowed: false, reason: "a file handle is one the picker minted in this app" };
   }
+  if (input.createOnly !== undefined && typeof input.createOnly !== "boolean") {
+    return { allowed: false, reason: "createOnly must be a boolean" };
+  }
+  if (input.createOnly && input.replaceHandle !== undefined) {
+    return { allowed: false, reason: "a copy cannot replace a picked file" };
+  }
   const dialog = reviewSaveDialog(input);
-  return dialog.allowed ? { ...dialog, replaceHandle: input.replaceHandle } : dialog;
+  return dialog.allowed ? { ...dialog, replaceHandle: input.replaceHandle, createOnly: input.createOnly === true } : dialog;
 }
 
 /**
@@ -244,7 +250,8 @@ const RENAME_RETRY_DELAY_MS = 40;
 /**
  * Write a file whole or not at all.
  *
- * The bytes go to a temporary file beside the target, and that file is renamed over it: a rename within one folder
+ * The bytes go to a temporary file beside the target. For a copy, a hard link publishes the completed file only
+ * under a new name. A filesystem that cannot do this must refuse the copy. For normal saves, a rename within one folder
  * replaces the old file in one step, so a failure part-way — a full disk, a locked file, a crash — leaves the original
  * as it was instead of truncated. The temporary file is removed when the write does not finish.
  *
@@ -258,27 +265,36 @@ const RENAME_RETRY_DELAY_MS = 40;
  *   before the write is given up.
  *
  * The temporary name is short and does not repeat the target's, so a long file name never makes it too long to create.
- * `options` is for tests: the platform, the rename and the pause between tries.
+ * Tests can override the platform, the rename and the pause between tries.
  */
 export async function writeFileWhole(target, bytes, options = {}) {
+  const createOnly = options.createOnly === true;
   const platform = options.platform ?? process.platform;
   const renameFile = options.rename ?? rename;
   const retryDelayMs = options.retryDelayMs ?? RENAME_RETRY_DELAY_MS;
   // A save to a new file has nothing to follow or keep; any other failure here is the write's to report.
-  const existing = await realpath(target).catch((cause) => {
+  const existing = createOnly ? undefined : await realpath(target).catch((cause) => {
     if (cause?.code === "ENOENT") return undefined;
     throw cause;
   });
   const destination = existing ?? target;
   const mode = existing === undefined || platform === "win32" ? undefined : (await stat(existing)).mode & 0o7777;
   const temporary = join(dirname(destination), `.cc-${randomBytes(6).toString("hex")}.tmp`);
+  const file = await open(temporary, "wx", mode);
+  let moved = false;
   try {
-    await writeFile(temporary, bytes, { flag: "wx", ...(mode === undefined ? {} : { mode }) });
-    // The mode given to writeFile is narrowed by the process's umask; this sets it exactly.
+    await file.writeFile(bytes).finally(() => file.close());
+    if (createOnly) {
+      // link fails if the name already exists, even for a dangling link or a competing save.
+      await link(temporary, target);
+      return;
+    }
+    // The mode given to open is narrowed by the process's umask; this sets it exactly.
     if (mode !== undefined) await chmod(temporary, mode);
     for (let attempt = 1; ; attempt += 1) {
       try {
         await renameFile(temporary, destination);
+        moved = true;
         break;
       } catch (cause) {
         const transient = platform === "win32" && TRANSIENT_RENAME_CODES.has(cause?.code);
@@ -286,9 +302,9 @@ export async function writeFileWhole(target, bytes, options = {}) {
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
       }
     }
-  } catch (cause) {
-    await unlink(temporary).catch(() => undefined);
-    throw cause;
+  } finally {
+    // Once linked, the copy has succeeded even if cleanup of the temporary name fails.
+    if (!moved) await unlink(temporary).catch(() => undefined);
   }
 }
 
