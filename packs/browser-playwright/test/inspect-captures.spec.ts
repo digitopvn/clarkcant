@@ -181,6 +181,18 @@ it("returns only the masked pixels in a fresh PNG for a small crop at fractional
   expect(withBytes(crop.bytes).digest).toBe(crop.digest);
 });
 
+it("returns the reviewed mask as a PNG for a PNG-only attachment even if WebP would be smaller", async () => {
+  const mask: BrowserCaptureMask = {
+    sourceDigest: frame.digest, space: "image-px", rectangles: [{ x: 0, y: 0, width: 300, height: 24 }],
+  };
+  const [image] = await inspectCaptures([{ ...frame, mask }], undefined, "png");
+  if (!image?.ok) throw new Error("expected a masked image");
+  expect(image.contentType).toBe("image/png");
+  expect(image.digest).not.toBe(frame.digest);
+  expect(image.digest).toBe(withBytes(image.bytes).digest);
+  expect(await canvasPng(image.bytes)).toBe(await canvasPng(frame.bytes, [[0, 0, 300, 24]]));
+});
+
 it("compares and optimizes the masked image and refuses uniform input or output", async () => {
   const rectangles = [{ x: 0, y: 0, width: 300, height: 24 }];
   const masked = (image: BrowserCaptureArtifact, boxes = rectangles) => ({

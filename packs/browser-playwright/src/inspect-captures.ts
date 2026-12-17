@@ -93,8 +93,8 @@ async function offlineDecoder(browser: Browser) {
 }
 
 // Runs only in the disposable decoder. The source site never sees the image or the comparison.
-async function inspectPixels({ png, width, height, rectangles, maxBytes, seen }: {
-  png: string; width: number; height: number; rectangles: Rectangle[]; maxBytes: number; seen: Set<string>;
+async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, pngOnly }: {
+  png: string; width: number; height: number; rectangles: Rectangle[]; maxBytes: number; seen: Set<string>; pngOnly: boolean;
 }) {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -140,7 +140,7 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen }:
     if (!decoded || !pixels.every((pixel, index) => pixel === decoded[index])) return;
     return webp;
   };
-  const webp = await optimize().catch(() => undefined);
+  const webp = pngOnly ? undefined : await optimize().catch(() => undefined);
   const output = webp ?? fallback;
   if (!output.size || output.size > maxBytes) return { reason: "invalid" } as const;
   const contentType: "image/webp" | "image/png" = webp ? "image/webp" : "image/png";
@@ -160,7 +160,7 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen }:
  * no pixels, including frames that finished decoding before Stop.
  */
 export async function inspectCaptures(
-  artifacts: readonly InspectionInput[], signal?: AbortSignal,
+  artifacts: readonly InspectionInput[], signal?: AbortSignal, format: "smallest" | "png" = "smallest",
 ): Promise<BrowserCaptureInspection[]> {
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
@@ -192,7 +192,7 @@ export async function inspectCaptures(
       decoder ??= await offlineDecoder(browser);
       signal?.throwIfAborted();
       const result = await decoder.page.evaluate(inspectPixels, {
-        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
+        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen, pngOnly: format === "png",
       });
       signal?.throwIfAborted();
       if ("reason" in result) {
