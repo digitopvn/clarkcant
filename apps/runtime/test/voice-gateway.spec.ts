@@ -582,19 +582,40 @@ describe("one spoken turn with selected files", () => {
       await client.closed;
     });
 
-    it("accepts a unique spoken job title without reading private titles aloud", async () => {
+    it.each(["Name Private report.", "Name: Private report.", "Tên, Private report."])(
+      "accepts a unique spoken job title without reading private titles aloud via %s", async (name) => {
+        const { client, questions } = await openLookup("initial");
+        sayFor(adapter, "Hủy việc đó đi.");
+        await expect.poll(() => adapter.spoken.length).toBe(1);
+        expect(adapter.spoken[0]).toMatch(/1, việc nền, \d{2}:\d{2}:\d{2}\. 2, việc nền/u);
+        sayFor(adapter, "Name Private.");
+        await expect.poll(() => adapter.spoken.length).toBe(2);
+        expect(nodeWork().list()).toHaveLength(2);
+        expect(pendingForConversation(questions)).toHaveLength(1);
+        sayFor(adapter, name);
+        await expect.poll(() => nodeWork().list()).toHaveLength(1);
+        expect(nodeWork().list()[0]?.title).toBe("Private calendar");
+        expect(adapter.spoken.join(" ")).not.toContain("Private");
+        client.ws.close();
+        await client.closed;
+      },
+    );
+
+    it("rejects a near match to a spoken job title and keeps the numbered choice available", async () => {
       const { client, questions } = await openLookup("initial");
       sayFor(adapter, "Hủy việc đó đi.");
       await expect.poll(() => adapter.spoken.length).toBe(1);
-      expect(adapter.spoken[0]).toMatch(/1, việc nền, \d{2}:\d{2}:\d{2}\. 2, việc nền/u);
-      sayFor(adapter, "Name Private.");
-      await expect.poll(() => adapter.spoken.length).toBe(2);
-      expect(nodeWork().list()).toHaveLength(2);
-      expect(pendingForConversation(questions)).toHaveLength(1);
-      sayFor(adapter, "Name Private report.");
+      const card = pendingForConversation(questions)[0]!;
+      for (const attempt of ["Name: private report", "Name:", "Name: Private report, Private calendar", "nein motion"]) {
+        const count = adapter.spoken.length;
+        sayFor(adapter, attempt);
+        await expect.poll(() => adapter.spoken.length).toBe(count + 1);
+        expect(nodeWork().list()).toHaveLength(2);
+        expect(pendingForConversation(questions)).toEqual([card]);
+      }
+      sayFor(adapter, "Số hai.");
       await expect.poll(() => nodeWork().list()).toHaveLength(1);
-      expect(nodeWork().list()[0]?.title).toBe("Private calendar");
-      expect(adapter.spoken.join(" ")).not.toContain("Private");
+      expect(card.options[0]!.label).toContain(nodeWork().list()[0]!.title);
       client.ws.close();
       await client.closed;
     });
