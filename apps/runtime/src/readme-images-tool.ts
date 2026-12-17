@@ -69,24 +69,39 @@ export function readmePlacement(text: string, count?: number) {
   return destination;
 }
 
-/** Only the destination names a project. Articles, selection words and polite endings are not targets. */
-function projectInPlacement(text: string, count: number) {
-  const destination = readmePlacement(text, count)?.replace(/ (?:nhé|nha|please)$/u, "")
-    .replace(/^(?:the|file|tệp) /u, "");
-  if (!destination) return;
-  const before = /^(.+?)(?:['’]s| project)? readme$/u.exec(destination);
-  const after = /^readme (?:(?:for|of|của|cho) (?:the |dự án |project )?|(?:dự án|project) )(.+?)(?: project)?$/u.exec(destination);
-  const name = before?.[1] ?? after?.[1];
-  if (name && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name) && !/\breadme\b/u.test(name)) return name;
-  return undefined;
+/** Words such as "The" and "Project" can be part of a real name. Keep both readings until lookup. */
+function projectsInPlacement(text: string, count: number) {
+  const destination = readmePlacement(text, count);
+  if (!destination) return new Set<string>();
+  const before = /^(.+) readme(?: (?:nhé|nha|please))?$/u.exec(destination);
+  const after = /^(?:(?:the|file|tệp) )?readme (?:for|of|của|cho|dự án|project) (.+)$/u.exec(destination);
+  const raw = before?.[1] ?? after?.[1];
+  if (!raw) return new Set<string>();
+  const names = new Set([raw]);
+  const optional = (pattern: RegExp) => {
+    for (const name of [...names]) names.add(name.replace(pattern, ""));
+  };
+  if (before) {
+    optional(/^(?:the|file|tệp) /u);
+    optional(/['’]s$/u);
+  } else {
+    optional(/^(?:the|dự án|project) /u);
+    optional(/ (?:nhé|nha|please)$/u);
+  }
+  optional(/ project$/u);
+  for (const name of names) {
+    if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name) || /\breadme\b/u.test(name) ||
+      /^(?:the|file|tệp|project|dự án|nhé|nha|please)$/u.test(name)) names.delete(name);
+  }
+  return names;
 }
 
 /** Both a correction and a draft require the entire destination to match one indexed project. */
 export function readmeDestination(tasks: Pick<TaskServiceDeps, "db" | "nodeId">, text: string, count: number) {
-  const name = projectInPlacement(text, count);
-  if (!name) return;
+  const names = projectsInPlacement(text, count);
+  if (!names.size) return;
   const matches = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
-    [project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === name));
+    [project.name, ...project.aliases].some((word) => names.has(word.normalize().toLowerCase())));
   return matches.length === 1 ? matches[0]?.projectId : undefined;
 }
 
@@ -124,6 +139,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     if (!mayReadDraft(tasks, principalId, taskId)) return denied;
     const projectId = readmeDestination(tasks, text, count);
     if (!projectId) return readmePlacement(text, count) ? { kind: "unresolved" } as const : missing;
+    const names = projectsInPlacement(text, count);
     const target = () => {
       if (signal.aborted || deps.origin() !== "person" || deps.userMessageId() !== messageId ||
         getConversation(tasks.db, conversationId)?.homeNodeId !== tasks.nodeId) return;
@@ -133,7 +149,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
       if (!checked.ok || !ownsReadmeProject(projects, checked.project.path)) return;
       const name = [checked.project.name, ...checked.project.aliases].find((candidate) =>
         (!("project" in source) || candidate.normalize().toLowerCase() === source.project.toLowerCase()) &&
-        candidate.normalize().toLowerCase() === projectInPlacement(text, count));
+        names.has(candidate.normalize().toLowerCase()));
       return name ? { name, path: checked.project.path } : undefined;
     };
     const bound = target();

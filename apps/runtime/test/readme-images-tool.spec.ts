@@ -269,6 +269,25 @@ it("matches only the project slot and never treats a polite ending as a destinat
   expect(getTask(db, tasks()[0]!.task_id)?.resources).toEqual([{ kind: "repository", path: atlas.path }]);
 });
 
+it("clarifies overlapping project names before interpreting optional words in the destination", async () => {
+  const { db, projects, tasks, files } = setupHost("ask");
+  const other = repository(projects, "Atlas Project");
+  upsertProject(db, { ...getProject(db, other.projectId)!, aliases: ["The Atlas", "Atlas Nha", "Project Atlas"] });
+  const ids = files.map(({ ref }) => ref.attachmentId);
+  for (const text of [
+    "Add these images to the README for Atlas Project.",
+    "Add these images to the Atlas Project README.",
+    "Add these images to the README for The Atlas.",
+    "Add these images to The Atlas README.",
+    "Thêm mấy ảnh này vào README của Atlas Nha.",
+    "Add these images to the README for Project Atlas.",
+  ]) {
+    expect.soft((await requestDraft(text, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  }
+  expect.soft(tasks()).toEqual([]);
+  expect(await dispatcher.drain(30_000)).toBe(true);
+});
+
 it("does not inspect or draft the repository if read permission is revoked before write approval", async () => {
   const { files, projects, db, tasks, principalId, nodeId, atlas } = setupHost("ask");
   await requestDraft("Add these images to the Atlas README.", files.map(({ ref }) => ref.attachmentId));
