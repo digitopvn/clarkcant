@@ -273,6 +273,16 @@ interface MapKeyProbe {
   __pressAfterAnswer?: { url: string; selectedId: "hanoi" | "danang" };
 }
 
+function recordSelections(page: Page, url: string): { selectedId: string; expectedRevision: number }[] {
+  const writes: { selectedId: string; expectedRevision: number }[] = [];
+  page.on("request", (request) => {
+    if (request.url() !== url || request.method() !== "POST") return;
+    const { input, expectedRevision } = request.postDataJSON() as { input: { selectedId?: string }; expectedRevision: number };
+    if (input.selectedId !== undefined) writes.push({ selectedId: input.selectedId, expectedRevision });
+  });
+  return writes;
+}
+
 async function checkQuickSelection(page: Page, pressAfter: "hanoi" | "danang"): Promise<void> {
   test.setTimeout(120_000);
   const refused: string[] = [];
@@ -314,12 +324,7 @@ async function checkQuickSelection(page: Page, pressAfter: "hanoi" | "danang"): 
   const instanceId = await instanceOf(viewport);
   const conversation = await conversationId(page);
   const url = `${GATEWAY}/conversations/${conversation}/widgets/${instanceId}/actions`;
-  const writes: { selectedId: string; expectedRevision: number }[] = [];
-  page.on("request", (request) => {
-    if (request.url() !== url || request.method() !== "POST") return;
-    const { input, expectedRevision } = request.postDataJSON() as { input: { selectedId?: string }; expectedRevision: number };
-    if (input.selectedId !== undefined) writes.push({ selectedId: input.selectedId, expectedRevision });
-  });
+  const writes = recordSelections(page, url);
   await page.evaluate((target) => {
     (window as unknown as MapKeyProbe).__pressAfterAnswer = target;
   }, { url, selectedId: pressAfter });
@@ -366,7 +371,64 @@ test("a key pressed while the page catches up with an earlier selection steps fr
   await checkQuickSelection(page, "hanoi");
 });
 
-test("a refused local map selection yields to a newer choice from another page", async ({ page }) => {
+async function checkTimelineRefresh(page: Page, firstWrite: "selection" | "zoom"): Promise<void> {
+  await openApp(page);
+  await say(page, "đặt bản đồ");
+  const viewport = page.getByRole("region", { name: "Bản đồ: Chặng giao hàng" }).last();
+  await expect(viewport).toBeVisible({ timeout: 20_000 });
+  const instanceId = await instanceOf(viewport);
+  const conversation = await conversationId(page);
+  const card = page.locator(`[data-widget-instance='${instanceId}']`);
+  const url = `${GATEWAY}/conversations/${conversation}/widgets/${instanceId}/actions`;
+  const writes = recordSelections(page, url);
+
+  // A zoom preserves the saved selection. Start that case with Hà Nội already on the node.
+  if (firstWrite === "zoom") {
+    await viewport.press("n");
+    await expect(card).toHaveAttribute("data-widget-revision", "2");
+  }
+  const revision = firstWrite === "selection" ? 2 : 3;
+  const zoom = Number(await viewport.getAttribute("data-map-zoom"));
+  // A chat turn brings back the new revision before the action's own answer arrives.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await viewport.press(firstWrite === "selection" ? "n" : "-");
+    await expect.poll(() => heldState(page, conversation, instanceId)).toMatchObject({
+      selectedId: "hanoi", ...(firstWrite === "zoom" ? { zoom: zoom - 1 } : {}),
+    });
+    await viewport.press("n");
+    await expect(card.locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
+    await say(page, "xin chào");
+    await expect(card).toHaveAttribute("data-widget-revision", String(revision));
+    await expect(card.locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
+    await viewport.press("n");
+  } finally {
+    release();
+  }
+  await expect(card).toHaveAttribute("data-widget-revision", String(revision + 1));
+  expect(writes).toEqual([
+    { selectedId: "hanoi", expectedRevision: 1 },
+    { selectedId: "hcm", expectedRevision: revision },
+  ]);
+  await expect(card.locator("[data-map-feature='hcm']")).toHaveAttribute("data-selected", "true");
+  expect(await heldState(page, conversation, instanceId)).toMatchObject({ selectedId: "hcm" });
+}
+
+test("a timeline refresh that sees the first map selection preserves the next queued choice", async ({ page }) => {
+  await checkTimelineRefresh(page, "selection");
+});
+
+test("a timeline refresh that sees a map zoom preserves a queued selection", async ({ page }) => {
+  await checkTimelineRefresh(page, "zoom");
+});
+
+async function checkRefusedSelection(page: Page, refreshBeforeRefusal: boolean): Promise<void> {
   await openApp(page);
   await say(page, "đặt bản đồ");
   const viewport = page.getByRole("region", { name: "Bản đồ: Chặng giao hàng" }).last();
@@ -381,15 +443,38 @@ test("a refused local map selection yields to a newer choice from another page",
   await expect(other.locator(card)).toHaveAttribute("data-widget-revision", "1");
 
   // Both pages saw revision one. Let the other page save its choice before the local press reaches the node.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(url, async (route) => {
-    await other.locator(card).locator("[data-map-select='danang']").click();
-    await expect(other.locator(card)).toHaveAttribute("data-widget-revision", "2");
+    await held;
     await route.continue();
   }, { times: 1 });
   const answer = page.waitForResponse(url);
-  await viewport.press("n");
+  try {
+    await viewport.press("n");
+    await viewport.press("n");
+    await viewport.press("n");
+    await expect(page.locator(card).locator("[data-map-feature='hcm']")).toHaveAttribute("data-selected", "true");
+    await other.locator(card).locator("[data-map-select='danang']").click();
+    await expect(other.locator(card)).toHaveAttribute("data-widget-revision", "2");
+    if (refreshBeforeRefusal) {
+      await say(page, "xin chào");
+      await expect(page.locator(card)).toHaveAttribute("data-widget-revision", "2");
+      await expect(page.locator(card).locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
+    }
+  } finally {
+    release();
+  }
   expect((await answer).status()).toBe(409);
   await expect(page.locator(card)).toHaveAttribute("data-widget-revision", "2");
   await expect(page.locator(card).locator("[data-map-feature='danang']")).toHaveAttribute("data-selected", "true");
   expect(await heldState(page, conversation, instanceId)).toMatchObject({ selectedId: "danang" });
+}
+
+test("a refused local map selection yields to a newer choice from another page", async ({ page }) => {
+  await checkRefusedSelection(page, false);
+});
+
+test("a timeline refresh shows another page's map selection even before a local refusal", async ({ page }) => {
+  await checkRefusedSelection(page, true);
 });
