@@ -266,7 +266,7 @@ The origin stays with the work it started:
   retake task for the same source card. On success, use the new card’s task ID for both previews. The other
   PNG, display order and original expiry stay unchanged.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
-  `task-summary-card.readmeReview`. Both [person-only routes](../apps/runtime/src/routes/control.ts) use the
+  `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
   The digest identifies the verified Git diff. Extra fields such as a path return `400 INVALID_SCHEMA`.
   MCP, the WebSocket relay and `clarkcant api` are refused with `403 PERSON_ONLY`.
@@ -274,12 +274,20 @@ The origin stays with the work it started:
   the draft checkout with the recorded diff. Only `current` returns `baseSha` and a dated `code-diff-card` with
   changed README lines and ordered PNG paths. Recheck after editing. A changed diff returns `stale`.
   A mismatched reference, missing access or unsupported layout returns `unavailable`.
+- To preview the added images, send the same binding to `POST /tasks/{taskId}/readme-preview`. The
+  [no-store response](../packages/contracts/src/surfaces.ts) has `version: 1`. Only `status: "current"` includes
+  the recorded diff `digest` and ordered `images`. Each entry has `path`, `alt`, `attachmentId`, `sha256` and
+  `sizeBytes`. Read only the authenticated attachment content. Never open the paths or render project HTML.
+  Match the ordered paths to the current diff, check the length and SHA-256 of every PNG, then request the
+  manifest again. Show the gallery only if both responses match. Discard it on close, recheck or Undo.
+  A stale draft, lost access, missing original checkpoint or unavailable image gives `status: "unavailable"`.
+  The existing text review can still work when the gallery is unavailable.
 - Offer Undo only for `current` with `undoAvailable: true`. A draft may still be readable after the original
   branch moves or the original README changes. Restore the original source state and check again before Undo.
   Send the same reference unchanged to
   `POST /tasks/{taskId}/readme-undo`. The host rechecks the draft and applies the current `local-write` policy
   to a separate task. Review grants no approval, commit or merge authority.
-  Both routes can return `undoing` while the task runs or awaits approval.
+  The review and Undo routes can return `undoing` while the task runs or awaits approval.
   Only `undone` confirms that the host restored the README and removed the added PNGs in the draft checkout.
   Check each returned digest against the reference. Only `unavailable` omits it.
 - The host allows one Undo task per draft. Repeated requests cannot start another attempt, even after failure.
