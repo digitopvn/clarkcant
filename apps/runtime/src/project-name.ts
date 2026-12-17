@@ -6,10 +6,17 @@ function exactProjectName(name: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "gu");
 }
 
-export function mentionsProject(text: string, name: string): boolean {
-  const word = name.normalize().toLowerCase();
+/** Normalize a potentially long message just once when checking it against the project index. */
+export function projectNameMatcher(text: string): (name: string) => boolean {
   const normalized = text.normalize().toLowerCase();
-  return word !== "" && normalized.includes(word) && exactProjectName(word).test(normalized);
+  return (name) => {
+    const word = name.normalize().toLowerCase();
+    return word !== "" && normalized.includes(word) && exactProjectName(word).test(normalized);
+  };
+}
+
+export function mentionsProject(text: string, name: string): boolean {
+  return projectNameMatcher(text)(name);
 }
 
 const marker = /(?:^|\s)(?:project|repository|repo|kho git|dự án|du an)(?=\s|[.,;:!?]|$)/u;

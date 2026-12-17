@@ -291,6 +291,43 @@ describe("the session vocabulary", () => {
     expect(conversationProject(projects, ['mở "voice lab"'])).toBeUndefined();
   });
 
+  it("treats equivalent Vietnamese aliases as one spelling and keeps filename extensions distinct", () => {
+    const alias = "phòng lab";
+    const projects = [
+      { name: "alpha", aliases: [alias] },
+      { name: "beta", aliases: [alias.normalize("NFD")] },
+    ];
+    expect.soft(conversationProject(projects, [alias])).toBeUndefined();
+    expect.soft(conversationProject(projects, [alias.normalize("NFD")])).toBeUndefined();
+    expect.soft(conversationProject(projects, ["alpha.ts"])).toBeUndefined();
+    expect(conversationProject(projects, ["alpha."])).toBe(projects[0]);
+  });
+
+  it("withholds metadata if another match could fall outside the search window", async () => {
+    const dir = projectDir();
+    const services = servicesWith(dir);
+    const index = (id: number, aliases: string[]) => upsertProject(services.runtime.db, {
+      projectId: `project_${id}`,
+      nodeId: NODE,
+      path: join(dir, String(id)),
+      name: `other-${String(id).padStart(3, "0")}`,
+      aliases,
+      gitRemote: undefined,
+      markers: [],
+      kind: "code",
+      mtime: 0,
+      lastUsedAt: undefined,
+      indexedAt: AT,
+    });
+    for (let id = 3; id <= 200; id += 1) index(id, []);
+    expect(await vocabulary(services)).toContain("@acme/voice-lab");
+    index(201, ["voice-lab"]);
+    const terms = await vocabulary(services);
+    expect(terms).toContain("voice-lab");
+    expect.soft(terms).not.toContain("@acme/voice-lab");
+    expect(terms).not.toContain("feat/468-code-switching");
+  });
+
   it("keeps both projects' names but neither project's metadata when the conversation names both", async () => {
     const services = servicesWith(projectDir(), {}, 'đổi từ "voice-lab" sang "unrelated-shop", ');
     const terms = await vocabulary(services);

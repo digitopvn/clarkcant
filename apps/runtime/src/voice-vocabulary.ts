@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import type { ConversationId, RecognitionContext } from "@clarkcant/contracts";
@@ -9,6 +9,7 @@ import { type VocabularySources, buildRecognitionContext, vocabularyFromText } f
 
 import type { SpeechLocale } from "./application/action-speech.ts";
 import { isWithinRoot } from "./path-roots.ts";
+import { projectNameMatcher } from "./project-name.ts";
 import { textOfMessage } from "./session-search.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -48,7 +49,9 @@ export interface VoiceVocabularyInput {
 /** The session vocabulary. Never rejects: a source that fails is left out, and the glossary alone is a valid context. */
 export async function voiceRecognitionContext(services: NodeServices, input: VoiceVocabularyInput): Promise<RecognitionContext> {
   const { db, identity } = services.runtime;
-  const indexed = safely(() => listProjects(db, identity.nodeId, PROJECTS_SEARCHED), []);
+  // One extra row tells us when the bounded lookup cannot rule out a duplicate name.
+  const candidates = safely(() => listProjects(db, identity.nodeId, PROJECTS_SEARCHED + 1), []);
+  const indexed = candidates.slice(0, PROJECTS_SEARCHED);
   const recentText =
     input.conversationId === undefined
       ? []
@@ -57,7 +60,7 @@ export async function voiceRecognitionContext(services: NodeServices, input: Voi
           .filter((text) => text !== "")
           .reverse();
   // Choose the mention before checking access. A stale mention must not select an older, unrelated checkout.
-  const active = conversationProject(indexed, recentText);
+  const active = candidates.length > PROJECTS_SEARCHED ? undefined : conversationProject(indexed, recentText);
   const roots = currentRoots(services);
   const ranked = active === undefined ? indexed : [active, ...indexed.filter((project) => project !== active)];
   const checks: Promise<CheckedProject | undefined>[] = [];
@@ -113,21 +116,14 @@ export function conversationProject<Project extends { name: string; aliases: rea
 ): Project | undefined {
   const named = projects.map((project) => ({
     project,
-    patterns: [project.name, ...project.aliases]
-      .map((name) => name.trim())
-      .filter((name) => name.length >= MIN_PROJECT_NAME)
-      .map((name) => new RegExp(`(?<![\\p{L}\\p{N}_-])${escapeRegExp(name)}(?![\\p{L}\\p{N}_-])`, "iu")),
+    names: [project.name, ...project.aliases].map((name) => name.trim().normalize()).filter((name) => name.length >= MIN_PROJECT_NAME),
   }));
   for (let index = recentText.length - 1; index >= 0; index -= 1) {
-    const text = recentText[index]!;
-    const matches = named.filter((entry) => entry.patterns.some((pattern) => pattern.test(text)));
+    const mentions = projectNameMatcher(recentText[index]!);
+    const matches = named.filter((entry) => entry.names.some(mentions));
     if (matches.length > 0) return matches.length === 1 ? matches[0]!.project : undefined;
   }
   return undefined;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** The person's language first, English second: the sentences are theirs, the identifiers are mostly English. */
@@ -174,7 +170,10 @@ async function readMetadata(project: CheckedProject, file: string, limit = MAX_G
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.size > limit) return undefined;
-    if (await realpath(file) !== file || !project.stillApproved()) return undefined;
+    const current = await resolveInsideRoots([root], relative(root.path, file));
+    if (!current.ok || current.path !== file) return undefined;
+    const atPath = await lstat(current.path);
+    if (atPath.dev !== opened.dev || atPath.ino !== opened.ino || !project.stillApproved()) return undefined;
     const bytes = Buffer.alloc(opened.size);
     const { bytesRead } = await handle.read(bytes);
     return bytesRead === bytes.length ? bytes.toString("utf8") : undefined;
