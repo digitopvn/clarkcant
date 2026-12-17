@@ -1812,7 +1812,7 @@ export const FAMILY_BY_DEFINITION: Record<string, string> = {
   // No layout region reads this family yet, so a diagram is placed on its own.
   [DIAGRAM.id]: "diagram",
   [BOARD.id]: "board",
-  // Its own family: no layout region reads places, so a map is placed on its own.
+  // A map draws its own bounded features, including when placed in a layout.
   [MAP.id]: "map",
 };
 

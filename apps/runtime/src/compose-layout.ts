@@ -19,6 +19,8 @@ import {
   checkLayout,
   clipWithMarker,
   describeLayout,
+  mapText,
+  readMap,
   readStatusCard,
   readTimeline,
   statusCardText,
@@ -88,8 +90,9 @@ const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   list: "list",
   // A status, progress or details card shows what the model wrote in its props; it reads nothing from the node.
   status: "status",
-  // So does a timeline: its entries are its props.
+  // A timeline's entries and a map's features also come from their props.
   timeline: "timeline",
+  map: "map",
 };
 
 /** The media widgets the node has a source for: the newest imported image, or the person's imported pictures as a set. */
@@ -425,7 +428,7 @@ function graphOf(
   return problems.length > 0 ? { ok: false, problems } : { ok: true, graph: graph as CompositionGraph };
 }
 
-/** A leaf's text alternative: a status card or a timeline says what its props say, any other region what its rows hold. */
+/** A leaf's text alternative comes from its stated content or the rows the host supplied. */
 function sectionText(
   definition: Parameters<typeof describeSection>[0],
   slot: CompositionSlot,
@@ -436,6 +439,10 @@ function sectionText(
   if (slot === "timeline") {
     const timeline = readTimeline(props);
     if (timeline !== undefined) return timelineText(timeline, SECTION_TEXT_LIMIT);
+  }
+  if (slot === "map") {
+    const map = readMap(props);
+    if (map !== undefined) return mapText(map, SECTION_TEXT_LIMIT);
   }
   const kind = STATUS_CARD_KIND[definition.id];
   const card = kind === undefined ? undefined : readStatusCard(kind, props);

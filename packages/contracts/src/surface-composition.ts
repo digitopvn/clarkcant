@@ -62,6 +62,7 @@ export const compositionSlotSchema = z.enum([
   "list",
   "calendar",
   "timeline",
+  "map",
   "image",
   "pictures",
   "note",
