@@ -1061,6 +1061,17 @@ export function useBlockActions({
       onTaskStop: ({ taskId }) => stopTask(taskId),
       taskStop,
       ...(conversationId === undefined || timeline?.conversationId !== conversationId ? {} : {
+        ...(client.hasToken && {
+          gitObservation: {
+            conversationId,
+            // Host replies arrive on the authenticated timeline. A block's owner field alone is insufficient.
+            contains: (block) => timeline.messages.some((message) =>
+              message.role === "assistant" && message.blocks.includes(block)),
+            read: (taskId, binding, signal) => binding.conversationId === conversationId
+              ? client.checkGitObservation(taskId, binding, signal)
+              : Promise.resolve({ status: "unavailable" }),
+          },
+        }),
         readmeReview: {
           conversationId,
           read: (taskId, binding, signal) => binding.conversationId === conversationId
@@ -1111,7 +1122,7 @@ export function useBlockActions({
       websiteReviews,
       replying,
       client,
-      timeline?.conversationId,
+      timeline,
       modelPicker,
       answeredFeedbackCards,
       client,

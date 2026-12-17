@@ -265,6 +265,17 @@ The origin stays with the work it started:
   permissions for the source and the retake. The review grants no access. Retries cannot create a second
   retake task for the same source card. On success, use the new card’s task ID for both previews. The other
   PNG, display order and original expiry stay unchanged.
+- A host task result can carry one [Git observation](../packages/contracts/src/surfaces.ts) per repository in
+  `task-summary-card.gitObservations`. To compare, send one unchanged entry to the person-only
+  `POST /tasks/{taskId}/diff-status`. It pins the conversation, local run, admitted task revision, repository
+  identity, base, HEAD, diff digest and observation time. Extra fields return `400`. Machine surfaces,
+  including the relay, get `403`. The response uses `Cache-Control: no-store`.
+  `current` and `stale` include the observed `headSha`, `digest` and `observedAt`. A new commit or changed
+  staged, unstaged or untracked content can invalidate the comparison. A lost binding, changed permissions
+  or incomplete read returns only `unavailable`. Never infer approval, test success or permission to merge.
+  An image draft offers the comparison after the README review reports a change. A local coding automation
+  can provide the same comparison only if its worker ran and recorded evidence. This does not enable a
+  runner or remove the [fresh-node scheduling limitation](https://github.com/digitopvn/clarkcant/issues/857).
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).

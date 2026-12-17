@@ -5,6 +5,7 @@ import { getTask } from "@clarkcant/storage";
 import { offerDashboardReview } from "./dashboard-review.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
+import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
@@ -48,10 +49,12 @@ export function taskDispatchReports(
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
-      const origin = outcome === "succeeded" ? getTask(services.runtime.db, taskId)?.origin : undefined;
+      const task = outcome === "succeeded" || outcome === "failed" ? getTask(services.runtime.db, taskId) : undefined;
+      const origin = outcome === "succeeded" ? task?.origin : undefined;
+      const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
       const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
-      appendHostReply(services, { conversationId, blocks: [report, ...(blocks ?? [])], at });
+      appendHostReply(services, { conversationId, blocks: [report, ...(git ? [git] : []), ...(blocks ?? [])], at });
       if (review && origin?.kind === "interactive" && origin.websiteCapture && !origin.websiteCapture.retake) {
         void offerDashboardReview(services, taskId, conversationId, language).catch(() => {
           process.stderr.write("The dashboard review could not be reported.\n");

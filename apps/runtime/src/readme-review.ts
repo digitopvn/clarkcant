@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   readmeGalleryResponseSchema, readmeReviewBindingSchema, readmeReviewResponseSchema, runRecordSchema, taskSummaryCardSchema,
   attachmentRefSchema, isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
-  type ReadmeGalleryResponse, type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
+  type GitObservationBinding, type ReadmeGalleryResponse, type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps,
@@ -62,6 +62,13 @@ export function verifiedReadmeRun(
   return { run, effect, digest: diff.digest, endedAt: run.endedAt };
 }
 
+function draftObservation(draft: NonNullable<ReturnType<typeof recordedDraft>>) {
+  return {
+    ...draft.binding, repositoryId: draft.request.repositoryId, baseSha: draft.request.head,
+    headSha: draft.request.head, observedAt: draft.run.evidence[0]!.observedAt,
+  };
+}
+
 export function readmeTaskCard(services: ReviewServices, taskId: string, conversationId: string) {
   const draft = recordedDraft(services.conductor, services.runtime.identity.ownerPrincipalId, taskId, conversationId);
   if (!draft) return;
@@ -73,7 +80,7 @@ export function readmeTaskCard(services: ReviewServices, taskId: string, convers
     goal: project ? `${copy.draftTitle} · ${project.name}` : copy.draftTitle,
     summary: copy.draftSummary(draft.request.count),
     outcome: "succeeded", evidence: "verified", durationMs: Date.parse(endedAt) - Date.parse(run.startedAt),
-    changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding,
+    changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding, gitObservations: [draftObservation(draft)],
   });
   return card.success ? card.data : undefined;
 }
@@ -121,6 +128,15 @@ function readableDraft({ runtime, conductor, projects }: ReviewServices, taskId:
   const repoPath = ownedReadmeSourcePath({ projects, dataDir: runtime.dataDir }, draft.task, draft.request, "review");
   if (managedRepositoryId(taskId, repoPath) !== draft.request.repositoryId) return;
   return { ...draft, repoPath };
+}
+
+/** Follow the original draft's policy and provenance even when only comparing hashes. */
+export function readableDraftRepository(services: ReviewServices, taskId: string, binding: GitObservationBinding) {
+  const { version, conversationId, runId, taskRevision, digest } = binding;
+  const reference = { version, conversationId, runId, taskRevision, digest };
+  const draft = readableDraft(services, taskId, reference);
+  if (!draft || !isDeepStrictEqual(draftObservation(draft), binding) || previousUndo(services, taskId, reference)) return;
+  return draft.repoPath;
 }
 
 /** A fresh, private read each time. Neither patch text nor checkout paths enter the conversation. */

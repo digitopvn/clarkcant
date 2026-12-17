@@ -164,7 +164,7 @@ async function reopenDraft() {
     "SELECT task_id FROM tasks WHERE conversation_id = ? AND task_id <> ?", conversationId, task.taskId,
   ).map(({ task_id }) => taskRecordSchema.parse(getTask(db, task_id)));
   const tree = managedWorktreePath(worktreesDir, task.taskId, atlas.path);
-  return { db, task, binding, atlas, files, dataDir, tree, roots, undoTasks,
+  return { db, task, binding, observation: summary.gitObservations?.[0], atlas, files, dataDir, tree, roots, undoTasks,
     check: request("review"), preview: request("preview"), undo: request("undo") };
 }
 
@@ -231,7 +231,14 @@ it("previews only the ordered README gallery from a current owner review after r
 });
 
 it("reviews the recorded draft after restart and never discloses a replacement edit", async () => {
-  const { db, task, binding, atlas, dataDir, tree, roots, check, preview } = await reopenDraft();
+  const { db, task, binding, observation, atlas, dataDir, tree, roots, check, preview } = await reopenDraft();
+  expect(observation).toMatchObject({ ...binding, headSha: atlas.head, baseSha: atlas.head });
+  const compare = (body: unknown = observation) => handleRequest({ services }, {
+    method: "POST", path: `/tasks/${task.taskId}/diff-status`, query: {}, body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+  });
+  expect((await compare()).body).toMatchObject({ status: "current", digest: binding.digest });
+  expect((await compare({ ...observation, repositoryId: "1".repeat(64) })).body).toEqual({ status: "unavailable" });
   const { ownerPrincipalId: principalId } = services.runtime.identity;
   expect(isPersonOnlyRoute("POST", `/tasks/${task.taskId}/readme-review`)).toBe(true);
   expect((await check(binding, { "x-clarkcant-surface": "relay" })).status).toBe(403);
@@ -252,6 +259,7 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   expect(JSON.stringify(result)).not.toContain("A project guide.");
   expect(JSON.stringify(result)).not.toContain("worktrees");
   roots([dataDir]);
+  expect((await compare()).body).toEqual({ status: "unavailable" });
   expect((await check()).body).toEqual({ status: "unavailable" });
   expect((await preview()).body).toEqual(noGallery);
   roots([join(dir, "projects")]);
@@ -272,6 +280,9 @@ it("reviews the recorded draft after restart and never discloses a replacement e
   writeFileSync(join(atlas.path, "README.md"), original);
   writeFileSync(join(tree, "README.md"), readme + "\nThis edit was never reviewed.\n");
   expect((await check()).body).toEqual({ status: "stale", digest: binding.digest });
+  const compared = await compare();
+  expect(compared.body).toMatchObject({ status: "stale", headSha: atlas.head, digest: expect.not.stringMatching(binding.digest) });
+  expect(JSON.stringify(compared.body)).not.toContain("This edit was never reviewed.");
   expect((await preview()).body).toEqual(noGallery);
   expect(effectsForTask(db, task.taskId)).toHaveLength(1);
   expect(readFileSync(join(atlas.path, "README.md"), "utf8")).toBe(original);
