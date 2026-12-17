@@ -27,6 +27,7 @@ import {
   type Instant,
   type MessageBlock,
   type Principal,
+  type ReferenceBlock,
   type TurnOrigin,
   type WidgetSemanticDoc,
   modelChangeNeedsGeneration,
@@ -68,6 +69,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
+import { workStopTarget } from "./work-stop-target.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
@@ -437,6 +439,7 @@ interface Turn {
   plannedTools: readonly string[] | undefined;
   imageScope: ImageToolScope | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
+  workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
   projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps };
@@ -920,7 +923,10 @@ function withActivity(
       try {
         // A participant's call beyond the conversation is decided before it runs: only what the owner opened runs.
         const held = channelHold(turn, tool.name, label, params, rowLanguage(), gate);
-        const answer = held ?? (await tool.execute(params, toolCallId));
+        // A proposed id is not evidence that the person selected it. A missing id is a read-only
+        // request for the choices, even if the model is retrying or supplies two calls at once.
+        const unboundStop = !held && tool.name === "stop_work" && !turn.workStop?.take(params.workId);
+        const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
         if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
           turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
         }
@@ -1269,6 +1275,7 @@ export async function createModelTurn(options: {
    * turn follows come from the installation that runs it rather than from anything a client sent.
    */
   references?: {
+    workFor?: (conversationId: string, messageId: string) => readonly ReferenceBlock[];
     /** `messageId` is read the same way as `attachments.refsFor`'s. */
     briefFor: (
       conversationId: string,
@@ -2358,6 +2365,7 @@ export async function createModelTurn(options: {
     if (!enforceSendBoundary({ path: "steer", model, allowed: turn.allowed, texts: [sentence] }).ok) return false;
     // Close dispatch before the adapter sees the steer. A subsequent sentence can
     // never reopen it, even while the adapter is draining queued prompts.
+    turn.workStop?.revoke();
     turn.commandLimit.forbidden ||= restrict;
     // Recorded in the same tick as the check above, so the turn's last look for queued steers cannot miss it.
     const sending = adapter.steer(turn.sessionId, sentence);
@@ -2500,7 +2508,7 @@ export async function createModelTurn(options: {
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
   const answerHeld = async (
     received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
-    providerAttempt: number,
+    providerAttempt: number, workStop: Turn["workStop"],
   ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
@@ -2595,6 +2603,7 @@ export async function createModelTurn(options: {
       turn.onEvent = input.onEvent;
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
+      turn.workStop = workStop;
       turn.commandLimit = commandLimit;
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
@@ -3295,11 +3304,13 @@ export async function createModelTurn(options: {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
         commandLimit.forbidden ||= forbidsCommands(input.text);
+        const workStop = input.channelAuthority?.standing === "participant" || input.projectLookupOnly ? undefined
+          : workStopTarget(input, options.references?.workFor);
         const projectLookups = { unresolved: 0, lookupOnly: input.projectLookupOnly === true };
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input, commandLimit, projectLookups, stop, tried.length);
+            reply = await answerHeld(input, commandLimit, projectLookups, stop, tried.length, workStop);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a

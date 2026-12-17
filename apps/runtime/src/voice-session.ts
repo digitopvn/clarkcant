@@ -72,7 +72,8 @@ import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
-import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
+import { isWorkStopRequest, workRevision } from "./work-stop-target.ts";
+import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
@@ -731,7 +732,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let inputEpoch = 0;
     let lastActivity = 0;
     let dispatchedEpoch = 0;
-    type Onset = { epoch: number; reply: number | null };
+    type Onset = { epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true };
+    const workId = (card?: PendingVoiceInteraction) =>
+      card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
+    const currentWorkId = () => conversationId && options.answerQuestion
+      ? workId(options.pendingFor ? options.pendingFor(conversationId) : waiting) : undefined;
+    let workAtActivity: string | undefined;
+    let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
     let reportsPlayback = false;
@@ -774,7 +781,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
     const noteInput = (source: "activity" | "words"): void => {
       inputEpoch++;
-      if (source === "activity") lastActivity = inputEpoch;
+      if (source === "activity") {
+        lastActivity = inputEpoch;
+        workAtActivity = currentWorkId();
+        jobsAtActivity = workRevision(conversationId);
+      }
       // A text-only connection never hears barge-in. The active recognizer
       // interrupts it, including audio already queued on the page.
       if (reader && playing() && (source === "activity" || speech === "playing" || !activeSpeech())) {
@@ -798,10 +809,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): Onset => {
       const wasPlaying = playing();
+      // A number belongs only to the list present when speech began, even if a different card opens in chat.
+      const atActivity = inputEpoch && inputEpoch === lastActivity;
+      const workQuestionId = atActivity ? workAtActivity : currentWorkId();
+      const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -815,6 +830,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** Keep the latest hypothesis and its own binding together through revisions, failover and close. */
     let pendingInterim: { id: string; text: string; onset: Onset; pathRetryId: string | undefined } | undefined;
     let liveText = "";
+    let livePrefixDispatched = false;
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
@@ -881,7 +897,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let answerQueue: Promise<void> = Promise.resolve();
     const outstandingAnswers = new Set<{ forbidden: boolean }>();
-    const queuedLookups = new Set<AbortSignal>();
+    const queuedAnswers = new Set<AbortSignal>();
+    let workAnswerThrough = 0;
     const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
       const limit = { forbidden };
       outstandingAnswers.add(limit);
@@ -1058,16 +1075,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (settle !== undefined) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = undefined;
-        // A pause inside a private folder path must not dispatch the suffix as a new request.
-        if (livePathRetryId) return;
+        // A partial path, job name or number may be followed by a correction. Wait for the provider's final.
+        if (livePathRetryId || livePlayback?.workQuestionId || isWorkStopRequest(liveText)) return;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
+        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now(), false);
       }, options.utteranceSettleMs ?? 400);
     };
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number, retryId?: string): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
         if (!playbackOnly && !retryId) keepUnanswered(text);
@@ -1076,14 +1093,26 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
-      dispatchedEpoch = epoch;
+      dispatchedEpoch = onset.epoch;
       if (sentence !== 1 || playbackOnly) forgetReview();
       if (playbackOnly) previousImages = undefined;
-      else ask(text, at, epoch, retryId);
+      else ask(text, at, onset, retryId);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
       send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice request could not be completed." });
+    };
+    // A job name or number can wait behind a recognizer retry. Keep Stop effective
+    // until ask() takes over, and never let vocabulary correction pick a different job.
+    const queueWorkChoice = (text: string, at: Instant, onset: Onset, retryId?: string): boolean => {
+      if (!conversationId || (!onset.workQuestionId && !isWorkStopRequest(text))) return false;
+      const invocationId = "spoken-choice:" + randomUUID();
+      const guard = beginActionRun({ invocationId, conversationId });
+      if (guard) recognitionQueue = recognitionQueue.then(() => {
+        endActionRun(invocationId);
+        if (!guard.signal.aborted && currentSession()) dispatchSentence(text, at, false, onset, retryId);
+      }).catch(dispatchFailed);
+      return true;
     };
 
     /**
@@ -1093,20 +1122,26 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * in-progress line with it, so the person reads what was answered, once, rather than the raw reading and then a
      * second, corrected copy of it.
      */
-    const askLive = (at: Instant): void => {
+    const askLive = (at: Instant, final = true): void => {
+      // A silence timer can drain “do not” before the provider sends “cancel <name>”.
+      // Only a provider boundary, including an empty final, clears that ambiguity.
+      const split = livePrefixDispatched;
+      livePrefixDispatched = !final;
       const heard = liveText.trim();
       if (!heard || closing) return;
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
+      if (split) onset.split = true;
       const playbackOnly = silencePlayback(heard, onset.reply);
       const retryId = livePathRetryId ?? projectRetryId(heard);
       livePathRetryId = undefined;
       livePlayback = undefined;
       freezePicks();
+      if (!playbackOnly && queueWorkChoice(heard, at, onset, retryId)) return;
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch, retryId);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset, retryId);
       }).catch(dispatchFailed);
     };
 
@@ -1153,9 +1188,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
       const onset = interim?.onset ?? playbackAtOnset();
+      if (utterance.settledBy === "session-end" && (onset.workQuestionId || isWorkStopRequest(utterance.text))) return;
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
       // A revision can drop the path separator and still contain the private folder name.
       const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text);
+      if (!playbackOnly && queueWorkChoice(utterance.text.trim(), utterance.at, onset, retryId)) return;
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -1172,7 +1209,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             }
           }
           if (utterance.settledBy === "session-end" && (websiteReviewIntent(text) || websiteShotEditIntent(text))) return;
-          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch, retryId);
+          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId);
         })
         .catch(dispatchFailed);
     };
@@ -1325,7 +1362,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (text: string, at: Instant, epoch: number, retryId?: string): void => {
+    const ask = (text: string, at: Instant, onset: Onset, retryId?: string): void => {
+      const { epoch } = onset;
       const turn = sentence;
       const say = speakerFor(turn, epoch);
       const previous = previousImages;
@@ -1393,7 +1431,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
       if (waiting?.kind === "question" && options.pendingFor &&
-          (waiting.questionId.startsWith(SYMBOL_QUESTION) || waiting.questionId.startsWith(PROJECT_LOOKUP_QUESTION))) {
+          (workId(waiting) || waiting.questionId.startsWith(SYMBOL_QUESTION) || waiting.questionId.startsWith(PROJECT_LOOKUP_QUESTION))) {
         const current = options.pendingFor(askIn);
         if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
       }
@@ -1429,11 +1467,27 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if ((pending || waitingWidget || waitingIntent) && bareStop(text)) {
         // Playback interruptions were consumed at speech onset. An idle card must stay unanswered.
         // A newer card may now be visible, but Stop applies to this conversation’s entire queue.
-        if ([...queuedLookups].some((signal) => !signal.aborted)) {
+        if ([...queuedAnswers].some((signal) => !signal.aborted)) {
           stopTurnOnNode(options.services, { conversationId: askIn, source: "voice" });
         }
         return;
       }
+      const staleWorkChoice = () => {
+        const said = locale() === "en"
+          ? "I skipped that choice. Check the current list and choose one number."
+          : "Mình đã bỏ qua lựa chọn đó. Hãy xem danh sách hiện tại và chọn một số.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+      };
+      if (onset.split && (onset.workQuestionId || isWorkStopRequest(text))) {
+        const said = locale() === "en"
+          ? "I heard only part of that request. No stop was requested. Please repeat the whole sentence."
+          : "Mình chỉ nghe được một phần câu nói. Chưa gửi yêu cầu dừng. Hãy nói lại cả câu.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+        return;
+      }
+      if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1545,8 +1599,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pending !== undefined && pending.kind === "question" && options.answerQuestion !== undefined) {
         const record = options.answerQuestion;
         const symbolChoice = pending.questionId.startsWith(SYMBOL_QUESTION);
-        const cancel = symbolChoice && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
-        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : symbolChoice ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
+        const workChoice = pending.questionId.startsWith(WORK_QUESTION);
+        const numbered = symbolChoice || workChoice;
+        const cancel = numbered && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
+        const byName = workChoice && /^(?:name|tên)\s+\S/iu.test(text.trim().normalize());
+        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,
         );
@@ -1554,7 +1611,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           const english = locale() === "en";
           const choices = pending.options.map((option) => option.label).join(", ");
           const named = pending.options.length === 0 ? "" : english ? ` It could be: ${choices}.` : ` Có thể là: ${choices}.`;
-          const prompt = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? pending.voicePrompt : pending.prompt + named;
+          const prompt = workChoice || pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? pending.voicePrompt : pending.prompt + named;
           const again = english
             ? `I could not match that to the question. ${prompt}`
             : `Tui chưa khớp được câu trả lời với câu hỏi. ${prompt}`;
@@ -1563,21 +1620,29 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
 
-        waiting = undefined;
+        if (!workChoice) waiting = undefined;
         const check = symbolChoice && !cancel ? new AbortController() : undefined;
         checkingSymbol = check ? { controller: check, kind: "lookup" } : undefined;
         // A card can open in chat while the microphone is still waiting for an earlier reply.
         // Stop reaches the queued answer here, then the model's own turn once record takes over.
-        const queuedId = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
+        const queuedId = workChoice || pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
         const queued = queuedId ? beginActionRun({ invocationId: queuedId, conversationId: askIn }) : undefined;
         if (queuedId && !queued) return;
-        if (queued) queuedLookups.add(queued.signal);
+        if (queued) queuedAnswers.add(queued.signal);
         const releaseQueue = () => {
-          if (queuedId && queued && queuedLookups.delete(queued.signal)) endActionRun(queuedId);
+          if (queuedId && queued && queuedAnswers.delete(queued.signal)) endActionRun(queuedId);
         };
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
           releaseQueue();
           if (queued && (queued.signal.aborted || !currentSession())) return;
+          if (workChoice) {
+            // A correction during the wait invalidates both utterances. Neither can choose a job.
+            if (muted || epoch !== inputEpoch || epoch <= workAnswerThrough || currentWorkId() !== pending.questionId) {
+              if (epoch === inputEpoch && !muted) staleWorkChoice();
+              return;
+            }
+            waiting = undefined;
+          }
           const recorded = await record({
             conversationId: askIn,
             commandLimit,
@@ -1594,7 +1659,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             waiting = recorded.lookup.question;
             if (!recorded.message) return;
           }
-          const said = (symbolChoice || recorded.lookup) && recorded.ok ? recorded.message : recorded.ok
+          const said = workChoice || ((symbolChoice || recorded.lookup) && recorded.ok) ? recorded.message : recorded.ok
             ? locale() === "en"
               ? "I recorded your answer."
               : "Đã ghi câu trả lời của bạn."
@@ -1608,6 +1673,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             : said);
         }).finally(() => {
           releaseQueue();
+          if (workChoice) workAnswerThrough = inputEpoch;
           if (check) checkingSymbol = undefined;
         }).catch(dispatchFailed);
         return;
@@ -1716,6 +1782,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         : opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
       if (editRun && !check) return;
       checkingSymbol = check ? { controller: check, kind: editRun ? "edit" : "lookup" } : undefined;
+      const workRun = isWorkStopRequest(text) ? "spoken-work:" + randomUUID() : undefined;
+      const stopRequest = workRun ? beginActionRun({ invocationId: workRun, conversationId: askIn }) : undefined;
+      if (workRun && !stopRequest) return;
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -1760,8 +1829,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           // Recheck immediately before the host accepts the words. The same question can have
           // several rejected attempts; a different retry must not inherit this answer.
           if (correctionId && (!currentSession() || projectRetryId(text) !== correctionId)) return staleCorrection();
-          // The answer so far, accumulated here so the surface showing it never has to decide whether two
-          // updates overlap.
+          // A replacement can have the same name as a job that finished while this sentence waited.
+          if (stopRequest && (stopRequest.signal.aborted || !currentSession() || muted || epoch !== inputEpoch)) return;
+          if (stopRequest && onset.jobs !== workRevision(askIn)) {
+            const changed = locale() === "en"
+              ? "The job list changed. No stop was requested. Check which jobs are still running."
+              : "Danh sách việc đã thay đổi. Chưa gửi yêu cầu dừng. Hãy kiểm tra những việc còn chạy.";
+            send({ type: "transcript", role: "assistant", text: changed, final: true });
+            say(changed);
+            return;
+          }
+          // Accumulate here so the voice surface never needs to merge overlapping updates.
           let draft = "";
           const result = await answer({
             conversationId: askIn,
@@ -1829,6 +1907,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           } else if (reply) say(reply);
         },
       ).finally(() => {
+        if (workRun) endActionRun(workRun);
         if (editRun) endActionRun(editRun);
         if (check) checkingSymbol = undefined;
       }).catch((cause: unknown) => {

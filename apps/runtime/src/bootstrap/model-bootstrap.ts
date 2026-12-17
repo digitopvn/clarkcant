@@ -429,6 +429,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     // instructions are read through the adapter this turn runs on, so they are the installation's words, checked
     // against the version the message named.
     references: {
+      workFor: referenceBlocksOf,
       briefFor: (conversationId, skillBody, messageId) =>
         referenceBrief({
           blocks: referenceBlocksOf(conversationId, messageId),

@@ -60,6 +60,7 @@ export const SECRET_REQUEST_MESSAGE =
   "This question appears to request a secret. Use request_secret instead.";
 
 export const SYMBOL_QUESTION = "q_symbol_";
+export const WORK_QUESTION = "q_work_";
 /** The stored host card carries the restriction across restarts and "Ask again". */
 export const PROJECT_LOOKUP_QUESTION = "lookup_";
 
@@ -442,6 +443,10 @@ export function askQuestionAgain(deps: InteractionDeps, questionId: string): Ask
       return { ok: false, code: "ALREADY_ASKED_AGAIN", message: "Câu hỏi này đã được hỏi lại rồi." };
     case "expired":
       break;
+  }
+  if (questionId.startsWith(WORK_QUESTION)) {
+    return { ok: false, code: "QUESTION_CLOSED", message: deps.language?.() === "en"
+      ? "Ask again to check the jobs still running." : "Hãy hỏi lại để kiểm tra các việc còn đang chạy." };
   }
   if (questionId.startsWith(SYMBOL_QUESTION)) {
     // An expired revision-bound choice needs fresh evidence from the original request.
