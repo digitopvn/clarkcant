@@ -12,7 +12,12 @@ import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { requestedBranch, selectedIdentifier, symbolOptions } from "./spoken-symbol-turn.ts";
 import { selectedProject } from "./voice-project.ts";
 
-export const SYMBOL_EDIT_TASK_PREFIX = "task_symbol_";
+const SYMBOL_EDIT_TASK_PREFIX = "task_symbol_";
+
+// A lost or invalid binding must never opt a selected edit into general dispatch or cleanup.
+export function isSymbolEditTask(task: Pick<TaskRecord, "taskId" | "origin">) {
+  return task.taskId.startsWith(SYMBOL_EDIT_TASK_PREFIX) || (task.origin != null && Object.hasOwn(task.origin, "symbolEdit"));
+}
 
 export function symbolEditInstruction(text: string) {
   const words = text.trim();
@@ -31,13 +36,19 @@ export function symbolEditInstruction(text: string) {
 export function symbolEditAttempt(deps: Pick<TaskServiceDeps, "db">, conversationId: string, text: string) {
   const explicit = symbolEditInstruction(text);
   const words = text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/giu, "d").toLowerCase();
-  if (!explicit && !/(?:^|\s)(?:giao|dao|nho|ask|have|pi|pie|edit|change|modify|fix|sua|doi|sua doi|selected file|tep vua chon)(?=$|[ ,.!?])/u.test(words)) return;
+  if (!explicit) {
+    const selectedFile = /(?:^|\s)(?:(?:selected|chosen) file|(?:file|tep) (?:vua|da) chon)(?=$|[ ,.!?])/u.test(words);
+    const editPronoun = /(?:^|\s)(?:edit|fix|change|modify|sua|doi) (?:it|that|this|no|cai nay|ten nay)(?=$|[ ,.!?])/u.test(words);
+    const delegation = /(?:^|\s)(?:giao|dao|nho|ask|have)\s+(?:pi|pie|bi)(?=$|[ ,.!?])/u.exec(words);
+    const detail = delegation && words.slice(delegation.index + delegation[0].length).trim();
+    const piEdit = detail != null && /^(?:(?:to|hay)\s+)?(?:edit|fix|change|modify|update|rename|replace|write|sua|doi|thay|viet|cap nhat)\b|^(?:to\s*)?[.!?]*$/u.test(detail);
+    if (!selectedFile && !editPronoun && !piEdit) return;
+  }
   const last = latestMessages(deps.db, conversationId, 1)[0];
   const receipt = last?.blocks[1];
   const id = receipt?.type === "tool-activity" && receipt.name === "ask_user_question" &&
     receipt.args.decision === "answered" && receipt.args.questionId;
   if (typeof id !== "string" || !id.startsWith(SYMBOL_QUESTION)) return explicit ? {} : undefined;
-  if (!explicit && !/(?:^|\s)(?:(?:giao|dao|nho|ask|have)\s+(?:pi|pie|bi)|(?:selected|chosen) file|(?:file|tep) (?:vua|da) chon|(?:edit|fix|change|sua) (?:it|that|this|no|cai nay|ten nay))(?=$|[ ,.!?])/u.test(words)) return;
   return { selectionId: id.slice(SYMBOL_QUESTION.length) };
 }
 

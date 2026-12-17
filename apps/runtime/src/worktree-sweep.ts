@@ -7,7 +7,7 @@ import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
-import { validSymbolEdit } from "./symbol-edit-scope.ts";
+import { isSymbolEditTask, validSymbolEdit } from "./symbol-edit-scope.ts";
 import { hasDraftLocation, reportPinnedLocation } from "./task-reporting.ts";
 
 /**
@@ -36,7 +36,8 @@ export async function sweepTaskWorktrees(
   for (const worktree of await findManagedWorktrees({ worktreesDir: input.worktreesDir })) {
     const task = getTask(services.runtime.db, worktree.taskId);
     if (task === undefined) continue;
-    if (task.origin?.kind === "interactive" && task.origin.symbolEdit) {
+    if (isSymbolEditTask(task)) {
+      if (task.origin?.kind !== "interactive" || !task.origin.symbolEdit) continue;
       if (!isTerminal(task.state) && task.state !== "uncertain") continue;
       // A clean Git status can hide physical changes. This copy stays available for review.
       const resource = task.resources?.[0];

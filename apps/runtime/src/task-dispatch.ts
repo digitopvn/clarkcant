@@ -66,7 +66,7 @@ import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
-import { SYMBOL_EDIT_TASK_PREFIX, validSymbolEdit } from "./symbol-edit-scope.ts";
+import { isSymbolEditTask, validSymbolEdit } from "./symbol-edit-scope.ts";
 import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
@@ -817,7 +817,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // A damaged binding (including a missing or null origin) cannot fall through to the ordinary
     // interactive path, whose worker can have all project roots, conversation context and commands.
     const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
-    const symbolTask = task.taskId.startsWith(SYMBOL_EDIT_TASK_PREFIX) || (task.origin && Object.hasOwn(task.origin, "symbolEdit"));
+    const symbolTask = isSymbolEditTask(task);
     const editLocale = () => {
       try {
         const owner = deps.ownerPrincipalId?.();

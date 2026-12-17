@@ -30,7 +30,7 @@ import { recoverUnfinishedWork } from "../src/work-recovery.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
-import { validSymbolEdit, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
+import { validSymbolEdit, symbolEditAttempt, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
 const { it, settled } = trackedTests(30_000);
@@ -398,6 +398,15 @@ it("recovers the pinned checkout once after a restart without deleting normalize
   expect(readFileSync(file, "utf8")).toBe(bytes);
   await sweep();
   expect(mentions()).toHaveLength(1);
+  // Losing the binding must never turn a retained edit into a disposable, Git-clean checkout.
+  db.exec("SAVEPOINT damaged_binding");
+  for (const origin of [null, JSON.stringify({ ...task.origin, symbolEdit: undefined })]) {
+    db.prepare("UPDATE tasks SET state='failed', origin=? WHERE task_id=?").run(origin, task.taskId);
+    expect(await sweep()).toEqual({ removed: [], kept: [] });
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    expect(mentions()).toHaveLength(1);
+  }
+  db.exec("ROLLBACK TO damaged_binding; RELEASE damaged_binding");
   git("-C", tree.path, "switch", "-qc", "other-owner");
   expect(await sweep()).toEqual({ removed: [], kept: [] });
   expect(existsSync(file)).toBe(true);
@@ -407,6 +416,18 @@ it("recovers the pinned checkout once after a restart without deleting normalize
   expect(readFileSync(file, "utf8")).toBe("someone else's work");
   expect(getTask(db, task.taskId)?.state).toBe("uncertain");
   expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(1);
+});
+
+it("leaves unrelated Pi questions alone after a selection and protects incomplete edits", async () => {
+  await selectForEdit();
+  const attempt = (text: string) => symbolEditAttempt(services.conductor, conversationId, text);
+  for (const text of ["Ask Pi to explain recursion.", "Nhờ Pi giải thích đệ quy.", "Have Pi count to ten."]) {
+    expect(attempt(text)).toBeUndefined();
+  }
+  for (const text of ["Ask Pi to edit it.", "Nhờ Pi sửa.", "Ask Pie to modify the chosen file.", "Giao diện sửa tệp vừa chọn."]) {
+    expect(attempt(text)?.selectionId).toBeDefined();
+  }
+  noWork();
 });
 
 it("rejects a moved selected branch before queuing Pi and never retargets to the open project branch", async () => {
