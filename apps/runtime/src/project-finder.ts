@@ -547,9 +547,10 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
     const names = [project.name, ...project.aliases].map((name) => name.normalize().toLowerCase());
     const checked = inspectProjectDirectory(roots, project.path);
     if (!checked.ok) {
-      const refusal = { status: "rejected", code: checked.code, message: checked.message } as const;
-      rejected ??= refusal;
+      // An unrelated recent suggestion cannot turn an unindexed name into a rejected match.
       if (how !== "recent") {
+        const refusal = { status: "rejected", code: checked.code, message: checked.message } as const;
+        rejected ??= refusal;
         for (const name of names) if (mentionsProject(input.query, name)) staleNames.set(name, refusal);
       }
       // A lexical refusal did no filesystem work. It must not consume the probe budget.

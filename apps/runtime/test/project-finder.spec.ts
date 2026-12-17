@@ -416,6 +416,19 @@ describe("ranking and candidates", () => {
     expect(listProjects(db, deps.nodeId)).toHaveLength(66);
   });
 
+  it("allows a cold lookup after a recently used but unrelated root was revoked", async () => {
+    const old = join(home, "revoked", "atlas");
+    mkdirSync(old, { recursive: true });
+    const indexed = indexDirectoryPath(deps, old);
+    if (!indexed.ok) throw new Error(indexed.message);
+    markProjectUsed(deps, indexed.projectId);
+    const allowed = join(home, "allowed");
+    const path = join(allowed, "boreal");
+    mkdirSync(join(path, ".git"), { recursive: true });
+    const scoped = { ...deps, roots: () => [allowed] };
+    expect(await resolveProject(scoped, { intent: "boreal" })).toMatchObject({ status: "resolved", project: { path } });
+  });
+
   it("looks past a page of revoked results without refreshing away an explicitly indexed directory", async () => {
     const allowed = join(home, "z-allowed");
     const path = join(allowed, "team", "workspaces", "atlas");
