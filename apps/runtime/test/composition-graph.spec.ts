@@ -335,16 +335,20 @@ describe("a person changing a linked surface", () => {
     const reloaded = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(reloaded.semanticState?.values).toMatchObject({ picture: 2 });
 
-    // A picked picture that is not a number is not what the surface declared, and is refused.
-    const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
-      instanceId,
-      actionBindingId: binding.actionBindingId,
-      expectedRevision: reloaded.revision,
-      expectedBindingDigest: binding.bindingDigest,
-      input: { event: "media.select", payload: { selectedIndex: "two" } },
-      invocationId: "inv_picture_text",
-    });
-    expect(wrong.status).toBe(400);
+    for (const [index, selectedIndex] of ["two", "1", -1, 0.5, 3].entries()) {
+      const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+        instanceId,
+        actionBindingId: binding.actionBindingId,
+        expectedRevision: reloaded.revision,
+        expectedBindingDigest: binding.bindingDigest,
+        input: { event: "media.select", payload: { selectedIndex } },
+        invocationId: `inv_picture_invalid_${String(index)}`,
+      });
+      expect(wrong.status, String(selectedIndex)).toBe(400);
+    }
+    const unchanged = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    expect(unchanged.revision).toBe(reloaded.revision);
+    expect(unchanged.semanticState?.values).toMatchObject({ picture: 2 });
 
     // Pictures the person removed are not drawn as broken images: the set says it is missing.
     for (const index of [0, 1, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);

@@ -23,6 +23,7 @@ import {
   MAX_COMPOSITION_SECTIONS,
   MAX_FORM_FIELDS,
   MAX_GRAPH_KEYS,
+  MAX_GRAPH_MAP_ENTRIES,
   MAX_GRID_COLUMNS,
   MAX_LAYOUT_DEPTH,
   MAX_LAYOUT_NODES,
@@ -158,7 +159,8 @@ import {
 } from "./application/action-bindings.ts";
 import { calendarViewBinding } from "./calendar-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
-import { composeLayout, layoutLeafWidgets } from "./compose-layout.ts";
+import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
+import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
 import { type MediaViewDeps, audioView, documentView } from "./media-views.ts";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
@@ -295,11 +297,16 @@ export function buildViewCatalog(
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
         `the node supplies rows and imported pictures. Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
+        `On a gallery or carousel leaf, put "pictureAlts":["exact import description",...] beside "props" to choose pictures in order. ` +
+        `Use only known descriptions, each once and unique among the person's newest ${String(MAX_COMPOSED_PICTURES)} imports. ` +
+        `Omit pictureAlts for newest first. Limits: ${String(pictureLimit(GALLERY))} per gallery, ${String(pictureLimit(CAROUSEL))} per carousel. Never supply imageRefs or alts in layout props. ` +
         `To connect widgets, declare props.state as {"<key>":{"type":"string"|"number"|"boolean"|"string-list","initial":...}} ` +
         `(at most ${String(MAX_GRAPH_KEYS)} keys) and give leaves "on" and "feed" lists. "on" entries are {"event":"...","steps":[...]}: ` +
         `canvas.search@1 emits query.change {query}, canvas.choice@1 choice.change {value}, canvas.input@1 input.change {value}, ` +
         `canvas.list@1 selection.change {selected}, canvas.table@1 row.select {rowIds}, canvas.calendar@1 date.select {date}, canvas.timeline@1 timeline.select {selectedId}, canvas.tree@1 tree.select {selectedId} and tree.toggle {nodeId, expanded}, canvas.diagram@1 diagram.select {selectedId}, ` +
         `canvas.map@1 map.select {selectedId} (feature id or "" when cleared). Use select-field to keep selectedId in a string key initialized to "". When mapping ids to labels, include fallback "" to clear. ` +
+        `Gallery and carousel leaves emit media.select {selectedIndex} (number from 0). To link pictures to a map, use map-field on selectedIndex with {"0":"<feature id>","1":"<another id>"} ` +
+        `in picture order to write the same key as map.select. Map every index (up to ${String(MAX_GRAPH_MAP_ENTRIES)} entries) or give a fallback. ` +
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +

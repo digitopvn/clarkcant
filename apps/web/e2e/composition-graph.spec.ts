@@ -354,6 +354,58 @@ test.describe("a map linked to survey costs", () => {
     await page.screenshot({ path: testInfo.outputPath("graph-map-390.png") });
   });
 
+  test("the imported survey screenshots, map and costs follow one choice across reload", async ({ page, request }, testInfo) => {
+    test.setTimeout(120_000);
+    // Capture the real map twice. The newest import comes second in the requested order.
+    const source = await surveyHistory(page);
+    for (const [key, city] of [["hanoi", "Hà Nội"], ["danang", "Đà Nẵng"]] as const) {
+      await source.locator(`[data-map-select='${key}']`).tap();
+      const map = source.locator("[data-map-viewport]");
+      await expect(map.locator(`[data-map-shape='${key}']`)).toHaveAttribute("data-selected", "true");
+      const dataBase64 = (await map.screenshot()).toString("base64");
+      const imported = await request.post(`${GATEWAY}/images`, {
+        headers: { authorization: `Bearer ${token()}` },
+        data: { dataBase64, mimeType: "image/png", altText: `Khảo sát ${city}` },
+      });
+      expect(imported.ok()).toBe(true);
+    }
+
+    const history = await surveyHistory(page, "bố cục bản đồ ảnh");
+    const { live, viewport } = await openSurvey(page, history);
+    const pictures = live.locator(".cc-gallery-select");
+    const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
+    await expect(pictures).toHaveCount(2, { timeout: 15_000 });
+    await expect(pictures.first()).toHaveAccessibleName("Khảo sát Hà Nội");
+    await expect(chosen).toHaveCount(0);
+    const posted = () => page.waitForResponse((response) => ACTION_ROUTE.test(response.url()) && response.request().method() === "POST");
+    const pick = posted();
+    await pictures.last().press("Enter");
+    expect((await pick).status()).toBe(200);
+    await expect(live.locator("[data-map-select='danang']")).toHaveAttribute("aria-pressed", "true");
+    await expect(costs(live)).toHaveText([/Thuê xe/u]);
+    await expect(chosen).toHaveAccessibleName("Khảo sát Đà Nẵng");
+    const clear = posted();
+    await viewport.press("Escape");
+    expect((await clear).status()).toBe(200);
+    await expect(chosen).toHaveCount(0);
+    await expect(costs(live)).toHaveCount(2);
+    const back = posted();
+    await live.locator("[data-map-select='hanoi']").tap();
+    expect((await back).status()).toBe(200);
+    await expect(chosen).toHaveAccessibleName("Khảo sát Hà Nội");
+
+    await page.reload();
+    await expect(chosen).toHaveAccessibleName("Khảo sát Hà Nội", { timeout: 30_000 });
+    await expect(costs(live)).toHaveText([/Vé tàu/u]);
+    await expect(live.getByRole("list", { name: "Chưa có tọa độ" })).toContainText("In tài liệu");
+    await expect(live.locator("[data-map-shape]")).toHaveCount(2);
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    await chosen.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("graph-survey-pictures-390.png") });
+    await live.getByRole("list", { name: "Chưa có tọa độ" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("graph-survey-costs-390.png") });
+  });
+
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
     const history = await surveyHistory(page, "bố cục bản đồ nhóm");
     const station = history.locator("[data-map-select='station']");

@@ -2199,6 +2199,7 @@ function applyStateEvent(
   const applied = applyGraphEvent(graph, graphValues(graph, input.stored), {
     sectionId: section.sectionId,
     definitionId: section.definitionRef.id,
+    props: section.props,
     event,
     payload: input.input.payload,
   });

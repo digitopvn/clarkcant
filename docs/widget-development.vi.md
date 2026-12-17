@@ -1388,8 +1388,11 @@ Layout ghép chỉ liệt kê một widget khi node có nguồn dữ liệu th�
 thêm gallery và carousel: một lá `canvas.gallery@1` hoặc `canvas.carousel@1` hiển thị chính những ảnh người dùng đã
 nhập, mới nhất trước, đúng các tham chiếu mà `/images` phục vụ, cắt theo sức chứa của widget (48 với gallery, 24 với
 carousel). Bộ ảnh là những ảnh có mặt lúc layout được ghép: ảnh nhập sau đó chỉ xuất hiện trong một layout được ghép
-mới, còn ảnh đã bị xoá thì không còn được vẽ. Node điền `imageRefs` và `alts`; model chỉ nêu widget, tiêu đề và cách nối dây, còn ảnh nào model tự nêu
-đều bị bỏ qua. Một layout yêu cầu gallery hay carousel khi node không có ảnh nào sẽ bị từ chối kèm lý do, và một bộ ảnh
+mới, còn ảnh đã bị xoá thì không còn được vẽ. Node tự điền `imageRefs` và `alts`.
+Để chọn một số ảnh theo thứ tự mong muốn, đặt `pictureAlts` ngang hàng với `props` ở lá gallery hoặc carousel.
+Mỗi mô tả phải khớp chính xác với đúng một trong 48 ảnh người dùng nhập gần nhất. Nếu mô tả trống, lặp, thiếu
+ảnh hoặc khớp nhiều ảnh, node dừng ghép bố cục. Chỉ dùng mô tả người dùng đã nêu hoặc đã có trong ngữ cảnh.
+Node không gửi danh sách ảnh đã nhập cho mô hình. Một layout yêu cầu gallery hay carousel khi node không có ảnh nào sẽ bị từ chối kèm lý do, và một bộ ảnh
 đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Video hay YouTube embed vẫn chưa có nguồn và bị từ
 chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
 trường mà widget lưu, nên một quy tắc đồ thị như `select-field` vào một khoá number đã khai báo sẽ giữ lựa chọn đó trên
@@ -1398,6 +1401,14 @@ nhau, và `semanticState` của bề mặt cùng `inspect_ui` đều báo giá t
 ảnh thứ hai được giữ và báo là `1`. Chỉ semantic summary riêng của widget media mới đếm từ 1 (`selectedNumber`,
 "showing picture 2 of 3"); một khoá đồ thị nhận từ `media.select` thì không, nên model đọc khoá đó phải cộng 1 để gọi
 tên ảnh theo cách con người đếm. Gallery hay carousel không nối dây trong một bề mặt ghép chỉ giữ lựa chọn trên trang.
+
+Để liên kết ảnh với bản đồ, dùng một bước cho `media.select` như
+`{"op":"map-field","key":"place","field":"selectedIndex","map":{"0":"a","1":"b"}}`.
+Dùng cùng một khoá chuỗi cho mã địa điểm và bộ lọc danh sách chi phí. Trước khi dùng giá trị dự phòng, máy chủ
+kiểm tra chỉ số dựa trên bộ ảnh đã lưu của chính phần đó. Chỉ số đếm từ 0 theo thứ tự ảnh yêu cầu.
+Cần khai báo mọi chỉ số hoặc có giá trị dự phòng, tối đa 20 mục ánh xạ. Khi đổi địa điểm, nếu chỉ có một ảnh
+khớp thì ảnh đó được đánh dấu. Xoá lựa chọn trên bản đồ cũng bỏ đánh dấu. Nếu nhiều ảnh cùng địa điểm,
+giao diện có thể giữ ảnh người dùng vừa chọn khi ảnh đó vẫn khớp. Nếu chưa chọn, giao diện để trống.
 
 `canvas.video@1` lưu `status`, `position` và `duration` qua cùng binding của host (state version 2; state cũ
 version 1 được migrate thành paused tại 0). Các lần ghi vị trí đi qua một bộ gộp playback dùng chung

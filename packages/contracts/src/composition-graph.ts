@@ -208,6 +208,18 @@ function fieldFits(fieldType: EventFieldType, keyType: GraphStateType): boolean 
   return fieldType === keyType;
 }
 
+/** A materialised leaf bounds its own selection. Without props only the index's shape is known. */
+function isPictureIndex(index: unknown, props?: Record<string, unknown>): index is number {
+  return typeof index === "number" && Number.isSafeInteger(index) && index >= 0 &&
+    (props === undefined || (Array.isArray(props.imageRefs) && index < props.imageRefs.length));
+}
+
+/** map-field looks up String(index), so aliases such as "01" cannot identify a picture. */
+function pictureIndexForKey(key: string | undefined, props?: Record<string, unknown>): number | null {
+  const index = Number(key);
+  return String(index) === key && isPictureIndex(index, props) ? index : null;
+}
+
 /**
  * Every reason a graph cannot be used with these sections.
  *
@@ -307,6 +319,15 @@ export function checkCompositionGraph(
               problems.push(`${at} must map every feature id or provide a fallback`);
             }
           }
+          if (rule.event === "media.select") {
+            const props = sections.find((section) => section.sectionId === rule.sectionId)?.props;
+            if (Object.keys(step.map).some((key) => pictureIndexForKey(key, props) === null)) {
+              problems.push(`${at} must use a zero-based picture index from this section for each map entry`);
+            }
+            if (step.fallback === undefined && Array.isArray(props?.imageRefs) && props.imageRefs.some((_, index) => !Object.hasOwn(step.map, index))) {
+              problems.push(`${at} must map every picture index or provide a fallback`);
+            }
+          }
           if (step.fallback !== undefined) {
             const problem = graphValueProblem(keyType, step.fallback);
             if (problem !== undefined) problems.push(`${at} falls back to a value "${step.key}" cannot hold: ${problem}`);
@@ -392,7 +413,7 @@ function sameValue(left: GraphValue | undefined, right: GraphValue): boolean {
 export function applyGraphEvent(
   graph: CompositionGraph,
   current: GraphValues,
-  input: { sectionId: string; definitionId: string; event: string; payload: unknown },
+  input: { sectionId: string; definitionId: string; event: string; payload: unknown; props?: Record<string, unknown> },
 ): GraphEventOutcome {
   const spec = GRAPH_EVENTS[input.definitionId]?.[input.event];
   const rule = graphRuleFor(graph, input.sectionId, input.event);
@@ -403,6 +424,9 @@ export function applyGraphEvent(
   const payload = input.payload as Record<string, unknown>;
   const extra = Object.keys(payload).filter((name) => spec.fields[name] === undefined);
   if (extra.length > 0) return { ok: false, problem: `"${input.event}" does not carry ${extra.join(", ")}` };
+  if (input.event === "media.select" && !isPictureIndex(payload.selectedIndex, input.props)) {
+    return { ok: false, problem: '"selectedIndex" must be a zero-based picture index in this section' };
+  }
 
   const read = (name: string): { ok: true; value: GraphValue } | { ok: false; problem: string } => {
     const type = spec.fields[name];
@@ -505,7 +529,7 @@ function filters(value: GraphValue | undefined): boolean {
 export function graphFeedState(
   graph: CompositionGraph | undefined,
   values: GraphValues,
-  section: { sectionId: string; definitionId: string; selectedId?: unknown },
+  section: { sectionId: string; definitionId: string; props?: Record<string, unknown>; selectedId?: unknown; selectedIndex?: unknown },
 ): Record<string, unknown> {
   if (graph === undefined) return {};
   const state: Record<string, unknown> = {};
@@ -527,20 +551,23 @@ export function graphFeedState(
     const echo = GRAPH_EVENTS[section.definitionId]?.[rule.event]?.echo;
     if (echo === undefined) continue;
     const step = rule.steps.find((candidate) => candidate.op === "select-field" && candidate.field === echo);
+    const media = rule.event === "media.select";
     if (step !== undefined) {
-      state[echo] = values[step.key];
-    } else if (rule.event === "map.select") {
-      // A map can store a display label for a linked list. Only a unique mapping identifies the point on reopen.
+      const value = values[step.key];
+      state[echo] = media && !isPictureIndex(value, section.props) ? null : value;
+    } else if (rule.event === "map.select" || media) {
+      // A place can stand for a map point or a picture. Only a unique mapping identifies it on reopen.
       const mapped = rule.steps.find((candidate) => candidate.op === "map-field" && candidate.field === echo);
       if (mapped?.op !== "map-field") continue;
       const value = values[mapped.key];
-      // A sibling can clear this key. Explicitly clear the old local pin along with the linked filter.
-      state[echo] = "";
+      // A sibling can clear this key. Null clears a linked picture, while an unwired gallery still opens at zero.
+      state[echo] = media ? null : "";
       if (!filters(value) || value === mapped.fallback) continue;
       const matches = Object.keys(mapped.map).filter((id) => mapped.map[id] === value);
-      if (matches.length === 1) state[echo] = matches[0];
-      // A shared label cannot reconstruct a point. Keep an explicit local pick only while it still belongs to the group.
-      else if (typeof section.selectedId === "string" && matches.includes(section.selectedId)) state[echo] = section.selectedId;
+      // Keep an explicit local pick only while it still belongs to the group.
+      const local = media ? section.selectedIndex : section.selectedId;
+      const match = matches.length === 1 ? matches[0] : matches.find((id) => (media ? Number(id) : id) === local);
+      state[echo] = media ? pictureIndexForKey(match, section.props) : match ?? "";
     }
   }
   return state;

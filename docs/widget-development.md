@@ -1385,8 +1385,11 @@ A composed layout lists a widget only when the node has a real source for it. Fo
 and now a gallery or carousel too: a `canvas.gallery@1` or `canvas.carousel@1` leaf shows the person's own imported
 pictures, newest first, the same references `/images` serves, cut to what the widget holds (48 for a gallery, 24 for a
 carousel). The set is the pictures present when the layout is composed: a picture imported later appears only in a
-newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts`; a model names only the widget, its title and its wiring, and any
-pictures it names are ignored. A layout that asks for one when the node holds no picture is refused with the reason,
+newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts` itself.
+A gallery or carousel can request an ordered subset by putting `pictureAlts` beside `props` on its layout leaf.
+Each description must match exactly one of the owner's newest 48 imports. Blank, repeated, missing or ambiguous
+descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
+does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
 and a placed set whose pictures were all removed is shown as missing rather than as broken images. A video or a YouTube
 embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
@@ -1396,6 +1399,14 @@ value is the stored index, counted from 0: the second picture is held and report
 semantic summary counts from 1 (`selectedNumber`, "showing picture 2 of 3"); a graph key fed by `media.select` does
 not, so a model reading one must add 1 to name the picture as a person counts it. An unwired gallery or carousel in a
 composed surface keeps its choice on the page only.
+
+To link pictures to a map, use a `media.select` step such as
+`{"op":"map-field","key":"place","field":"selectedIndex","map":{"0":"a","1":"b"}}`.
+Use the same string key for the map's feature ID and the cost list's filter. The host checks each index against
+that section's stored pictures before applying any fallback. Map keys are zero-based indices in the requested
+order. Cover every index or provide a fallback, with at most 20 map entries. A unique reverse match selects
+the picture when the place changes. Clearing the place clears its highlight. If several pictures share a place,
+the viewer can keep a matching explicit pick. Without one it leaves the choice open.
 
 `canvas.video@1` stores `status`, `position` and `duration` through the same host binding (state version 2; an old
 version-1 state migrates to paused at 0). Position writes go through one shared playback coalescer

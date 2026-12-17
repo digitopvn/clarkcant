@@ -89,6 +89,39 @@ describe("routing a leaf's report", () => {
     expect(history).toContain('data-list-item="two"');
   });
 
+  it("restores pictures from their shared place and leaves both views unselected without a unique match", () => {
+    const pictures = { imageRefs: ["a", "b", "c"], alts: ["West quay", "Depot", "East quay"] };
+    const view: CompositeSurfaceView = {
+      compositionId: "survey", instanceId: "survey-1", catalogDigest: "sha256:x", revision: 2,
+      initialState: { period: "week", timezone: "UTC" }, actions: [],
+      sections: ["canvas.gallery@1", "canvas.carousel@1"].map((id, index) => ({
+        ...section(`pictures-${String(index + 1)}`, id, pictures), slot: "pictures" as const, dataRefs: [], rows: [], textAlternative: "Survey pictures",
+      })),
+      graph: {
+        state: { place: { type: "string", initial: "" } },
+        on: ["pictures-1", "pictures-2"].map((sectionId) => ({
+          sectionId, event: "media.select",
+          steps: [{ op: "map-field" as const, field: "selectedIndex", key: "place", map: { 0: "quay", 1: "depot", 2: "quay" } }],
+        })),
+        feed: [],
+      },
+    };
+    const draw = (place: string) => renderToStaticMarkup(createElement(MiniAppSurface, {
+      view: { ...view, graphState: { place } }, imageUrl: (ref) => `blob:test/${ref}`,
+    }));
+    const restored = draw("depot");
+    expect(restored).toContain('aria-label="Depot" aria-pressed="true"');
+    expect(restored).toContain('data-carousel-index="1"');
+    for (const place of ["", "quay", "unknown"]) {
+      const cleared = draw(place);
+      expect(cleared.match(/aria-pressed="false"/g)).toHaveLength(3);
+      expect(cleared).not.toContain('aria-pressed="true"');
+      expect(cleared).not.toContain("data-carousel-index");
+      expect(cleared).toContain("cc-carousel-controls");
+      expect(cleared).toMatch(/No picture selected|Chưa chọn ảnh/);
+    }
+  });
+
   it("runs the graph a surface declares, or the one its search box implies on a surface stored before graphs", () => {
     const declared = { state: { metric: { type: "string" as const, initial: "completed" } }, on: [], feed: [] };
     expect(surfaceGraph({ graph: declared, sections: [] })).toBe(declared);

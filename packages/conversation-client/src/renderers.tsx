@@ -2383,17 +2383,19 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
 
   return (
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
-      {refs.length === 0 || url === undefined ? (
+      {refs.length === 0 || (current >= 0 && url === undefined) ? (
         <Unavailable
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
-        <div className="cc-carousel" data-carousel-index={current}>
-          <figure className="cc-image">
-            <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
-            <figcaption className="cc-freshness">{alt}</figcaption>
-          </figure>
-          {refs.length > 1 && (
+        <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
+          {current >= 0 && (
+            <figure className="cc-image">
+              <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
+              <figcaption className="cc-freshness">{alt}</figcaption>
+            </figure>
+          )}
+          {(refs.length > 1 || current < 0) && (
           <div className="cc-carousel-controls">
             <button
               type="button"
@@ -2403,7 +2405,7 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
               ‹
             </button>
             <span className="cc-freshness" aria-live="polite">
-              {current + 1}/{refs.length}
+              {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
             </span>
             <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select((current + 1) % refs.length)}>
               ›
@@ -2423,7 +2425,8 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
  * the picture it holds did not move.
  */
 function useStoredSelection(state: Record<string, unknown> | undefined, count: number): [number, (next: number) => void] {
-  const stored = readMediaSelection(state, count).selectedIndex;
+  // Only a linked surface can explicitly clear a picture. Missing state still opens at the first picture.
+  const stored = state?.selectedIndex === null ? -1 : readMediaSelection(state, count).selectedIndex;
   const storedKey = `${String(stored)}#${String(state?.viewReset ?? 0)}`;
   const [selected, setSelected] = useState(stored);
   const [syncedKey, setSyncedKey] = useState(storedKey);

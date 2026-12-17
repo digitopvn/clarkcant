@@ -45,7 +45,7 @@ import {
   rowsBySlotOf,
 } from "./compose-mini-app.ts";
 import { hostText } from "./host-text.ts";
-import { publishMiniAppData } from "./mini-app-data.ts";
+import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
 
 /**
  * Composing a surface from a layout tree a model proposed.
@@ -67,7 +67,7 @@ export const LAYOUT_TEMPLATE_VERSION = "1";
 
 /** What a model writes for one node. A leaf names a catalog widget; containers nest. */
 export type ProposedLayoutNode =
-  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; on?: unknown[]; feed?: unknown[] }
+  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; pictureAlts?: string[]; on?: unknown[]; feed?: unknown[] }
   | { kind: "divider" }
   | { kind: LayoutContainerKind; label?: string; columns?: number; open?: boolean; children: ProposedLayoutNode[] };
 
@@ -102,11 +102,45 @@ const PICTURE_SLOT_BY_DEFINITION: Readonly<Record<string, CompositionSlot>> = {
   "canvas.carousel@1": "pictures",
 };
 
-/** How many pictures a gallery or carousel holds, from its own props schema, so a set is cut to fit rather than refused. */
-function pictureLimit(definition: { propsSchema?: unknown }): number {
+/** How many pictures a gallery or carousel holds, from its own props schema. */
+export function pictureLimit(definition: { propsSchema?: unknown }): number {
   const schema = definition.propsSchema as { properties?: { imageRefs?: { maxItems?: unknown } } } | undefined;
   const max = schema?.properties?.imageRefs?.maxItems;
   return typeof max === "number" && Number.isInteger(max) && max > 0 ? max : 1;
+}
+
+/** Choose from this person's entire published set. Only the default newest-first set may be truncated. */
+function picturesForLeaf(
+  pictures: NonNullable<CompileInput["pictureRefs"]>,
+  alts: string[] | undefined,
+  limit: number,
+  where: string,
+  problems: string[],
+): CompileInput["pictureRefs"] {
+  if (pictures.length === 0) {
+    problems.push(`${where} asks for pictures, and there is no imported image on this node to show`);
+    return undefined;
+  }
+  if (alts === undefined) return pictures.slice(0, limit);
+  if (alts.length > limit) {
+    problems.push(`${where} pictureAlts exceeds this widget's limit of ${String(limit)} pictures`);
+    return undefined;
+  }
+  if (new Set(alts).size !== alts.length) {
+    problems.push(`${where} pictureAlts must not repeat a description`);
+    return undefined;
+  }
+  const selected = [];
+  for (const [index, alt] of alts.entries()) {
+    const matches = pictures.filter((picture) => picture.altText === alt);
+    if (matches.length !== 1) {
+      const reason = matches.length === 0 ? "does not match a recent import" : "is ambiguous among recent imports";
+      problems.push(`${where} pictureAlts[${String(index)}] ${reason}. Use an exact, unique description`);
+      return undefined;
+    }
+    selected.push(...matches);
+  }
+  return selected;
 }
 
 /** The widgets a layout leaf may name, for the model's instructions and for a refusal that lists them. */
@@ -176,7 +210,7 @@ function readWiring(value: unknown, name: "on" | "feed", max: number, where: str
 }
 
 const NODE_KEYS: Readonly<Record<string, readonly string[]>> = {
-  widget: ["kind", "widget", "props", "label", "on", "feed"],
+  widget: ["kind", "widget", "props", "label", "pictureAlts", "on", "feed"],
   divider: ["kind"],
   container: ["kind", "label", "columns", "open", "children"],
 };
@@ -214,12 +248,27 @@ function readNode(value: unknown, where: string, problems: string[]): ProposedLa
       problems.push(`${where} has props that are not an object`);
       return undefined;
     }
+    const pictureAlts = node.pictureAlts;
+    if (pictureAlts !== undefined) {
+      if (PICTURE_SLOT_BY_DEFINITION[node.widget.trim()] !== "pictures") {
+        problems.push(`${where} allows pictureAlts only on a gallery or carousel`);
+        return undefined;
+      }
+      if (
+        !Array.isArray(pictureAlts) || pictureAlts.length === 0 || pictureAlts.length > MAX_COMPOSED_PICTURES ||
+        pictureAlts.some((alt) => typeof alt !== "string" || alt.trim() === "")
+      ) {
+        problems.push(`${where} pictureAlts must list 1 to ${String(MAX_COMPOSED_PICTURES)} nonblank descriptions`);
+        return undefined;
+      }
+    }
     const on = readWiring(node.on, "on", MAX_GRAPH_RULES, where, problems);
     const feed = readWiring(node.feed, "feed", MAX_GRAPH_FEEDS, where, problems);
     return {
       kind: "widget",
       widget: node.widget.trim(),
       props: (node.props ?? {}) as Record<string, unknown>,
+      ...(pictureAlts === undefined ? {} : { pictureAlts }),
       ...(label === undefined ? {} : { label }),
       ...(on === undefined ? {} : { on }),
       ...(feed === undefined ? {} : { feed }),
@@ -330,17 +379,14 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       problems.push(`${where} asks for an image, and there is no imported image on this node to show`);
       return undefined;
     }
-    if (slot === "pictures" && (input.pictureRefs ?? []).length === 0) {
-      problems.push(`${where} asks for pictures, and there is no imported image on this node to show`);
-      return undefined;
+    // Resolve pictures once so the props, stored rows and text describe exactly the same ordered set.
+    let pictures: CompileInput["pictureRefs"];
+    if (slot === "pictures") {
+      pictures = picturesForLeaf(input.pictureRefs ?? [], node.pictureAlts, pictureLimit(entry.definition), where, problems);
+      if (pictures === undefined) return undefined;
     }
-
-    // A set is cut once, to what this widget holds, so its props, its stored rows and its text all name the same pictures.
-    const limit = slot === "pictures" ? pictureLimit(entry.definition) : undefined;
-    const props = leafProps(slot, { ...fixedRegionProps(recipe, slot, input.locale), ...node.props }, {
-      ...input,
-      ...(limit === undefined ? {} : { pictureRefs: (input.pictureRefs ?? []).slice(0, limit) }),
-    });
+    const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
+    const props = leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures });
     // Held to the whole schema — ranges, enums and item shapes — the same check every stored instance passes.
     const validation = validateProps(entry.definition, props);
     if (!validation.ok) {
@@ -363,7 +409,7 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
     const sectionId = `${slot}-${String(count)}`;
     for (const rule of node.on ?? []) on.push({ ...(rule as Record<string, unknown>), sectionId });
     for (const entry of node.feed ?? []) feed.push({ ...(entry as Record<string, unknown>), sectionId });
-    const rows = limit === undefined ? input.rowsBySlot[slot] : input.rowsBySlot[slot]?.slice(0, limit);
+    const rows = pictures ?? input.rowsBySlot[slot];
     sections.push({
       sectionId,
       slot,

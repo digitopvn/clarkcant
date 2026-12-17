@@ -220,7 +220,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   /** Apply one wired event on the page. False when the graph refuses it, so nothing is sent for it either. */
   const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): boolean => {
     if (graph === undefined) return false;
-    const outcome = applyGraphEvent(graph, values, { sectionId: section.sectionId, definitionId: section.definitionRef.id, event, payload });
+    const outcome = applyGraphEvent(graph, values, {
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props, event, payload,
+    });
     if (!outcome.ok) return false;
     setLocal({ storedKey, values: outcome.values });
     const fed = graphFeedsReading(graph, outcome.changed);
@@ -298,7 +300,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const action = actionBySection.get(section.sectionId);
     const localState = state[section.sectionId];
     const fed = graphFeedState(graph, values, {
-      sectionId: section.sectionId, definitionId: section.definitionRef.id, selectedId: localState?.selectedId,
+      sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props,
+      selectedId: localState?.selectedId, selectedIndex: localState?.selectedIndex,
     });
     const sectionState: Record<string, unknown> = {
       period: view.initialState.period,
@@ -307,8 +310,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       ...fed,
       ...filterLabelsOf(section),
       ...localState,
-      // Another control can change the linked selection while this map keeps its local camera.
+      // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
+      ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex } : {}),
     };
 
     return (
