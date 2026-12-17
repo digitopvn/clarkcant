@@ -185,8 +185,9 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
     if (generated.length || region.clipped || box.width !== region.bounds.width || box.height !== region.bounds.height ||
         !node.closest('main, [role="main"]') || node.closest(excluded) || node.hasAttribute("aria-labelledby")) return false;
     if (node instanceof HTMLImageElement) {
+      const style = getComputedStyle(node);
       if (!node.complete || !node.naturalWidth || !node.naturalHeight ||
-          !["fill", "contain", "scale-down"].includes(getComputedStyle(node).objectFit)) return false;
+          !["fill", "contain", "scale-down"].includes(style.objectFit) || style.objectPosition !== "50% 50%") return false;
     } else if (!node.querySelector("rect, path, line, polyline, polygon, circle, ellipse") ||
         node.querySelector(excluded + ", foreignObject, image, animate, animateTransform, animateMotion, set")) return false;
     for (let parent = node; parent; parent = parent.parentElement) {

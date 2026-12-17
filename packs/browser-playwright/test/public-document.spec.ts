@@ -32,6 +32,7 @@ const graphics: Record<string, string> = {
   "/partial-pixel": `<div style="padding-top:0.5px">${chart}</div>`,
   "/busy-chart": `<div aria-busy="true">${chart}</div>`,
   "/missing-chart": '<img alt="Sales chart" src="/missing.png" width="320" height="160">',
+  "/offset-image": '<img alt="Sales chart" src="/bars.svg" style="width:320px;height:160px;object-fit:fill;object-position:80px 0">',
   "/intrinsic-clip": '<img alt="Sales chart" src="/bars.svg" style="width:200px;height:120px;object-fit:none">',
   "/generated-overlay": `<style>figure::after {content:"";position:absolute;inset:10px;background:red;pointer-events:none}</style>
     <figure style="position:relative;margin:0">${chart}</figure>`,
@@ -261,7 +262,7 @@ it("recognizes a loaded image with Vietnamese alt text without exposing the labe
 });
 
 for (const path of ["/two-charts", "/not-chart", "/labeled-figure", "/clipped-chart", "/partial-pixel", "/busy-chart",
-  "/missing-chart", "/linked-chart", "/covered-chart", "/generated-overlay", "/intrinsic-clip"]) {
+  "/missing-chart", "/linked-chart", "/covered-chart", "/generated-overlay", "/intrinsic-clip", "/offset-image"]) {
   it(`leaves the chart unavailable for ${path}`, async () => {
     await withDocument(path, async (driver) => {
       expect((await navigate(driver, origin + path)).status).toBe("applied");
