@@ -12,7 +12,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
-import { captureRequest, type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "./website-capture-tool.ts";
+import { captureRequest, type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
 
 export const PUBLIC_HOMEPAGE: Omit<CapabilityDescriptor, "executionNodeId" | "readiness"> = {
   ref: WEBSITE_CAPTURE_CAPABILITY,
@@ -53,15 +53,24 @@ export function websiteTaskCard(db: Database, taskId: string, conversationId: st
   return item?.frames[0]?.pointer.conversationId === conversationId ? item.card : undefined;
 }
 
-export function validWebsiteTask(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
+function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
   const origin = task.origin;
-  return origin?.kind === "interactive" && !origin.sites && !origin.readmeImages && !origin.readmeUndo &&
+  const matches = origin?.kind === "interactive" && !origin.sites && !origin.readmeImages && !origin.readmeUndo &&
     !task.resources?.length && task.homeNodeId === deps.nodeId && task.executionNodeId === deps.nodeId &&
     origin.turnOrigin === "person" && origin.principalId === principalId && isDeepStrictEqual(origin.websiteCapture, request) &&
-    (["vi", "en"] as const).some((locale) => task.goal === websiteCaptureGoal(request.name, request.origin, locale, request.guidePath, request.retake)) &&
-    (request.retake
-      ? !!request.guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, request.messageId, request.retake) === task.taskId
-      : websiteCaptureRequested(deps, task.conversationId, principalId, request.messageId, request.name, !!request.guidePath) === task.taskId);
+    (["vi", "en"] as const).some((locale) => task.goal === websiteCaptureGoal(request.name, request.origin, locale, request.guidePath, request.retake));
+  if (!matches) return;
+  const { messageId, name, retake, guidePath } = request;
+  if (retake) {
+    return guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
+      ? retake : undefined;
+  }
+  const asked = captureRequest(deps, task.conversationId, principalId, messageId, name, request.projectId);
+  return asked?.taskId === task.taskId && (!guidePath || asked.multiple) ? asked : undefined;
+}
+
+export function validWebsiteTask(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
+  return !!checkedWebsiteRequest(deps, task, principalId, request);
 }
 
 function permitted(deps: TaskServiceDeps, task: TaskRecord, principalId: string, granted: boolean) {
@@ -107,7 +116,7 @@ export function dashboardSource(
   const first = source?.frames[0]?.pointer;
   if (!source || !first || source.request.retake || first.conversationId !== conversationId ||
     !websitePreviewBytes(deps, projects, principalId, taskId, first)) return;
-  const asked = captureRequest(deps, conversationId, principalId, source.request.messageId, source.request.name);
+  const asked = captureRequest(deps, conversationId, principalId, source.request.messageId, source.request.name, source.request.projectId);
   const task = getTask(deps.db, taskId);
   if (!asked?.dashboard || asked.taskId !== taskId || !task) return;
   const policy = readExecutionPolicy(deps, principalId);
@@ -133,6 +142,40 @@ export function websiteReviewSource(
   return source;
 }
 
+/** This card precedes any separate dashboard consent or README draft request. */
+export function websiteCaptureSummary(
+  vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean },
+  { width, height }: Pick<BrowserCaptureArtifact, "width" | "height">, guide: "captured" | "unverified" | "none",
+) {
+  if ("index" in asked && asked.unchanged) return vi
+    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh mới giống hệt ảnh trước. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
+    : `Retook screenshot ${asked.index + 1}. It is identical to the previous image. The other image and preview expiry are unchanged.`;
+  if ("index" in asked) return vi
+    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
+    : `Retook screenshot ${asked.index + 1}. The other image and preview expiry are unchanged.`;
+  let summary: string;
+  if (guide === "captured") {
+    summary = vi ? "Đã chụp trang chủ và trang hướng dẫn công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
+      : "Captured the public homepage and guide in memory.";
+  } else if (guide === "unverified") {
+    summary = vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Chưa xác minh được ảnh hướng dẫn riêng."
+      : "Only the homepage is available in memory. Could not verify a separate guide image.";
+  } else {
+    summary = vi ? `Đã chụp trang chủ công khai (${width} × ${height} px). Ảnh chỉ có trong bộ nhớ tạm.`
+      : `Captured the public homepage (${width} × ${height} px) in memory.`;
+    if (asked.multiple) summary += vi
+      ? " Không tìm thấy liên kết phù hợp đến trang hướng dẫn công khai."
+      : " No eligible public guide link was found.";
+  }
+  if (asked.dashboard) summary += vi
+    ? " Chưa chụp dashboard vì cần bạn xác nhận riêng."
+    : " The dashboard was not captured. It requires separate approval.";
+  if (asked.readme) summary += vi
+    ? " Chưa sửa README. Để tạo bản nháp, hãy gửi yêu cầu riêng kèm ảnh đã duyệt."
+    : " The README was not edited. For a draft, attach the reviewed images to a new request.";
+  return summary;
+}
+
 export async function runWebsiteCapture(input: {
   deps: TaskServiceDeps; projects: ProjectFinderDeps; principalId: string; task: TaskRecord; request: CaptureRequest;
   runId: string; leaseId: string; epoch: number; signal: AbortSignal; granted: boolean;
@@ -151,15 +194,17 @@ export async function runWebsiteCapture(input: {
       original.branch === branch && original.head === head && original.readmeDigest === readmeDigest &&
       original.origin === origin && original.guidePath === guidePath;
   };
-  const active = () => {
+  const activeRequest = () => {
     const live = getTask(deps.db, taskId);
-    return !signal.aborted && live?.state === "running" &&
-      live.revision === task.revision && validWebsiteTask(deps, live, principalId, request) &&
-      permitted(deps, live, principalId, granted) && projectOwned(projects, taskId, request) && currentSource() &&
-      Boolean(deps.db.prepare(
-        "SELECT 1 FROM leases WHERE lease_id=? AND holder_task_id=? AND epoch=? AND released_at IS NULL AND expires_at>?",
-      ).get(input.leaseId, taskId, input.epoch, deps.now()));
+    if (signal.aborted || live?.state !== "running" || live.revision !== task.revision) return;
+    const asked = checkedWebsiteRequest(deps, live, principalId, request);
+    if (!asked || !permitted(deps, live, principalId, granted) || !projectOwned(projects, taskId, request) || !currentSource()) return;
+    const lease = deps.db.prepare(
+      "SELECT 1 FROM leases WHERE lease_id=? AND holder_task_id=? AND epoch=? AND released_at IS NULL AND expires_at>?",
+    ).get(input.leaseId, taskId, input.epoch, deps.now());
+    return lease ? asked : undefined;
   };
+  const active = () => !!activeRequest();
   const startedAt = deps.now();
   const vi = preferredAppIntentLocale(deps, principalId) === "vi";
   const failed = {
@@ -177,7 +222,8 @@ export async function runWebsiteCapture(input: {
     lookupPublicWebsite: (repo, stop) => repo === repository && active()
       ? lookupPublicWebsite(repo, stop) : Promise.resolve(undefined),
   });
-  if (!active()) return failed;
+  const asked = activeRequest();
+  if (!asked) return failed;
   const selected = retake?.review.shots[retake.index].slot ?? "overview";
   const target = selected === "section" ? { ...expected, guidePath: guidePath! } : expected;
   const result = selected === "section"
@@ -237,19 +283,10 @@ export async function runWebsiteCapture(input: {
       width: frame.width, height: frame.height, expiresAt }, artifact: frame,
   }));
   const [first, second] = frames;
-  const { width, height } = result.frame;
-  const summary = retake
-    ? vi ? `Đã chụp lại ảnh số ${retake.index + 1}. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
-      : `Retook screenshot ${retake.index + 1}. The other image and preview expiry are unchanged.`
-    : second
-    ? vi ? "Đã chụp trang chủ và trang hướng dẫn công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
-      : "Captured the public homepage and guide in memory."
-    : request.guidePath
-    ? vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Chưa xác minh được ảnh hướng dẫn riêng."
-      : "Only the homepage is available in memory. Could not verify a separate guide image."
-    : vi
-    ? `Đã chụp trang chủ công khai (${width} × ${height} px). Ảnh chỉ có trong bộ nhớ tạm.`
-    : `Captured the public homepage (${width} × ${height} px) in memory.`;
+  const outcome = "index" in asked
+    ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
+    : asked;
+  const summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
   const observed = retake ? [fresh] : shots;
   const card = taskSummaryCardSchema.parse({
     type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",

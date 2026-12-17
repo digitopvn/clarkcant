@@ -128,6 +128,7 @@ import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
+import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
@@ -1350,16 +1351,18 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, appIntent: sent.asked });
     const attachmentRefs = sent.attachmentRefs;
     const attachedFiles = attachmentRefs.length > 0;
-    const hostTurn = {
-      ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
-      ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
-      ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
-    };
-
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
     // name instead of a turn starting without the thing it was asked about.
     const references = await resolveComposerReferences(services, { value: parsed.value.references });
     if (!references.ok) return fail(400, "REFERENCE_NOT_AVAILABLE", references.message);
+
+    const hostTurn = {
+      ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
+        ? websiteCaptureTurn(services, principal.principalId, text) : {}),
+      ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
+      ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+      ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+    };
 
     /*
      * A message sent while the assistant is still working.
@@ -1570,6 +1573,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
+              ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
+                ? websiteCaptureTurn(services, principal.principalId, text) : {}),
               ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
               ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
               ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),

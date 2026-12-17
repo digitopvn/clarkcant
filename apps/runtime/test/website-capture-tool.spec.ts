@@ -5,10 +5,11 @@ import { join } from "node:path";
 
 import { COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, isPersonOnlyRoute, type MessageRecord, taskRecordSchema, websiteReviewSchema } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, setPreference, writeRegisteredPreference } from "@clarkcant/core";
-import { appendMessage, createConversation, getTask, listNotifications, nextMessageSequence, oneRow } from "@clarkcant/storage";
+import { appendMessage, createConversation, getTask, listNotifications, messageById, nextMessageSequence, oneRow } from "@clarkcant/storage";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { cancelActionRuns } from "../src/application/action-runs.ts";
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { readDashboardConfig, reportDashboardReview } from "../src/dashboard-review.ts";
 import { handleRequest } from "../src/gateway.ts";
@@ -16,6 +17,7 @@ import { createNodeTools } from "../src/node-tools.ts";
 import { recordNodeNotice, workerSettledNotice } from "../src/notices.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { websiteCaptureTurn } from "../src/website-capture-turn.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
 import {
   acceptedWebsiteReviewIntent, captureRequest, createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested,
@@ -147,6 +149,34 @@ it("reports one outcome per dashboard attempt even if the same completion is del
   expect(listNotifications(projects.db, principalId)).toHaveLength(2);
 });
 
+for (const surface of ["composer", "stream", "voice"] as const) {
+  it("enforces capture denial before discovery without a chat model on " + surface, async () => {
+    services.taskDispatch = dispatcher;
+    services.projects.roots = projects.roots;
+    index("Multix", "first", true);
+    policy("media-capture", "deny");
+    const denied = "Quyền hiện tại không cho phép tra cứu trang chủ hoặc chụp ảnh";
+    expect(services.conductor.respondWithModel).toBeUndefined();
+    if (surface === "voice") {
+      const answer = await answerSpokenSentence(services, { conversationId, text: request, at: services.conductor.now() });
+      expect(answer.reply).toContain(denied);
+    } else {
+      const response = await handleRequest({ services }, {
+        method: "POST", path: `/conversations/${conversationId}/messages${surface === "stream" ? "/stream" : ""}`, query: {},
+        body: JSON.stringify({ text: request }),
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: "composer" },
+      });
+      if (surface === "stream") {
+        const chunks: string[] = [];
+        await response.stream?.run((chunk) => chunks.push(chunk));
+        expect(chunks.join("")).toContain(denied);
+      } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
+    }
+    expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+    expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+  });
+}
+
 it("keeps dashboard retries on both message routes and voice out of the model without a live original pair", async () => {
   services.taskDispatch = dispatcher;
   for (const [stream, binding] of [[false, undefined], [true, review], [false, { ...review, granted: true }]] as const) {
@@ -169,6 +199,32 @@ it("keeps dashboard retries on both message routes and voice out of the model wi
   }
   expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
   expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
+});
+
+it("stops a direct lookup before it can dispatch or leave an action waiting", async () => {
+  index("Multix", "first", true);
+  const turn = websiteCaptureTurn({ ...services, projects, taskDispatch: dispatcher }, principalId, request);
+  const accepted = messageById(projects.db, conversationId, message(request, { surface: "voice" }));
+  if (!turn.resolveAccepted || !accepted) throw new Error("Missing direct capture turn");
+  const resolving = turn.resolveAccepted(accepted);
+  expect(cancelActionRuns(conversationId)).toBe(1);
+  expect((await resolving).text).toContain("Đã dừng tra cứu");
+  expect(cancelActionRuns(conversationId)).toBe(0);
+  expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
+});
+
+it("keeps a previously accepted alias when a shorter form names the same project only", () => {
+  const projectId = index("Atlas");
+  projects.db.prepare("UPDATE project_index SET aliases = ? WHERE project_id = ?")
+    .run(JSON.stringify(["Project Atlas"]), projectId);
+  const id = message("Take a screenshot of the website of Project Atlas.");
+  const byName = requested(id, "Atlas");
+  expect(byName).toBeDefined();
+  expect(requested(id, "Project Atlas")).toBe(byName);
+  expect(captureRequest(projects, conversationId, principalId, id, "Atlas", "another-project")).toBeUndefined();
+  index("Project Atlas", "other");
+  expect(requested(id, "Atlas")).toBeUndefined();
+  expect(requested(id, "Project Atlas")).toBeUndefined();
 });
 
 it("enables a private handoff only for the original explicit dashboard request", () => {

@@ -150,9 +150,11 @@ This tests a preconfigured local service. Discovery of a protected site from its
 
 ### Check a public project homepage
 
-In source builds with this preview, say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. If Clark mishears the name, repeat the whole request or type it. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs an unchanged, tracked root `README.md`, a matching GitHub remote, a public repository with an HTTPS homepage at the site root, a stored GitHub CLI login and sandboxed Chromium. A direct request with a URL uses the existing named-site browser.
+In source builds with this preview, say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. When the local owner names one indexed project in a plain message, Clark can [start the public preview](../apps/runtime/src/website-capture-turn.ts) without a chat model. Speech still needs a configured recognizer. If Clark mishears the name, repeat the whole request or type it. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs an unchanged, tracked root `README.md`, a matching GitHub remote, a public repository with an HTTPS homepage at the site root, a stored GitHub CLI login and sandboxed Chromium. A direct request with a URL uses the existing named-site browser.
 
 For up to two images, ask “Take some screenshots of the Atlas website.” Only a request for multiple website screenshots triggers a [guide lookup](../apps/runtime/src/project-website.ts). Clark uses the first eligible inline Markdown link in the README to a public guide on the same HTTPS origin, such as `https://atlas.example/guides/setup`. If the guide is missing or fails to produce a distinct image, you may get just the homepage. Asking specifically for the homepage always limits capture to that page.
+
+The report distinguishes a missing guide link from a guide image Clark could not verify. A public capture leaves any requested dashboard and README work to separate steps.
 
 Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Public capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
 
@@ -170,7 +172,7 @@ To replace one image, keep just one preview open and wait for both images to loa
 
 For a chart, say “Retake screenshot 2, only the chart, without the sidebar.” Clark looks on the selected public page for one fully visible static image or inline SVG labeled “chart” or “biểu đồ” in the main content. The label is a hint from the page. Check that the preview shows the intended chart before attaching it. If the chart is missing, ambiguous or obstructed, Clark keeps the original pair. This request cannot open a private dashboard.
 
-Clark revisits only the selected public page. If you asked to omit the sidebar and Clark cannot [frame the content](../packs/browser-playwright/src/content-frame.ts) that way, the pair stays unchanged. On success, review the new pair in the task report. The other image, order and expiry stay the same. If you lose the reply, check the report. Repeating the request on the same pair cannot start a second retake task.
+Clark revisits only the selected public page. If you asked to omit the sidebar and Clark cannot [frame the content](../packs/browser-playwright/src/content-frame.ts) that way, the pair stays unchanged. On success, review the new pair in the task report. The report says when the new PNG is identical to the previous one. The other image, order and expiry stay the same. If you lose the reply, check the report. Repeating the request on the same pair cannot start a second retake task.
 
 Choose **Attach both screenshots** or **Attach to next message**. Clark reads and verifies each selected PNG again before saving the files to the node’s attachment store in the order shown. The model can see the images only when you send a message with them. For a README draft, send a separate request with the reviewed images attached, such as “Add these screenshots to the Atlas README.”
 

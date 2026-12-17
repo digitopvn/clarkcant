@@ -51,6 +51,7 @@ import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
+import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
@@ -403,6 +404,8 @@ export async function answerSpokenSentence(
     text,
     at: spokenAt as never,
     ...(commandLimit ? { commandLimit } : {}),
+    ...(!clarification && !voiceProject && !attachmentRefs?.length && !websiteReview
+      ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),
     ...(clarification || voiceProject ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
     ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
