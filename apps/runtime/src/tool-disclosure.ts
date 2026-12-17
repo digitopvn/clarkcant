@@ -1,6 +1,7 @@
 import type { AttachmentRef } from "@clarkcant/contracts";
 
 import { type DecideDeps, decideToolFamily } from "./jev-decider.ts";
+import { projectContinuation } from "./project-name.ts";
 
 /**
  * Progressive tool disclosure: which of the conversation's tools a turn is offered.
@@ -184,6 +185,30 @@ export function hintedFamilies(text: string): Set<string> {
   return families;
 }
 
+const projectEdit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u;
+
+/** Detect a possible target before checking the index. An unknown name needs the same boundary. */
+function postfixEditTarget(text: string): boolean {
+  // Keep separators within an identifier from turning Tools-for-Teams into three words.
+  const line = fold(text.replace(/(?<=[\p{L}\p{N}])[._-]+(?=[\p{L}\p{N}])/gu, ""));
+  const suffix = / (?:project|repo|repository) /u.exec(line);
+  if (!suffix || !projectEdit.test(line.slice(0, suffix.index + 1))) return false;
+  const after = line.slice(suffix.index + suffix[0].length).trim();
+  if (after && !projectContinuation(after) && !/^(?:and|or|then|va|hoac|roi|after|today|tomorrow)(?: |$)/u.test(after)) return false;
+  // Work *in* a checkout names its location. An attachment or notes *for* a
+  // project are still the object of the edit, even if the project is indexed.
+  const before = line.slice(0, suffix.index).trim()
+    .replace(/^(?:(?:hey )?clark )?(?:(?:please|could you|can you|hay|giup minh|giup toi) )?/u, "")
+    .split(" ");
+  const boundary = before.findLastIndex((word) => /^(?:in|inside|under|trong|tai|for|of|from|on|cua|cho)$/u.test(word));
+  if (boundary >= 0) {
+    if (!/^(?:in|inside|under|trong|tai)$/u.test(before[boundary]!)) return false;
+  } else if (!/^(?:fix|edit|change|update|replace|modify|patch|sua)$/u.test(before[0]!)) return false;
+  const name = before.slice(boundary < 0 ? 1 : boundary + 1);
+  if (name[0] === "the" || name[0] === "my") name.shift();
+  return name.length > 0 && !/^(?:a|this|that)$/u.test(name[0]!);
+}
+
 /** Route explicit local lookups and named project timers before a provider chooses tools. */
 export function localProjectRequest(text: string): "lookup" | "timer" | undefined {
   const line = fold(text);
@@ -191,12 +216,13 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   // A reminder to the person is not a request to schedule a project edit.
   if (/ (?:remind me|set a reminder|nhac (?:minh|toi|nho)) /u.test(line)) return;
   const delayed = / (?:phut nua|gio nua|hen gio|len lich|sau [a-z0-9]+ (?:phut|gio)|schedule|(?:in|after) [a-z0-9]+(?: [a-z]+)? (?:minutes?|hours?)) /u.test(line);
-  const edit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u.test(line);
+  const edit = projectEdit.test(line);
   const recurring = / (?:every [a-z0-9]+ (?:minutes?|hours?)|every (?:minute|hour)|moi (?:[a-z0-9]+ )?(?:phut|gio)) /u.test(line);
   const atTime = / (?:at|luc|vao) \d+(?: \d+)?(?: am| pm)? /u.test(line);
   const local = / (?:local|locally|on (?:this|my) (?:computer|machine|pc)|tren may|cuc bo) /u.test(line);
   if (!local && / (?:github|gitlab|bitbucket|on the web|tren mang) /u.test(line)) return;
-  const targeted = local || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
+  const namedEdit = edit && postfixEditTarget(text);
+  const targeted = local || namedEdit || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
