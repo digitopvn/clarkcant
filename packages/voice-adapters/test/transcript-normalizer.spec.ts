@@ -149,6 +149,20 @@ describe("case collisions at vocabulary limits", () => {
     expect(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
   });
 
+  it.each(["useEffect", "useEFFECT"])("keeps the retained spelling %s distinct from a glossary fallback", (name) => {
+    const rival = name === "useEffect" ? "useEFFECT" : "useEffect";
+    const tools = [name];
+    const cases = [
+      vocabularyFromText([name + " " + rival], 1),
+      { tools: [...tools, ...fillers, rival] },
+      { tools, ...vocabularyFromText(["fieldName " + rival], 1, { tools }) },
+    ];
+    for (const sources of cases) {
+      const context = buildRecognitionContext(sources);
+      expect.soft(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
+    }
+  });
+
   it("checks the tail of a full source for a competing spelling without adding terms from it", () => {
     const symbols = ["getUserId", ...fillers, "getUserID", "pastLimit"];
     const context = buildRecognitionContext({ symbols }, { glossary: false });
