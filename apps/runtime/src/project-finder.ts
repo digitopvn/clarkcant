@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
@@ -6,9 +6,11 @@ import { disambiguate } from "@clarkcant/core";
 import { type Instant, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
+import { mentionsProject } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
+  type ProjectMatch,
   type ProjectRecord,
   findProjectByPath,
   getProject,
@@ -378,13 +380,15 @@ export interface RefreshOutcome {
   durationMs: number;
 }
 
+const INDEX_ROW_LIMIT = 10_000;
+
 /** Refresh the index. Incremental by directory mtime unless `full` is set. */
 export async function refreshProjectIndex(
   deps: ProjectFinderDeps,
   options: { full?: boolean; signal?: AbortSignal } = {},
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
-  const known = new Map(listProjects(deps.db, deps.nodeId, 10_000).map((project) => [project.path, project]));
+  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
@@ -453,43 +457,134 @@ export async function refreshProjectIndex(
   };
 }
 
-/**
- * Candidates for a query, from the cache.
- *
- * Cache first, always. A miss triggers a refresh by the caller rather than a scan inside the read
- * path, so a search never waits on a filesystem walk.
- */
+/** Check the spelling before touching the filesystem. The same root must also own the real target. */
+function inspectProjectDirectory(roots: readonly string[], path: string) {
+  const outside = {
+    ok: false, code: "OUTSIDE_APPROVED_ROOTS", message: "that directory is not inside an approved root",
+  } as const;
+  const containing = roots.filter((root) => isWithinRoot(root, path));
+  if (containing.length === 0) return outside;
+  try {
+    const physical = realpathSync.native(path);
+    const root = containing.find((candidate) => {
+      try {
+        return isWithinRoot(realpathSync.native(candidate), physical);
+      } catch {
+        return false;
+      }
+    });
+    if (root === undefined) return outside;
+    const stats = statSync(physical);
+    if (!stats.isDirectory()) {
+      return { ok: false, code: "NOT_A_DIRECTORY", message: "that path is not a directory" } as const;
+    }
+    return { ok: true, physical, root, stats } as const;
+  } catch {
+    return { ok: false, code: "PATH_MISSING", message: "there is no directory at that path" } as const;
+  }
+}
+
+type ProjectQuery = { query: string; kind?: ProjectKind; limit?: number };
+
+/** Check only the bounded search results. Looking up a candidate never walks the directory tree. */
 export function findProjectCandidates(
   deps: ProjectFinderDeps,
-  input: { query: string; kind?: ProjectKind; limit?: number },
+  input: ProjectQuery,
 ): { candidates: ProjectCandidate[]; source: "cache" | "empty" } {
-  const limit = input.limit ?? 8;
-  const matches = searchProjects(deps.db, deps.nodeId, input.query, limit * 2);
+  const { candidates } = currentProjectCandidates(deps, input);
+  return { candidates, source: candidates.length === 0 ? "empty" : "cache" };
+}
 
-  // Recent use is a signal even when the query does not match the name: "the project I was in" is a
-  // real request, and the plan ranks recent-use above a fuzzy name match.
-  // Recent use is a different signal from a match, and it is labelled as one. Calling it a search hit
-  // made an unmatched query indistinguishable from a matched one, and the caller then opened whatever
-  // directory had been used last — "the project I was in" and "a project that does not exist" looked
-  // the same, and the second one silently opened the wrong directory.
-  const recent =
-    matches.length === 0
-      ? listProjects(deps.db, deps.nodeId, limit)
+// The storage queries apply LIMIT before the finder can check the roots. Widen the
+// metadata window only when excluded rows crowd out the requested number of hits.
+function* cachedProjectMatches(deps: ProjectFinderDeps, query: string, size: number) {
+  const seen = new Set<string>();
+  let recent = false;
+  for (;;) {
+    const hits: ProjectMatch[] = recent ? [] : searchProjects(deps.db, deps.nodeId, query, size);
+    // Recent use can prompt a question on a miss. It never makes a directory a name match.
+    recent = hits.length === 0;
+    const rows = recent
+      ? listProjects(deps.db, deps.nodeId, size)
           .filter((project) => project.lastUsedAt !== undefined)
           .map((project) => ({ project, score: undefined, how: "recent" as const }))
-      : [];
+      : hits;
+    for (const row of rows) {
+      if (seen.has(row.project.projectId)) continue;
+      seen.add(row.project.projectId);
+      yield row;
+    }
+    if (rows.length < size || size >= INDEX_ROW_LIMIT) return;
+    size = Math.min(INDEX_ROW_LIMIT, size * 4);
+  }
+}
 
-  const combined = [...matches, ...recent]
-    .filter((match) => input.kind === undefined || match.project.kind === input.kind)
-    .map((match) => toCandidate(deps, match.project, match.score, match.how));
+function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery): {
+  candidates: ProjectCandidate[];
+  recovery: Exclude<ProjectResolution, { status: "resolved" }> | undefined;
+} {
+  const limit = input.limit ?? 8;
+  const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
+  const probeLimit = Math.max(64, window);
+  const roots = deps.roots();
+  const available: { candidate: ProjectCandidate; names: string[] }[] = [];
+  type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
+  const staleNames = new Map<string, Refusal>();
+  let probes = 0;
+  let rejected: Refusal | undefined;
+  for (const { project, score, how } of cachedProjectMatches(deps, input.query, window)) {
+    if (input.kind !== undefined && project.kind !== input.kind) continue;
+    // An unchecked row might be the only live match or a second checkout with the same name.
+    if (probes >= probeLimit) {
+      return {
+        candidates: [],
+        recovery: {
+          status: "ask-for-directory",
+          question: "Tui chưa kiểm tra được hết các thư mục khớp. Bạn cho tui đường dẫn thư mục cần dùng được không?",
+        },
+      };
+    }
+    const names = [project.name, ...project.aliases].map((name) => name.normalize().toLowerCase());
+    const checked = inspectProjectDirectory(roots, project.path);
+    if (!checked.ok) {
+      // An unrelated recent suggestion cannot turn an unindexed name into a rejected match.
+      if (how !== "recent") {
+        const refusal = { status: "rejected", code: checked.code, message: checked.message } as const;
+        rejected ??= refusal;
+        for (const name of names) if (mentionsProject(input.query, name)) staleNames.set(name, refusal);
+      }
+      // A lexical refusal did no filesystem work. It must not consume the probe budget.
+      if (!roots.some((root) => isWithinRoot(root, project.path))) continue;
+    } else {
+      available.push({ candidate: toCandidate(checked.root, project, score, how), names });
+    }
+    probes++;
+    if (available.length >= window) break;
+  }
 
-  const deduped = new Map(combined.map((candidate) => [candidate.id, candidate]));
-  const ranked = rankProjectCandidates([...deduped.values()]).slice(0, limit);
-  return { candidates: ranked, source: ranked.length === 0 ? "empty" : "cache" };
+  // A live checkout supersedes a stale homonym. When another word in the request also
+  // names a stale project, ask about full live mentions only, even if just one remains.
+  const current = staleNames.size === 0
+    ? available
+    : available.filter((item) => item.names.some((name) => mentionsProject(input.query, name)));
+  const candidates = rankProjectCandidates(current.map((item) => item.candidate)).slice(0, limit);
+  for (const [name, refusal] of staleNames) {
+    if (current.some((item) => item.names.includes(name))) continue;
+    if (candidates.length === 0) return { candidates, recovery: refusal };
+    return {
+      candidates,
+      recovery: {
+        status: "clarify",
+        question: "Bạn muốn dùng thư mục nào?",
+        options: candidates.slice(0, 5).map((candidate) => candidate.relPath),
+      },
+    };
+  }
+  return { candidates, recovery: candidates.length === 0 ? rejected : undefined };
 }
 
 function toCandidate(
-  deps: ProjectFinderDeps,
+  root: string,
   project: ProjectRecord,
   score: number | undefined,
   // The declaration's own union, so a signal added to the type cannot be silently left out here —
@@ -499,7 +594,7 @@ function toCandidate(
   return {
     id: project.projectId,
     name: project.name,
-    relPath: relativePaths(deps, project.path),
+    relPath: relativeProjectPath(root, project.path),
     kind: project.kind,
     markers: project.markers,
     lastUsedAt: project.lastUsedAt,
@@ -519,9 +614,12 @@ function toCandidate(
  * user's home is.
  */
 export function relativePaths(deps: ProjectFinderDeps, path: string): string {
-  const roots = deps.roots().map((root) => resolve(root));
-  const containing = roots.find((root) => isWithinRoot(root, path));
-  const relativeToRoot = relative(containing ?? deps.home(), path);
+  const containing = deps.roots().find((root) => isWithinRoot(root, path));
+  return containing === undefined ? "" : relativeProjectPath(containing, path);
+}
+
+function relativeProjectPath(root: string, path: string): string {
+  const relativeToRoot = relative(root, path);
   // Forward slashes, always.
   //
   // This value is read by a person and by the model — it is what a question offers as a choice and what
@@ -568,21 +666,9 @@ export function verifyProjectLocation(deps: ProjectFinderDeps, projectId: string
     return { ok: false, code: "PROJECT_UNKNOWN", message: "that project is not indexed on this node" };
   }
 
-  const roots = deps.roots();
-  if (!roots.some((root) => isWithinRoot(root, project.path))) {
-    return {
-      ok: false,
-      code: "OUTSIDE_APPROVED_ROOTS",
-      message: "that directory is no longer inside an approved root",
-    };
-  }
-
-  try {
-    if (!statSync(project.path).isDirectory()) {
-      return { ok: false, code: "PATH_MISSING", message: "that directory is no longer a directory" };
-    }
-  } catch {
-    return { ok: false, code: "PATH_MISSING", message: "that directory is no longer on disk" };
+  const checked = inspectProjectDirectory(deps.roots(), project.path);
+  if (!checked.ok) {
+    return checked.code === "NOT_A_DIRECTORY" ? { ...checked, code: "PATH_MISSING" } : checked;
   }
 
   return { ok: true, project };
@@ -672,31 +758,15 @@ export function indexDirectoryPath(
   raw: string,
 ): { ok: true; projectId: string } | { ok: false; code: string; message: string } {
   const path = resolve(expandHome(raw, deps.home()));
-  const roots = deps.roots().map((root) => resolve(root));
-  if (!roots.some((root) => isWithinRoot(root, path))) {
-    return {
-      ok: false,
-      code: "OUTSIDE_APPROVED_ROOTS",
-      message: "that directory is not inside a root this node is allowed to use",
-    };
-  }
-
-  let stats;
-  try {
-    stats = statSync(path);
-  } catch {
-    return { ok: false, code: "PATH_MISSING", message: "there is no directory at that path" };
-  }
-  if (!stats.isDirectory()) {
-    return { ok: false, code: "NOT_A_DIRECTORY", message: "that path is not a directory" };
-  }
+  const checked = inspectProjectDirectory(deps.roots(), path);
+  if (!checked.ok) return checked;
 
   const existing = findProjectByPath(deps.db, deps.nodeId, path);
   if (existing !== undefined) return { ok: true, projectId: existing.projectId };
 
   let entries: { name: string; isDirectory: () => boolean }[];
   try {
-    entries = readdirSync(path, { withFileTypes: true });
+    entries = readdirSync(checked.physical, { withFileTypes: true });
   } catch {
     return { ok: false, code: "PATH_UNREADABLE", message: "that directory could not be read" };
   }
@@ -716,10 +786,10 @@ export function indexDirectoryPath(
     path,
     name: basename(path),
     aliases: [],
-    gitRemote: markers.includes(".git") ? readGitRemote(path) : undefined,
+    gitRemote: markers.includes(".git") ? readGitRemote(checked.physical) : undefined,
     markers,
     kind: kindFrom({ markers, extensionCounts }),
-    mtime: stats.mtimeMs,
+    mtime: checked.stats.mtimeMs,
     lastUsedAt: undefined,
     indexedAt: deps.now(),
   });
@@ -763,15 +833,18 @@ export async function resolveProject(
     };
   }
 
-  let { candidates } = findProjectCandidates(deps, { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) });
+  const query = { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) };
+  let result = currentProjectCandidates(deps, query);
 
   // A miss on a cold index is a scan, not a failure. The scan is awaited here because the caller is
   // about to answer the user; the *background* refresh on mount is the one that must not block.
-  if (candidates.length === 0) {
+  if (!result.recovery && result.candidates.length === 0) {
     await refreshProjectIndex(deps, { full: false });
-    candidates = findProjectCandidates(deps, { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) }).candidates;
+    result = currentProjectCandidates(deps, query);
   }
 
+  if (result.recovery) return result.recovery;
+  const { candidates } = result;
   if (candidates.length === 0) {
     return {
       status: "ask-for-directory",
@@ -832,13 +905,12 @@ export async function resolveProject(
       const chosen = candidates.find((candidate) => candidate.id === decision.id);
       return chosen === undefined ? pick(decision.id, "jev") : resolve(chosen, "jev");
     }
-    if (decision.status === "none" || decision.status === "fallback") {
-      const asked = disambiguate(candidates.map((candidate) => ({ id: candidate.id, label: candidate.relPath })));
-      if (asked.resolved) {
-        const chosen = candidates.find((candidate) => candidate.id === asked.id);
-        return chosen === undefined ? pick(asked.id, "rank") : resolve(chosen, "rank");
-      }
-      return { status: "clarify", question: asked.question, options: asked.options };
+    // The roots may have changed while the selector was deciding. A clarification also
+    // discloses directory names, so check each option again before handing it to the caller.
+    for (const candidate of candidates) {
+      const checked = verifyProjectLocation(deps, candidate.id);
+      if (!checked.ok) return { status: "rejected", code: checked.code, message: checked.message };
+      candidate.relPath = relativePaths(deps, checked.project.path);
     }
   }
 
@@ -867,11 +939,13 @@ export function projectContext(project: ProjectRecord): string {
 }
 
 export function findProjectById(deps: ProjectFinderDeps, projectId: string): ProjectRecord | undefined {
-  return getProject(deps.db, projectId);
+  const checked = verifyProjectLocation(deps, projectId);
+  return checked.ok ? checked.project : undefined;
 }
 
 export function findProjectAtPath(deps: ProjectFinderDeps, path: string): ProjectRecord | undefined {
-  return findProjectByPath(deps.db, deps.nodeId, path);
+  const project = findProjectByPath(deps.db, deps.nodeId, path);
+  return project && inspectProjectDirectory(deps.roots(), project.path).ok ? project : undefined;
 }
 
 /**
@@ -929,13 +1003,15 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
       }
       const prefix = rebuilt === undefined ? "" : `${rebuilt}\n`;
 
-      const { candidates } = findProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      const { candidates, recovery } = currentProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      if (recovery?.status === "ask-for-directory") {
+        return { text: prefix + "The lookup was incomplete. Ask for the approved directory path." };
+      }
+      if (recovery?.status === "clarify") {
+        return { text: prefix + "Ask which approved directory to use before continuing.\n" + recovery.options.join("\n") };
+      }
       if (candidates.length === 0) {
-        return {
-          text:
-            prefix +
-            `No indexed directory matches "${query}". The index holds ${listProjects(deps.db, deps.nodeId).length} directories.`,
-        };
+        return { text: prefix + "No approved indexed directory matches. Ask which approved directory to use." };
       }
       const lines = candidates.map(
         (candidate) => `- ${candidate.name} (${candidate.kind}) at ~/${candidate.relPath}`,
