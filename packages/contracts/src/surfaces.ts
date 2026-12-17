@@ -15,7 +15,7 @@ import {
   widgetAppearanceClaimsSchema,
 } from "./directory.ts";
 import { directorySourceKindSchema, facetKindSchema } from "./install.ts";
-import { conversationIdSchema, digestSchema, instantSchema, platformSchema } from "./primitives.ts";
+import { attachmentIdSchema, conversationIdSchema, digestSchema, instantSchema, platformSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { widgetSnapshotSchema } from "./widgets.ts";
 
@@ -760,6 +760,27 @@ export const readmeReviewResponseSchema = z.discriminatedUnion("status", [
   ...readmeUndoResponseSchema.options,
 ]);
 export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
+
+// This is a fresh response to the owner's review binding. Paths and alt text are display data.
+// Only the authenticated attachment reader may turn one of these references into pixels.
+const readmeGalleryImages = z.array(z.strictObject({
+  path: z.string().max(220).regex(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
+  alt: z.string().min(1).max(512).regex(/^[\p{L}\p{M}\p{N} ]+$/u),
+  attachmentId: attachmentIdSchema,
+  sha256: digestSchema,
+  sizeBytes: z.int().min(45).max(8 * 1024 * 1024),
+})).min(1).max(8).refine((images) =>
+  images.reduce((sum, image) => sum + image.sizeBytes, 0) <= 8 * 1024 * 1024 &&
+  new Set(images.map((image) => image.path.toLowerCase())).size === images.length &&
+  new Set(images.map((image) => image.attachmentId)).size === images.length &&
+  new Set(images.map((image) => image.sha256)).size === images.length,
+);
+
+export const readmeGalleryResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({ version: z.literal(1), status: z.literal("current"), digest: digestSchema, images: readmeGalleryImages }),
+  z.strictObject({ version: z.literal(1), status: z.literal("unavailable") }),
+]);
+export type ReadmeGalleryResponse = z.infer<typeof readmeGalleryResponseSchema>;
 
 /**
  * Choosing which project a task may touch.
