@@ -51,6 +51,8 @@ import {
   inspectionGit,
   removeEmptyTaskFolder,
   removeManagedWorktree,
+  verifyFreshManagedWorktree,
+  verifyProjectRevision,
   workerCapabilitiesFor,
   type ManagedDiffStatus,
   type ManagedWorktree,
@@ -63,10 +65,11 @@ import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
+import { SYMBOL_EDIT_TASK_PREFIX, validSymbolEdit } from "./symbol-edit-scope.ts";
 import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
-import type { ProjectFinderDeps } from "./project-finder.ts";
+import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { runReadmeUndo } from "./readme-undo.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
@@ -215,6 +218,7 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
+  /** Local project index for timers and explicit edits of a selected symbol. */
   scheduledProjects?: ProjectFinderDeps;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
@@ -410,6 +414,26 @@ interface QueuedRun {
    * through every other check the gate applies, deny included.
    */
   authorizedByApprovalId?: string;
+}
+
+/** A missing route or an unreadable capability must never turn this edit into an unscoped worker run. */
+function readyForSymbolEdit(deps: TaskDispatcherDeps, task: TaskRecord, launch?: WorkerModelLaunch): boolean {
+  try {
+    const { conductor, scheduledProjects: projects, workerModel } = deps;
+    const owner = deps.ownerPrincipalId?.();
+    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+    if (!owner || !projects || projects.nodeId !== conductor.nodeId || projects.db !== conductor.db ||
+        !deps.worktreesDir || !deps.allowedDataClasses || launch?.toolCalls === false ||
+        task.state !== "running" || task.activeRunId !== undefined || !edit ||
+        !validSymbolEdit(conductor, projects, owner, task) || !verifyProject(projects, edit.pinnedBranch.projectId).ok) return false;
+    const ref = CONTROLLED_CODE_TASK.ref;
+    const runner = getCapability(conductor, ref, conductor.nodeId);
+    return runner?.ref === ref && runner.executionNodeId === conductor.nodeId && runner.providedBy === undefined &&
+      runner.effectCategory === "local-write" && runner.readiness.installed === true && runner.readiness.loaded === true &&
+      Boolean(runner.readiness.lastProbeAt) && workerModel?.configuredForAttempt?.(launch) === true;
+  } catch {
+    return false;
+  }
 }
 
 const DEFAULT_MAX_CONCURRENT = 2;
@@ -784,6 +808,32 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       releaseLease({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId }, leaseId);
     };
 
+    // A damaged binding (including a missing or null origin) cannot fall through to the ordinary
+    // interactive path, whose worker can have all project roots, conversation context and commands.
+    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+    const symbolTask = task.taskId.startsWith(SYMBOL_EDIT_TASK_PREFIX) || (task.origin && Object.hasOwn(task.origin, "symbolEdit"));
+    const editLocale = () => {
+      try {
+        const owner = deps.ownerPrincipalId?.();
+        return owner && preferredAppIntentLocale(deps.conductor, owner);
+      } catch {
+        // An unreadable owner or preference must not prevent reporting the refusal.
+        return undefined;
+      }
+    };
+    const editRefusal = (): DispatchRefusal => {
+      if (stopped.aborted) return { code: "stopped-before-start" };
+      return { code: "worker-failed", detail: editLocale() === "vi"
+        ? "Chưa xác nhận được bản sửa. Hãy kiểm tra tệp đã chọn, phiên bản dự án, mô hình và quyền truy cập."
+        : "No edit was confirmed. Check the selected file, project revision, model and permissions." };
+    };
+    if (symbolTask && (!edit || job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
+        !readyForSymbolEdit(deps, task))) {
+      freeLease();
+      await refuse(job, editRefusal());
+      return;
+    }
+
     /*
      * A browser task is let onto exactly the sites the tool that created it checked against the person's own words and
      * stored on the task (`origin.sites`), and nothing is read back out of the goal's text to widen them. It must have
@@ -826,6 +876,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       freeLease();
       await refuse(job, changedSchedule);
       return;
+    }
+
+    const pin = edit && plan.repositories[0] ? {
+      root: plan.repositories[0], pinnedBranch: edit.pinnedBranch, expectedHead: edit.head, signal: stopped,
+    } : undefined;
+    if (edit) {
+      try {
+        if (!pin) throw new Error("Missing selected repository.");
+        await verifyProjectRevision(pin);
+        if (stopped.aborted || !readyForSymbolEdit(deps, task)) throw new Error("Project access changed.");
+      } catch {
+        freeLease();
+        await refuse(job, editRefusal());
+        return;
+      }
     }
 
     const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
@@ -895,6 +960,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         await refuse(job, { code: "model-no-tools", model: `${launch.model.provider}/${launch.model.id}` });
         return;
       }
+    }
+    if (edit && (stopped.aborted || !launch || !readyForSymbolEdit(deps, task, launch))) {
+      freeLease();
+      await refuse(job, editRefusal());
+      return;
     }
     const intent = executionIntentOf(task.origin);
     // Who asked for this task — a turn's origin, an automation, a peer — for the activity record of what it ran.
@@ -969,13 +1039,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
               ? `Đọc kho Git ${plan.repositories[0]} và sửa tệp trong một bản làm việc riêng cho lượt hẹn này.\n${task.goal}`
               : `Read the Git repository ${plan.repositories[0]} and edit files in a separate checkout for this occurrence.\n${task.goal}`) :
             website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake) :
-            hostDraft ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
+            hostDraft || edit ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
           // The task's short status is bounded. The host inbox carries the full repository and goal.
           const parkedReason = scheduled
             ? locale === "vi" ? "Mở hộp thư để duyệt việc đọc và sửa kho Git cho lượt hẹn này."
               : "Open the inbox to review reading and editing the Git repository for this occurrence."
+            : edit ? locale === "vi" ? "Mở hộp thư để duyệt bản sửa riêng cho tệp đã chọn."
+              : "Open the inbox to review the proposed edit to the selected file in a separate checkout."
             : hostText(locale).approvals.needsApproval(effectDescription);
           // Park first, and only request the approval - and tell the conversation - if the park itself
           // lands. A task that is no longer `running` when this gate reaches it (stopped, or parked by some
@@ -1025,25 +1097,36 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
-    const writeOwner = (hostDraft || scheduled) && deps.ownerPrincipalId?.();
+    const writeOwner = (hostDraft || scheduled || edit) && deps.ownerPrincipalId?.();
     const grant = writeOwner && admission ? {
       task, principalId: writeOwner, leaseId, epoch: lease.lease.epoch,
       deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       signal: stopped, granted: admission === "granted",
     } : undefined;
-    const stillAuthorized = () => !scheduled || Boolean(launch && grant &&
-      !scheduledProjectWait(deps, task, "started", launch, admission) &&
-      hasDraftGrant(grant, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`));
+    const stillAuthorized = () => {
+      if (!scheduled && !edit) return true;
+      if (!launch || !grant) return false;
+      const digest = `sha256:task-effect:${job.taskId}:${job.capabilityRef}`;
+      try {
+        if (edit) {
+          if (!readyForSymbolEdit(deps, task, launch) ||
+              (grant.granted && !authorizingGrant(deps.conductor.db, grant.deps, job, digest))) return false;
+        } else if (scheduledProjectWait(deps, task, "started", launch, admission)) return false;
+        return hasDraftGrant(grant, digest);
+      } catch {
+        return false;
+      }
+    };
     if (!stillAuthorized()) {
       freeLease();
-      await refuse(job, changedSchedule);
+      await refuse(job, edit ? editRefusal() : changedSchedule);
       return;
     }
     const draftAdmission = grant && gallery ? { ...grant, request: gallery } : undefined;
     const draftGit = async (args: readonly string[], cwd: string) => {
-      if (!draftAdmission || !mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`)) {
-        throw new Error("The checkout is no longer authorized.");
-      }
+      const allowed = edit ? stillAuthorized() : draftAdmission &&
+        mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`);
+      if (!allowed) throw new Error("The checkout is no longer authorized.");
       return inspectionGit(args, cwd, stopped);
     };
     if (gallery) {
@@ -1073,13 +1156,16 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
           : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
-              ...(gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
+              ...(edit ? { git: draftGit, freshAt: edit.head, pinnedBranch: edit.pinnedBranch, signal: stopped }
+                : gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
+        if (edit) {
+          await refuse(job, editRefusal());
+        } else if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
           await refuse(job, { code: "draft-links-unverified" });
         } else {
           await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
@@ -1122,7 +1208,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = scheduled || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1221,8 +1307,19 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted, location);
         return;
       }
-      const context = await taskContext(task, launch);
-      const instructions = browsing ? "" : instructionsFor(plan, job.capabilityRef, launch, job.taskId);
+      if (edit) {
+        const tree = worktrees[0];
+        try {
+          if (!pin || !tree || tree.baseSha !== edit.head || !stillAuthorized()) throw new Error("Invalid checkout.");
+          await verifyProjectRevision(pin);
+          await verifyFreshManagedWorktree(tree, stopped);
+        } catch {
+          await refuse(job, editRefusal());
+          return;
+        }
+      }
+      const context = edit ? undefined : await taskContext(task, launch);
+      const instructions = browsing || edit ? "" : instructionsFor(plan, job.capabilityRef, launch, job.taskId);
       /*
        * The send boundary, on everything the worker is handed to send: the goal and the project guidance. Its retrieved
        * context is read on demand through a reader already narrowed to this model, and what its tools return is checked
@@ -1238,8 +1335,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
-      if (!stillAuthorized()) {
-        await refuse(job, changedSchedule);
+      if (!stillAuthorized() || (edit && wallClockExceeded)) {
+        await refuse(job, edit ? wallClockExceeded ? wallClockRefusal() : editRefusal() : changedSchedule);
         return;
       }
       const startedAt = at();
@@ -1254,8 +1351,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // A browser task reads and writes no project: its worker is given the browser and nothing on this disk.
           projectRoots: browsing ? [] : read,
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
-          // The timer's read and local-write permissions do not grant a command channel.
-          allowedCapabilityRefs: scheduled
+          ...(edit ? { writableFile: edit.path } : {}),
+          // Neither an explicit file edit nor a timer grants a command channel.
+          allowedCapabilityRefs: scheduled || edit
             ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
@@ -1326,14 +1424,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
       if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
         const report = result.record;
+        const output = result.outputs?.length === 1 ? result.outputs[0] : undefined;
+        const expectedEdit = edit && output ? { relativePath: edit.path, output } : undefined;
         const matches = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
-          && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId;
+          && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId &&
+          (!edit || expectedEdit !== undefined);
         const signal = AbortSignal.any([stopped, AbortSignal.timeout(15_000)]);
         const observations = [];
-        if (matches) {
+        if (matches && (!edit || stillAuthorized())) {
           for (const tree of worktrees) {
             if (signal.aborted) break;
-            observations.push(await captureManagedDiff(tree, at, signal));
+            observations.push(await captureManagedDiff(expectedEdit ? { ...tree, expectedEdit } : tree, at, signal));
           }
         }
         const current = getTask(deps.conductor.db, job.taskId);
@@ -1379,13 +1480,24 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             return { kind: "exit-status", summary: "The host could not verify the scheduled task's checkout.", verified: false };
           }
           const settling = settlingEvidence(result.record.evidence);
+          if (edit) {
+            const verified = verifiedCheckout && settling?.verdict === "verified" &&
+              result.record.evidence.some((piece) => piece.kind === "read-after-write") && stillAuthorized();
+            const vi = editLocale() === "vi";
+            const summary = verified
+              ? vi ? `Đã xác minh thay đổi trong ${edit.path} ở bản sao riêng. Hãy xem lại trước khi áp dụng.`
+                : `Verified an uncommitted change to ${edit.path} in the isolated checkout. Review it before applying it.`
+              : vi ? "Chưa xác minh được rằng chỉ tệp đã chọn thay đổi. Hãy kiểm tra bản sao riêng trước khi thử lại."
+                : "The host could not verify an edit to the selected file alone. Check the separate checkout before retrying.";
+            return { kind: "file-diff", verified, summary };
+          }
           if (settling === undefined) return undefined;
           return { kind: narrowEvidenceKind(settling.kind), summary: settling.summary, verified: settling.verdict === "verified" };
         },
       });
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
-      const outputs = grantedOutputs(result.outputs ?? [], write);
+      const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
       settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,

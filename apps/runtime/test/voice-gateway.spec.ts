@@ -30,6 +30,7 @@ import {
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
 import { png } from "./fixtures/selected-images.ts";
 
 /**
@@ -2546,6 +2547,44 @@ describe("a spoken command to the application", () => {
         message.control["type"] === "app-intent" &&
         (message.control["decision"] as { kind?: string } | undefined)?.kind === "intent",
     );
+
+  for (const stop of ["close", "stop"] as const) it("keeps a queued Pi edit out of app actions and cancels it on " + stop, async () => {
+    const adapter = new FakeAdapter();
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    const turns: string[] = [];
+    const commands: string[] = [];
+    const client = await opened({
+      resolveAppIntent: ({ text }) => {
+        commands.push(text);
+        return text.includes("settings") ? OPEN_SETTINGS : { kind: "none" };
+      },
+      answer: async ({ text }) => {
+        turns.push(text);
+        await held;
+        return { reply: "Finished", recordedMessages: 0 };
+      },
+    }, adapter);
+    try {
+      say(adapter, "First question");
+      await expect.poll(() => turns).toEqual(["First question"]);
+      say(adapter, "Ask Pi to edit the selected file to open settings");
+      await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(true);
+      expect(commands).toEqual(["First question"]);
+      if (stop === "close") {
+        client.ws.close();
+        await client.closed;
+      } else {
+        expect(cancelActionRuns(CONVERSATION)).toBe(1);
+      }
+      resume();
+      await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
+      expect(turns).toEqual(["First question"]);
+      expect(executableFrames(client)).toEqual([]);
+    } finally {
+      resume();
+    }
+  });
 
   it("answers with the intent frame and never asks the agent", async () => {
     const adapter = new FakeAdapter();

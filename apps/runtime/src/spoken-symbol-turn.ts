@@ -18,7 +18,7 @@ type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
 // Only an explicit branch or an explicit correction at the end of the sentence is unambiguous.
 // In particular, an ASR fragment between two names cannot turn the last one into a correction.
-function requestedBranch(text: string) {
+export function requestedBranch(text: string) {
   const words = text.normalize().trim().replace(/[.!?]$/u, "");
   const ending = /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
   if (!ending || /(?:^|\s)(?:branch|nhánh|trên|on|not|never|đừng|không|or|hay|hoặc)(?=\s|[,.:!?]|$)/iu.test(words.slice(0, ending.index))) return;
@@ -27,7 +27,7 @@ function requestedBranch(text: string) {
 
 // With a chip, accept only the edit and a single spoken identifier. Location clauses could
 // contradict the selection. Do not delete them and then search the project that was left over.
-function selectedIdentifier(request: string) {
+export function selectedIdentifier(request: string) {
   // The Vietnamese imperative “giao” can be transcribed as its homophone “dao”. This prefix
   // is only skipped for local lookup. Never rewrite the transcript or infer an agent assignment.
   const direct = request.replace(/^(?:please|hãy)\s+/iu, "")
@@ -37,6 +37,19 @@ function selectedIdentifier(request: string) {
   if (!name || !/^[a-z_][a-z0-9_]*(?:\s+[a-z0-9_]+){0,7}$/iu.test(name) ||
       /(?:^|\s)(?:project|repository|repo|in|inside|within|from|for|under|at|of|trong|cua|tai|and|then|va|roi)(?:\s|$)/iu.test(name)) return;
   return name.toLowerCase().replace(/\s+/gu, "");
+}
+
+// A receipt is bound to the complete set shown, including order and the exact source revision.
+export function symbolOptions(
+  conversationId: string, messageId: string, content: string, projectId: string,
+  observed: NonNullable<Awaited<ReturnType<typeof discoverSymbolLocations>>>, reference?: VoiceProject["reference"],
+): QuestionOption[] {
+  const digest = createHash("sha256").update(JSON.stringify([
+    conversationId, messageId, content, projectId, observed, ...(reference ? [reference] : []),
+  ])).digest("base64url");
+  return observed.matches.map(({ symbol, path }, index) => ({
+    id: digest + "_" + index, label: (index + 1) + ". " + symbol, description: path,
+  }));
 }
 
 async function inspect(
@@ -78,13 +91,7 @@ async function inspect(
         !isDeepStrictEqual(latestMessages(db, conversationId, 40).findLast((row) => row.role === "user"), message)) return;
     const { matches, head } = observed;
     if (matches.length > 8 || spellings.some((name) => !matches.some((match) => match.symbol === name))) return;
-    // A receipt is bound to the complete set shown, including order and the exact source revision.
-    const digest = createHash("sha256").update(JSON.stringify([
-      conversationId, messageId, first.content, target.projectId, observed, ...(reference ? [reference] : []),
-    ])).digest("base64url");
-    const options: QuestionOption[] = matches.map(({ symbol, path }, index) => ({
-      id: digest + "_" + index, label: (index + 1) + ". " + symbol, description: path,
-    }));
+    const options = symbolOptions(conversationId, messageId, first.content, target.projectId, observed, reference);
     return { options, branch, head, matches, name: target.name };
   } catch {
     return;

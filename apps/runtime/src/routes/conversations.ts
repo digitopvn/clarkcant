@@ -123,6 +123,8 @@ import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { symbolEditAttempt } from "../symbol-edit-scope.ts";
+import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
@@ -1165,7 +1167,7 @@ async function readSentMessage(
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
   | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
-  | { kind: "message"; attachmentRefs: AttachmentRef[] }
+  | { kind: "message"; attachmentRefs: AttachmentRef[]; symbolEdit?: { selectionId?: string } }
 > {
   const { conversationId, text, at } = input;
   const attachments = resolveAttachmentRefs({
@@ -1189,6 +1191,8 @@ async function readSentMessage(
     return { kind: "slash", answer, messageId: appended.messageId };
   }
 
+  const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
+  if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
   const asked = typedAppIntent(services, conversationId, text, at);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
@@ -1328,6 +1332,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const hostTurn = {
       ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+      ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
     };
 
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
@@ -1546,6 +1551,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               referenceBlocks: references.blocks,
               ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
               ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+              ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
               performsWidgets: performsWidgets(request),

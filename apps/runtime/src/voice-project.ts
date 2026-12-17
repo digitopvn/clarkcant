@@ -34,7 +34,7 @@ export function mayReadSymbols(services: Host, id: string) {
   }).kind === "execute";
 }
 
-export function selectedProject(services: Host, reference: Reference) {
+export function selectedProject(services: Pick<Host, "projects">, reference: Reference) {
   const { projects } = services;
   const { projectId, label } = reference;
   const live = verifyProjectLocation(projects, projectId);
