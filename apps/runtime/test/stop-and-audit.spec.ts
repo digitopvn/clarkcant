@@ -141,7 +141,7 @@ describe("stopping a background worker", () => {
     expect(await turn.stopBackgroundSessions()).toBe(0);
   });
 
-  it("counts supervised and independent cancellations once even when both sweeps overlap", async () => {
+  it.each(["stop", "shutdown"] as const)("counts supervised and independent workers once during %s", async (reason) => {
     const db = openDatabase({ path: ":memory:" });
     migrate(db);
     const work = createWorkSupervisor();
@@ -149,7 +149,7 @@ describe("stopping a background worker", () => {
     let finishAbort!: () => void;
     adapter.holdAbort = new Promise<void>((resolve) => { finishAbort = resolve; });
     const deps = {
-      db, work, turnControl: turn, nodeId: "n1", ownerPrincipalId: "p_owner", newId: () => "audit_stop",
+      db, work, reason, turnControl: turn, nodeId: "n1", ownerPrincipalId: "p_owner", newId: () => "audit_stop",
     };
     try {
       work.submitBackground({
@@ -161,6 +161,7 @@ describe("stopping a background worker", () => {
       finishAbort();
       const results = await Promise.all([first, repeat]);
       expect(results.map(({ background }) => background)).toEqual([2, 0]);
+      expect(adapter.aborted).toEqual([{ sessionId, reason: reason === "shutdown" ? "node đang tắt" : backstopReason }]);
       expect(listAuditEvents(db, "p_owner").map(({ kind }) => kind)).toEqual(["stop"]);
     } finally {
       finishAbort();

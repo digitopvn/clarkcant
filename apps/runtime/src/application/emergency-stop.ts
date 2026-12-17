@@ -27,7 +27,7 @@ export interface EmergencyStopDeps {
     | {
         running(): string[];
         interrupt(conversationId: string): boolean;
-        stopBackgroundSessions?: () => Promise<number>;
+        stopBackgroundSessions?: (reason?: "stop" | "shutdown") => Promise<number>;
       }
     | undefined;
   /** Absent on a fixture node, which spawns no workers to kill. */
@@ -74,7 +74,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   }
   // A supervisor signal removes the worker from the backstop synchronously. Dispatch every
   // other stop before waiting for any remaining provider cancellation to drain.
-  const remaining = control?.stopBackgroundSessions?.();
+  const remaining = control?.stopBackgroundSessions?.(deps.reason);
   // Dispatched task workers are their own child processes, outside `stopRunningCommands`'s registry
   // (which only tracks the guarded-command path) and outside the turn control (which only tracks model
   // turns). A stop that reached everything else and left a worker running would not be an emergency stop.

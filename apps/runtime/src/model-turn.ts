@@ -273,7 +273,7 @@ export interface ModelTurn {
    * reference to a worker nobody is awaiting — without it a stop would reach the foreground and leave the rest
    * running, which is the shape of an emergency control that cannot be trusted.
    */
-  stopBackgroundSessions: () => Promise<number>;
+  stopBackgroundSessions: (reason?: "stop" | "shutdown") => Promise<number>;
 
   /**
    * The providers and models this node can run, read from the SDK's own catalogue.
@@ -3299,7 +3299,7 @@ export async function createModelTurn(options: {
      * The other half of the emergency stop. Aborted *and* disposed, in that order, because an abort that leaves the
      * session registered would let a later turn reach a worker the person has already stopped.
      */
-    stopBackgroundSessions: () => stopBackground("người dùng đã dừng công việc đang chạy"),
+    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
 
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go
