@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
@@ -17,6 +17,8 @@ export interface VoiceSessionState {
    * belongs here rather than behind a disabled control.
    */
   voiceOpen: boolean;
+  /** The first voice gesture is waiting for a conversation. Capture has not started yet. */
+  voiceOpening: boolean;
   setVoiceOpen: (open: boolean) => void;
   selectedFiles: VoiceAttachments | undefined;
   websiteReview: WebsiteReviewSelection | undefined;
@@ -53,6 +55,7 @@ export interface VoiceSessionDeps {
   conversationId: string | undefined;
   websiteReviews?: WebsiteReviews;
   onConversationCreated: (conversationId: string) => void;
+  watchNewStart: () => () => boolean;
   onOpenFailed: (message: string) => void;
   refreshTimeline: () => void;
   /**
@@ -68,6 +71,7 @@ export function useVoiceSession({
   conversationId,
   websiteReviews,
   onConversationCreated,
+  watchNewStart,
   onOpenFailed,
   refreshTimeline,
   t,
@@ -115,25 +119,39 @@ export function useVoiceSession({
     [],
   );
 
+  const [creating, setCreating] = useState<Promise<string | undefined>>();
+  // A host switch remounts the conversation. The old request must never write through to the new one.
+  const emptyClient = useRef<GatewayClient | undefined>(undefined);
+  useLayoutEffect(() => {
+    emptyClient.current = conversationId === undefined ? client : undefined;
+    return () => { emptyClient.current = undefined; };
+  }, [client, conversationId]);
+
   const openVoice = useCallback(async (): Promise<string | undefined> => {
     if (conversationId !== undefined) {
       setVoiceOpen(true);
       return undefined;
     }
-    try {
-      const target = (await client.createConversation("Conversation")).conversationId;
-      onConversationCreated(target);
-      setVoice({ client, conversationId: target });
-      return undefined;
-    } catch (cause) {
-      // Said where the person is looking, and the microphone stays off: a session that cannot
-      // answer is worse than an honest refusal.
-      const reason =
-        cause instanceof Error ? t("voice.openFailed").replace("{message}", cause.message) : t("voice.openFailedGeneric");
-      onOpenFailed(reason);
-      return reason;
-    }
-  }, [client, conversationId, onConversationCreated, onOpenFailed, setVoiceOpen, t]);
+    if (creating !== undefined) return creating;
+    const sameStart = watchNewStart();
+    const stillHere = () => emptyClient.current === client && sameStart();
+    const pending = client.createConversation("Conversation")
+      .then(({ conversationId: target }) => {
+        if (!stillHere()) return t("voice.openFailedGeneric");
+        onConversationCreated(target);
+        setVoice({ client, conversationId: target });
+        return undefined;
+      })
+      .catch((cause: unknown) => {
+        const reason =
+          cause instanceof Error ? t("voice.openFailed").replace("{message}", cause.message) : t("voice.openFailedGeneric");
+        if (stillHere()) onOpenFailed(reason);
+        return reason;
+      })
+      .finally(() => setCreating(undefined));
+    setCreating(pending);
+    return pending;
+  }, [client, conversationId, creating, watchNewStart, onConversationCreated, onOpenFailed, setVoiceOpen, t]);
 
   // A rerender after End must not open another session, even in the browser preview.
   const previewStarted = useRef(false);
@@ -144,7 +162,7 @@ export function useVoiceSession({
   }, [compactSurface, openVoice]);
 
   return {
-    voiceOpen, setVoiceOpen, selectedFiles: voice?.files, websiteReview: voice?.websiteReview,
+    voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files, websiteReview: voice?.websiteReview,
     openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
   };
 }

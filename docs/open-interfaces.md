@@ -1340,7 +1340,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 | `POST /inbox/notices/{id}/actions/{action}` | tolerant | `action`, `outcome` and `state`. Not said that the node is newer when only a field is left out. A refusal says the node answered but the app can't read what it did; for an update, it says to check the inbox, where an install that waits for approval shows. |
 | `POST /effects/{id}/reconcile` | tolerant | `outcome` and `settled`. Not said when only a field is left out. A refusal says the node recorded the answer but the app can't read the rest of its reply. |
 | `GET /memory`: the list and each record | tolerant | `counts`, so a kind the app does not know refuses the list. The Memory tab says the node is newer. |
-| `GET /suggestions`: the answer and each chip | tolerant | Every chip field, since pressing one sends its `text`. Not said: a chip is a hint, not a record. |
+| `GET /suggestions`: the answer and each chip | tolerant | For `source: "conversation"`, recheck that exactly one offer still has the same `suggestionId` and conversation `ref` before opening it through Inbox navigation. Other suggestions send `text`. Each offer is a hint. |
 | `GET /composer/suggestions` | tolerant | Each row, whose reference is sent back as it is. Not said. |
 | A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
 | A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
