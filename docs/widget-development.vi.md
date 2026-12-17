@@ -1371,6 +1371,10 @@ theme sáng/tối thích ứng và giảm chuyển động, cùng preview chỉ-
 
 ### 8.11 Widget media và trạng thái semantic
 
+Khi đọc ảnh đã nhập, ứng dụng bỏ qua bộ nhớ đệm của trình duyệt. `GET /images/{id}` trả về
+`Cache-Control: no-store` cùng dữ liệu ảnh. Khi tải lại thư viện sau khi xoá ảnh, ứng dụng hỏi lại máy chủ
+và bỏ ảnh đã xoá. Việc xoá không thu hồi được dữ liệu ảnh đã hiển thị ở trang đang mở hoặc đã lưu ở nơi khác.
+
 `canvas.image@1` mô tả alt text được cung cấp và chỉ đưa kích thước vào khi node sở hữu ảnh có các giá trị đó. State
 gallery và carousel lưu `selectedIndex` có giới hạn, đếm từ 0 (state version 2); state cũ version 1 được migrate về mục
 đầu tiên, và chỉ số luôn được chuẩn hoá theo props hiện tại. Lựa chọn gallery/carousel được ghi qua binding `media.view`
