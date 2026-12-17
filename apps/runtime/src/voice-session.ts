@@ -1702,6 +1702,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       authenticated = true;
       active = { sessionId, holder };
       adapter = createAdapter();
+      let gatewayReady = false;
+      const failStartup = (): void => {
+        if (!currentSession()) return;
+        void finish();
+        // A transport failure can include the credential-bearing URL.
+        deny("VOICE_CONNECT_FAILED", "the live voice session could not be opened", {}, CLOSE_TRY_LATER);
+      };
 
       // Wire up live-provider test utterance injection if the service is available.
       //
@@ -1724,6 +1731,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
       adapter.onStateChange((state) => {
         if (!currentSession()) return;
+        // Live can connect and then stop while the recognizer is still opening. The page
+        // starts microphone capture on ready and ignores provider states before that.
+        if (!gatewayReady && (state === "failed" || state === "ended")) return failStartup();
         if (state === "failed" || state === "reconnecting" || state === "ended") {
           forgetReview();
           if (picks) return discardPicks();
@@ -1732,6 +1742,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (state !== "speaking") awaitingSpeech = false;
         send({ type: "state", state });
       });
+      if (!currentSession()) return;
       adapter.onPlaybackInterrupted?.(() => {
         if (!currentSession()) return;
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
@@ -1820,21 +1831,28 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           await Promise.race([contextReady, interrupted]);
           if (!currentSession()) return;
           candidate = create();
+          let unavailable = false;
           candidate.onUtterance(onRecognized);
           candidate.onStateChange((state) => {
-            if (!currentSession() || recognizer !== candidate) return;
-            if (state === "reconnecting") {
+            if (!currentSession()) return;
+            if (state === "failed" || state === "ended") {
+              if (recognizer === candidate) return recognizerLost();
+              // A terminal callback can race the continuation of a successful start.
+              unavailable = true;
+              cancelRecognizerStart?.();
+            }
+            if (recognizer === candidate && state === "reconnecting") {
               forgetReview();
               if (picks) return discardPicks();
             }
-            if (state === "failed") recognizerLost();
           });
+          if (unavailable) return;
           const context = recognitionContext;
           await Promise.race([
             candidate.start({ sessionId, tokenProvider: async () => credential, ...(context === undefined ? {} : { context }) }),
             interrupted,
           ]);
-          if (!currentSession()) return;
+          if (!currentSession() || unavailable) return;
           candidate.setMuted(muted);
           recognizer = candidate;
         } catch {
@@ -1854,11 +1872,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // the window in which it exists is the length of this call.
         await Promise.all([adapter.connect({ sessionId, tokenProvider: async () => credential }), recognizerReady]);
       } catch {
-        if (!currentSession()) return;
-        void finish();
-        // A transport failure can include the credential-bearing URL.
-        deny("VOICE_CONNECT_FAILED", "the live voice session could not be opened", {}, CLOSE_TRY_LATER);
-        return;
+        return failStartup();
       }
       if (!currentSession()) return;
 
@@ -1869,7 +1883,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (picks && !closing && !picks.activity(event)) discardPicks();
         });
       }
-      send({
+      gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
         sessionId,

@@ -56,6 +56,9 @@ class FakeLive implements VoiceProviderAdapter {
   async connect(): Promise<void> {
     this.#onState?.("listening");
   }
+  report(state: VoiceState): void {
+    this.#onState?.(state);
+  }
   async disconnect(): Promise<void> {
     this.disconnected += 1;
   }
@@ -189,8 +192,8 @@ class FakeRecognizer implements SpeechRecognitionAdapter {
     });
   }
 
-  fail(): void {
-    this.#state?.("failed");
+  fail(state: "failed" | "ended" = "failed"): void {
+    this.#state?.(state);
   }
 }
 
@@ -375,6 +378,51 @@ describe("a session with a dedicated recognizer", () => {
     expect(recognizer.stopped).toBe(1);
     expect(denial["message"]).not.toContain("private details");
     expect(running?.gateway.activeSessionCount()).toBe(0);
+  });
+
+  it.each(["failed", "ended"] as const)("denies startup if Live reports %s while the recognizer is opening", async (state) => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    let complete: (() => void) | undefined;
+    recognizer.start = () => new Promise<void>((resolve) => { complete = resolve; });
+    const client = await openBeforeReady({ createRecognizer: () => recognizer }, live);
+    await client.waitFor((control) => control["state"] === "listening", "Live connected");
+    await until(() => complete !== undefined);
+    live.report(state);
+    complete!();
+    const outcome = await client.waitFor((control) => control["type"] === "denied" || control["type"] === "ready", "startup result");
+    expect(outcome).toMatchObject({ type: "denied", code: "VOICE_CONNECT_FAILED" });
+    expect(recognizer.stopped).toBe(1);
+    expect(live.disconnected).toBe(1);
+    expect(running?.gateway.activeSessionCount()).toBe(0);
+    expect(client.received.some((control) => control["type"] === "ready")).toBe(false);
+  });
+
+  it.each(["failed", "ended"] as const)("falls back if the recognizer reports %s while Live is opening", async (state) => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    let complete!: () => void;
+    live.connect = () => new Promise<void>((resolve) => { complete = resolve; });
+    const client = await openBeforeReady({ createRecognizer: () => recognizer }, live);
+    await until(() => recognizer.startCount === 1);
+    recognizer.fail(state);
+    complete();
+    await client.waitFor((control) => control["type"] === "ready", "Live fallback");
+    expect(recognizer.stopped).toBe(1);
+    recognizer.emit("stale", "too late", true);
+    live.hear("still listening");
+    await client.waitFor((control) => control["final"] === true, "Live final");
+    expect(client.userLines().filter((line) => line.final)).toEqual([{ text: "still listening", final: true }]);
+  });
+
+  it("ignores a successful start that races a terminal recognizer state", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    recognizer.start = async () => recognizer.fail();
+    const client = await open({ createRecognizer: () => recognizer }, live);
+    expect(recognizer.stopped).toBe(1);
+    live.hear("still listening");
+    await client.waitFor((control) => control["final"] === true, "Live final");
   });
 
   it("never routes a screenshot retake from an interim, a session-end flush or a replay", async () => {
