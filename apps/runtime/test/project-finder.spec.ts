@@ -377,6 +377,45 @@ describe("ranking and candidates", () => {
     });
   });
 
+  it("asks about only live full names when another word in the request names a revoked folder", async () => {
+    const allowed = join(home, "allowed");
+    for (const name of ["atlas", "atlas-docs", "nova"]) mkdirSync(join(allowed, name, ".git"), { recursive: true });
+    mkdirSync(join(home, "revoked", "work", ".git"), { recursive: true });
+    await refreshProjectIndex(deps);
+    const scoped = { ...deps, roots: () => [allowed] };
+    const single = await resolveProject(scoped, { intent: "work on atlas" });
+    expect(single).toMatchObject({ status: "clarify", options: ["atlas"] });
+    expect(JSON.stringify(single)).not.toMatch(/work|revoked|atlas-docs/i);
+    const both = await resolveProject(scoped, { intent: "work on atlas or nova" });
+    expect(both).toMatchObject({ status: "clarify", options: expect.arrayContaining(["atlas", "nova"]) });
+    expect(JSON.stringify(both)).not.toMatch(/work|revoked|atlas-docs/i);
+    const result = await createFindProjectTool(scoped).execute({ query: "work on atlas" });
+    expect(result.text).toMatch(/ask.*atlas/is);
+    expect(result.text).not.toMatch(/work|revoked|atlas-docs/i);
+    expect(await resolveProject(scoped, { intent: "work" })).toMatchObject({
+      status: "rejected", code: "OUTSIDE_APPROVED_ROOTS",
+    });
+  });
+
+  it("asks for a path when a bounded lookup cannot check every possible checkout", async () => {
+    const stale = join(home, "former");
+    for (let i = 0; i < 65; i++) {
+      const path = join(stale, String(i), "boreal");
+      mkdirSync(path, { recursive: true });
+      expect(indexDirectoryPath(deps, path).ok).toBe(true);
+    }
+    rmSync(stale, { recursive: true });
+    const path = join(home, "live", "boreal");
+    mkdirSync(path, { recursive: true });
+    expect(indexDirectoryPath(deps, path).ok).toBe(true);
+    expect(await resolveProject(deps, { intent: "boreal" })).toMatchObject({ status: "ask-for-directory" });
+    // An early live result is also inconclusive when a second one might remain unchecked.
+    mkdirSync(join(stale, "0", "boreal"), { recursive: true });
+    expect(await resolveProject(deps, { intent: "boreal" })).toMatchObject({ status: "ask-for-directory" });
+    expect(findProjectCandidates(deps, { query: "boreal" }).candidates).toEqual([]);
+    expect(listProjects(db, deps.nodeId)).toHaveLength(66);
+  });
+
   it("looks past a page of revoked results without refreshing away an explicitly indexed directory", async () => {
     const allowed = join(home, "z-allowed");
     const path = join(allowed, "team", "workspaces", "atlas");

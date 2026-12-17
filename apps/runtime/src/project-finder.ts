@@ -519,7 +519,10 @@ function* cachedProjectMatches(deps: ProjectFinderDeps, query: string, size: num
   }
 }
 
-function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery) {
+function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery): {
+  candidates: ProjectCandidate[];
+  recovery: Exclude<ProjectResolution, { status: "resolved" }> | undefined;
+} {
   const limit = input.limit ?? 8;
   const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
   const probeLimit = Math.max(64, window);
@@ -531,6 +534,16 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery) 
   let rejected: Refusal | undefined;
   for (const { project, score, how } of cachedProjectMatches(deps, input.query, window)) {
     if (input.kind !== undefined && project.kind !== input.kind) continue;
+    // An unchecked row might be the only live match or a second checkout with the same name.
+    if (probes >= probeLimit) {
+      return {
+        candidates: [],
+        recovery: {
+          status: "ask-for-directory",
+          question: "Tui chưa kiểm tra được hết các thư mục khớp. Bạn cho tui đường dẫn thư mục cần dùng được không?",
+        },
+      };
+    }
     const names = [project.name, ...project.aliases].map((name) => name.normalize().toLowerCase());
     const checked = inspectProjectDirectory(roots, project.path);
     if (!checked.ok) {
@@ -544,19 +557,29 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery) 
     } else {
       available.push({ candidate: toCandidate(checked.root, project, score, how), names });
     }
-    if (++probes >= probeLimit || available.length >= window) break;
+    probes++;
+    if (available.length >= window) break;
   }
 
-  // A live checkout with the requested name supersedes a stale homonym. A fuzzy
-  // match cannot stand in for a missing name, even within a longer sentence.
-  for (const [name, refusal] of staleNames) {
-    if (!available.some((item) => item.names.includes(name))) return { candidates: [], rejected: refusal };
-  }
+  // A live checkout supersedes a stale homonym. When another word in the request also
+  // names a stale project, ask about full live mentions only, even if just one remains.
   const current = staleNames.size === 0
     ? available
-    : available.filter((item) => item.names.some((name) => staleNames.has(name)));
+    : available.filter((item) => item.names.some((name) => mentionsProject(input.query, name)));
   const candidates = rankProjectCandidates(current.map((item) => item.candidate)).slice(0, limit);
-  return { candidates, rejected: candidates.length === 0 ? rejected : undefined };
+  for (const [name, refusal] of staleNames) {
+    if (current.some((item) => item.names.includes(name))) continue;
+    if (candidates.length === 0) return { candidates, recovery: refusal };
+    return {
+      candidates,
+      recovery: {
+        status: "clarify",
+        question: "Bạn muốn dùng thư mục nào?",
+        options: candidates.slice(0, 5).map((candidate) => candidate.relPath),
+      },
+    };
+  }
+  return { candidates, recovery: candidates.length === 0 ? rejected : undefined };
 }
 
 function toCandidate(
@@ -814,12 +837,12 @@ export async function resolveProject(
 
   // A miss on a cold index is a scan, not a failure. The scan is awaited here because the caller is
   // about to answer the user; the *background* refresh on mount is the one that must not block.
-  if (!result.rejected && result.candidates.length === 0) {
+  if (!result.recovery && result.candidates.length === 0) {
     await refreshProjectIndex(deps, { full: false });
     result = currentProjectCandidates(deps, query);
   }
 
-  if (result.rejected) return result.rejected;
+  if (result.recovery) return result.recovery;
   const { candidates } = result;
   if (candidates.length === 0) {
     return {
@@ -979,7 +1002,13 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
       }
       const prefix = rebuilt === undefined ? "" : `${rebuilt}\n`;
 
-      const { candidates } = findProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      const { candidates, recovery } = currentProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      if (recovery?.status === "ask-for-directory") {
+        return { text: prefix + "The lookup was incomplete. Ask for the approved directory path." };
+      }
+      if (recovery?.status === "clarify") {
+        return { text: prefix + "Ask which approved directory to use before continuing.\n" + recovery.options.join("\n") };
+      }
       if (candidates.length === 0) {
         return { text: prefix + "No approved indexed directory matches. Ask which approved directory to use." };
       }
