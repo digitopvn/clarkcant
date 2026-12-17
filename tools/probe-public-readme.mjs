@@ -192,6 +192,13 @@ try {
     const phase = count === 1 ? "Public capture" : "Website retake";
     const { task: current, card, remaining } = await send(text, phase, "websiteCapture", 95_000);
     const site = current.origin.websiteCapture;
+    if (count === 1) {
+      assert.equal(site.retake, undefined);
+    } else {
+      assert.equal(site.retake?.index, 1, "The retake must target the second reviewed shot.");
+      assert.equal(site.retake.withoutSidebar, true, "The accepted retake lost the sidebar exclusion.");
+      assert.equal(site.retake.chartOnly, undefined, "The retake must preserve the requested crop.");
+    }
     if (card?.websitePreview) {
       assert.fail(site.guidePath ? "Only the homepage was verified. No separate guide image was verified."
         : "Only the homepage was verified. No eligible guide link was found.");
