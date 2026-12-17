@@ -210,8 +210,8 @@ it("disconnects a signed-in child on refusal, callback failure or Stop during ha
   expect(reads).toBe(3);
 });
 
-it("rejects premature, stale, extended and repeated authorizations without returning pixels", async () => {
-  for (const fault of ["premature", "stale", "extended", "repeated"]) {
+for (const fault of ["premature", "stale", "extended", "repeated"]) {
+  it(`rejects ${fault} authorization without returning pixels`, async () => {
     const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
     const session = randomUUID();
     const allow = { type: "allow", session: fault === "stale" ? randomUUID() : session, permit: randomUUID() };
@@ -230,10 +230,11 @@ it("rejects premature, stale, extended and repeated authorizations without retur
       await closed;
     } finally {
       if (child.connected) child.disconnect();
+      if (signal.aborted && child.exitCode === null && child.signalCode === null) child.kill();
     }
     expect(messages).toEqual(fault === "premature" ? [] : [{ type: "handback", session }]);
-  }
-});
+  });
+}
 
 for (const [reason, content] of [
   ["missing marker", "<p>Signed in</p>"],
@@ -249,6 +250,10 @@ for (const [reason, content] of [
   ["offscreen challenge", marker + setup.replace("<input", '<input autocomplete="current-password"')],
   ["verification challenge", marker + '<input autocomplete="one-time-code">'],
   ["login form", marker + '<form action="/sign-in"></form>'],
+  ["open shadow login", marker + `<div><template shadowrootmode="open">
+    <form action="/sign-in"><button>Sign in</button></form></template></div>`],
+  ["closed shadow challenge", marker + `<div><template shadowrootmode="closed">
+    <input autocomplete="one-time-code"></template></div>`],
   ["nested document", marker + '<iframe src="/embedded"></iframe>'],
   ["automatic navigation", marker + '<meta http-equiv="refresh" content="0;url=/other">'],
   ["server error", "error"],
@@ -264,7 +269,12 @@ for (const [reason, content] of [
 }
 
 it("allows only a private viewport with measurable setup fields entirely outside the frame", async () => {
-  dashboard = () => marker + setup;
+  dashboard = () => marker + setup + `
+    <input type="date"><select><option>Today</option></select>
+    <svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>
+    <template><span>Inert template</span></template>
+    <style>* { box-sizing: border-box }</style><script>if (a < b) c = a * b</script>
+    <p>* :is(*) 2 &lt; 3</p>`;
   const result = await capture(input(), signIn);
   if (!result.ok) throw new Error(result.message);
   expect(result.artifact.provenance.source).toBe("viewport");

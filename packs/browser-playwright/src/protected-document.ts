@@ -69,12 +69,20 @@ async function restrictPage(page: Page, session: CDPSession, login: URL, view: U
       signal.throwIfAborted();
       await session.send("Input.setIgnoreInputEvents", { ignore: true });
       await session.send("Page.stopLoading");
+      await session.send("DOM.enable");
     },
     async refresh() {
       signal.throwIfAborted();
       read = true;
       const loaded = await load(page, view.href, signal);
-      return loaded && !read && !signal.aborted;
+      if (!loaded || read || signal.aborted) return false;
+      // Chromium searches inside open and closed author roots. Refuse elements our light-DOM
+      // checks cannot inspect. The search also matches literal text, so use a unique universal selector.
+      const { searchId, resultCount } = await session.send("DOM.performSearch", {
+        query: `:is(*, .cc-${randomUUID()})`, includeUserAgentShadowDOM: false,
+      });
+      await session.send("DOM.discardSearchResults", { searchId });
+      return !signal.aborted && await page.evaluate((count) => document.querySelectorAll("*").length === count, resultCount);
     },
   };
 }
