@@ -85,14 +85,13 @@ export function createWorkTools(input: {
       name: "stop_work",
       label: "Dừng một việc đang chạy",
       description:
-        "Request a stop for one exact id from list_work. If the user's target is unclear, show the active jobs " +
-        "and ask which to cancel before calling this tool. Never use it to silence speech. A request is not " +
+        "Request a stop for one exact id from list_work. If the target is unclear, omit workId to list " +
+        "candidates without stopping anything, then ask which to cancel. Never use it to silence speech. A request is not " +
         "confirmation that work stopped. Users close terminals from their cards.",
       parameters: {
         type: "object",
         additionalProperties: false,
-        required: ["workId"],
-        properties: { workId: { type: "string", description: "The id from list_work." } },
+        properties: { workId: { type: "string", description: "An exact id from list_work. Omit to ask which job." } },
       },
       promptSnippet: "stop_work — request a stop for one identified job",
       execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
@@ -101,10 +100,10 @@ export function createWorkTools(input: {
         if (workId === "") {
           const candidates = work.list(input.conversationId === undefined ? {} : { conversationId: input.conversationId })
             .filter((view) => view.kind !== "terminal");
-          if (candidates.length > 1) {
+          if (candidates.length > 0) {
             return { text: ["Ask which job to cancel. No stop was requested.", ...candidates.map(describe)].join("\n") };
           }
-          return { text: "workId is required; call list_work to see the ids." };
+          return { text: "No active jobs to cancel here. No stop was requested. An exact workId is required to stop a job." };
         }
         if (work.list({ includeFinished: true }).some((view) => view.workId === workId && view.kind === "terminal")) {
           return { text: `${workId} is a terminal; the user closes it from its card.` };

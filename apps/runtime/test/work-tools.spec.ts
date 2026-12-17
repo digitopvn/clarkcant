@@ -122,6 +122,21 @@ describe("the agent stopping work", () => {
     await supervisor.drain(1_000);
   });
 
+  it("never guesses a single remaining job for a missing or blank id", async () => {
+    const { supervisor, workId } = supervisorWithWork();
+    const { stop } = tools(supervisor, "conv-a");
+    try {
+      for (const args of [{}, { workId: "  " }]) {
+        const answer = await stop(args);
+        expect(answer).toContain("No stop was requested");
+        expect(answer).toContain(workId);
+        expect(supervisor.background().running).toBe(1);
+      }
+    } finally {
+      await supervisor.drain(1_000);
+    }
+  });
+
   it("does not close a person's terminal", async () => {
     const { supervisor, stoppedTerminal } = supervisorWithWork();
     const { stop } = tools(supervisor);
