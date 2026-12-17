@@ -35,9 +35,15 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 
 Chromium plays the file once through the browser's microphone capture worklet. The test observes non-silent audio on `/voice`, a user transcription fragment and a final Settings request outside the registry. It requires a `settings.tab` decision for `ai` with an agent-issued `controlId`, a visible selected AI tab, and a matching page report with `ran: true` accepted by the node. That accepted report is what [the tool](../apps/runtime/src/node-tools.ts) uses to answer `done`.
 
+### Stop during startup and immediately try again
+
+For the Settings microphone test, set `CC_LIVE_VOICE_RESTART=1`. This adds a provider connection attempt and may incur charges. The browser ends the first attempt after sending authentication. The check requires that socket to close before a ready response or microphone audio and without a user message. It then opens voice again and must complete the same Settings journey. If the first connection becomes ready before End, that run cannot verify cancellation during setup. Unset the option afterwards.
+
 ## Measure one recorded turn
 
 Add `CC_LIVE_VOICE_TIMING=1` to a microphone, file or image test above or below. Use a single request in a quiet recording. To exercise the dedicated recognizer, also set `CC_LIVE_VOICE_RECOGNIZER=gemini-transcribe` and check the runtime's recognition log for the provider actually used. To compare the existing tool selection setting, run the same clip in a new session with `CLARKCANT_TOOL_DISCLOSURE=progressive`. Unset these options after the comparison.
+
+The `msFromOpenAttempt` fields start just before Playwright activates the voice control. They show when the browser opened its voice socket, received ready, sent its first audio frame and first frame above the signal threshold, and received the first interim transcript, if any. They also include the estimated end of speech and final transcript. This clock includes browser startup work for the call and any silence in the recording. With the restart check enabled, only the second attempt is timed.
 
 The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of the request from the last input PCM16 sample with absolute amplitude of at least 256. It subtracts the frame's quiet tail at 16 kHz. Background sound can move that estimate. The `Voice timing` line records milliseconds from this point to final transcription, a confirmed action or an attachment receipt, final text and the first returned audio frame over the same threshold after that text. For a file or image it also times the first text that passes the answer check. Multiple turns, missing audio and unmatched receipts fail the timing run.
 

@@ -35,9 +35,15 @@ CC_LIVE_PROVIDER_TEST=1 CC_LIVE_PROVIDER=1 CC_LIVE_VOICE_WAV=/path/to/settings-a
 
 Chromium phát tệp một lần qua bộ thu âm của trình duyệt. Bài kiểm thử theo dõi tín hiệu âm thanh khác không trên `/voice`, một đoạn lời nói đang được nhận dạng và câu yêu cầu mở Cài đặt mà bộ đối chiếu lệnh không tự xử lý. Bài kiểm thử chỉ đạt khi tác nhân phát quyết định `settings.tab` cho thẻ `ai` kèm `controlId`, giao diện hiển thị thẻ AI đang được chọn và nút chạy chấp nhận báo cáo `ran: true` từ trang với đúng mã đó. [Công cụ](../apps/runtime/src/node-tools.ts) dùng báo cáo này để trả kết quả `done`.
 
+### Dừng khi đang kết nối rồi mở lại ngay
+
+Khi thử mở Cài đặt qua mic, đặt `CC_LIVE_VOICE_RESTART=1`. Phép thử này kết nối thêm một lần với nhà cung cấp và có thể phát sinh phí. Trình duyệt kết thúc lần đầu sau khi gửi thông tin xác thực. Kết nối phải đóng trước khi nhận tín hiệu sẵn sàng hoặc gửi âm thanh từ mic và không tạo tin nhắn của người dùng. Sau đó, trình duyệt mở lại chế độ thoại và phải hoàn thành cùng yêu cầu mở Cài đặt. Nếu kết nối đầu tiên đã sẵn sàng trước khi bấm kết thúc, lượt chạy đó chưa kiểm chứng được việc hủy trong lúc kết nối. Hãy bỏ biến này sau khi thử.
+
 ## Đo thời gian cho một lượt nói đã ghi âm
 
 Đặt thêm `CC_LIVE_VOICE_TIMING=1` khi thử mic, tệp hoặc ảnh. Dùng bản ghi ít tạp âm và chỉ chứa một yêu cầu. Để thử bộ nhận dạng riêng, đặt `CC_LIVE_VOICE_RECOGNIZER=gemini-transcribe` rồi kiểm tra nhật ký nhận dạng để biết dịch vụ nào thực sự xử lý âm thanh. Để so sánh cách chọn công cụ, chạy lại cùng bản ghi trong phiên mới với `CLARKCANT_TOOL_DISCLOSURE=progressive`. Bỏ các biến này sau khi so sánh.
+
+Các số đo trong `msFromOpenAttempt` bắt đầu ngay trước khi Playwright bấm nút thoại. Chúng cho biết lúc trình duyệt mở kết nối thoại, nhận tín hiệu sẵn sàng, gửi khối âm thanh đầu tiên, gửi khối đầu tiên vượt ngưỡng và nhận bản chép tạm đầu tiên nếu có. Các mốc còn lại là thời điểm ước tính người dùng dứt lời và lúc nhận bản chép cuối. Khoảng này bao gồm cả thời gian chuẩn bị cuộc gọi trong trình duyệt và đoạn im lặng trong bản ghi. Khi thử dừng rồi mở lại, bộ đo chỉ tính lần mở thứ hai.
 
 [Bộ đo](../apps/web/e2e/voice-turn-timing.ts) ước tính lúc dứt lời từ mẫu PCM16 cuối cùng có biên độ tuyệt đối ít nhất 256, trừ phần im lặng ở cuối khối âm thanh 16 kHz. Tạp âm có thể làm lệch mốc này. Dòng `Voice timing` ghi số mili giây từ mốc đó đến bản chép lời cuối, xác nhận thao tác hoặc biên nhận tệp, văn bản trả lời cuối và khối âm thanh phản hồi đầu tiên vượt cùng ngưỡng sau văn bản đó. Với tệp và ảnh, bộ đo còn ghi thời điểm đầu tiên nội dung trả lời khớp yêu cầu. Phép đo thất bại nếu có nhiều lượt, thiếu âm thanh hoặc biên nhận không khớp.
 

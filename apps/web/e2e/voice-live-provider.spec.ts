@@ -144,6 +144,7 @@ test("a spoken file question reaches the model with the selected file contents",
       }
     });
   });
+  timing?.opening();
   await page.locator("[data-voice-attachments-open]").click();
   await expect.poll(() => ({ captured, heard: !!questionAt, stored: !!receiptAt, error, replied, exact: !!answeredAt }), { timeout: 65_000 })
     .toEqual({ captured: true, heard: true, stored: true, error: false, replied: true, exact: true });
@@ -236,6 +237,7 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
       if (frame.role === "assistant" && receiptAt && !answeredAt && exactOrder(frame.text)) answeredAt = performance.now();
     });
   });
+  timing?.opening();
   if (picking) {
     await page.locator("[data-voice-picks-open]").click();
     const buttons = page.locator(".cc-voice-pick");
@@ -282,11 +284,39 @@ async function checkImageOrder(page: Page, picking: boolean): Promise<void> {
   console.log(`Final transcript to ${order.length}-image receipt: ${Math.round(receiptAt - heardAt)} ms, to exact order: ${Math.round(answeredAt - heardAt)} ms`);
 }
 
+/** Cancel after authentication has left the browser but before capture is allowed.
+ * Record counts only. Even a failed live test must not report the auth frame. */
+async function cancelStartingVoice(page: Page): Promise<void> {
+  let auth = 0;
+  let earlyAudio = false;
+  let ready = false;
+  let closed = false;
+  page.once("websocket", (socket) => {
+    if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (Buffer.isBuffer(payload)) earlyAudio = true;
+      else if (JSON.parse(payload).type === "auth") auth++;
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload === "string" && JSON.parse(payload).type === "ready") ready = true;
+    });
+    socket.on("close", () => { closed = true; });
+  });
+  await page.locator('[data-voice-open="true"]').click();
+  await expect.poll(() => auth, { intervals: [10, 20, 50] }).toBe(1);
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator(".cc-voice")).toBeHidden();
+  await expect.poll(() => closed).toBe(true);
+  expect({ auth, ready, earlyAudio }).toEqual({ auth: 1, ready: false, earlyAudio: false });
+  await expect(page.locator('[data-role="user"]')).toHaveCount(0);
+}
+
 test("microphone audio reaches Gemini Live, control_app and the AI settings tab", async ({ page }) => {
   test.skip(!hasRecording || process.env.CC_LIVE_PROVIDER !== "1", "Opt in with CC_LIVE_PROVIDER=1 and an approved CC_LIVE_VOICE_WAV.");
   test.setTimeout(90_000);
   await openApp(page);
   await expect(page.locator("#cc-tab-ai")).toHaveCount(0);
+  if (process.env.CC_LIVE_VOICE_RESTART === "1") await cancelStartingVoice(page);
 
   // Observe the real socket before opening voice. Hold only checkpoints and the
   // issued control id so a failing assertion cannot print audio or transcripts.
@@ -343,6 +373,7 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
     if (done) acceptedAt = performance.now();
   });
 
+  timing?.opening();
   await openVoice(page);
   await expect.poll(() => ({ captured, transcribed, recognizedRequest }), { timeout: 25_000 })
     .toEqual({ captured: true, transcribed: true, recognizedRequest: true });

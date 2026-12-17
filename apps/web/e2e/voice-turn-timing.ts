@@ -20,6 +20,12 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
   let replies = 0;
   let receipts = 0;
   let decisions = 0;
+  let opening = 0;
+  let connected = 0;
+  let ready = 0;
+  let firstPcm = 0;
+  let firstSpeechFrame = 0;
+  let firstInterim = 0;
   let inputEnd = 0;
   let firstExact = 0;
   let finalReply = 0;
@@ -27,13 +33,19 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
   let ambiguous = false;
 
   return {
+    opening() {
+      opening = performance.now();
+    },
     observe(socket: WebSocket) {
+      connected = performance.now();
       sockets++;
       socket.on("framesent", ({ payload }) => {
         if (!Buffer.isBuffer(payload)) return;
         const at = performance.now();
+        firstPcm ||= at;
         const end = lastSignalSample(payload);
         if (end === undefined) return;
+        firstSpeechFrame ||= at;
         if (requests) ambiguous = true;
         // Remove the quiet tail of the last input frame at 16 samples per millisecond.
         inputEnd = at - (payload.length / 2 - end) / 16;
@@ -47,10 +59,15 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
           return;
         }
         const frame = JSON.parse(payload) as Record<string, unknown>;
+        if (frame.type === "ready") {
+          if (ready) ambiguous = true;
+          ready = at;
+        }
         if (frame.type === "attachments-used") receipts++;
         if (frame.type === "app-intent") decisions++;
         if (frame.type === "error" || frame.type === "denied") ambiguous = true;
         if (frame.type !== "transcript" || typeof frame.text !== "string" || !frame.text.trim()) return;
+        if (frame.role === "user" && frame.final === false) firstInterim ||= at;
         if (frame.role === "user" && frame.final === true) requests++;
         if (frame.role !== "assistant") return;
         if (!requests) ambiguous = true;
@@ -69,7 +86,13 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
     report(finalTranscript: number, evidence: Evidence) {
       // Multiple turns could pair one request's answer with another's audio.
       expect({ sockets, requests, replies, ambiguous }).toEqual({ sockets: 1, requests: 1, replies: 1, ambiguous: false });
+      expect(opening).toBeGreaterThan(0);
+      expect(connected).toBeGreaterThanOrEqual(opening);
+      expect(ready).toBeGreaterThanOrEqual(connected);
+      expect(firstPcm).toBeGreaterThanOrEqual(ready);
+      expect(firstSpeechFrame).toBeGreaterThanOrEqual(firstPcm);
       expect(inputEnd).toBeGreaterThan(0);
+      expect(finalTranscript).toBeGreaterThanOrEqual(inputEnd);
       if ("attachmentReceipt" in evidence) {
         expect({ receipts, decisions }).toEqual({ receipts: 1, decisions: 0 });
         expect(firstExact).toBeGreaterThanOrEqual(evidence.attachmentReceipt);
@@ -81,6 +104,15 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
       console.log("Voice timing", JSON.stringify({
         requestedRecognizer: process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() === "gemini-transcribe" ? "gemini-transcribe" : "live",
         requestedToolDisclosure: process.env.CLARKCANT_TOOL_DISCLOSURE?.trim().toLowerCase() === "progressive" ? "progressive" : "all",
+        msFromOpenAttempt: {
+          voiceSocket: Math.round(connected - opening),
+          ready: Math.round(ready - opening),
+          firstInputFrame: Math.round(firstPcm - opening),
+          firstSignalFrame: Math.round(firstSpeechFrame - opening),
+          firstInterim: firstInterim ? Math.round(firstInterim - opening) : null,
+          estimatedInputEnd: Math.round(inputEnd - opening),
+          finalTranscript: Math.round(finalTranscript - opening),
+        },
         msFromEstimatedInputEnd: {
           finalTranscript: elapsed(finalTranscript),
           ...("attachmentReceipt" in evidence
