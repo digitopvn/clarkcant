@@ -1,0 +1,168 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { COMPOSER_SURFACE_HEADER, conversationIdSchema, type ComposerReference } from "@clarkcant/contracts";
+import { setPreference } from "@clarkcant/core";
+import { allRows, createConversation, getProject, messagesSince } from "@clarkcant/storage";
+import { transcribeVocabulary } from "@clarkcant/voice-adapters";
+import { afterEach, beforeEach, expect } from "vitest";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { handleRequest } from "../src/gateway.ts";
+import { projectAliasTurn } from "../src/project-alias-turn.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { voiceRecognitionContext } from "../src/voice-vocabulary.ts";
+import { storeSelectionFile } from "./fixtures/selected-images.ts";
+
+const { it, settled } = trackedTests(30_000);
+const conversationId = conversationIdSchema.parse("conv_alias");
+const add = "@Atlas add project alias Đám Mây";
+let dir: string;
+let services: NodeServices;
+let atlas: Extract<ComposerReference, { kind: "project" }>;
+
+function repository(label: string) {
+  const path = join(dir, "projects", label);
+  mkdirSync(path, { recursive: true });
+  execFileSync("git", ["init", "--initial-branch=main"], {
+    cwd: path, windowsHide: true,
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+  });
+  const result = indexDirectoryPath(services.projects, path);
+  if (!result.ok) throw new Error(result.message);
+  return { kind: "project" as const, projectId: result.projectId, label };
+}
+
+beforeEach(() => {
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-alias-turn-")));
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "Project aliases" });
+  services.projects.roots = () => [join(dir, "projects")];
+  atlas = repository("Atlas");
+  createConversation(services.runtime.db, { conversationId, homeNodeId: services.conductor.nodeId, at: services.conductor.now() });
+  const unexpected = (): never => { throw new Error("An alias request reached a model or interrupted another turn"); };
+  services.conductor.respondWithModel = unexpected;
+  services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
+});
+
+afterEach(async () => {
+  await settled();
+  try {
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+  } finally {
+    services.runtime.close();
+    await removeTestDirectory(dir);
+  }
+});
+
+type Options = { stream?: boolean; items?: ComposerReference[]; surface?: string | null; attachmentIds?: string[] };
+
+function request(text: string, { stream, items = [atlas], surface = "composer", attachmentIds }: Options = {}) {
+  return handleRequest({ services }, {
+    method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: surface ?? undefined },
+    // The body cannot promote a machine caller to a person.
+    body: JSON.stringify({ text, references: { version: 1, items }, attachmentIds, surface: "composer", origin: "person" }),
+  });
+}
+
+async function reply(response: Awaited<ReturnType<typeof request>>) {
+  if (response.stream) {
+    const chunks: string[] = [];
+    await response.stream.run((chunk) => chunks.push(chunk));
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toMatch(/^event: delta/);
+    expect(chunks[1]).toMatch(/^event: done/);
+    expect(JSON.parse(chunks[1]!.split("data: ")[1]!)).toMatchObject({ resolution: "clarification", taskId: null });
+  } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
+  const last = messagesSince(services.runtime.db, conversationId, 0).at(-1);
+  expect(last?.role).toBe("assistant");
+  const block = last?.blocks[0];
+  if (block?.type !== "text") throw new Error("Expected a local text reply");
+  return block.content;
+}
+
+const aliases = () => getProject(services.runtime.db, atlas.projectId)?.aliases;
+
+it("adds, lists and removes the selected project's names on both routes and updates local recognition", async () => {
+  const added = await reply(await request("@Atlas thêm tên gọi Đám Mây", { stream: true }));
+  expect(added).toContain("Đã thêm tên gọi “Đám Mây” cho Atlas");
+  expect(added).toContain("hẹn giờ");
+  expect(added).toContain("bỏ tên gọi Đám Mây");
+  expect(aliases()).toEqual(["Đám Mây"]);
+  const context = await voiceRecognitionContext(services, { conversationId, projectId: atlas.projectId, locale: "vi" });
+  expect(context.terms).toContainEqual(expect.objectContaining({ kind: "repository", text: "Đám Mây" }));
+  expect(transcribeVocabulary(context)).not.toContain("Đám Mây");
+  expect(await reply(await request("@Atlas xem tên gọi"))).toContain("Đám Mây");
+  expect(await reply(await request("@Atlas bỏ tên gọi Đám Mây"))).toContain("thêm tên gọi Đám Mây");
+  expect(aliases()).toEqual([]);
+
+  setPreference(services.conductor, {
+    principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", scope: "global", value: "en", source: "user",
+  });
+  const english = await reply(await request(add));
+  expect(english).toContain("remove project alias Đám Mây");
+  expect(english).toContain("including timers");
+  expect(await reply(await request("@Atlas list project aliases", { stream: true }))).toContain("Đám Mây");
+  expect(await reply(await request("@Atlas remove project alias Đám Mây", { stream: true }))).toContain("add project alias Đám Mây");
+  expect(await reply(await request("@Atlas list project aliases"))).toContain("Atlas has no aliases");
+  expect(aliases()).toEqual([]);
+});
+
+it("leaves ordinary discussion of aliases available for a normal turn", () => {
+  for (const text of ["Explain how to add project aliases", "Trong ghi chú hãy thêm tên gọi ở dưới"]) {
+    expect(projectAliasTurn(services, services.runtime.identity.ownerPrincipalId, text, undefined, true)).toBeUndefined();
+  }
+});
+
+it("keeps malformed, conflicting, incomplete and unselected commands local without changing either project", async () => {
+  const second = repository("East Lab");
+  const { db, dataDir, identity } = services.runtime;
+  const file = storeSelectionFile({ db, dataDir, conversationId, principalId: identity.ownerPrincipalId }, "note", Buffer.from("note"), "txt");
+  for (const options of [
+    { items: [] }, { items: [atlas, atlas] }, { items: [atlas, second] }, { items: [second] },
+    { items: [{ ...second, label: "Atlas" }] }, { attachmentIds: [file.attachmentId] },
+  ]) await reply(await request(add, options));
+  for (const text of [
+    "@atlas add project alias Cloud", "add project alias Cloud", "@Atlas add project alias", "@Atlas list project aliases Cloud",
+    "@Atlas thêm tên gọi", "@Atlas thêm tên gọi @East Lab", "@Atlas thêm tên gọi East Lab", "@Atlas add project alias One or Two",
+    "@Atlas add project alias private/path", "@Atlas add project alias First\nremove project alias First",
+  ]) await reply(await request(text, { stream: true }));
+  expect(aliases()).toEqual([]);
+  expect(getProject(db, second.projectId)?.aliases).toEqual([]);
+  await reply(await request("@East Lab add project alias Cloud", { items: [second] }));
+  expect(getProject(db, second.projectId)?.aliases).toEqual(["Cloud"]);
+});
+
+it("does not accept a machine's edit, removal or list request, even if the body claims the composer", async () => {
+  for (const surface of [null, "mcp", "relay", "cli-api", "composer, mcp"]) {
+    await reply(await request(add, { surface }));
+    expect(aliases()).toEqual([]);
+  }
+  await reply(await request(add));
+  expect(await reply(await request("@Atlas xem tên gọi", { surface: "relay", stream: true }))).not.toContain("Đám Mây");
+  await reply(await request("@Atlas remove project alias Đám Mây", { surface: "mcp", stream: true }));
+  expect(aliases()).toEqual(["Đám Mây"]);
+});
+
+it("rechecks the approved root, the same Git checkout and local authority when a stream starts", async () => {
+  const revoked = await request(add, { stream: true });
+  services.projects.roots = () => [];
+  await reply(revoked);
+  expect(aliases()).toEqual([]);
+  expect((await request(add)).body).toMatchObject({ code: "REFERENCE_NOT_AVAILABLE" });
+  services.projects.roots = () => [join(dir, "projects")];
+  const replaced = await request(add, { stream: true });
+  renameSync(join(dir, "projects", atlas.label), join(dir, "original"));
+  expect(repository("Atlas")).toEqual(atlas);
+  await reply(replaced);
+  expect(aliases()).toEqual([]);
+  const moved = await request(add, { stream: true });
+  services.runtime.db.prepare("UPDATE conversation_authority SET home_node_id = ? WHERE conversation_id = ?").run("node_peer", conversationId);
+  await reply(moved);
+  expect(aliases()).toEqual([]);
+});

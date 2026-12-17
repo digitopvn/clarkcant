@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Instant } from "@clarkcant/contracts";
 import { listProjects, migrate, openDatabase, type Database } from "@clarkcant/storage";
 
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import {
   type ProjectFinderDeps,
   createFindProjectTool,
@@ -35,6 +36,7 @@ import type { JevTransport } from "../src/jev-selector.ts";
 
 const AT = "2026-09-17T05:00:00.000Z" as Instant;
 
+let dir: string;
 let home: string;
 let db: Database;
 let deps: ProjectFinderDeps;
@@ -79,7 +81,7 @@ function buildTree(): void {
 }
 
 beforeEach(() => {
-  const dir = mkdtempSync(join(tmpdir(), "clarkcant-finder-"));
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-finder-"));
   home = join(dir, "home");
   mkdirSync(home, { recursive: true });
   db = openDatabase({ path: join(dir, "node.sqlite") });
@@ -96,9 +98,9 @@ beforeEach(() => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
   db.close();
-  rmSync(home, { recursive: true, force: true });
+  await removeTestDirectory(dir);
 });
 
 describe("the scan", () => {

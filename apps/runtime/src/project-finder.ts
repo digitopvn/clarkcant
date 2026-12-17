@@ -389,7 +389,6 @@ export async function refreshProjectIndex(
   options: { full?: boolean; signal?: AbortSignal } = {},
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
-  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
@@ -410,11 +409,11 @@ export async function refreshProjectIndex(
     },
   });
 
+  // The walk yields. Read names and registrations once it finishes, before the synchronous write loop.
+  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const at = deps.now();
   let kept = 0;
   for (const project of scan.projects) {
-    // Read again at write time when the snapshot misses: the walk yields, so a project indexed on request can land
-    // after the snapshot was taken, and a fresh id for its path would break the (node_id, path) constraint.
     const existing = known.get(project.path) ?? findProjectByPath(deps.db, deps.nodeId, project.path);
     // Incremental: a directory whose mtime has not moved is already indexed, and re-writing it would
     // churn the search index for nothing. A name or marker change moves the directory's mtime.
