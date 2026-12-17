@@ -401,10 +401,12 @@ describe("one spoken turn with selected files", () => {
       await client.closed;
   });
 
-  async function openLookup() {
+  async function openLookup(start: "initial" | "continuation" = "continuation") {
     const questions = interactionDepsFor(services, CONVERSATION);
-    const asked = createQuestion(questions, { kind: "text", question: "Which project?" }, "project-lookup");
-    if (!asked.ok) throw new Error(asked.message);
+    if (start === "continuation") {
+      const asked = createQuestion(questions, { kind: "text", question: "Which project?" }, "project-lookup");
+      if (!asked.ok) throw new Error(asked.message);
+    }
     const client = connect(url);
     await client.opened;
     client.auth(token, CONVERSATION);
@@ -412,11 +414,14 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
-  it("reads a lookup's next choices, keeps Stop separate, then speaks only the result", async () => {
-    const { client, questions } = await openLookup();
+  it.each(["initial", "continuation"] as const)("redacts the %s lookup prompt and respects Stop before selection", async (start) => {
+    const { client, questions } = await openLookup(start);
     const next = buildQuestionCard(questions, {
       kind: "single-choice", question: "Which folder?", voicePrompt: "private narration",
-      options: [{ id: "app", label: "App" }, { id: "mail", label: "private@example.test" }, { id: "site", label: "Site" }],
+      options: [
+        { id: "app", label: "App" }, { id: "mail", label: "private@example.test" },
+        { id: "path", label: "/private/folder" }, { id: "site", label: "Site" },
+      ],
     });
     if (!next.ok) throw new Error(next.message);
     next.card.questionId = PROJECT_LOOKUP_QUESTION + next.card.questionId;
@@ -425,7 +430,7 @@ describe("one spoken turn with selected files", () => {
       seen.push(projectLookupOnly === true && channel === "voice");
       const text = seen.length === 1 ? "I need a folder." : "Found Pine at site/Pine.";
       return {
-        text, provider: "private-provider", model: "private-model", elapsedMs: 1,
+        text, provider: "private-provider", model: "private-model", elapsedMs: 1, withheldNote: "private system detail",
         segments: seen.length === 1
           ? [{ kind: "text", text }, { kind: "host-card", block: next.card }]
           : [
@@ -438,9 +443,13 @@ describe("one spoken turn with selected files", () => {
             ],
       };
     };
-    sayFor(adapter, "Pine");
-    const prompt = "Which folder? App, [redacted] hay Site?";
-    await expect.poll(() => adapter.spoken[0]).toBe(prompt);
+    sayFor(adapter, start === "initial" ? "Where is Pine?" : "Pine");
+    const prompt = "Which folder? App, [redacted], <path> hay Site?";
+    await client.waitFor((msg) => !msg.binary && msg.control["text"] === prompt, "the redacted question");
+    const replies = client.received.flatMap((msg) =>
+      !msg.binary && msg.control["role"] === "assistant" ? [msg.control["text"]] : []);
+    expect(replies).toEqual([prompt]);
+    expect(adapter.spoken).toEqual([prompt]);
     sayFor(adapter, "stop");
     await client.waitFor((msg) => !msg.binary && msg.control["text"] === "stop" && msg.control["final"] === true, "Stop");
     sayFor(adapter, "Elsewhere");
@@ -449,8 +458,9 @@ describe("one spoken turn with selected files", () => {
     sayFor(adapter, "Site");
     await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Found Pine at site/Pine.", "the lookup result");
     expect(adapter.spoken).toEqual([prompt, expect.stringContaining(prompt), "Found Pine at site/Pine."]);
+    expect(adapter.spoken.join(" ")).not.toContain("private");
     expect(JSON.stringify(client.received)).not.toContain("private");
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([start === "continuation", true]);
     expect(pendingForConversation(questions)).toEqual([]);
     client.ws.close();
     await client.closed;

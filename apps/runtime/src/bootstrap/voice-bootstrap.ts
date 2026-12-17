@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
-import { type VoiceCapabilities, describeAppIntent, redactSecrets, voicePromptFor } from "@clarkcant/contracts";
+import { type MessageBlock, type VoiceCapabilities, describeAppIntent, redactSecrets, voicePromptFor } from "@clarkcant/contracts";
 import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
 import { credentialNames, readCredential } from "@clarkcant/storage";
 import {
@@ -348,17 +348,19 @@ function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voi
   };
 }
 
+function lookupQuestion(blocks: readonly MessageBlock[]): VoiceQuestion | undefined {
+  const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
+    block.questionId.startsWith(PROJECT_LOOKUP_QUESTION));
+  return next?.type === "question-card" ? voiceQuestion(next) : undefined;
+}
+
 /** Read only the owner's reply or a scoped choice. Tool results and provider diagnostics stay off the voice channel. */
 function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQuestionResult {
   const lookup = { recordedMessages: outcome.messages.length };
   if (outcome.stopped) return { ok: true, message: "", lookup };
   const blocks = outcome.messages.flatMap((message) => message.role === "assistant" ? message.blocks : []);
-  const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
-    block.questionId.startsWith(PROJECT_LOOKUP_QUESTION));
-  if (next?.type === "question-card") {
-    const question = voiceQuestion(next);
-    return { ok: true, message: question.voicePrompt, lookup: { ...lookup, question } };
-  }
+  const question = lookupQuestion(blocks);
+  if (question) return { ok: true, message: question.voicePrompt, lookup: { ...lookup, question } };
   const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
   const retry = english
     ? "I saved your answer but couldn't finish the lookup. Please repeat the request with the exact project name in an approved folder."
@@ -452,8 +454,15 @@ export async function answerSpokenSentence(
   // conversation about what was said.
   indexMessages(services.search, { conversationId, messages: outcome.messages, at: spokenAt });
 
-  const reply = outcome.messages
-    .filter((message) => message.role === "assistant")
+  const assistant = outcome.messages.filter((message) => message.role === "assistant");
+  const question = lookupQuestion(assistant.flatMap((message) => message.blocks));
+  // The session sends the prompt itself. A separate searchable summary would repeat raw labels and host diagnostics.
+  if (question) return {
+    reply: "",
+    recordedMessages: outcome.messages.length,
+    ...(outcome.stopped ? {} : { pendingInteraction: question }),
+  };
+  const reply = assistant
     .map((message) => textOfMessage(message))
     .join("\n\n")
     .trim();

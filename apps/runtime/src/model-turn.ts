@@ -204,8 +204,7 @@ export interface ModelTurn {
   /** Whether a view catalog is available, so the interface can say so rather than guess. */
   viewCatalogSize: () => number;
   /**
-   * The conversations a Stop can reach: a turn answering, or one still being set up (a session being created or a model
-   * switch pending).
+   * The conversations a Stop can reach, including a pending setup or a provider retry.
    */
   running: () => string[];
   /**
@@ -1345,8 +1344,11 @@ export async function createModelTurn(options: {
   };
   /** The fallbacks, read when a refusal is first met and kept until the next one; the environment's model is last. */
   let fallbackChain: readonly ModelSelection[] = [];
-  const readFallbackChain = async (): Promise<readonly ModelSelection[]> => {
-    const pool = await (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+  const readFallbackChain = async (stop: AbortSignal): Promise<readonly ModelSelection[] | "stopped"> => {
+    if (stop.aborted) return "stopped";
+    const reading = (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+    const pool = await Promise.race([reading, untilAborted(stop, reading)]);
+    if (pool === "stopped") return "stopped";
     const fromEnv = modelFromEnv(options.env);
     const seen = new Set<string>();
     return [...pool, ...(fromEnv === undefined ? [] : [fromEnv])].filter((model) => {
@@ -2328,34 +2330,22 @@ export async function createModelTurn(options: {
    * conversation, and replaced by a new one. A message records the scope when it arrives; one whose scope was aborted
    * while it waited was sent before the Stop, and never starts its turn.
    */
-  const stops = new Map<string, AbortController>();
-  /** How many messages of each conversation are in a turn, waiting included; the scope goes when none is. */
-  const stopHolders = new Map<string, number>();
+  const stops = new Map<string, { controller: AbortController; startedAtMs: number; holders: number }>();
   /** Set by `dispose`: from then on every message is stopped before it starts. */
   let shuttingDown = false;
-  const holdStopScope = (conversationId: string): (() => void) => {
-    stopHolders.set(conversationId, (stopHolders.get(conversationId) ?? 0) + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (stopHolders.get(conversationId) ?? 1) - 1;
-      if (left > 0) {
-        stopHolders.set(conversationId, left);
-        return;
-      }
-      stopHolders.delete(conversationId);
-      stops.delete(conversationId);
+  const holdStopScope = (conversationId: string): { stop: AbortSignal; release: () => void } => {
+    if (shuttingDown) return { stop: AbortSignal.abort(), release: () => undefined };
+    const scope = stops.get(conversationId) ?? { controller: new AbortController(), startedAtMs: Date.now(), holders: 0 };
+    scope.holders++;
+    stops.set(conversationId, scope);
+    return {
+      stop: scope.controller.signal,
+      release: () => {
+        // A newer message may already hold a fresh scope after a Stop.
+        scope.holders--;
+        if (scope.holders === 0 && stops.get(conversationId) === scope) stops.delete(conversationId);
+      },
     };
-  };
-  const stopScope = (conversationId: string): AbortSignal => {
-    if (shuttingDown) return AbortSignal.abort();
-    let scope = stops.get(conversationId);
-    if (scope === undefined) {
-      scope = new AbortController();
-      stops.set(conversationId, scope);
-    }
-    return scope.signal;
   };
 
   /**
@@ -2464,7 +2454,7 @@ export async function createModelTurn(options: {
 
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
   const answerHeld = async (
-    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"],
+    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
   ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
@@ -2483,8 +2473,6 @@ export async function createModelTurn(options: {
      * message or a Stop arriving meanwhile must see a turn in flight: a second message is steered rather than started
      * alongside, and a Stop is honoured — the prompt below is then never sent.
      */
-    // The Stop scope this message arrived under: a Stop from here on means it never starts.
-    const stop = stopScope(input.conversationId);
     const stoppedBeforeStart = (): ModelTurnReply => ({
       text: "",
       segments: [],
@@ -2992,13 +2980,8 @@ export async function createModelTurn(options: {
     skills: (): Promise<readonly PiSkill[]> => adapter.skills(),
     skillBody: (name: string, revision: string): Promise<PiSkillBody> => adapter.skillBody(name, revision),
 
-    /** The conversations a Stop can reach: answering, or still being set up. */
-    running: (): string[] => [
-      ...new Set([
-        ...[...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
-        ...setups.keys(),
-      ]),
-    ],
+    /** A Stop can also reach a message between attempts, while no session is answering or being set up. */
+    running: (): string[] => [...stops.keys()],
 
     /** The conversations whose turn is answering; a setup alone is not one. */
     answering: (): string[] => [...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
@@ -3016,16 +2999,24 @@ export async function createModelTurn(options: {
      */
     interrupt: (conversationId: string): boolean => {
       // Every message waiting for this conversation was sent before the Stop: none of them starts its turn.
-      stops.get(conversationId)?.abort();
+      const scope = stops.get(conversationId);
+      if (scope === undefined) return false;
       stops.delete(conversationId);
+      scope.controller.abort();
       // A setup still finding or creating the session ends here, and lets that session go when it arrives.
       const setup = setups.get(conversationId);
       setup?.controller.abort();
       const turn = turns.get(conversationId);
-      if (turn === undefined || !turn.inFlight) return setup !== undefined;
+      if (turn === undefined || (!turn.inFlight && !turn.refused)) return true;
       turn.stopped = true;
       turn.abort.abort();
       turns.delete(conversationId);
+      if (!turn.inFlight) {
+        // The refused prompt already settled. No running turn remains to retire its tools and session.
+        turn.unsubscribe();
+        void disposeSession(turn.sessionId).catch(() => undefined);
+        return true;
+      }
       turn.stopping = adapter.abort(turn.sessionId, "người dùng đã dừng lượt này").catch(() => undefined);
       turn.settleStop?.();
       return true;
@@ -3049,8 +3040,8 @@ export async function createModelTurn(options: {
     runningMs: (conversationId: string): number | undefined => {
       const turn = turns.get(conversationId);
       if (turn?.inFlight === true && turn.startedAtMs !== undefined) return Date.now() - turn.startedAtMs;
-      const setup = setups.get(conversationId);
-      return setup === undefined ? undefined : Date.now() - setup.startedAtMs;
+      const startedAt = setups.get(conversationId)?.startedAtMs ?? stops.get(conversationId)?.startedAtMs;
+      return startedAt === undefined ? undefined : Date.now() - startedAt;
     },
 
     workerModel: async (
@@ -3250,7 +3241,8 @@ export async function createModelTurn(options: {
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go
       // once nothing holds it: an idle conversation keeps no scope.
-      const release = holdStopScope(input.conversationId);
+      const { stop, release } = holdStopScope(input.conversationId);
+      const startedAt = Date.now();
       try {
         const tried: { model: string; reason: string }[] = [];
         const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
@@ -3259,7 +3251,7 @@ export async function createModelTurn(options: {
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input, commandLimit, projectLookups);
+            reply = await answerHeld(input, commandLimit, projectLookups, stop);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a
@@ -3276,7 +3268,12 @@ export async function createModelTurn(options: {
             if (!(cause instanceof ProviderRefusal)) throw cause;
             tried.push({ model: cause.model, reason: cause.reason });
             refusals.set(cause.model, { reason: cause.reason, untilMs: Date.now() + REFUSAL_COOLDOWN_MS });
-            fallbackChain = await readFallbackChain();
+            const { provider, id } = runningModel(input.conversationId);
+            const chain = await readFallbackChain(stop);
+            if (chain === "stopped" || stop.aborted) {
+              return { text: "", segments: [], provider, model: id, elapsedMs: Date.now() - startedAt, stopped: true };
+            }
+            fallbackChain = chain;
             const next = chosenModel() ?? selection;
             // Nothing left that has not refused, or as many models as one message may cost: the person hears all of it.
             if (refusalOf(next) !== undefined || tried.length >= MAX_MODELS_PER_MESSAGE) {
@@ -3311,7 +3308,7 @@ export async function createModelTurn(options: {
       // Every message still waiting is stopped before it starts, and none that arrives now starts: nothing begins
       // during shutdown.
       shuttingDown = true;
-      for (const scope of stops.values()) scope.abort();
+      for (const scope of stops.values()) scope.controller.abort();
       stops.clear();
       // A setup still under way lets its session go when the adapter hands it over, rather than adopting it.
       for (const setup of setups.values()) setup.controller.abort();
