@@ -52,13 +52,13 @@ export async function voiceRecognitionContext(services: NodeServices, input: Voi
   // One extra row tells us when the bounded lookup cannot rule out a duplicate name.
   const candidates = safely(() => listProjects(db, identity.nodeId, PROJECTS_SEARCHED + 1), []);
   const indexed = candidates.slice(0, PROJECTS_SEARCHED);
+  // Keep the storage order. Both project selection and vocabulary extraction read from the newest end.
   const recentText =
     input.conversationId === undefined
       ? []
       : safely(() => latestMessages(db, input.conversationId as string, RECENT_MESSAGES), [])
           .map((message) => redactSecrets(textOfMessage(message)))
-          .filter((text) => text !== "")
-          .reverse();
+          .filter((text) => text !== "");
   // Choose the mention before checking access. A stale mention must not select an older, unrelated checkout.
   const active = candidates.length > PROJECTS_SEARCHED ? undefined : conversationProject(indexed, recentText);
   const roots = currentRoots(services);
