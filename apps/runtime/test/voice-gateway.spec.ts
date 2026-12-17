@@ -774,6 +774,32 @@ describe("one spoken turn with selected files", () => {
     expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0).at(-1))).toContain("“Pine”");
   }
 
+  it.each(["Live", "dedicated"] as const)(
+    "keeps a %s correction private if the first slash arrives after another reply and the mic closes", async (source) => {
+      const { transcript } = transcriptSource(source);
+      const { client, questions } = await openLookup("initial");
+      try {
+        await verifyPine(questions);
+        const prefix = "I meant ";
+        transcript(prefix, false);
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).trim() === prefix.trim(), "interim");
+        appendHostReply(services, { conversationId: CONVERSATION, text: "Other reply.", at: clock });
+        const path = "~/private-marker";
+        transcript(source === "Live" ? path : prefix + path, false);
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).endsWith(path), "path");
+        client.send({ type: "end" });
+        await client.closed;
+        const db = services.runtime.db;
+        expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+        expect(allRows(db, "SELECT task_id FROM tasks")).toEqual([]);
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
   it.each(["~/private-marker", "private-marker"])(
     "keeps a verified path correction private when the recognizer drops the cue before %s", async (revision) => {
       const { transcript } = transcriptSource("dedicated");

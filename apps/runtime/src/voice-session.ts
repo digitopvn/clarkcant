@@ -858,10 +858,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // A single word can start an unrelated command. Pin only a path while the words are
     // provisional, before a late reply can replace the host's retry in the conversation.
     const containsPath = (text: string) => /[\\/]/u.test(text);
-    const pathRetryId = (text: string) => containsPath(text) ? projectRetryId() : undefined;
-    const keepUnanswered = (text: string): void => {
-      // An unfinished correction never passed the host's private folder receipt.
-      if (projectRetryId(text)) return;
+    const pathRetryId = (text: string, onset: Onset | undefined) =>
+      containsPath(text) ? onset?.project?.messageId ?? projectRetryId() : undefined;
+    const keepUnanswered = (text: string, onset: Onset | undefined): void => {
+      // A correction can outlive its prompt before the first slash or the final words.
+      if (projectRetryId(text, onset?.project) || projectRetryId(text)) return;
       userText = userText === "" ? text : `${userText} ${text}`;
     };
     /**
@@ -1098,7 +1099,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
-        if (!playbackOnly && !retryId) keepUnanswered(text);
+        if (!playbackOnly && !retryId) keepUnanswered(text, onset);
         return;
       }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
@@ -1178,9 +1179,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const interim = pendingInterim?.id === utterance.utteranceId ? pendingInterim : undefined;
       if (!utterance.isFinal) {
         if (utterance.text.trim()) {
+          const onset = interim?.onset ?? playbackAtOnset();
           pendingInterim = {
-            id: utterance.utteranceId, text: utterance.text, onset: interim?.onset ?? playbackAtOnset(),
-            pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text),
+            id: utterance.utteranceId, text: utterance.text, onset,
+            pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text, onset),
           };
           send({ type: "transcript", role: "user", text: utterance.text, final: false });
         } else if (interim) {
@@ -1242,8 +1244,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const inProgress = liveShadow.take();
       if (inProgress !== "") {
         liveText = inProgress;
-        livePathRetryId = containsPath(inProgress) ? pendingInterim?.pathRetryId ?? projectRetryId() : undefined;
         livePlayback = pendingInterim?.onset ?? playbackAtOnset();
+        livePathRetryId = pendingInterim?.pathRetryId ?? pathRetryId(inProgress, livePlayback);
         armSettle();
       }
       pendingInterim = undefined;
@@ -1270,12 +1272,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Local project lookups already stored accepted turns. Never persist an unbound fragment.
       if (projectMode) return answeredMessages;
       if (conversationId === undefined || pickContextCurrent) return 0;
-      if (!livePathRetryId && liveText.trim() !== "") keepUnanswered(liveText.trim());
+      if (!livePathRetryId && liveText.trim() !== "") keepUnanswered(liveText.trim(), livePlayback);
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
       // spelling like every other utterance.
       if (pendingInterim?.text.trim() && !pendingInterim.pathRetryId) {
         const leftover = canonicalWithoutRetry(pendingInterim.text, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
-        keepUnanswered(leftover);
+        keepUnanswered(leftover, pendingInterim.onset);
       }
       pendingInterim = undefined;
       // With an agent in the path every answered utterance is already a message in the conversation,
@@ -2363,7 +2365,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
-          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText);
+          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText, livePlayback);
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });
