@@ -94,6 +94,41 @@ export const COMPOSER_CSS = `
   .cc-chip-preview { width: 44px; }
   .cc-chip-info { flex-basis: 2rem; }
 }
+.cc-photo {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(248px, 34%); gap: var(--cc-space-lg);
+  color: var(--cc-text); font-size: var(--cc-text-label);
+}
+.cc-photo-stage, .cc-photo-tools { display: flex; flex-direction: column; gap: var(--cc-space-sm); min-width: 0; }
+.cc-photo-tools { margin: 0; padding: 0; border: 0; }
+.cc-photo-meta, .cc-photo-actions { display: flex; align-items: center; gap: var(--cc-space-sm); }
+.cc-photo-meta { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.cc-photo-meta bdi { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 600; }
+.cc-photo-meta span { flex: none; }
+.cc-photo-well {
+  display: grid; place-items: center; min-height: 9rem; flex: 1; border-radius: var(--cc-radius-card); overflow: hidden;
+  background: color-mix(in oklab, var(--cc-text) 6%, transparent);
+}
+.cc-photo-image { position: relative; max-width: 100%; overflow: hidden; }
+.cc-photo-image canvas { display: block; max-width: 100%; max-height: 47vh; touch-action: none; cursor: crosshair; }
+.cc-photo-selection {
+  position: absolute; pointer-events: none; outline: 1px solid white;
+  box-shadow: inset 0 0 0 1px #0009, 0 0 0 100vmax #0005;
+}
+.cc-photo-tools input[type="range"] { display: block; width: 100%; margin: 0; min-height: 32px; accent-color: var(--cc-accent); }
+.cc-photo-area { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cc-space-sm); }
+.cc-photo-area input {
+  display: block; width: 100%; min-height: 34px; font: inherit; font-variant-numeric: tabular-nums; color: var(--cc-text);
+  padding-inline: var(--cc-space-sm); border-radius: var(--cc-radius-badge); background: var(--cc-elevated);
+  border: 1px solid var(--cc-border);
+}
+.cc-photo-actions button { flex: 1; }
+.cc-photo p { color: var(--cc-text-muted); margin: 0; overflow-wrap: anywhere; }
+.cc-photo-note { grid-column: 1 / -1; }
+@media (max-width: 670px) {
+  .cc-photo { grid-template-columns: minmax(0, 1fr); gap: var(--cc-space-md); }
+  .cc-photo-image canvas { max-height: 30vh; }
+  .cc-photo-tools input, .cc-photo .cc-action { min-height: 44px; }
+}
 .cc-reference-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cc-space-xs); min-width: 0; }
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
 /* Why the files are still here after a command answered: quiet, under the files it is about. */
