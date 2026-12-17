@@ -562,7 +562,13 @@ export function graphFeedState(
       const value = values[mapped.key];
       // A sibling can clear this key. Null clears a linked picture, while an unwired gallery still opens at zero.
       state[echo] = media ? null : "";
-      if (!filters(value) || value === mapped.fallback) continue;
+      if (!filters(value) || value === mapped.fallback) {
+        // A carousel can step through unmapped pictures. Only its own explicit cursor can identify one.
+        const cursor = section.selectedIndex;
+        if (section.definitionId === "canvas.carousel@1" && value !== undefined && isPictureIndex(cursor, section.props)
+          && (mapped.map[cursor] ?? mapped.fallback) === value) state[echo] = cursor;
+        continue;
+      }
       const matches = Object.keys(mapped.map).filter((id) => mapped.map[id] === value);
       // Keep an explicit local pick only while it still belongs to the group.
       const local = media ? section.selectedIndex : section.selectedId;

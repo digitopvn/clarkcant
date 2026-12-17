@@ -51,6 +51,23 @@ describe("media renderers", () => {
     expect(render("canvas.gallery@1", PICTURES, { selectedIndex: 2 })).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*data-image-ref="three"/);
   });
 
+  it("keeps the selected position and navigation when just that picture is unavailable", () => {
+    const definitionId = "canvas.carousel@1";
+    const renderer = CATALOG[definitionId];
+    if (renderer === undefined) throw new Error("missing carousel");
+    const draw = (available: string[]) => renderToStaticMarkup(createElement(renderer, {
+      definitionId, props: PICTURES, state: { selectedIndex: 1 },
+      imageUrl: (ref: string) => available.includes(ref) ? `blob:test/${ref}` : undefined,
+    }));
+    const partial = draw(["one", "three"]);
+    expect(partial).toContain('data-carousel-index="1"');
+    expect(partial).toContain('data-widget-unavailable="true"');
+    expect(partial).toContain("Second");
+    expect(partial).not.toContain("<img");
+    expect(partial).toContain("cc-carousel-controls");
+    expect(draw([])).not.toContain("cc-carousel-controls");
+  });
+
   it("draws the picture a composed surface holds, in the carousel beside the gallery that picked it", () => {
     const graph: CompositionGraph = {
       state: { picture: { type: "number", initial: 0 } },

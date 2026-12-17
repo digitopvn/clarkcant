@@ -107,13 +107,20 @@ export interface SurfaceIntent {
   input: Record<string, unknown>;
 }
 
+interface PicturePick {
+  sectionId: string;
+  key: string;
+  value: GraphValues[string] | undefined;
+  selectedIndex: number;
+}
+
 export interface MiniAppSurfaceProps {
   view: CompositeSurfaceView;
   title?: string | undefined;
   /** Last local graph event covered by a completed live read, including any refused writes. */
   graphReadThrough?: number;
   /** Every leaf interaction reports here. The container performs no effect itself. */
-  onIntent?: ((intent: SurfaceIntent) => void) | undefined;
+  onIntent?: ((intent: SurfaceIntent, onRefused?: () => void) => void) | undefined;
   /** Resolves an imported image reference to a fetchable URL. */
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
   /** Set while a change is in flight, so a control can be disabled rather than double-submitted. */
@@ -217,14 +224,30 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const values: GraphValues =
     graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);
 
-  /** Apply one wired event on the page. False when the graph refuses it, so nothing is sent for it either. */
-  const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): boolean => {
-    if (graph === undefined) return false;
+  // A shared place cannot identify a particular photo. Remember a deliberate pick only during this selection,
+  // including after a successful read. Clearing the place or leaving it retires the pick permanently.
+  const [picks, setPicks] = useSurfaceViewState<PicturePick[]>("picturePicks", []);
+  const activePicks = picks.filter((pick) => values[pick.key] === pick.value);
+  if (activePicks.length !== picks.length) setPicks(activePicks);
+
+  /** An event refused on the page never reaches the node. History stays local even when the graph accepts it. */
+  const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): void => {
+    if (graph === undefined) return;
     const outcome = applyGraphEvent(graph, values, {
       sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props, event, payload,
     });
-    if (!outcome.ok) return false;
+    if (!outcome.ok) return;
     setLocal({ storedKey, values: outcome.values });
+    let onRefused: (() => void) | undefined;
+    if (event === "media.select" && typeof payload.selectedIndex === "number") {
+      const mapped = graphRuleFor(graph, section.sectionId, event)?.steps.find((step) => step.op === "map-field");
+      if (mapped !== undefined) {
+        const pick = { sectionId: section.sectionId, key: mapped.key, value: outcome.values[mapped.key], selectedIndex: payload.selectedIndex };
+        setPicks((current) => [...current.filter((entry) => entry.sectionId !== section.sectionId), pick]);
+        // A delayed refusal must not undo a newer click, even on the very same picture.
+        onRefused = () => setPicks((current) => current.filter((entry) => entry !== pick));
+      }
+    }
     const fed = graphFeedsReading(graph, outcome.changed);
     if (fed.length > 0) {
       // What a changed value drives starts on its first page, and a query a table typed into its own box gives way to the
@@ -238,7 +261,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         return next;
       });
     }
-    return true;
+    if (!readOnly && graphBound.has(section.sectionId)) {
+      onIntent?.({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, onRefused);
+    }
   };
 
   if (view.tombstone != null) {
@@ -301,7 +326,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const localState = state[section.sectionId];
     const fed = graphFeedState(graph, values, {
       sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props,
-      selectedId: localState?.selectedId, selectedIndex: localState?.selectedIndex,
+      selectedId: localState?.selectedId, selectedIndex: activePicks.find((pick) => pick.sectionId === section.sectionId)?.selectedIndex,
     });
     const sectionState: Record<string, unknown> = {
       period: view.initialState.period,
@@ -312,7 +337,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       ...localState,
       // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
-      ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex } : {}),
+      ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex, linkedPicture: true } : {}),
     };
 
     return (
@@ -363,7 +388,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             // period is on screen are presentation, not a change to the node. Only the action
             // channel is gated, because that is the one that would reach the server.
             onStateChange={(patch: Record<string, unknown>) => {
-              setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+              if (!("selectedIndex" in fed)) {
+                setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+              }
               /*
                * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
                * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
@@ -383,9 +410,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                     // A wired event changes the surface's state here and on the node; what it also does on its own, it
                     // still does below.
                     if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
-                      if (applyLocally(section, action, payload) && graphBound.has(section.sectionId)) {
-                        emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event: action, payload } });
-                      }
+                      applyLocally(section, action, payload);
                       // What the leaf also does on its own reaches the node only through a binding it has.
                       if (!actionBySection.has(section.sectionId)) return;
                     }

@@ -2379,38 +2379,41 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
   };
   const ref = refs[current];
   const alt = alts[current] ?? "";
-  const url = ref === undefined ? undefined : imageUrl?.(ref);
+  // Missing imports leave holes. Navigation must keep the original indices the graph knows.
+  const urls = refs.map((picture) => imageUrl?.(picture));
+  const url = urls[current];
+  const available = urls.flatMap((entry, position) => entry === undefined ? [] : [position]);
+  const previous = available.findLast((position) => position < current) ?? available.at(-1);
+  const next = available.find((position) => position > current) ?? available[0];
 
   return (
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
-      {refs.length === 0 || (current >= 0 && url === undefined) ? (
+      {previous === undefined || next === undefined ? (
         <Unavailable
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
         <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
-          {current >= 0 && (
+          {current >= 0 && (url === undefined ? (
+            <Unavailable reason={t("widgets.image.notLoaded").replace("{alt}", alt)} />
+          ) : (
             <figure className="cc-image">
               <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
               <figcaption className="cc-freshness">{alt}</figcaption>
             </figure>
-          )}
-          {(refs.length > 1 || current < 0) && (
-          <div className="cc-carousel-controls">
-            <button
-              type="button"
-              aria-label={t("widgets.carousel.previous")}
-              onClick={() => select(current <= 0 ? refs.length - 1 : current - 1)}
-            >
-              ‹
-            </button>
-            <span className="cc-freshness" aria-live="polite">
-              {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
-            </span>
-            <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select((current + 1) % refs.length)}>
-              ›
-            </button>
-          </div>
+          ))}
+          {next !== current && (
+            <div className="cc-carousel-controls">
+              <button type="button" aria-label={t("widgets.carousel.previous")} onClick={() => select(previous)}>
+                ‹
+              </button>
+              <span className="cc-freshness" aria-live="polite">
+                {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
+              </span>
+              <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select(next)}>
+                ›
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -2434,7 +2437,8 @@ function useStoredSelection(state: Record<string, unknown> | undefined, count: n
     setSyncedKey(storedKey);
     setSelected(stored);
   }
-  return [selected, setSelected];
+  // The surface already applies its graph optimistically and can refuse a pick without changing the saved place.
+  return [state?.linkedPicture === true ? stored : selected, setSelected];
 }
 
 /** Why the node refused this widget's last change, said beside it; the widget already draws what the node holds. */

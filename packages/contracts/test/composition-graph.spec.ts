@@ -382,6 +382,26 @@ describe("applying an event", () => {
     }
   });
 
+  it("keeps an explicit carousel position through an empty fallback without inferring it on reload", () => {
+    const pictures = { sectionId: "pictures", definitionId: "canvas.carousel@1", props: { imageRefs: ["a", "b", "c"] } };
+    const graph: CompositionGraph = {
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: pictures.sectionId, event: "media.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedIndex", map: { 1: "depot" }, fallback: "" }],
+      }],
+      feed: [],
+    };
+    for (const selectedIndex of [0, 2]) {
+      const outcome = applyGraphEvent(graph, graphValues(graph), { ...pictures, event: "media.select", payload: { selectedIndex } });
+      if (!outcome.ok) throw new Error(outcome.problem);
+      expect(outcome.values).toEqual({ place: "" });
+      expect(graphFeedState(graph, outcome.values, { ...pictures, selectedIndex })).toEqual({ selectedIndex });
+      expect(graphFeedState(graph, outcome.values, pictures)).toEqual({ selectedIndex: null });
+      expect(graphFeedState(graph, { place: "depot" }, { ...pictures, selectedIndex })).toEqual({ selectedIndex: 1 });
+    }
+  });
+
   it("requires a mapped selection to handle every point and clearing the map", () => {
     const point = { id: "pier", label: "Pier", geometry: { type: "Point", coordinates: [101, 20] } };
     const section = { sectionId: "map-1", definitionId: "canvas.map@1", props: { features: [point] } };

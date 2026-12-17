@@ -406,6 +406,44 @@ test.describe("a map linked to survey costs", () => {
     await page.screenshot({ path: testInfo.outputPath("graph-survey-costs-390.png") });
   });
 
+  test("a cleared photo stays cleared for a shared city and a carousel can pass a removed import", async ({ page, request }) => {
+    const source = await surveyHistory(page);
+    const map = source.locator("[data-map-viewport]");
+    const headers = { authorization: `Bearer ${token()}` };
+    let toRemove = "";
+    for (const [key, altText] of [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const) {
+      await source.locator(`[data-map-select='${key}']`).tap();
+      if (altText === "Hà Nội xa") await map.press("-");
+      const imported = await request.post(`${GATEWAY}/images`, {
+        headers, data: { dataBase64: (await map.screenshot()).toString("base64"), mimeType: "image/png", altText },
+      });
+      expect(imported.status()).toBe(201);
+      if (key === "danang") toRemove = ((await imported.json()) as { image: { url: string } }).image.url;
+    }
+    const history = await surveyHistory(page, "bố cục bản đồ nhiều ảnh");
+    const pressed = history.locator(".cc-gallery-select[aria-pressed='true']");
+    await history.getByRole("button", { name: "Hà Nội xa" }).tap();
+    await expect(pressed).toHaveAccessibleName("Hà Nội xa");
+    const viewport = history.locator("[data-map-viewport]");
+    await viewport.press("Escape");
+    await expect(pressed).toHaveCount(0);
+    await history.locator("[data-map-select='hanoi']").tap();
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+    await expect(pressed).toHaveCount(0);
+    expect(toRemove).toMatch(/^\/images\//u);
+    expect((await request.delete(GATEWAY + toRemove, { headers })).status()).toBe(200);
+    await page.reload();
+    await expect(history.locator(".cc-gallery-select")).toHaveCount(2, { timeout: 15_000 });
+    await history.locator("[data-map-select='danang']").tap();
+    const carousel = history.locator(".cc-carousel");
+    await expect(carousel).toHaveAttribute("data-carousel-index", "1");
+    await expect(carousel.locator("img")).toHaveCount(0);
+    await carousel.locator(".cc-carousel-controls button").first().tap();
+    await expect(carousel).toHaveAttribute("data-carousel-index", "0");
+    await expect(carousel.locator("img")).toHaveAttribute("alt", "Hà Nội gần");
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+  });
+
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
     const history = await surveyHistory(page, "bố cục bản đồ nhóm");
     const station = history.locator("[data-map-select='station']");

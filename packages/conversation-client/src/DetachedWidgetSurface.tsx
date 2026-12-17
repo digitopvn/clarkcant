@@ -448,9 +448,10 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
         view={view}
         title={loaded.title}
         busy={busy}
-        onIntent={(intent) => {
+        onIntent={(intent, onRefused) => {
           const action = actionForIntent(live.spec.actions, intent);
           if (action === undefined) {
+            onRefused?.();
             setNotice(t("widgets.detached.actionDetached"));
             return;
           }
@@ -474,7 +475,10 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
                 if (pressed) setBusy(false);
                 const revision = (answer.result as { revision?: unknown } | undefined)?.revision;
                 if (answer.ok && typeof revision === "number") queue.current.revision = revision;
-                if (!answer.ok) setNotice(answer.refused ?? t("widgets.detached.serverRefused"));
+                if (!answer.ok) {
+                  onRefused?.();
+                  setNotice(answer.refused ?? t("widgets.detached.serverRefused"));
+                }
               }),
           );
         }}

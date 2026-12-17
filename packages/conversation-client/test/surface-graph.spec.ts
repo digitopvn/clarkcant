@@ -13,6 +13,7 @@ import {
   emitSurfaceIntent,
   surfaceGraph,
 } from "../src/mini-app-surface.tsx";
+import { SurfaceViewScope, SurfaceViewStoreProvider, createSurfaceViewStore, surfaceViewKey } from "../src/surface-view-state.tsx";
 
 /**
  * How a composed page routes what a leaf reports.
@@ -106,8 +107,15 @@ describe("routing a leaf's report", () => {
         feed: [],
       },
     };
-    const draw = (place: string) => renderToStaticMarkup(createElement(MiniAppSurface, {
-      view: { ...view, graphState: { place } }, imageUrl: (ref) => `blob:test/${ref}`,
+    const store = createSurfaceViewStore();
+    const draw = (place: string) => renderToStaticMarkup(createElement(SurfaceViewStoreProvider, {
+      store,
+      children: createElement(SurfaceViewScope, {
+        id: view.instanceId,
+        children: createElement(MiniAppSurface, {
+          view: { ...view, graphState: { place } }, imageUrl: (ref) => `blob:test/${ref}`,
+        }),
+      }),
     }));
     const restored = draw("depot");
     expect(restored).toContain('aria-label="Depot" aria-pressed="true"');
@@ -119,6 +127,15 @@ describe("routing a leaf's report", () => {
       expect(cleared).not.toContain("data-carousel-index");
       expect(cleared).toContain("cc-carousel-controls");
       expect(cleared).toMatch(/No picture selected|Chưa chọn ảnh/);
+    }
+    // A local pick survives a re-read of the same place, but not a round trip to another place or a clear.
+    for (const away of ["depot", ""]) {
+      store.set(surfaceViewKey(view.instanceId, "picturePicks"), [
+        { sectionId: "pictures-1", key: "place", value: "quay", selectedIndex: 2 },
+      ]);
+      expect(draw("quay")).toContain('aria-label="East quay" aria-pressed="true"');
+      expect(draw(away)).not.toContain('aria-label="East quay" aria-pressed="true"');
+      expect(draw("quay")).not.toContain('aria-pressed="true"');
     }
   });
 

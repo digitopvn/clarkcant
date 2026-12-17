@@ -941,7 +941,7 @@ export function PinnedLiveSurface({
         onIntent={
           readOnly
             ? undefined
-            : (intent) => {
+            : (intent, onRefused) => {
                 const action = actionForIntent(live.spec.actions, intent);
                 if (action === undefined) return;
                 if (intent.action === STATE_EVENT_OPERATION) {
@@ -961,6 +961,7 @@ export function PinnedLiveSurface({
                     } catch (cause: unknown) {
                       // The node kept what it holds; the re-read below shows it, so the page does not keep a value the
                       // node refused.
+                      onRefused?.();
                       setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
