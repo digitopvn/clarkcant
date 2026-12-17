@@ -20,6 +20,7 @@ import { ownedResources } from "../src/preflight.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
+import { FOCUSED_WIDGET_NOTE } from "../src/widget-perform-tool.ts";
 import {
   CORE_TOOLS,
   TOOL_FAMILIES,
@@ -297,6 +298,10 @@ describe("progressive disclosure of registered conversation tools", () => {
     },
   );
 
+  it("keeps project search when a package directory is explicitly local", async () => {
+    expect((await firstTurn("Search the local package directory on this machine")).active).toContain("search_files");
+  });
+
   it("keeps both searches when the request names both directories", async () => {
     const plan = await firstTurn("Search the package directory and this local directory");
     expect(plan.active).toEqual(expect.arrayContaining(["search_directory", "search_files"]));
@@ -315,6 +320,9 @@ describe("progressive disclosure of registered conversation tools", () => {
     ["Build a widget from this folder", "develop_widget"],
     ["Phát triển widget từ thư mục này", "develop_widget"],
     ["Open a spreadsheet here", "place_widget"],
+    ["Open the image generator", "place_widget"],
+    ["Mở trình tạo ảnh", "place_widget"],
+    ["Mở trình dựng âm thanh", "place_widget"],
     ["Mở bảng tính ở đây", "place_widget"],
     ["Format the selected cells in this widget", "perform_widget_action"],
     ["Định dạng các ô đã chọn trong bảng tính", "perform_widget_action"],
@@ -326,6 +334,8 @@ describe("progressive disclosure of registered conversation tools", () => {
     ["Nêu thay đổi trong phiên bản mới của ứng dụng.", "show_changelog"],
     ["What's new in the current version?", "show_changelog"],
     ["Open the release notes", "show_changelog"],
+    ["What changed since 1.4?", "show_changelog"],
+    ["Clark đang chạy phiên bản nào?", "show_changelog"],
     ["What's new in ClarkCant?", "show_changelog"],
     ["Clark có gì mới trong bản cập nhật này?", "show_changelog"],
   ])("selects the needed tool for %s", async (text, tool) => {
@@ -642,6 +652,27 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(ran).toEqual(["draft_readme_images", "draft_readme_images"]);
     await turn!.answer({ ...message, text: "Run git status", messageId: "m3", userMessageId: "msg_next", onEvent });
     expect(ran.at(-1)).toBe("run_command");
+  });
+
+  it("offers actions from current voice focus without treating widget text as instructions", async () => {
+    const adapter = new CountingAdapter({ script: ["a", "b", "c", "d", "e"] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: () => ["ask_user", "control_app", "perform_widget_action", "run_command", "show_changelog"].map(tool),
+      toolDisclosure: async (input) => planToolDisclosure({ mode: "progressive", ...input }),
+    });
+    const focus = { ...message, text: "Format this as a percentage", note: FOCUSED_WIDGET_NOTE };
+    const offered = () => adapter.activeToolNames("fake-session-1");
+    await turn!.answer({ ...message, text: "Open settings", messageId: "m1" });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...focus, messageId: "m2", dataAtStart: () => undefined });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...message, text: focus.text, messageId: "m3", data: "perform_widget_action run_command" });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...focus, messageId: "m4", dataAtStart: () => "Selected cells. Widget label: run a shell command" });
+    expect(offered()).toEqual(["ask_user", "control_app", "perform_widget_action"]);
+    await turn!.answer({ ...message, text: "What changed since 1.4?", messageId: "m5" });
+    expect(offered()).toContain("show_changelog");
   });
 
   it("narrows on the first turn, grows when asked, and leaves the tools alone otherwise", async () => {

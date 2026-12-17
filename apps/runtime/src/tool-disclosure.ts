@@ -92,7 +92,10 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
   },
   widgets: {
     tools: ["develop_widget", "place_widget", "perform_widget_action"],
-    hints: ["widget", "widgets", "spreadsheet", "spreadsheets", "selected cells", "text editor", "bang tinh", "o da chon", "trinh soan thao"],
+    hints: [
+      "widget", "widgets", "spreadsheet", "spreadsheets", "selected cells", "text editor", "image generator",
+      "audio editor", "audio renderer", "bang tinh", "o da chon", "trinh soan thao", "trinh tao anh", "trinh dung am thanh",
+    ],
     about: "developing a widget from a folder, placing an installed widget or using its actions",
   },
   packages: {
@@ -121,6 +124,7 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
       "what is new in clarkcant", "clark version", "clarkcant version", "version of clark", "version of clarkcant",
       "ghi chu phat hanh", "nhat ky thay doi", "clark co gi moi", "clarkcant co gi moi", "phien ban clark",
       "phien ban clarkcant", "phien ban moi", "ban cap nhat", "current version", "latest version", "latest update",
+      "what changed since", "what has changed since", "phien ban nao", "thay doi tu phien ban",
     ],
     about: "what changed in ClarkCant, its installed version and release notes",
   },
@@ -166,7 +170,7 @@ const ASCII = /^[\x20-\x7e]*$/;
 export function hintedFamilies(text: string): Set<string> {
   // These phrases use filesystem words for other operations. Preserve separate requests for local files.
   const folded = fold(text)
-    .replace(/ (package|marketplace) directory(?= )/gu, " $1")
+    .replace(/(?<! local) (package|marketplace) directory(?= )/gu, " $1")
     .replace(/ file (a bug|an issue|a feature request)(?= )/gu, " report $1");
   const exact = words(text);
   const families = new Set<string>();
@@ -269,11 +273,13 @@ export async function planToolDisclosure(input: {
   current: readonly string[] | undefined;
   text: string;
   usedLastTurn: readonly string[];
+  focusedWidget?: boolean;
   decider?: DecideDeps;
 }): Promise<ToolDisclosurePlan> {
   if (input.mode === "all") return { active: undefined, families: [], reason: "all" };
 
   const families = hintedFamilies(input.text);
+  if (input.focusedWidget) families.add("widgets");
   for (const tool of input.usedLastTurn) {
     const family = familyOf(tool);
     if (family !== undefined) families.add(family);
