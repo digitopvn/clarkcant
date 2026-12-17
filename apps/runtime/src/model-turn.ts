@@ -65,7 +65,7 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
-import { type ImageToolScope, imageToolScope, withheldForImages } from "./tool-disclosure.ts";
+import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
 import { channelToolWords } from "./channels/channel-tool-gate.ts";
@@ -423,6 +423,7 @@ interface Turn {
   /** The session's progressive plan before any restriction specific to this message. */
   plannedTools: readonly string[] | undefined;
   imageScope: ImageToolScope | undefined;
+  projectTimer: ModelTurnInput["projectTimer"];
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
@@ -787,6 +788,15 @@ function withActivity(
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+      if (turn.projectTimer && tool.name !== "stop_work") {
+        const { name, current } = turn.projectTimer;
+        if (tool.name !== "create_automation" || params.action !== "task" || typeof params.project !== "string" ||
+            params.project.trim().normalize().toLowerCase() !== name.normalize().toLowerCase() ||
+            params.folders !== undefined || params.repositories !== undefined || params.executor !== undefined ||
+            params.topic !== undefined || !current()) {
+          return { text: "Only the exact approved local project timer is available. No action taken. Do not search or delegate." };
+        }
+      }
       if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
         if (turn.imageScope === "website") return { text: "Only the project's verified public homepage and an eligible same-site guide can be captured. Ask for clarification. Do not run another tool." };
         return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
@@ -1377,6 +1387,7 @@ export async function createModelTurn(options: {
       baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
         (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
     }
+    if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation" || name === "stop_work");
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
     if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
@@ -1853,6 +1864,7 @@ export async function createModelTurn(options: {
       activeTools: undefined,
       plannedTools: undefined,
       imageScope: undefined,
+      projectTimer: undefined,
       commandLimit: { forbidden: false },
       toolsUsed: new Set(),
       preparing: undefined,
@@ -2220,9 +2232,9 @@ export async function createModelTurn(options: {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
-    if (imageToolScope(text, "chat", []) === "website") return false;
+    if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
     if (turn.preparing) await turn.preparing;
-    if (!turn.inFlight || turn.stopped || !turn.streaming) return false;
+    if (!turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
     // preparation, which is when the turn's channel is set.
     if (turn.channel === "voice") return false;
@@ -2422,7 +2434,7 @@ export async function createModelTurn(options: {
      * without them; a spoken one is answered as speech, not folded into a typed reply.
      */
     const steerable =
-      (input.note ?? "") === "" &&
+      !input.projectTimer && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
       input.attached !== true &&
@@ -2481,6 +2493,7 @@ export async function createModelTurn(options: {
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
       turn.commandLimit = commandLimit;
+      turn.projectTimer = input.projectTimer;
       turn.channelAuthority = input.channelAuthority;
       turn.toolSequence = 0;
       turn.abort = new AbortController();
@@ -2612,6 +2625,7 @@ export async function createModelTurn(options: {
           : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
         [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
+          turn.projectTimer ? "The host verified the named local project. Use create_automation with the exact project name from the request and only read and local-write effects. Do not use a path, search, or delegate." : "",
           commandLimit.forbidden ? commandLimitNote() : ""].filter((part) => part !== "").join("\n\n"),
         input.note,
       );

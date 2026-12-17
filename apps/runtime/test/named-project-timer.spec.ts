@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { instantSchema, type Instant } from "@clarkcant/contracts";
-import { fireDueTimers, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
-import { appendMessage, createConversation, getTask, listPersistentIntents, nextMessageSequence } from "@clarkcant/storage";
+import { fireDueTimers, handleUserMessage, matchDueSignals, prepareIntentRun, setPreference } from "@clarkcant/core";
+import { appendMessage, createConversation, getTask, listPersistentIntents, messageById, nextMessageSequence } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { createAutomationTools, type AutomationToolDeps } from "../src/automation-tools.ts";
@@ -82,6 +82,56 @@ function turn(content = request, surface: "composer" | "voice" = "composer", aut
     projects, ownerPrincipalId: principalId, origin: () => "person", userMessageId: () => messageId,
   };
 }
+
+function ask(text: string, surface: "composer" | "voice") {
+  const { ownerPrincipalId, nodeId } = services.runtime.identity;
+  return handleUserMessage(services.conductor, {
+    conversationId: conversationId as never, text, origin: "person", surface, channel: surface === "voice" ? "voice" : "chat",
+    principal: { principalId: ownerPrincipalId as never, nodeId: nodeId as never, kind: "user" },
+  });
+}
+
+for (const surface of ["voice", "composer"] as const) it(`keeps a local project request out of generic task routing on ${surface}`, async () => {
+  for (const text of [
+    "Find the local Git project Atlas-UI and check why the addition test fails.",
+    "Tìm dự án At Lat trên máy và kiểm tra lỗi.",
+    "In one minute fix the bug in the local Git repository Unknown.",
+    "Một phút nữa, sửa lỗi trong kho Git Atlas hoặc Beta trên máy này.",
+  ]) {
+    const outcome = await ask(text, surface);
+    expect(outcome.resolution, text).toBe("clarification");
+    expect(outcome.taskId).toBeUndefined();
+    expect(JSON.stringify(outcome.messages)).not.toContain(dir);
+  }
+  const found = await ask("Find the local Git project Atlas.", surface);
+  expect(found.taskId).toBeUndefined();
+  expect(JSON.stringify(found.messages)).toContain("Atlas");
+  expect(JSON.stringify(found.messages)).not.toContain(dir);
+  approveRoot(join(dir, "other"));
+  const stale = await ask("Tìm dự án Atlas trên máy này.", surface);
+  expect(stale.resolution).toBe("clarification");
+  expect(JSON.stringify(stale.messages)).not.toContain("Atlas");
+  expect((await ask("Search all drives on this computer for README.md", surface)).resolution).not.toBe("clarification");
+});
+
+for (const [surface, text] of [
+  ["voice", "Một phút nữa, sửa lỗi trong kho Git Atlas trên máy này."],
+  ["composer", "In 1 minute fix the addition bug in the local Git project Atlas."],
+] as const) it(`binds the accepted ${surface} request to the same authorized checkout at dispatch`, () => {
+  const deps = turn(text, surface);
+  const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+  if (!message) throw new Error("missing accepted request");
+  const result = services.conductor.resolveLocalProject!({
+    conversationId: conversationId as never, text, surface, origin: "person",
+    principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+  }, message, "en");
+  expect(result?.timer?.name).toBe("Atlas");
+  expect(result?.timer?.current()).toBe(true);
+  renameSync(repository, join(dir, "original"));
+  indexRepository(repository);
+  expect(result?.timer?.current()).toBe(false);
+  expect(listPersistentIntents(deps.db, deps.principalId, { includeRemoved: true })).toEqual([]);
+});
 
 function tool(deps: AutomationToolDeps, name = "create_automation") {
   return createAutomationTools(deps).find((entry) => entry.name === name)!;

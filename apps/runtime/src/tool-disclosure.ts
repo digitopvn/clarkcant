@@ -150,6 +150,22 @@ export function hintedFamilies(text: string): Set<string> {
   return families;
 }
 
+/** Route explicit local lookups and named project timers before a provider chooses tools. */
+export function localProjectRequest(text: string): "lookup" | "timer" | undefined {
+  const line = fold(text);
+  if (!/ (?:du an|kho git|project|repository|repo) /u.test(line)) return;
+  // A reminder to the person is not a request to schedule a project edit.
+  if (/ (?:remind me|set a reminder|nhac (?:minh|toi|nho)) /u.test(line)) return;
+  const delayed = / (?:phut nua|gio nua|hen gio|len lich|sau [a-z0-9]+ (?:phut|gio)|schedule|(?:in|after) [a-z0-9]+(?: [a-z]+)? (?:minutes?|hours?)) /u.test(line);
+  const edit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u.test(line);
+  if (delayed && edit) return "timer";
+  const local = / (?:local|locally|on (?:this|my) (?:computer|machine|pc)|tren may|cuc bo) /u.test(line);
+  const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
+  const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
+  if (lookup || namedFirst || local && (edit || / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line))) return "lookup";
+  return undefined;
+}
+
 /** A restriction for this message only. The host tools still check the person's exact request. */
 export type ImageToolScope = "website" | "readme" | "attachments" | "local-search";
 

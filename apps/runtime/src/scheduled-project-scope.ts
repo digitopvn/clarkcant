@@ -12,6 +12,7 @@ import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery,
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
+import { exactProjectName, mentionsProject } from "./project-name.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 
 type LocalNode = Pick<TaskServiceDeps, "db" | "nodeId">;
@@ -48,12 +49,7 @@ export function namedTimerProject(
   const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
   if (!requested || requested.length > 128 || !text.includes(requested)) return;
-  // Keep punctuation within identifiers significant. "atlas" alone cannot stand in for "atlas-ui".
-  const exactName = (word: string) => {
-    const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    return new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "gu");
-  };
-  const mentions = [...text.matchAll(exactName(requested))];
+  const mentions = [...text.matchAll(exactProjectName(requested))];
   if (!mentions.length) return;
   // Even an unindexed alternative makes a named edit ambiguous. Delimiters around
   // a complete name don't change that, and a file sharing its prefix isn't a mention.
@@ -65,10 +61,7 @@ export function namedTimerProject(
         /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
     if (/(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
   }
-  const named = (value: string) => {
-    const word = normalize(value);
-    return word && text.includes(word) && exactName(word).test(text);
-  };
+  const named = (value: string) => mentionsProject(text, value);
   const matches = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
     [project.name, ...project.aliases].some(named));
   const [project] = matches;

@@ -16,7 +16,7 @@ import {
   CORE_TOOLS,
   TOOL_FAMILIES,
   hintedFamilies,
-  imageToolScope, planToolDisclosure,
+  imageToolScope, localProjectRequest, planToolDisclosure,
   toolDisclosureFromEnv,
 } from "../src/tool-disclosure.ts";
 import { png } from "./fixtures/selected-images.ts";
@@ -326,6 +326,42 @@ describe("the model turn applies the plan through the adapter", () => {
     await turn!.answer({ ...message, text: "Run date and grep for `no commands configured`.", messageId: "m2", onEvent });
     expect(ran.at(-1)).toBe("run_command");
   });
+  it("applies the named project timer at dispatch even if the provider keeps all tools active", async () => {
+    class FailingAdapter extends CountingAdapter {
+      override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
+    }
+    const timer = { name: "create_automation", params: { project: "Aurora", action: "task" } };
+    const blocked = ["terminal_read", "terminal_run", "run_command", "another_shell_tool", "find_project",
+      "search_files", "invoke_capability", "start_browser_task"].map((name) => ({ name, params: {} }));
+    const adapter = new FailingAdapter({ script: [
+      { callTools: [...blocked, ...[
+        { project: "Aurora-UI" }, { folders: ["."] }, { repositories: ["."] }, { executor: "remote" }, { topic: "custom" },
+      ].map((extra) => ({ name: timer.name, params: { ...timer.params, ...extra } })), timer], reply: "OK" },
+      { callTools: [...blocked, timer], reply: "OK" },
+      { callTool: blocked[2]!, reply: "OK" },
+    ] });
+    const ran: string[] = [];
+    const onEvent = (event: ModelTurnEvent) => { if (event.type === "tool-start") ran.push(event.name); };
+    const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, extraTools: setupTools });
+    const text = "In one minute fix the bug in the local Git project Aurora";
+    const projectTimer = { name: "Aurora", current: () => true };
+    await turn!.answer({ ...message, projectTimer, text, messageId: "m1", onEvent });
+    expect(ran).toEqual(["create_automation"]);
+    await turn!.answer({ ...message, projectTimer: { ...projectTimer, current: () => false }, text, messageId: "m2", onEvent });
+    expect(ran).toEqual(["create_automation"]);
+    await turn!.answer({ ...message, text: "Run date", messageId: "m3", onEvent });
+    expect(ran).toEqual(["create_automation", "run_command"]);
+  });
+
+  it("keeps lookup, reminder and general search authority separate", () => {
+    expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
+    expect(localProjectRequest("Thêm dự án Add Lat trên máy và kiểm tra lỗi.")).toBe("lookup");
+    expect(localProjectRequest("Một phút nữa, sửa lỗi trong kho Git Đông Á.")).toBe("timer");
+    expect(localProjectRequest("In 1 minute remind me to edit the local project Atlas.")).toBeUndefined();
+    expect(localProjectRequest("Search every drive for README.md")).toBeUndefined();
+    expect(localProjectRequest("Find the screenshot in my website project")).toBeUndefined();
+  });
+
   const imageTools = () => ["ask_user", "read_attachment", "draft_readme_images", ...localTools].map(tool);
   const alternatives = [
     ...localTools, "search_history", "search_directory", "start_browser_task", "invoke_capability", "draft_readme_images",

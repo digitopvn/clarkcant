@@ -128,6 +128,9 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * for real.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
+  /** Resolve local project requests before any general-purpose runner can claim the message. */
+  resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
+    { text: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
   /**
    * A deterministic composer the host may provide.
    *
@@ -245,6 +248,8 @@ export function rejectedHostCardDiagnostic(
 
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
+  /** Host-only binding for a file-only timer. Recheck on dispatch, even after a queued turn or retry. */
+  projectTimer?: { name: string; current: () => boolean };
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
   conversationId: ConversationId;
@@ -763,8 +768,13 @@ export async function handleUserMessage(
     },
   );
   input.onAccepted?.(userMessage);
-  if (input.resolveAccepted) {
-    const { text, taskId } = input.resolveAccepted(userMessage);
+  const local = input.resolveAccepted ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
+  if (local?.timer && deps.respondWithModel) {
+    return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
+  }
+  const resolved = input.resolveAccepted?.(userMessage) ?? (local && { text: local.text, taskId: undefined });
+  if (resolved) {
+    const { text, taskId } = resolved;
     const message = appendAssistant(deps, input.conversationId,
       [{ type: "text", format: "plain", content: text, streaming: false }],
       { at, ...(taskId ? { taskId } : {}) });
@@ -995,6 +1005,7 @@ async function runModelTurn(
   userMessageId: string,
   answer: NonNullable<ConductorDeps["respondWithModel"]>,
   locale: AppIntentLocale,
+  projectTimer?: ModelTurnInput["projectTimer"],
 ): Promise<ConductorOutcome> {
   const say = conductorText(locale);
   let reply: Awaited<ReturnType<typeof answer>>;
@@ -1008,6 +1019,7 @@ async function runModelTurn(
       messageId,
       userMessageId,
       ...(input.commandLimit ? { commandLimit: input.commandLimit } : {}),
+      ...(projectTimer ? { projectTimer } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
