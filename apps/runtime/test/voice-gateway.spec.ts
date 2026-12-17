@@ -22,6 +22,7 @@ import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
+import { appendHostReply } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import {
   attachVoiceGateway,
@@ -740,7 +741,10 @@ describe("one spoken turn with selected files", () => {
 
   function transcriptSource(source: "Live" | "dedicated") {
     gatewayOptions.utteranceSettleMs = 60_000;
-    if (source === "Live") return (text: string, final: boolean) => adapter.emitTranscript(text, "user", final);
+    if (source === "Live") return {
+      start: () => adapter.activity({ kind: "start", sample: 0 }),
+      transcript: (text: string, final: boolean) => adapter.emitTranscript(text, "user", final),
+    };
     let deliver!: (payload: string) => void;
     gatewayOptions.createRecognizer = () => new GeminiTranscribeLiveAdapter({
       createSocket: () => ({
@@ -752,13 +756,133 @@ describe("one spoken turn with selected files", () => {
         onClose() {}, onError() {}, close() {}, send() {},
       }),
     });
-    return (text: string, final: boolean) => deliver(JSON.stringify({
-      serverContent: { [final ? "inputTranscription" : "interimInputTranscription"]: { text } },
-    }));
+    return {
+      start: () => deliver(JSON.stringify({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } })),
+      transcript: (text: string, final: boolean) => deliver(JSON.stringify({
+        serverContent: { [final ? "inputTranscription" : "interimInputTranscription"]: { text } },
+      })),
+    };
+  }
+
+  async function verifyPine(questions: ReturnType<typeof interactionDepsFor>) {
+    services.projects.roots = () => [dir];
+    const path = join(dir, "Pine");
+    mkdirSync(path);
+    expect(indexDirectoryPath(services.projects, path).ok).toBe(true);
+    await rejectFolder(questions);
+    await answerSpokenSentence(services, { conversationId: CONVERSATION, text: "Pine", at: clock });
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0).at(-1))).toContain("“Pine”");
+  }
+
+  it.each(["Live", "dedicated"] as const)(
+    "keeps a %s correction private if the first slash arrives after another reply and the mic closes", async (source) => {
+      const { transcript } = transcriptSource(source);
+      const { client, questions } = await openLookup("initial");
+      try {
+        await verifyPine(questions);
+        const prefix = "I meant ";
+        transcript(prefix, false);
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).trim() === prefix.trim(), "interim");
+        appendHostReply(services, { conversationId: CONVERSATION, text: "Other reply.", at: clock });
+        const path = "~/private-marker";
+        transcript(source === "Live" ? path : prefix + path, false);
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).endsWith(path), "path");
+        client.send({ type: "end" });
+        await client.closed;
+        const db = services.runtime.db;
+        expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+        expect(allRows(db, "SELECT task_id FROM tasks")).toEqual([]);
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it.each(["~/private-marker", "private-marker"])(
+    "keeps a verified path correction private when the recognizer drops the cue before %s", async (revision) => {
+      const { transcript } = transcriptSource("dedicated");
+      const { client, questions } = await openLookup("initial");
+      try {
+        await verifyPine(questions);
+        const { requests, release } = delayReply();
+        release();
+        const words = "I meant ~/private-marker";
+        transcript(words, false);
+        await client.waitFor((m) => !m.binary && m.control["text"] === words && m.control["final"] === false, "interim");
+        appendHostReply(services, { conversationId: CONVERSATION, text: "Other reply.", at: clock });
+        transcript(revision, true);
+        await expect.poll(() => adapter.spoken.length).toBe(1);
+        expect(requests).toEqual([]);
+        expect(adapter.spoken[0]).toContain("tìm lại dự án");
+        expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(services.runtime.db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("does not answer a new folder prompt with an acknowledgement that began earlier", async () => {
+    const { transcript } = transcriptSource("dedicated");
+    const { client, questions } = await openLookup("initial");
+    try {
+      await verifyPine(questions);
+      transcript("Thanks", false);
+      await client.waitFor((m) => !m.binary && m.control["text"] === "Thanks" && m.control["final"] === false, "interim");
+      await rejectFolder(questions);
+      const { requests, release } = delayReply();
+      release();
+      transcript("Thanks.", true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual(["Thanks."]);
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  for (const source of ["Live", "dedicated"] as const) {
+    it.each(["correction", "independent request", "correction before another lookup"] as const)(
+      "binds only a spoken %s to the verified lookup at the start of " + source, async (kind) => {
+        const { start, transcript } = transcriptSource(source);
+        const { client, questions } = await openLookup("initial");
+        try {
+          await verifyPine(questions);
+          const { requests, release } = delayReply();
+          release();
+          const correcting = kind !== "independent request";
+          const words = correcting ? "I meant Cedar" : "~/Pine";
+          const rest = correcting ? "." : " needs a README update.";
+          if (kind === "correction before another lookup") {
+            start();
+            await answerSpokenSentence(services, { conversationId: CONVERSATION, text: "I meant Pine.", at: clock });
+            expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0).at(-1))).toContain("“Pine”");
+            transcript(words + rest, true);
+          } else {
+            transcript(words, false);
+            await client.waitFor((m) => !m.binary && m.control["text"] === words && m.control["final"] === false, "interim");
+            appendHostReply(services, { conversationId: CONVERSATION, text: "Other reply.", at: clock });
+            transcript(source === "Live" ? rest : words + rest, true);
+          }
+          await expect.poll(() => adapter.spoken.length).toBe(1);
+          expect(requests).toEqual(correcting ? [] : [words + rest]);
+          if (correcting) {
+            expect(adapter.spoken[0]).toContain("tìm lại dự án");
+            expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("Cedar");
+          }
+        } finally {
+          client.ws.close();
+          await client.closed;
+        }
+      },
+    );
   }
 
   it.each(["Live", "dedicated"] as const)("keeps a %s final with an unfinished quoted folder path local", async (source) => {
-    const transcript = transcriptSource(source);
+    const { transcript } = transcriptSource(source);
     const { client, questions } = await openLookup("initial");
     const { requests, release } = delayReply();
     release();
@@ -780,7 +904,7 @@ describe("one spoken turn with selected files", () => {
   });
 
   it.each(["Live", "dedicated"] as const)("allows an independent %s request beginning with a folder path", async (source) => {
-    const transcript = transcriptSource(source);
+    const { transcript } = transcriptSource(source);
     const { client, questions } = await openLookup("initial");
     const { requests, release } = delayReply();
     release();
@@ -807,7 +931,7 @@ describe("one spoken turn with selected files", () => {
     ["dedicated", "revision", '"~/private-marker Folder'],
   ] as const)(
     "keeps a %s interim folder path private when an unrelated reply lands before %s for %s", async (source, boundary, path) => {
-      const transcript = transcriptSource(source);
+      const { transcript } = transcriptSource(source);
       if (boundary === "pause") gatewayOptions.utteranceSettleMs = 10;
       const { client, questions } = await openLookup("initial");
       const { requests, release } = delayReply();

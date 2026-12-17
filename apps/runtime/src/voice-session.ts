@@ -212,6 +212,8 @@ export interface VoiceGatewayOptions {
     websiteReview?: WebsiteReview;
     symbolCollisions?: ReturnType<typeof spokenSymbolCollisions>;
     voiceProject?: VoiceProject;
+    /** The sentence was independent of the verified lookup present at speech onset. */
+    independentOfLookup?: true;
     symbolEdit?: { selectionId?: string };
     symbolSignal?: AbortSignal;
     attachmentRefs?: readonly AttachmentRef[];
@@ -732,7 +734,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let inputEpoch = 0;
     let lastActivity = 0;
     let dispatchedEpoch = 0;
-    type Onset = { epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true };
+    type ProjectPrompt = ReturnType<typeof currentProjectPrompt>;
+    type Onset = {
+      epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true;
+      project: ProjectPrompt;
+    };
+    const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
+      ? currentProjectPrompt(options.services.projects, conversationId) : undefined;
+    let projectAtActivity: ProjectPrompt;
     const workId = (card?: PendingVoiceInteraction) =>
       card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
     const currentWorkId = () => conversationId && options.answerQuestion
@@ -784,6 +793,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (source === "activity") {
         lastActivity = inputEpoch;
         workAtActivity = currentWorkId();
+        projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
       // A text-only connection never hears barge-in. The active recognizer
@@ -813,10 +823,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const workQuestionId = atActivity ? workAtActivity : currentWorkId();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
+      const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -834,7 +845,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
-    const projectRetryId = (text?: string) => {
+    const projectRetryId = (text?: string, prompt?: ProjectPrompt) => {
       const { conductor, projects, runtime } = options.services;
       if (!conversationId || projectMode || selection || !conductor.resolveProjectCorrection) return;
       // Unfinished speech (including an open quote) only needs the original host prompt.
@@ -842,15 +853,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const { ownerPrincipalId, nodeId } = runtime.identity;
       return projectCorrection(projects, ownerPrincipalId, conversationId, {
         principal: { kind: "user", principalId: ownerPrincipalId, nodeId }, text, origin: "person", surface: "voice",
-      })?.messageId;
+      }, prompt)?.messageId;
     };
     // A single word can start an unrelated command. Pin only a path while the words are
     // provisional, before a late reply can replace the host's retry in the conversation.
     const containsPath = (text: string) => /[\\/]/u.test(text);
-    const pathRetryId = (text: string) => containsPath(text) ? projectRetryId() : undefined;
-    const keepUnanswered = (text: string): void => {
-      // An unfinished correction never passed the host's private folder receipt.
-      if (projectRetryId(text)) return;
+    const pathRetryId = (text: string, onset: Onset | undefined) =>
+      containsPath(text) ? onset?.project?.messageId ?? projectRetryId() : undefined;
+    const keepUnanswered = (text: string, onset: Onset | undefined): void => {
+      // A correction can outlive its prompt before the first slash or the final words.
+      if (projectRetryId(text, onset?.project) || projectRetryId(text)) return;
       userText = userText === "" ? text : `${userText} ${text}`;
     };
     /**
@@ -1087,7 +1099,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
-        if (!playbackOnly && !retryId) keepUnanswered(text);
+        if (!playbackOnly && !retryId) keepUnanswered(text, onset);
         return;
       }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
@@ -1135,7 +1147,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const onset = livePlayback ?? playbackAtOnset();
       if (split) onset.split = true;
       const playbackOnly = silencePlayback(heard, onset.reply);
-      const retryId = livePathRetryId ?? projectRetryId(heard);
+      const retryId = livePathRetryId ?? projectRetryId(heard, onset.project);
       livePathRetryId = undefined;
       livePlayback = undefined;
       freezePicks();
@@ -1167,9 +1179,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const interim = pendingInterim?.id === utterance.utteranceId ? pendingInterim : undefined;
       if (!utterance.isFinal) {
         if (utterance.text.trim()) {
+          const onset = interim?.onset ?? playbackAtOnset();
           pendingInterim = {
-            id: utterance.utteranceId, text: utterance.text, onset: interim?.onset ?? playbackAtOnset(),
-            pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text),
+            id: utterance.utteranceId, text: utterance.text, onset,
+            pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text, onset),
           };
           send({ type: "transcript", role: "user", text: utterance.text, final: false });
         } else if (interim) {
@@ -1191,7 +1204,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (utterance.settledBy === "session-end" && (onset.workQuestionId || isWorkStopRequest(utterance.text))) return;
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
       // A revision can drop the path separator and still contain the private folder name.
-      const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text);
+      const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text, onset.project);
       if (!playbackOnly && queueWorkChoice(utterance.text.trim(), utterance.at, onset, retryId)) return;
       recognitionQueue = recognitionQueue
         .then(async () => {
@@ -1231,8 +1244,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const inProgress = liveShadow.take();
       if (inProgress !== "") {
         liveText = inProgress;
-        livePathRetryId = containsPath(inProgress) ? pendingInterim?.pathRetryId ?? projectRetryId() : undefined;
         livePlayback = pendingInterim?.onset ?? playbackAtOnset();
+        livePathRetryId = pendingInterim?.pathRetryId ?? pathRetryId(inProgress, livePlayback);
         armSettle();
       }
       pendingInterim = undefined;
@@ -1259,12 +1272,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Local project lookups already stored accepted turns. Never persist an unbound fragment.
       if (projectMode) return answeredMessages;
       if (conversationId === undefined || pickContextCurrent) return 0;
-      if (!livePathRetryId && liveText.trim() !== "") keepUnanswered(liveText.trim());
+      if (!livePathRetryId && liveText.trim() !== "") keepUnanswered(liveText.trim(), livePlayback);
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
       // spelling like every other utterance.
       if (pendingInterim?.text.trim() && !pendingInterim.pathRetryId) {
         const leftover = canonicalWithoutRetry(pendingInterim.text, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
-        keepUnanswered(leftover);
+        keepUnanswered(leftover, pendingInterim.onset);
       }
       pendingInterim = undefined;
       // With an agent in the path every answered utterance is already a message in the conversation,
@@ -1404,10 +1417,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
-      // A path prefix can become an independent request. Check the original prompt
-      // before classifying the completed sentence.
-      if (retryId && retryId !== projectRetryId()) return staleCorrection();
-      const correctionId = projectRetryId(text);
+      // A verified lookup expects no bare answer. Classify the whole sentence against
+      // the original result so a path-led new request is independent of a late reply.
+      const correctionId = projectRetryId(text, onset.project);
+      const independentOfLookup = onset.project?.verified && !correctionId;
+      if (onset.project && independentOfLookup && retryId) {
+        // Recognition may have dropped the correction cue, leaving only the private
+        // path or a bare name. Never pass that fragment on as a fresh request.
+        if (projectRetryId(text, { ...onset.project, verified: false })) return staleCorrection();
+      } else if (retryId && retryId !== projectRetryId()) return staleCorrection();
+      if (correctionId && (correctionId !== onset.project?.messageId || correctionId !== projectRetryId())) {
+        return staleCorrection();
+      }
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
@@ -1843,6 +1864,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           let draft = "";
           const result = await answer({
             conversationId: askIn,
+            ...(independentOfLookup ? { independentOfLookup: true as const } : {}),
             ...(check ? { symbolCollisions, symbolSignal: symbolEdit
               ? AbortSignal.any([check.signal, selectionLifetime.signal]) : check.signal } : {}),
             ...(opening ? { voiceProject: opening.pinned } : {}),
@@ -2343,7 +2365,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
-          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText);
+          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText, livePlayback);
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });

@@ -48,6 +48,7 @@ import {
   findIsolatedFrame,
   getActionBinding,
   getInstance,
+  FOLDER_RETRY,
   handleUserMessage,
   type ConductorOutcome,
   type UserMessageInput,
@@ -126,7 +127,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
-import { folderRetryId, isProjectToken, projectCorrection } from "../local-project-turn.ts";
+import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
@@ -772,7 +773,7 @@ export async function answerQuestionForNode(
         ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
         : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
     };
-    return { text: english
+    return { messageId: verifiedLookupId(services.projects, FOLDER_RETRY, input.questionId), text: english
       ? `Verified “${location}” in the approved folder. No work started.`
       : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };
   };
