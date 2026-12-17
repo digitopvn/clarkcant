@@ -209,6 +209,16 @@ function postfixEditTarget(text: string): boolean {
   return name.length > 0 && !/^(?:a|this|that)$/u.test(name[0]!);
 }
 
+/** A project can be the topic of a search. Only an explicit, separate drive search widens its location. */
+function separateSearch(line: string): boolean {
+  const request = line.trim().replace(/^(?:(?:hey )?clark )?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
+  if (!/^(?:find|look for|locate|search|tim)(?: |$)/u.test(request)) return false;
+  if (/ (?:not|never|except|without|dont|don t|khong|dung|tru|but|nhung|then|roi|and|va) /u.test(line)) return false;
+  if (/^(?:search|look|find|locate|tim)(?: for| kiem)? (?:the |my )?(?:emails?|messages?|updates?|news|notes?|mail|thu|tin nhan|tin tuc) (?:about|regarding|concerning|on|ve) /u.test(request)) return true;
+  return / (?:on|across|in) (?:all drives|every drive|all disks|every disk)$/u.test(request) ||
+    / (?:tren|trong) (?:tat ca (?:cac )?|moi )o dia$/u.test(request);
+}
+
 /** Route explicit local lookups and named project timers before a provider chooses tools. */
 export function localProjectRequest(text: string): "lookup" | "timer" | undefined {
   const line = fold(text);
@@ -224,6 +234,7 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const namedEdit = edit && postfixEditTarget(text);
   const targeted = local || namedEdit || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
+  if (!edit && separateSearch(line)) return;
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);

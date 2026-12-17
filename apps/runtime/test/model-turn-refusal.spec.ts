@@ -178,7 +178,7 @@ describe("a named local project request that reaches the model", () => {
       expect(started).toEqual(["find_project", ...recovery]);
       expect(results[0]).toContain("1 match(es)");
       expect(results.join(" ")).not.toContain("outside-canary.txt");
-      await turn!.answer({ ...message, channel, text: "Search all drives for outside-canary", messageId: "m2", onEvent });
+      await turn!.answer({ ...message, channel, text: "Search for the Atlas project on all drives", messageId: "m2", onEvent });
       expect(scans).toBe(1);
       expect(results.at(-1)).toContain("outside-canary.txt");
     } finally {
@@ -208,6 +208,22 @@ describe("a named local project request that reaches the model", () => {
     expect(during).toEqual(["find_project", ...recovery]);
     expect(reply.steered).not.toBe(true);
     expect(offered()).toEqual(expect.arrayContaining(["search_files", "run_command"]));
+  });
+
+  it("keeps a later inbox search about the same project on its own tool path", async () => {
+    const searchMail = { name: "search_mail", params: {} };
+    const adapter = new FakePiAdapter({ script: ["Found Atlas", { callTool: searchMail }] });
+    const turn = await createModelTurn({
+      env: BOOT, cwd: process.cwd(), adapter,
+      extraTools: () => ["find_project", ...recovery, searchMail.name].map(tool),
+    });
+    const ran: string[] = [];
+    const onEvent = (event: ModelTurnEvent) => { if (event.type === "tool-start") ran.push(event.name); };
+    await turn!.answer({ ...message, text: "Locate the Atlas project", messageId: "m1", onEvent });
+    expect(adapter.activeToolNames("fake-session-1")).not.toContain(searchMail.name);
+    expect(ran).toEqual([]);
+    await turn!.answer({ ...message, text: "Search for emails about the Atlas project", messageId: "m2", onEvent });
+    expect(ran).toEqual(["search_mail"]);
   });
 
   it("keeps named projects on the existing website, attachment and timer paths", async () => {

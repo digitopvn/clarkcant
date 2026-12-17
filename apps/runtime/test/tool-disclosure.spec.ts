@@ -660,6 +660,15 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(localProjectRequest("Một phút nữa, sửa lỗi trong kho Git Đông Á.")).toBe("timer");
     expect(localProjectRequest("In 1 minute remind me to edit the local project Atlas.")).toBeUndefined();
     expect(localProjectRequest("Search every drive for README.md")).toBeUndefined();
+    expect(localProjectRequest("Search for the Atlas project on all drives")).toBeUndefined();
+    expect(localProjectRequest("Tìm dự án Atlas trên tất cả các ổ đĩa.")).toBeUndefined();
+    expect(localProjectRequest("Search for emails about the Atlas project")).toBeUndefined();
+    expect(localProjectRequest("Find updates about the Atlas project")).toBeUndefined();
+    expect(localProjectRequest("Tìm thư về dự án Atlas trên máy")).toBeUndefined();
+    expect(localProjectRequest("Find the Atlas project, do not search all drives")).toBe("lookup");
+    expect(localProjectRequest("Locate the Atlas project but not on all drives")).toBe("lookup");
+    expect(localProjectRequest("Tìm dự án Atlas, đừng tìm trên mọi ổ đĩa.")).toBe("lookup");
+    expect(localProjectRequest("Search for project All Drives")).toBe("lookup");
     expect(localProjectRequest("Find the screenshot in my website project")).toBeUndefined();
   });
 
