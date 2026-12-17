@@ -2,10 +2,10 @@ import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
 import { FOLDER_RETRY, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
-import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
+import { isFolderOption, PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { questionBlocks } from "./notice-actions.ts";
 import {
-  findProjectById, indexedProjectIdAtLocation, matchesProjectName, relativePaths, verifiedProjectAnswer, type ProjectFinderDeps,
+  findProjectById, indexedFolderOption, indexedProjectIdAtLocation, matchesProjectName, relativePaths, type ProjectFinderDeps,
 } from "./project-finder.ts";
 import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
@@ -80,14 +80,19 @@ function localCorrectionLocation(projects: ProjectFinderDeps, words: string, sco
   }
 }
 
-// A directory can be replaced, or another root can now own the same relative name.
-// A correction naming a choice from the original card must still identify that directory.
+// Changing the approved roots can rename a choice without changing the directory.
+// A stale card can only verify an identity it actually offered, even under a new label.
 function currentChoice(projects: ProjectFinderDeps, conversationId: string, questionId: string, location: string) {
   const card = questionBlocks(projects.db, conversationId, questionId)
     .find((block) => block.type === "question-card" && block.questionId === questionId);
   if (card?.type !== "question-card") return false;
-  const choice = card.options.find((option) => option.label === location);
-  return !choice || verifiedProjectAnswer(projects, { location, optionId: choice.id }) === location;
+  const folders = card.options.filter(isFolderOption);
+  if (!folders.length) return true;
+  const current = indexedFolderOption(projects, location);
+  if (!current) return false;
+  if (folders.some(({ id }) => id === current.id)) return true;
+  // A new name is safe when every earlier option still resolves to its own directory.
+  return folders.every(({ id, label }) => indexedFolderOption(projects, label)?.id === id);
 }
 
 export function resolveProjectCorrection(

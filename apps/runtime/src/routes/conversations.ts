@@ -758,9 +758,9 @@ export async function answerQuestionForNode(
    */
   const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
   const { folder } = answered;
+  const owner = lookup && (input.origin ?? "person") === "person" &&
+    input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
   const resolveFolder = () => {
-    const owner = (input.origin ?? "person") === "person" &&
-      input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
     const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
     const english = deps.language?.() === "en";
     if (!location) return {
@@ -779,7 +779,10 @@ export async function answerQuestionForNode(
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
     ...(folder ? { resolveAccepted: resolveFolder } : lookup
-      ? { projectLookupOnly: true as const }
+      ? {
+          projectLookupOnly: true as const,
+          ...(owner ? { projectLookupRetryId: folderRetryId(services.projects, input.questionId) } : {}),
+        }
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",

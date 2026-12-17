@@ -430,6 +430,8 @@ interface AcceptedReply {
 export interface UserMessageInput {
   /** Only the host sets this, after validating an answer to a scoped project question. */
   projectLookupOnly?: true;
+  /** Keeps the host question attached to a local retry if the model is unavailable. */
+  projectLookupRetryId?: string;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
   conversationId: ConversationId;
@@ -795,7 +797,7 @@ export async function handleUserMessage(
     if (deps.respondWithModel) return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale);
     const text = say.projectLookupUnavailable;
     const message = appendAssistant(deps, input.conversationId, [{ type: "text", format: "plain", content: text, streaming: false }],
-      { at, ...(input.origin === "person" ? { messageId: deps.newId(FOLDER_RETRY) } : {}) });
+      { at, ...(input.origin === "person" && input.projectLookupRetryId ? { messageId: input.projectLookupRetryId } : {}) });
     input.emit?.({ type: "text-delta", text });
     return { messages: [message], taskId: undefined, resolution: "clarification" };
   }

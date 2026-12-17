@@ -17,7 +17,7 @@ import { askQuestionAgain, createQuestion, pendingForConversation } from "../src
 import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
-import { indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
+import { bindProjectOption, indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -334,6 +334,62 @@ function latestReply() {
   const blocks = messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks ?? [];
   return blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n");
 }
+
+function mixedFolderQuestion(kind: "single-choice" | "multi-choice") {
+  const copies = join(approved, "copies");
+  const folders = ["Cedar", "Elm"].map((name) => {
+    const path = join(copies, name);
+    mkdirSync(path, { recursive: true });
+    expect(indexDirectoryPath(services.projects, path).ok).toBe(true);
+    return bindProjectOption(services.projects, { id: name, label: "copies/" + name });
+  });
+  const asked = createQuestion(interactions(), {
+    kind, question: "Which folder?", allowOther: true, options: [...folders, { id: "none", label: "None" }],
+  }, "project-lookup");
+  if (!asked.ok) throw new Error(asked.message);
+  return { copies, cedar: join(copies, "Cedar"), questionId: asked.interaction.questionId, optionId: folders[0]!.id };
+}
+
+for (const correction of ["name", "absolute path"]) it("checks the original folder identity after changing roots and retrying by " + correction, async () => {
+  const { copies, cedar, questionId, optionId } = mixedFolderQuestion("single-choice");
+  services.projects.roots = () => [copies];
+  renameSync(cedar, join(copies, "moved"));
+  mkdirSync(cedar);
+  expect((await answer(questionId, { optionIds: [optionId] })).status).toBe(200);
+  expect(latestReply()).not.toContain("Cedar");
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await request(correction === "name" ? "Cedar" : `"${cedar}"`, "composer");
+  expect(latestReply()).not.toContain("Cedar");
+  await request("Elm", "voice");
+  expect(latestReply()).toContain("“Elm”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(transcript()).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+});
+
+for (const kind of ["single-choice", "multi-choice"] as const) it("keeps the folder identities when no folder is chosen without a model on " + kind, async () => {
+  const { copies, cedar, questionId } = mixedFolderQuestion(kind);
+  expect((await answer(questionId, { optionIds: kind === "single-choice" ? ["none"] : [] })).status).toBe(200);
+  expect(latestReply()).toMatch(/chưa có mô hình|no model/u);
+  services.runtime.close();
+  renameSync(cedar, join(copies, "moved"));
+  mkdirSync(cedar);
+  services = boot();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await request("~/copies/Cedar", "voice");
+  expect(latestReply()).not.toContain("Cedar");
+  await request("~/copies/Elm", "composer");
+  expect(latestReply()).toContain("“copies/Elm”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("accepts another indexed name after declining a card whose choices are still live", async () => {
+  const { questionId } = mixedFolderQuestion("single-choice");
+  expect((await answer(questionId, { optionIds: ["none"] })).status).toBe(200);
+  await request("Pine", "composer");
+  expect(latestReply()).toContain("“Pine”");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
 
 it("keeps a finder choice bound across restart without reading a location from the provider's option ID", async () => {
   indexCopy();
