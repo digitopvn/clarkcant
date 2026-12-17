@@ -11,6 +11,8 @@ export type BrowserCaptureRegion = {
   role: "main" | "article" | "complementary" | "navigation" | "figure" | "heading" | "paragraph" | "table" | "img";
   bounds: Rect;
   clipped: boolean;
+  /** Only the public document profile can identify a single static chart. The label stays in the page. */
+  chart?: true;
 };
 
 export const REF_ATTRIBUTE = "data-cc-ref";
@@ -57,7 +59,7 @@ export function refuseCapture(message: string, requiresReobservation = true): Br
 // Chromium's layout counters advance on an unchanged full-page capture, while a CSSOM edit can move content
 // without a DOM mutation. Measure rendered fragments, including unreferenced elements and text, in an isolated
 // world. Reject oversized layouts instead of hashing a prefix and trusting the rest of the page.
-const DOCUMENT_REVISION = `(() => {
+const DOCUMENT_REVISION = String.raw`((publicDocument) => {
   if (typeof globalThis.captureChanges?.dom !== "number") {
     const changes = { dom: 0, nestedScroll: 0, fonts: 0, generated: 0 };
     globalThis.captureChanges = changes;
@@ -91,6 +93,8 @@ const DOCUMENT_REVISION = `(() => {
   const textGeometry = [];
   const references = [];
   const regions = [];
+  const charts = [];
+  const rendered = [];
   const roles = new Map([
     ["main", "main"], ["article", "article"], ["aside", "complementary"], ["nav", "navigation"],
     ["figure", "figure"], ["p", "paragraph"], ["table", "table"], ["img", "img"], ["h1", "heading"],
@@ -133,7 +137,16 @@ const DOCUMENT_REVISION = `(() => {
             const width = Math.min(innerWidth, Math.floor(box.right)) - x;
             const height = Math.min(innerHeight, Math.floor(box.bottom)) - y;
             const clipped = box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight;
-            if (width > 0 && height > 0) regions.push({ role, bounds: { x, y, width, height }, clipped });
+            if (width > 0 && height > 0) {
+              const region = { role, bounds: { x, y, width, height }, clipped };
+              regions.push(region);
+              if (publicDocument && role === "img" && (node instanceof HTMLImageElement || node instanceof SVGSVGElement)) {
+                const label = node.getAttribute("aria-label") ?? (node instanceof HTMLImageElement ? node.alt : "");
+                if (label && label.length <= 256 && /(?:^|[^\p{L}\p{N}])(?:chart|biểu\s+đồ)(?![\p{L}\p{N}])/iu.test(label)) {
+                  charts.push({ node, region, box });
+                }
+              }
+            }
           }
         }
         for (const pseudo of ["::before", "::after"]) {
@@ -156,11 +169,46 @@ const DOCUMENT_REVISION = `(() => {
       }
       budget -= fragments.length;
       if (budget < 0) return null;
+      if (publicDocument && fragments.length) rendered.push([node, fragments]);
       const boxes = node.nodeType === Node.TEXT_NODE ? textGeometry : geometry;
       boxes.push(nodeIndex, fragments.length);
       for (const rect of fragments) boxes.push(rect.x, rect.y, rect.width, rect.height);
     }
   }
+  // A labeled graphic is only a framing hint. Check the complete bounded layout, including
+  // unlabeled overlays and controls beyond the action reference limit, before offering a crop.
+  function clearChart({ node, region, box }) {
+    const excluded = 'nav, aside, [role="navigation"], [role="complementary"], [aria-hidden="true" i], ' +
+      '[aria-busy="true" i], a, button, label, summary, [role="button"], [role="link"], [contenteditable], [usemap], [tabindex]';
+    // Rounding a fractional edge inward would remove part of the requested graphic.
+    // Generated paint has no client rectangles, even for overlays with pointer-events disabled.
+    if (generated.length || region.clipped || box.width !== region.bounds.width || box.height !== region.bounds.height ||
+        !node.closest('main, [role="main"]') || node.closest(excluded) || node.hasAttribute("aria-labelledby")) return false;
+    if (node instanceof HTMLImageElement) {
+      const style = getComputedStyle(node);
+      if (!node.complete || !node.naturalWidth || !node.naturalHeight ||
+          !["fill", "contain", "scale-down"].includes(style.objectFit) || style.objectPosition !== "50% 50%") return false;
+    } else if (!node.querySelector("rect, path, line, polyline, polygon, circle, ellipse") ||
+        node.querySelector(excluded + ", foreignObject, image, animate, animateTransform, animateMotion, set")) return false;
+    for (let parent = node; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.clip !== "auto" || style.clipPath !== "none" || style.maskImage !== "none") return false;
+      if (parent === node || style.display === "contents") continue;
+      const rect = parent.getBoundingClientRect();
+      const x = rect.left + parent.clientLeft, y = rect.top + parent.clientTop;
+      if (style.overflowX !== "visible" && (box.left < x || box.right > x + parent.clientWidth)) return false;
+      if (style.overflowY !== "visible" && (box.top < y || box.bottom > y + parent.clientHeight)) return false;
+    }
+    for (const [other, fragments] of rendered) {
+      if (node.contains(other) || other.contains(node)) continue;
+      for (const rect of fragments) {
+        if (rect.width > 0 && rect.height > 0 && rect.left < box.right && rect.right > box.left &&
+            rect.top < box.bottom && rect.bottom > box.top) return false;
+      }
+    }
+    return true;
+  }
+  if (charts.length === 1 && clearChart(charts[0])) charts[0].region.chart = true;
   // Generated content may include private text. Compare only in this document's isolated world, never send
   // the text or a content digest to the host. A change advances the same revision as a DOM mutation.
   const signature = JSON.stringify(generated);
@@ -173,9 +221,9 @@ const DOCUMENT_REVISION = `(() => {
     stable: !globalThis.captureChanges.passwordMask && document.fonts.status === "loaded" &&
       !document.getAnimations().some(animation => animation.playState === "running")
   };
-})()`;
+})`;
 
-export async function readLayout(session: CDPSession) {
+export async function readLayout(session: CDPSession, publicDocument = false) {
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
@@ -183,7 +231,7 @@ export async function readLayout(session: CDPSession) {
   });
   const { result } = await session.send("Runtime.evaluate", {
     contextId: executionContextId,
-    expression: DOCUMENT_REVISION,
+    expression: `${DOCUMENT_REVISION}(${publicDocument ? "true" : "false"})`,
     returnByValue: true,
     timeout: 1000,
   });
@@ -339,7 +387,7 @@ export async function capturePng(input: {
       const box = await element.boundingBox({ timeout: 1000 });
       if (!isDeepStrictEqual(box, observed.elements.get(source.elementRef))) return stale("the element moved");
     }
-    const current = await readLayout(session);
+    const current = await readLayout(session, input.staticDocument && !input.protectedViewport);
     if (!stillCurrent()) return stale("the browser session changed");
     const next = current.layout;
     if (next.context !== layout.context) return stale("the document changed");

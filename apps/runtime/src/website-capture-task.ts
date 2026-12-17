@@ -172,6 +172,7 @@ export async function runWebsiteCapture(input: {
   };
   const host = (target: Website): WebsiteCaptureHost => ({
     withoutSidebar: retake?.withoutSidebar ?? false,
+    chartOnly: retake?.chartOnly ?? false,
     projects, allowed: (site) => isDeepStrictEqual(site, target) && active(),
     lookupPublicWebsite: (repo, stop) => repo === repository && active()
       ? lookupPublicWebsite(repo, stop) : Promise.resolve(undefined),
@@ -183,6 +184,11 @@ export async function runWebsiteCapture(input: {
     ? await captureProjectGuide(host(target), request.name, signal, taskId, guidePath!)
     : await captureProjectHomepage(host(target), request.name, signal, taskId);
   const limit = 8 * 1024 * 1024;
+  if (!result.ok && result.reason === "layout" && retake?.chartOnly && active()) {
+    return { ...failed, summary: vi
+      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy kiểm tra cặp ảnh ban đầu."
+      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pair." };
+  }
   if (!result.ok && result.reason === "layout" && retake?.withoutSidebar && active()) {
     return { ...failed, summary: vi
       ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy kiểm tra cặp ảnh ban đầu."

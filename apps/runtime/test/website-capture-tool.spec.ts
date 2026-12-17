@@ -231,6 +231,24 @@ it("binds a correction to the exact person request and deduplicates across surfa
   expect(goal).not.toContain("/guide");
 });
 
+it("requires the person to request the exact chart crop on the selected public shot", () => {
+  const plain = { review, index: 1 as const, withoutSidebar: true };
+  const chart = { ...plain, chartOnly: true as const };
+  const resolve = (id: string, retake: Parameters<typeof websiteRetakeRequested>[4]) =>
+    websiteRetakeRequested(services.conductor, conversationId, principalId, id, retake);
+  const spoken = message("Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar", { surface: "voice" });
+  const ordinary = message(retakeText);
+  expect(resolve(spoken, plain)).toBeUndefined();
+  expect(resolve(ordinary, chart)).toBeUndefined();
+  expect(resolve(spoken, { ...chart, index: 0 })).toBeUndefined();
+  const taskId = resolve(spoken, chart);
+  expect(taskId).toMatch(/^task_[a-f0-9]{64}$/u);
+  expect(resolve(ordinary, plain)).toBe(taskId);
+  expect(resolve(message("Retake screenshot 2, only the chart, without the sidebar."), chart)).toBe(taskId);
+  expect(websiteCaptureGoal("Project", "https://example.org", "en", "/guide", chart)).toContain("only the chart");
+  expect(websiteCaptureGoal("Project", "https://example.org", "vi", "/guide", chart)).toContain("chỉ lấy biểu đồ");
+});
+
 it("clarifies missing, malformed and unknown selections on both message routes and voice without a model or capture", async () => {
   services.taskDispatch = dispatcher;
   for (const [stream, binding] of [[false, undefined], [true, review], [false, { ...review, granted: true }]] as const) {

@@ -28,7 +28,8 @@ export function websiteRetakeRequested(
     (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId) ||
     review.conversationId !== conversationId || record.blocks.some((block) => block.type !== "text")) return;
   const asked = websiteRetakeIntent(personTextOf([record], deps.nodeId));
-  if (!asked || asked === "clarify" || asked.index !== retake.index || asked.withoutSidebar !== retake.withoutSidebar) return;
+  if (!asked || asked === "clarify" || asked.index !== retake.index ||
+    asked.withoutSidebar !== retake.withoutSidebar || asked.chartOnly !== retake.chartOnly) return;
   const key = [deps.nodeId, principalId, conversationId, review.taskId, review.cardId, WEBSITE_CAPTURE_CAPABILITY];
   return taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
 }
@@ -90,8 +91,8 @@ export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | 
     const page = origin + (retake.review.shots[retake.index].slot === "section" ? guidePath : "/");
     const number = retake.index + 1;
     return locale === "en"
-      ? `Retake screenshot ${number} of ${name} at ${page}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other image unchanged. Preview only. No saving, sending or README edit.`
-      : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên ảnh còn lại. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
+      ? `Retake screenshot ${number} of ${name} at ${page}${retake.chartOnly ? ", only the chart" : ""}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other image unchanged. Preview only. No saving, sending or README edit.`
+      : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.chartOnly ? ", chỉ lấy biểu đồ" : ""}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên ảnh còn lại. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
   }
   if (guidePath) return locale === "en"
     ? "Capture the public homepage of " + name + " at " + origin + " and the guide at " + origin + guidePath +

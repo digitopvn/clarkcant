@@ -335,6 +335,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
         review: websiteReviewSchema,
         index: z.union([z.literal(0), z.literal(1)]),
         withoutSidebar: z.boolean(),
+        chartOnly: z.literal(true).optional(),
       }).optional(),
       guidePath: z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional(),
       branch: z.string().min(1).max(255),

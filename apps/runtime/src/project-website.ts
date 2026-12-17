@@ -39,6 +39,7 @@ export interface WebsiteCaptureHost {
   lookupPublicWebsite: (repository: string, signal: AbortSignal) => Promise<string | undefined>;
   allowed: (site: Readonly<Website>, permission: "observe" | "capture") => boolean;
   withoutSidebar?: boolean;
+  chartOnly?: boolean;
 }
 
 // Drop all remote syntax except the exact public forge name and the owner/repository identifier.
@@ -244,7 +245,7 @@ async function captureProjectDocument(
       if (!allowed()) return { ok: false, reason: "permission" };
       const view = await browser.observe();
       if (view.url !== page || view.observation.containsSensitiveInput) break;
-      const frame = contentFrame(view, document.purpose, host.withoutSidebar);
+      const frame = contentFrame(view, host.chartOnly ? "chart" : document.purpose, host.withoutSidebar);
       if (!frame) continue;
       if (!allowed()) return { ok: false, reason: "permission" };
       const capture = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId),
