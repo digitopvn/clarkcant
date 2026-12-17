@@ -163,9 +163,9 @@ export function handleMiniAppDataRoutes(deps: MiniAppDataRouteDeps): GatewayResp
       return {
         status: 200,
         body: null,
-        // The content type is the one the host verified from the magic bytes, never the one the
-        // uploader declared.
-        binary: { bytes: blob.bytes, contentType: image.mimeType },
+        // Serve the type the host verified from the magic bytes. A saved layout can still name a
+        // removed import, so the browser must check the reference with the node on each read.
+        binary: { bytes: blob.bytes, contentType: image.mimeType, cache: "no-store" },
       };
     }
     if (request.method === "DELETE") {

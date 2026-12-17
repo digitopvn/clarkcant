@@ -316,6 +316,44 @@ test("a gallery widget draws pictures the node actually holds", async ({ page },
   await mediaInBothThemes(page, testInfo, frame, "gallery");
 });
 
+test("a reloaded gallery drops a removed import and keeps the other pictures", async ({ page }) => {
+  // Playwright routing disables the HTTP cache, so avoid the suggestion override in openApp.
+  const conversation = await api<{ conversationId: string }>("POST", "/conversations", { title: "Imported pictures" });
+  await openConversation(page, conversation.conversationId);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+
+  // Distinct references can share the same bytes. Removing one must not invalidate its neighbours.
+  async function upload(altText: string): Promise<string> {
+    const { image } = await api<{ image: { imageId: string } }>("POST", "/images", {
+      dataBase64: ONE_PIXEL_PNG,
+      mimeType: "image/png",
+      altText,
+    });
+    return image.imageId;
+  }
+  const first = await upload("First picture");
+  const removed = await upload("Middle picture");
+  const last = await upload("Last picture");
+  const read = () => page.waitForResponse((response) =>
+    response.url() === `${GATEWAY}/images/${removed}` && response.request().method() === "GET",
+  );
+  const composer = page.locator("[data-composer='true']");
+  await composer.fill("bố cục ảnh");
+  const [initial] = await Promise.all([read(), composer.press("Enter")]);
+  const gallery = page.locator("[data-widget-instance][data-snapshot] [data-section-id='pictures-1']");
+  const picture = (id: string) => gallery.locator(`img[data-image-ref="${id}"]`);
+  for (const id of [first, removed, last]) await expect(picture(id)).toBeVisible({ timeout: 20_000 });
+  expect(initial.headers()["cache-control"]).toBe("no-store");
+
+  // Delete through another client so the page's own cache cannot be cleared by its DELETE.
+  await api("DELETE", `/images/${removed}`);
+  const [reread] = await Promise.all([read(), page.reload()]);
+  expect(reread.status()).toBe(404);
+  await expect(picture(first)).toHaveAttribute("alt", "First picture");
+  await expect(picture(last)).toHaveAttribute("alt", "Last picture");
+  await expect(picture(removed)).toHaveCount(0);
+});
+
 /*
  * "Pin restore" for a catalog widget is what it is for the tree and the timeline: the pin record and the view state both
  * survive a reload. A pinned catalog widget is a compact chip on the shelf, not a second live copy, so the picture is

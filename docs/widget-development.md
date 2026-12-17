@@ -1367,6 +1367,10 @@ responsive light/dark and reduced motion, plus the read-only Widget Library prev
 
 ### 8.11 Media widgets and semantic state
 
+The conversation client bypasses the browser cache when it reads an import. `GET /images/{id}` returns
+`Cache-Control: no-store` with the bytes. After deletion, reloading a gallery asks the node again and omits
+the removed picture. Deletion cannot recall bytes already displayed in an open page or saved elsewhere.
+
 `canvas.image@1` describes the supplied alt text and includes dimensions only when the owning node has them. Gallery and
 carousel state stores a bounded `selectedIndex`, counted from 0 (state version 2); an old version-1 state migrates to
 the first item, and an index is normalized against the current props. Gallery/carousel selection is written through

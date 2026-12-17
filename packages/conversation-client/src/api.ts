@@ -1182,7 +1182,7 @@ export class GatewayClient {
    * and aborts the request. The body, which the caller reads, is not bounded. `signal` aborts the request at any point,
    * the body included.
    */
-  async #readBytes(path: string, signal?: AbortSignal): Promise<Response> {
+  async #readBytes(path: string, signal?: AbortSignal, init: { cache?: "no-store" } = {}): Promise<Response> {
     const controller = new AbortController();
     const abort = (): void => controller.abort(signal?.reason);
     if (signal?.aborted === true) abort();
@@ -1202,6 +1202,7 @@ export class GatewayClient {
     try {
       return await Promise.race([
         this.#fetch(`${this.#baseUrl}${path}`, {
+          ...init,
           headers: { authorization: `Bearer ${this.#token}` },
           signal: controller.signal,
         }),
@@ -2503,7 +2504,8 @@ export class GatewayClient {
    * revoke it; the runtime is the only thing that ever sees the token.
    */
   async imageObjectUrl(imageId: string, signal?: AbortSignal): Promise<string> {
-    const response = await this.#readBytes(`/images/${imageId}`, signal);
+    // Bypass any copy a previous node version let the browser cache before the import was removed.
+    const response = await this.#readBytes(`/images/${imageId}`, signal, { cache: "no-store" });
     if (!response.ok) {
       throw new GatewayError(response.status, "IMAGE_UNAVAILABLE", "that image could not be read");
     }

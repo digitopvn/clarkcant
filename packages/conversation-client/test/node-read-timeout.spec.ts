@@ -16,16 +16,18 @@ import { createObjectUrlSet } from "../src/use-object-urls.ts";
 /** A fetch the test answers by hand, which honours its signal the way a browser's does. */
 function manualNode() {
   const signals: AbortSignal[] = [];
+  const cacheModes: RequestInit["cache"][] = [];
   const answers: ((response: Response) => void)[] = [];
   const fetchImpl = ((_input: string | URL | Request, init?: RequestInit) =>
     new Promise<Response>((resolve, reject) => {
       const signal = init?.signal ?? new AbortController().signal;
       signals.push(signal);
+      cacheModes.push(init?.cache);
       answers.push(resolve);
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     })) as typeof fetch;
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:8765", token: "tok", fetchImpl });
-  return { client, signals, answers };
+  return { client, signals, cacheModes, answers };
 }
 
 /** A body that sends one chunk every `everyMs`, so the whole file takes much longer than the headers bound. */
@@ -54,6 +56,19 @@ afterEach(() => {
 });
 
 describe("a read of node-owned bytes waits a bounded time for the node to start answering", () => {
+  it("bypasses previously cached imports without changing attachment or artifact reads", async () => {
+    const node = manualNode();
+    const controller = new AbortController();
+    const reads = [
+      node.client.imageObjectUrl("img_1", controller.signal),
+      node.client.attachmentObjectUrl("att_1", controller.signal),
+      node.client.artifactContent("art_1", controller.signal),
+    ];
+    controller.abort();
+    await Promise.allSettled(reads);
+    expect(node.cacheModes).toEqual(["no-store", undefined, undefined]);
+  });
+
   it("fails a read whose headers never arrive once the bound passes, and aborts the request", async () => {
     const node = manualNode();
     let outcome: unknown = "pending";
