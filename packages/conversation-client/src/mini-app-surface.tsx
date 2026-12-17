@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useMemo, useRef } from "react";
+import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useLayoutEffect, useMemo, useRef } from "react";
 
 import {
   type CompositionGraph,
@@ -204,6 +204,13 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const { view, onIntent, busy } = props;
+  // A live read can replace every picture control in a region. Only recover focus lost with that region.
+  const focusedPictures = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const region = focusedPictures.current;
+    if (region?.dataset.availability !== "missing" || region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    region.querySelector("summary")?.focus();
+  }, [view.availability]);
   // Each section's view, and the values the page applied below: the surface's own view state, so it is still there
   // when the transcript row holding it is unmounted and mounted again (`surface-view-state.tsx`).
   const [state, setState] = useSurfaceViewState<Record<string, Record<string, unknown>>>("sections", {});
@@ -373,6 +380,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         data-slot={section.slot}
         data-section-id={section.sectionId}
         data-availability={availability}
+        onFocusCapture={section.slot === "pictures" ? (event) => { focusedPictures.current = event.currentTarget; } : undefined}
+        onBlurCapture={section.slot === "pictures" ? () => { focusedPictures.current = null; } : undefined}
         aria-busy={availability === "loading"}
       >
         {message !== undefined ? (

@@ -733,6 +733,8 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     await remove((await gallery.first().locator("img").getAttribute("data-image-ref"))!);
     await detached.clock.fastForward(30_000);
     await expect(gallery).toHaveCount(1);
+    // The carousel lost its last image. Its description must not take focus from the gallery.
+    await expect(detached.locator("[data-slot='pictures'][data-availability='missing']")).toHaveCount(1);
     await expect.poll(() => revoked).toContain(urls[0]);
     await expect(gallery.locator("img")).toHaveAttribute("src", urls[2]!);
     await expect(gallery).toBeFocused();
@@ -822,6 +824,14 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     await expect(stale).toHaveCount(0);
     await expect(chosen).toHaveAccessibleName("Hà Nội xa");
     expect((await read()).state.graph?.place).toBe("hanoi");
+    // The final gallery button disappears with the last import. Keep the keyboard in that region.
+    const region = detached.locator("[data-slot='pictures']").first();
+    await gallery.focus();
+    await remove((await gallery.locator("img").getAttribute("data-image-ref"))!);
+    await detached.clock.fastForward(15_000);
+    await expect(region).toHaveAttribute("data-availability", "missing");
+    await expect(region.locator("summary")).toBeFocused();
+    await expect.poll(() => revoked).toContain(urls[2]);
     expect(statuses).toHaveLength(10);
     expect(pictures).toHaveLength(beforeRemoval);
     expect(direct).toEqual([]);

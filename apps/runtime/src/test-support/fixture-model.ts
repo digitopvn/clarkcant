@@ -3286,13 +3286,22 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       const survey = {
         kind: "stack",
         children: [
-          ...(which === "bản đồ ảnh" ? [{
-            ...leaf("canvas.gallery@1", { title: "Ảnh khảo sát" }),
-            pictureAlts: ["Khảo sát Hà Nội", "Khảo sát Đà Nẵng"],
-            on: [{ event: "media.select", steps: [
-              { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
-            ] }],
-          }] : []),
+          ...(which === "bản đồ ảnh" ? [
+            {
+              ...leaf("canvas.gallery@1", { title: "Ảnh khảo sát" }),
+              pictureAlts: ["Khảo sát Hà Nội", "Khảo sát Đà Nẵng"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
+              ] }],
+            },
+            {
+              ...leaf("canvas.carousel@1"),
+              pictureAlts: ["Khảo sát Hà Nội"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi" } },
+              ] }],
+            },
+          ] : []),
           ...(which === "bản đồ nhiều ảnh" ? [
             {
               ...leaf("canvas.gallery@1"),

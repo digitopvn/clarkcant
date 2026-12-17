@@ -2404,7 +2404,8 @@ function Carousel({ props, imageUrl, availablePictures, state, onAction, onState
               <figcaption className="cc-freshness">{alt}</figcaption>
             </figure>
           ))}
-          {(refs.length > 1 || next !== current) && (
+          {/* A linked selection can be cleared again. Keep the button that restored its only picture focused. */}
+          {(refs.length > 1 || state?.linkedPicture === true) && (
             <div className="cc-carousel-controls">
               <button
                 type="button" aria-label={t("widgets.carousel.previous")}

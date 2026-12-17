@@ -371,6 +371,19 @@ test.describe("a map linked to survey costs", () => {
     }
 
     const history = await surveyHistory(page, "bố cục bản đồ ảnh");
+    // This carousel has exactly one stored import. Next can select it again after the map clears it.
+    const carousel = history.locator(".cc-carousel");
+    const next = carousel.getByRole("button", { name: "Ảnh sau" });
+    await history.locator("[data-map-select='hanoi']").tap();
+    await expect(carousel.locator("img")).toHaveAttribute("alt", "Khảo sát Hà Nội");
+    await history.locator("[data-map-viewport]").press("Escape");
+    await expect(carousel.locator("img")).toHaveCount(0);
+    await next.press("Enter");
+    await expect(carousel).toHaveAttribute("data-carousel-index", "0");
+    await expect(next).toBeFocused();
+    await expect(next).toBeDisabled();
+    await expect(costs(history)).toHaveText([/Vé tàu/u]);
+
     const { live, viewport } = await openSurvey(page, history);
     const pictures = live.locator(".cc-gallery-select");
     const chosen = live.locator(".cc-gallery-select[aria-pressed='true']");
@@ -503,6 +516,26 @@ test.describe("a map linked to survey costs", () => {
     await expect(carousel).toHaveAttribute("data-carousel-index", "0");
     await expect(carousel.locator("img")).toHaveAttribute("alt", "Hà Nội gần");
     await expect(costs(history)).toHaveText([/Vé tàu/u]);
+
+    // A live read can replace only the carousel while the gallery still has a different picture.
+    const { live, viewport: liveMap } = await openSurvey(page, history);
+    const region = live.locator("[data-section-id='pictures-2']");
+    const ref = await region.locator("img").getAttribute("data-image-ref");
+    if (!ref) throw new Error("no remaining carousel picture");
+    const reading = await holdNext(page, LIVE_ROUTE);
+    try {
+      await liveMap.press("Escape");
+      await reading.started;
+      const next = region.getByRole("button", { name: "Ảnh sau" });
+      await next.focus();
+      await expect(next).toBeFocused();
+      expect((await request.delete(`${GATEWAY}/images/${ref}`, { headers })).status()).toBe(200);
+    } finally {
+      reading.release();
+    }
+    await expect(region).toHaveAttribute("data-availability", "missing");
+    await expect(region.locator("summary")).toBeFocused();
+    await expect(live.locator(".cc-gallery-select")).toHaveAccessibleName("Hà Nội xa");
   });
 
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
