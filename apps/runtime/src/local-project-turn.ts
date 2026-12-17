@@ -57,6 +57,8 @@ export function projectCorrection(
 function correctionTarget(projects: ProjectFinderDeps, words: string) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
+  // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
+  if (/[\\/]/u.test(target) && /^(?:["“][^"”]*|'[^']*)$/u.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;
   // A correction prefix can also introduce an unrelated request. For unknown
   // multiword names require a project noun, a quoted name or a proper name.
@@ -109,7 +111,7 @@ export function resolveProjectCorrection(
   if (!correction) return;
   const { scope, name, questionId } = correction;
   const location = localCorrectionLocation(projects, name, scope);
-  const receipt = scope === FOLDER_RETRY && /[\\/]/u.test(name)
+  const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
   if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location))) {
     return { ...receipt, text: locale === "vi"

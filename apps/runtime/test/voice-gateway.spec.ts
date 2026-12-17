@@ -486,6 +486,28 @@ describe("one spoken turn with selected files", () => {
     }));
   }
 
+  it.each(["Live", "dedicated"] as const)("keeps a %s final with an unfinished quoted folder path local", async (source) => {
+    const transcript = transcriptSource(source);
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    try {
+      await rejectFolder(questions);
+      const path = '"~/private-marker Folder';
+      transcript(path, false);
+      transcript(source === "Live" ? "" : path, true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual([]);
+      expect(adapter.spoken[0]).toContain("thư mục được phép");
+      const db = services.runtime.db;
+      expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+      expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   it.each(["Live", "dedicated"] as const)("allows an independent %s request beginning with a folder path", async (source) => {
     const transcript = transcriptSource(source);
     const { client, questions } = await openLookup("initial");
