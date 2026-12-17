@@ -30,7 +30,7 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   const [previous] = latestMessages(projects.db, conversationId, 1);
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
-  return scope ? { scope, messageId: previous.messageId } : undefined;
+  return scope ? { scope, messageId: previous.messageId, verified: previous.messageId.startsWith(scope + "_verified_") } : undefined;
 }
 
 /** Trim the rendered token only. The selected label still has to match the live name exactly. */
@@ -42,6 +42,7 @@ export function isProjectToken(text: string, reference: ComposerReference | unde
 export function projectCorrection(
   projects: ProjectFinderDeps, owner: string, conversationId: string,
   input: Pick<UserMessageInput, "text" | "principal" | "origin" | "surface" | "attachmentRefs" | "referenceBlocks" | "channelAuthority">,
+  prompt = currentProjectPrompt(projects, conversationId),
 ) {
   if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
       (input.surface !== "composer" && input.surface !== "voice") || input.attachmentRefs?.length ||
@@ -51,7 +52,6 @@ export function projectCorrection(
       !isProjectToken(input.text, chip))) return;
   const raw = input.text.trim().normalize();
   if (!raw || raw.length > 512) return;
-  const prompt = currentProjectPrompt(projects, conversationId);
   if (!prompt) return;
   const { scope, messageId } = prompt;
   const start = messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
@@ -65,8 +65,7 @@ export function projectCorrection(
   const dot = scope === FOLDER_RETRY && (trimmed === "." || trimmed === "..");
   const words = dot ? trimmed : trimmed.replace(/[.!?。]+$/u, "").trim();
   if (!words) return;
-  const verified = messageId.startsWith(scope + "_verified_");
-  const name = correctionTarget(projects, words, verified);
+  const name = correctionTarget(projects, words, prompt.verified);
   if (name === undefined) return;
   return { ...retry, name, projectId: undefined };
 }

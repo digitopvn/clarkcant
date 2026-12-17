@@ -732,7 +732,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let inputEpoch = 0;
     let lastActivity = 0;
     let dispatchedEpoch = 0;
-    type Onset = { epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true };
+    type ProjectPrompt = ReturnType<typeof currentProjectPrompt>;
+    type Onset = {
+      epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true;
+      project: ProjectPrompt;
+    };
+    const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
+      ? currentProjectPrompt(options.services.projects, conversationId) : undefined;
+    let projectAtActivity: ProjectPrompt;
     const workId = (card?: PendingVoiceInteraction) =>
       card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
     const currentWorkId = () => conversationId && options.answerQuestion
@@ -784,6 +791,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (source === "activity") {
         lastActivity = inputEpoch;
         workAtActivity = currentWorkId();
+        projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
       // A text-only connection never hears barge-in. The active recognizer
@@ -813,10 +821,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const workQuestionId = atActivity ? workAtActivity : currentWorkId();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
+      const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -834,7 +843,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
-    const projectRetryId = (text?: string) => {
+    const projectRetryId = (text?: string, prompt?: ProjectPrompt) => {
       const { conductor, projects, runtime } = options.services;
       if (!conversationId || projectMode || selection || !conductor.resolveProjectCorrection) return;
       // Unfinished speech (including an open quote) only needs the original host prompt.
@@ -842,7 +851,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const { ownerPrincipalId, nodeId } = runtime.identity;
       return projectCorrection(projects, ownerPrincipalId, conversationId, {
         principal: { kind: "user", principalId: ownerPrincipalId, nodeId }, text, origin: "person", surface: "voice",
-      })?.messageId;
+      }, prompt)?.messageId;
     };
     // A single word can start an unrelated command. Pin only a path while the words are
     // provisional, before a late reply can replace the host's retry in the conversation.
@@ -1404,10 +1413,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
-      // A path prefix can become an independent request. Check the original prompt
-      // before classifying the completed sentence.
-      if (retryId && retryId !== projectRetryId()) return staleCorrection();
+      // A verified lookup expects no bare answer. Classify the whole sentence against
+      // the original result so a path-led new request is independent of a late reply.
+      const lookupAtOnset = onset.project?.verified ? projectRetryId(text, onset.project) : retryId;
+      if (lookupAtOnset && lookupAtOnset !== projectRetryId()) return staleCorrection();
       const correctionId = projectRetryId(text);
+      if (correctionId && correctionId !== onset.project?.messageId) return staleCorrection();
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
