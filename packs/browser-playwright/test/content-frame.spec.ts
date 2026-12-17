@@ -24,6 +24,12 @@ const server = createServer((request, response) => {
     <img width="160" height="174" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
   </div>`;
   const cards = `<article class="cards"><h2>More articles</h2></article>`;
+  const controlPaint: Record<string, string> = {
+    "/outline": "outline:6px solid red",
+    "/outer-outline": "right:6.5px !important; outline:6px solid red",
+    "/shadow": "box-shadow:0 0 0 6px red",
+    "/filter": "filter:drop-shadow(-6px 0 0 red)",
+  };
   const marginContent: Record<string, string> = {
     "/summary": '<details><summary>+</summary></details>',
     "/unmarked": '<span>+</span>',
@@ -50,12 +56,14 @@ const server = createServer((request, response) => {
       <button aria-label="Menu" style="position:absolute;top:40px;right:16.5px;width:8px;height:8px;padding:0"></button>
     </article><aside>More reading</aside></main>`,
   };
+  const paint = controlPaint[request.url ?? ""];
   const extra = marginContent[request.url ?? ""];
   const page = extra ? `<main><article class="edge" style="position:relative;padding:32px">
-    ${lead}${extra}</article></main>` : pages[request.url ?? ""] ?? guide;
+    ${lead}${extra}</article></main>` : pages[paint ? "/spaced-retake" : request.url ?? ""] ?? guide;
   response.writeHead(200, { "content-type": "text/html" });
   response.end(`<!doctype html><style>
     * { margin: 0 }
+    button { ${paint ?? ""} }
     .layout, main { position: relative; height: 110vh }
     body > main > h1 + p { height: 100vh }
     header { height: 240px }
@@ -226,6 +234,25 @@ it("leaves room around a public introduction without crossing nearby content or 
       expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject(tight);
     }
   });
+});
+
+it("keeps the exact crop when a nearby button paints outside its measured box", async () => {
+  for (const path of ["/outline", "/outer-outline", "/shadow", "/filter"]) {
+    await withPublicPage(path, async (view, browser) => {
+      const title = view.captureRegions?.find(({ role }) => role === "heading");
+      const frame = contentFrame(view, "overview", true);
+      if (!title || !frame) throw new Error("expected an introduction");
+      const edge = title.bounds.x + title.bounds.width;
+      // Even a button outside the proposed 16px margin can paint into it.
+      expect(view.captureControls).toMatchObject([{ x: edge + (path === "/outer-outline" ? 17.5 : 7.5) }]);
+      const shot = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId, browser), {
+        approvalGranted: false, captureAllowed: true,
+      });
+      if (!shot.ok) throw new Error(shot.message);
+      const { x, width } = shot.artifact.provenance.bounds;
+      expect(x + width, path).toBe(edge);
+    });
+  }
 });
 
 it("keeps unreferenced content and generated paint outside a public retake", async () => {

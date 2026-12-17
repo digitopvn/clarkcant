@@ -110,6 +110,10 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
   // Generated boxes have no DOM client rects. Include their owning node and resolved layout properties,
   // even when the host has no box of its own (display: contents).
   const generated = [];
+  function paintsOutsideBox(style) {
+    return style.outlineStyle !== "none" || style.boxShadow !== "none" || style.textShadow !== "none" ||
+      style.filter !== "none" || style.backdropFilter !== "none";
+  }
   const properties = [
     "content", "display", "visibility", "position", "top", "right", "bottom", "left",
     "width", "height", "box-sizing", "margin", "padding", "border-width",
@@ -173,9 +177,7 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
           // boxes are harmless, but any possible paint disables extra space for a retake.
           if (publicDocument && (style.content !== '""' || style.backgroundImage !== "none" ||
               style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.borderWidth !== "0px" ||
-              style.borderImageSource !== "none" || style.outlineStyle !== "none" ||
-              style.boxShadow !== "none" || style.filter !== "none" || style.backdropFilter !== "none" ||
-              style.display === "list-item")) generatedPaint = true;
+              style.borderImageSource !== "none" || paintsOutsideBox(style) || style.display === "list-item")) generatedPaint = true;
         }
         const ref = node.getAttribute("${REF_ATTRIBUTE}");
         if (ref && /^el_[a-z0-9]{1,20}_[0-9]{1,3}$/.test(ref)) {
@@ -237,7 +239,10 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
     const neighbors = [];
     for (const [node, fragments] of rendered) {
       for (const rect of fragments) {
-        if (rect.left >= right + margin || rect.right < x - margin || rect.top >= bottom + margin || rect.bottom < y - margin) continue;
+        // Also check neighbors just outside the proposed margin. Their effects have no
+        // measurable client rectangle, so never infer safe space from their border box.
+        if (rect.left >= right + 2 * margin || rect.right < x - 2 * margin ||
+            rect.top >= bottom + 2 * margin || rect.bottom < y - 2 * margin) continue;
         if (!rect.width || !rect.height) {
           if (node.nodeType === Node.ELEMENT_NODE && node.matches("canvas, video")) return;
           continue;
@@ -254,6 +259,8 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
           if (!text && element.matches('div[aria-hidden="true"]') && getComputedStyle(element).pointerEvents === "none" &&
               rect.left <= 0 && rect.top <= 0 && rect.right >= innerWidth && rect.bottom >= innerHeight) continue;
         }
+        if (paintsOutsideBox(getComputedStyle(element))) return;
+        if (rect.left >= right + margin || rect.right <= x - margin || rect.top >= bottom + margin || rect.bottom <= y - margin) continue;
         // A fragment crossing an edge already has pixels in the crop. Its visible
         // continuation cannot be separated from the requested content reliably.
         if (rect.left < right && rect.right > x && rect.top < bottom && rect.bottom > y) return;
