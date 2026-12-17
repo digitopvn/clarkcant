@@ -8,7 +8,7 @@ import { getProject, migrate, openDatabase, searchProjects, upsertProject, type 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { projectAliases } from "../src/project-aliases.ts";
-import { indexDirectoryPath, markProjectUsed, refreshProjectIndex, type ProjectFinderDeps } from "../src/project-finder.ts";
+import { indexDirectoryPath, markProjectUsed, refreshProjectIndex, resolveCommandFolder, type ProjectFinderDeps } from "../src/project-finder.ts";
 
 const at = instantSchema.parse("2026-12-16T02:00:00.000Z");
 let root: string;
@@ -43,6 +43,17 @@ function register(name: string) {
 }
 
 describe("local project aliases", () => {
+  it("accepts only the full current alias when choosing a command directory", async () => {
+    const project = register("WestLab");
+    const alias = "Đám Mây";
+    expect(projectAliases(deps, project, { kind: "add", alias }).ok).toBe(true);
+    expect(await resolveCommandFolder(deps, "Mây")).toMatchObject({ status: "ask" });
+    expect(await resolveCommandFolder(deps, alias)).toMatchObject({ status: "resolved", cwd: project.path });
+    renameSync(project.path, join(root, "previous"));
+    mkdirSync(join(project.path, ".git"), { recursive: true });
+    expect(await resolveCommandFolder(deps, alias)).toMatchObject({ status: "ask" });
+  });
+
   it("keeps additions during a full scan and removals during incremental reindexing", async () => {
     const project = register("WestLab");
     markProjectUsed(deps, project.projectId);

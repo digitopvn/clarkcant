@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +17,7 @@ import { type JevConfig, type JevTransport, createJevBudget } from "../src/jev-s
 import { createModelTurn, SHOW_VIEW_TOOL } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
-import { indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
+import { indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
@@ -532,7 +532,107 @@ describe("the model turn applies the plan through the adapter", () => {
     }
   });
 
-  it.each(["run_command", "terminal_open"])("keeps a pending or missing %s folder inside the approved lookup", async (name) => {
+  it("does not choose an approximate command folder or reinterpret a displayed location under home", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clark-command-folder-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "command folders" });
+    try {
+      const home = join(root, "home");
+      const approved = join(root, "approved");
+      const archive = join(approved, "Archive-notes");
+      const projects = { ...services.projects, roots: () => [home, approved], home: () => home };
+      mkdirSync(home);
+      mkdirSync(archive, { recursive: true });
+      writeFileSync(join(archive, "package.json"), "{}");
+      expect.soft(await resolveCommandFolder(projects, "Archive")).toMatchObject({
+        status: "ask", options: ["Archive-notes"],
+      });
+      expect(await resolveCommandFolder(projects, "Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, archive)).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, "dự án Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      expect(await resolveCommandFolder(projects, "Archive-notes or Missing")).toMatchObject({ status: "ask" });
+      expect(await resolveCommandFolder(projects, "in Archive-notes or Missing")).toMatchObject({ status: "ask" });
+      expect.soft(await resolveCommandFolder(projects, "~/Archive-notes")).toMatchObject({ status: "resolved", cwd: archive });
+      const exact = join(approved, "Archive");
+      mkdirSync(exact);
+      expect(indexDirectoryPath(projects, exact).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "Archive")).toMatchObject({ status: "resolved", cwd: exact });
+      const tools = join(approved, "Tools");
+      mkdirSync(tools);
+      expect(indexDirectoryPath(projects, tools).ok).toBe(true);
+      expect(await resolveCommandFolder(projects, "project Tools")).toMatchObject({ status: "resolved", cwd: tools });
+      expect.soft(await resolveCommandFolder(projects, "project Tools for Teams")).toMatchObject({ status: "ask" });
+      expect.soft(await resolveCommandFolder(projects, "dự án Tools trên máy khác")).toMatchObject({ status: "ask" });
+      const team = join(approved, "Tools for Teams");
+      const letter = join(approved, "A");
+      mkdirSync(team);
+      mkdirSync(letter);
+      expect(indexDirectoryPath(projects, team).ok).toBe(true);
+      expect(indexDirectoryPath(projects, letter).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "project A")).toMatchObject({ status: "resolved", cwd: letter });
+      renameSync(tools, join(home, "moved"));
+      expect.soft(await resolveCommandFolder(projects, "Tools for Teams")).toMatchObject({ status: "resolved", cwd: team });
+      const spaced = join(approved, "Cedar team");
+      mkdirSync(spaced);
+      expect(indexDirectoryPath(projects, spaced).ok).toBe(true);
+      for (const where of ["~/Cedar team", '"~/Cedar team"', spaced]) {
+        expect(await resolveCommandFolder(projects, where)).toMatchObject({ status: "resolved", cwd: spaced });
+      }
+      const second = join(home, "Archive-notes");
+      mkdirSync(second);
+      expect(indexDirectoryPath(projects, second).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "~/Archive-notes")).toMatchObject({ status: "ask" });
+      expect(await resolveCommandFolder(projects, "Archive-notes")).toMatchObject({ status: "ask", options: [] });
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("runs in the exact named folder on a voice turn even with a similar search result", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clark-where-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "command target" });
+    try {
+      const approved = join(root, "approved");
+      const projects = { ...services.projects, roots: () => [approved] };
+      for (const folder of ["Archive-notes", "Archive"]) {
+        const path = join(approved, folder);
+        mkdirSync(path, { recursive: true });
+        expect(indexDirectoryPath(projects, path).ok).toBe(true);
+      }
+      const { search, conductor } = services;
+      const command = `node -e "process.stdout.write('folder=' + require('node:path').basename(process.cwd()) + '!')"`;
+      const adapter = new CountingAdapter({ script: [{
+        callTool: { name: "run_command", params: { command, where: "Archive" } }, reply: "Done",
+      }] });
+      const turn = await createModelTurn({
+        env: ENV, cwd: approved, adapter,
+        extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
+          search, projects, beginProjectLookup, commandsForbidden, roots: projects.roots,
+          command: {
+            autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+            fallbackCwd: () => approved, newId: () => conductor.newId("run"),
+          },
+          resolveFolder: (intent) => resolveCommandFolder(projects, intent),
+        }),
+      });
+      const results: string[] = [];
+      await turn!.answer({
+        ...message, text: "Run the folder check in Archive", messageId: "m1",
+        onEvent: (event) => { if (event.type === "tool-end") results.push(event.result); },
+      });
+      expect(results).toHaveLength(1);
+      expect(results[0]).toContain("folder=Archive!");
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["run_command", "terminal_open"].flatMap((name) => [
+    { name, where: "UnknownCheckout", channel: "voice" as const },
+    { name, where: "Archive", channel: "voice" as const },
+    { name, where: "Archive", channel: "chat" as const },
+  ]))("keeps an unresolved $name folder $where inside the approved lookup on $channel", async ({ name, where, channel }) => {
     const root = mkdtempSync(join(tmpdir(), "clark-where-"));
     const services = bootNodeServices({ dataDir: join(root, "node"), label: "folder scope" });
     try {
@@ -541,6 +641,10 @@ describe("the model turn applies the plan through the adapter", () => {
       mkdirSync(approved);
       mkdirSync(other);
       writeFileSync(join(other, "outside-marker.txt"), "marker");
+      if (where === "Archive") {
+        mkdirSync(join(approved, "Archive-notes"));
+        writeFileSync(join(approved, "Archive-notes", "package.json"), "{}");
+      }
       const projects = { ...services.projects, roots: () => [approved] };
       const scan = { name: "search_files", params: { query: "outside-marker", namesOnly: true } };
       const { search, conductor, terminals } = services;
@@ -549,7 +653,7 @@ describe("the model turn applies the plan through the adapter", () => {
         override async prompt(sessionId: string, text: string) {
           if (!this.promptsFor(sessionId).length) {
             await Promise.all([
-              this.callTool(sessionId, name, { where: "UnknownCheckout", command: "git status" }),
+              this.callTool(sessionId, name, { where, command: "git status" }),
               this.callTool(sessionId, scan.name, scan.params),
             ]);
           }
@@ -568,11 +672,7 @@ describe("the model turn applies the plan through the adapter", () => {
             autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
             fallbackCwd: () => approved, newId: () => conductor.newId("run"),
           },
-          resolveFolder: async (intent) => {
-            const result = await resolveProject(projects, { intent });
-            if (result.status !== "ask-for-directory") throw new Error("Expected an empty project index");
-            return { status: "ask", message: result.question, options: [] };
-          },
+          resolveFolder: (intent) => resolveCommandFolder(projects, intent),
           terminals: { registry: terminals, newId: conductor.newId, conversationId: message.conversationId },
         }),
       });
@@ -582,7 +682,7 @@ describe("the model turn applies the plan through the adapter", () => {
         if (event.type === "tool-start") started.push(event.name);
         if (event.type === "tool-end") results.push(event.result);
       };
-      await turn!.answer({ ...message, text: "Check status in UnknownCheckout", channel: "voice", messageId: "m1", onEvent });
+      await turn!.answer({ ...message, text: "Check status in " + where, channel, messageId: "m1", onEvent });
       expect(scans).toBe(0);
       expect(started).toEqual([name]);
       expect(results[0]).toMatch(/thư mục|Không mở được terminal/u);

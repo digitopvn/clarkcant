@@ -412,6 +412,7 @@ export interface RefreshOutcome {
 }
 
 const INDEX_ROW_LIMIT = 10_000;
+const PROJECT_PROBE_LIMIT = 64;
 
 /** Refresh the index. Incremental by directory mtime unless `full` is set. */
 export async function refreshProjectIndex(
@@ -559,7 +560,7 @@ function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery):
 } {
   const limit = input.limit ?? 8;
   const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
-  const probeLimit = Math.max(64, window);
+  const probeLimit = Math.max(PROJECT_PROBE_LIMIT, window);
   const roots = deps.roots();
   const available: CandidateMatch[] = [];
   type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
@@ -1034,6 +1035,61 @@ export async function resolveProject(
     return chosen === undefined ? pick(asked.id, "rank") : resolve(chosen, "rank");
   }
   return { status: "clarify", question: asked.question, options: asked.options };
+}
+
+/** A command can run immediately. Only a verified folder can release the turn's lookup guard. */
+export async function resolveCommandFolder(deps: ProjectFinderDeps, intent: string) {
+  const ask = (options: string[] = [], message = "Bạn muốn dùng thư mục được phép nào?") => {
+    // Different roots can show the same relative label. A reply could not bind it to one folder.
+    if (options.some((label) => !indexedFolderOption(deps, label))) {
+      return { status: "ask", message: "Bạn cho biết đường dẫn chính xác đến thư mục cần dùng nhé.", options: [] } as const;
+    }
+    return { status: "ask", message, options } as const;
+  };
+  const location = intent.trim().replace(/^(["'])(.+)\1$/u, "$2");
+  const name = location.replace(/^(?:(?:in (?:the )?)?(?:project|repository|repo)|(?:trong )?(?:dự án|kho git))\s+/iu, "");
+  const matches = (project: ProjectRecord) => matchesProjectName(project, location) || matchesProjectName(project, name);
+  const choose = (id: string, byName: boolean) => {
+    const checked = verifyProject(deps, id);
+    if (!checked.ok) return ask([], checked.message);
+    if (byName && !matches(checked.project)) return ask();
+    return { status: "resolved", cwd: checked.project.path, relPath: relativePaths(deps, checked.project.path) } as const;
+  };
+
+  // In find_project results ~/ means an indexed location under an approved root, even when home is also a root.
+  if (location.startsWith("~")) {
+    const folder = indexedFolder(deps, location, false);
+    return folder ? choose(folder.projectId, false) : ask();
+  }
+  if (looksLikePath(location)) {
+    const indexed = indexDirectoryPath(deps, location);
+    return indexed.ok ? choose(indexed.projectId, false) : ask([], indexed.message);
+  }
+  if (!location || location.length > 300 || redactSecrets(location) !== location || pathFromIntent(location)) return ask();
+
+  // Use full names and current aliases before considering search rank. Suggestions can crowd out a
+  // namesake, and full-text search may discard a short name or match only part of a longer one.
+  const lookup = () => {
+    const rows = listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT + 1);
+    if (rows.length > INDEX_ROW_LIMIT) return ask();
+    const named = rows.filter(matches);
+    if (named.length > PROJECT_PROBE_LIMIT) return ask();
+    const exact = named.flatMap(({ projectId }) => {
+      const checked = verifyProjectLocation(deps, projectId);
+      return checked.ok && matches(checked.project) ? [checked.project] : [];
+    });
+    if (exact.length === 1 && exact[0]) return choose(exact[0].projectId, true);
+    if (exact.length) return ask(exact.slice(0, 5).map((item) => relativePaths(deps, item.path)));
+
+    const { candidates, recovery } = currentProjectCandidates(deps, { query: location });
+    if (recovery) return ask(recovery.status === "clarify" ? recovery.options : []);
+    if (candidates.length) return ask(candidates.slice(0, 5).map((item) => item.relPath));
+    return undefined;
+  };
+  const cached = lookup();
+  if (cached) return cached;
+  const scan = await refreshProjectIndex(deps, { full: false });
+  return scan.truncated || scan.stoppedEarly ? ask() : lookup() ?? ask();
 }
 
 /** Record a use, which is what makes recent-use a real signal on the next question. */

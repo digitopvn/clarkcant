@@ -184,13 +184,13 @@ export function createTerminalTools(
       "in it and use full-screen programs. Optionally put a command on its prompt: with `run: true` it is run when " +
       "this node's execution policy allows it, otherwise it is only prefilled and the user presses Enter. Use this " +
       "when the user wants a terminal, a shell, or to watch/interact with a command; use run_command for a one-shot " +
-      "command whose output you only need to read.",
+      "command whose output you only need to read. Pass a known full project name or saved alias directly in `where`.",
     parameters: {
       type: "object",
       additionalProperties: false,
       properties: {
         cwd: { type: "string", description: "An exact directory, when you know it." },
-        where: { type: "string", description: "Where to open it, in your own words; sent to the project finder." },
+        where: { type: "string", description: "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root." },
         title: { type: "string", description: "A short title for the card." },
         command: { type: "string", description: "A command to put on the prompt." },
         run: { type: "boolean", description: "Run `command` instead of only prefilling it. Defaults to false." },
