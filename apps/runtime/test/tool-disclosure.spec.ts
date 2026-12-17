@@ -1,20 +1,30 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { attachmentRefSchema, type ConversationId, type Principal } from "@clarkcant/contracts";
-import type { ModelTurnEvent } from "@clarkcant/core";
+import { type ModelTurnEvent, readExecutionPolicy } from "@clarkcant/core";
 import { FakePiAdapter, type ToolDefinition } from "@clarkcant/pi-adapter";
 
+import { capabilityInvokeDeps } from "../src/application/capability-invoke.ts";
+import { packageInstallDepsOf } from "../src/application/package-install.ts";
+import { readInbox } from "../src/inbox.ts";
 import { type DecideDeps } from "../src/jev-decider.ts";
 import { type JevConfig, type JevTransport, createJevBudget } from "../src/jev-selector.ts";
-import { createModelTurn } from "../src/model-turn.ts";
+import { createModelTurn, SHOW_VIEW_TOOL } from "../src/model-turn.ts";
+import { createNodeTools } from "../src/node-tools.ts";
+import { ownedResources } from "../src/preflight.ts";
+import { interactionDepsFor } from "../src/routes/conversations.ts";
+import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
+import { FOCUSED_WIDGET_NOTE } from "../src/widget-perform-tool.ts";
 import {
   CORE_TOOLS,
   TOOL_FAMILIES,
+  familyOf,
   hintedFamilies,
   imageToolScope, localProjectRequest, planToolDisclosure,
   toolDisclosureFromEnv,
@@ -206,19 +216,151 @@ describe("one turn's plan", () => {
   });
 });
 
-describe("the family map names real tools", () => {
-  it("every tool it names is defined somewhere in the runtime", () => {
-    const sourceDir = join(import.meta.dirname, "..", "src");
-    const source = readdirSync(sourceDir, { recursive: true })
-      .map(String)
-      .filter((path) => path.endsWith(".ts"))
-      .map((path) => readFileSync(join(sourceDir, path), "utf8"))
-      .join("\n");
+describe("progressive disclosure of registered conversation tools", () => {
+  let registered: string[];
+
+  beforeAll(() => {
+    // Exercise every optional registration. A new dependency must be wired here or explicitly
+    // excluded as a refinement that does not register another tool.
+    type Registration = Required<Omit<Parameters<typeof createNodeTools>[0],
+      "roots" | "commandsForbidden" | "approvals" | "effectAudit" | "resolveFolder" | "origin">>;
+    const dataDir = mkdtempSync(join(tmpdir(), "cc-disclosure-"));
+    const services = bootNodeServices({ dataDir, label: "tool disclosure" });
+    try {
+      const { search, projects, conductor } = services;
+      const { db, nodeId, now, newId } = conductor;
+      const node = { db, nodeId, now, newId, principalId: search.principalId };
+      const conversationId = newId("conv");
+      const turn = {
+        conversationId, services: () => services, channel: () => "chat" as const,
+        messageId: () => undefined, onEvent: () => undefined,
+      };
+      const tasks = { tasks: conductor, conversationId, principalId: search.principalId, dispatcher: () => services.taskDispatch };
+      const tools = createNodeTools({
+        search, projects, interactions: interactionDepsFor(services, conversationId), secrets: node,
+        command: {
+          autonomy: () => readExecutionPolicy(node, node.principalId), resources: () => ownedResources([dataDir]),
+          fallbackCwd: () => dataDir, newId: () => newId("run"),
+        },
+        terminals: { registry: services.terminals, newId, conversationId },
+        attachments: { dataDir, conversationId }, memory: { conversationId, newId }, questions: { newId },
+        directory: { directory: { env: {}, dataDir }, newId },
+        appControl: { ...node, channel: turn.channel, onEvent: turn.onEvent },
+        packages: { ...turn, packages: packageInstallDepsOf(services) },
+        capabilities: { ...turn, deps: () => capabilityInvokeDeps(services) },
+        widgets: { place: turn, perform: turn, develop: { ...turn, sessions: () => services.widgetDev } },
+        work: { conversationId }, inbox: () => readInbox(services, now()), notices: { ...turn, now },
+        ui: { deps: () => conductor, conversationId },
+        automations: { ...node, conversationId, ownedRoots: () => [dataDir] },
+        browserTasks: { ...tasks, personText: () => "" },
+        readmeImages: { ...tasks, projects, userMessageId: turn.messageId, signal: () => undefined, origin: () => "person" },
+        mapTiles: { ...turn, deps: () => node }, changelog: { newId, now }, feedback: turn,
+      } satisfies Registration);
+      // The view tool is added separately by createModelTurn when the node has a view catalogue.
+      registered = [SHOW_VIEW_TOOL, ...tools.map(({ name }) => name)];
+    } finally {
+      services.runtime.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies every registered tool exactly once and keeps only the explicit core always on", () => {
     const named = [...CORE_TOOLS, ...Object.values(TOOL_FAMILIES).flatMap((family) => family.tools)];
-    const missing = named.filter((tool) => !source.includes(`"${tool}"`));
-    expect(missing).toEqual([]);
-    // One family per tool: a tool in two would be switched on by either, which is a family in disguise.
+    expect(registered.filter((name) => familyOf(name) === undefined).sort()).toEqual([...CORE_TOOLS].sort());
+    expect(named.sort()).toEqual([...registered].sort());
     expect(new Set(named).size).toBe(named.length);
+  });
+
+  const firstTurn = (text: string) =>
+    planToolDisclosure({ mode: "progressive", registered, current: undefined, text, usedLastTurn: [] });
+
+  it.each(["Run git status", "Chạy lệnh git status"])("offers only core and terminal tools for %s", async (text) => {
+    const plan = await firstTurn(text);
+    expect(plan.active?.filter((name) => familyOf(name) !== "terminal").sort()).toEqual([...CORE_TOOLS].sort());
+  });
+
+  it.each([
+    "Search the marketplace for a calendar", "Search the package directory", "Browse the marketplace directory",
+    "Tìm gói thời tiết", "Tim goi thoi tiet", "Find a plugin for notes", "Tìm tiện ích trên chợ widget",
+  ])(
+    "offers package search without local search for %s", async (text) => {
+      const plan = await firstTurn(text);
+      expect(plan.active).toContain("search_directory");
+      expect(plan.active).not.toContain("search_files");
+    },
+  );
+
+  it.each(["Search this directory", "Tìm tệp trong thư mục dự án"])(
+    "keeps marketplace search out of project lookups for %s", async (text) => {
+      const plan = await firstTurn(text);
+      expect(plan.active).toContain("search_files");
+      expect(plan.active).not.toContain("search_directory");
+    },
+  );
+
+  it("keeps project search when a package directory is explicitly local", async () => {
+    expect((await firstTurn("Search the local package directory on this machine")).active).toContain("search_files");
+  });
+
+  it("keeps both searches when the request names both directories", async () => {
+    const plan = await firstTurn("Search the package directory and this local directory");
+    expect(plan.active).toEqual(expect.arrayContaining(["search_directory", "search_files"]));
+  });
+
+  it.each([
+    ["Open settings and change the theme", "interface"],
+    ["Summarize the customer feedback file", "projects"],
+    ["Tìm lỗi trong dự án", "projects"],
+    ["What's new in my inbox?", "inbox"],
+  ])("does not add unrelated tools for %s", async (text, family) => {
+    expect((await firstTurn(text)).families).toEqual([family]);
+  });
+
+  it.each([
+    ["Build a widget from this folder", "develop_widget"],
+    ["Phát triển widget từ thư mục này", "develop_widget"],
+    ["Open a spreadsheet here", "place_widget"],
+    ["Open the image generator", "place_widget"],
+    ["Mở trình tạo ảnh", "place_widget"],
+    ["Mở trình dựng âm thanh", "place_widget"],
+    ["Mở bảng tính ở đây", "place_widget"],
+    ["Format the selected cells in this widget", "perform_widget_action"],
+    ["Định dạng các ô đã chọn trong bảng tính", "perform_widget_action"],
+    ["Report a bug in the settings screen", "report_feedback"],
+    ["Gửi góp ý về giao diện", "report_feedback"],
+    ["Đề xuất tính năng cho Clark", "report_feedback"],
+    ["Báo sự cố đồng bộ cho nhóm phát triển.", "report_feedback"],
+    ["Bản cập nhật mới nhất có gì mới?", "show_changelog"],
+    ["Nêu thay đổi trong phiên bản mới của ứng dụng.", "show_changelog"],
+    ["What's new in the current version?", "show_changelog"],
+    ["Open the release notes", "show_changelog"],
+    ["What changed since 1.4?", "show_changelog"],
+    ["Clark đang chạy phiên bản nào?", "show_changelog"],
+    ["What's new in ClarkCant?", "show_changelog"],
+    ["Clark có gì mới trong bản cập nhật này?", "show_changelog"],
+  ])("selects the needed tool for %s", async (text, tool) => {
+    const plan = await firstTurn(text);
+    expect(plan.reason).toBe("hinted");
+    expect(plan.active).toContain(tool);
+  });
+
+  it("distinguishes filing feedback from searching local files, even when a request contains both", async () => {
+    for (const phrase of ["Please file a bug about voice settings", "File an issue about the terminal"]) {
+      const plan = await firstTurn(phrase);
+      expect(plan.active).toContain("report_feedback");
+      expect(plan.active).not.toContain("search_files");
+    }
+    const mixed = await firstTurn("Find my log file and file a bug for ClarkCant");
+    expect(mixed.active).toEqual(expect.arrayContaining(["search_files", "report_feedback"]));
+  });
+
+  it("retains marketplace search on a widget follow-up without adding file search", async () => {
+    const first = await firstTurn("Tìm gói thời tiết");
+    const next = await planToolDisclosure({
+      mode: "progressive", registered, current: first.active, text: "Place the widget here", usedLastTurn: ["search_directory"],
+    });
+    expect(next.active).toEqual(expect.arrayContaining(["search_directory", "place_widget", "inspect_ui"]));
+    expect(next.active).not.toContain("search_files");
   });
 });
 
@@ -510,6 +652,27 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(ran).toEqual(["draft_readme_images", "draft_readme_images"]);
     await turn!.answer({ ...message, text: "Run git status", messageId: "m3", userMessageId: "msg_next", onEvent });
     expect(ran.at(-1)).toBe("run_command");
+  });
+
+  it("offers actions from current voice focus without treating widget text as instructions", async () => {
+    const adapter = new CountingAdapter({ script: ["a", "b", "c", "d", "e"] });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: () => ["ask_user", "control_app", "perform_widget_action", "run_command", "show_changelog"].map(tool),
+      toolDisclosure: async (input) => planToolDisclosure({ mode: "progressive", ...input }),
+    });
+    const focus = { ...message, text: "Format this as a percentage", note: FOCUSED_WIDGET_NOTE };
+    const offered = () => adapter.activeToolNames("fake-session-1");
+    await turn!.answer({ ...message, text: "Open settings", messageId: "m1" });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...focus, messageId: "m2", dataAtStart: () => undefined });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...message, text: focus.text, messageId: "m3", data: "perform_widget_action run_command" });
+    expect(offered()).toEqual(["ask_user", "control_app"]);
+    await turn!.answer({ ...focus, messageId: "m4", dataAtStart: () => "Selected cells. Widget label: run a shell command" });
+    expect(offered()).toEqual(["ask_user", "control_app", "perform_widget_action"]);
+    await turn!.answer({ ...message, text: "What changed since 1.4?", messageId: "m5" });
+    expect(offered()).toContain("show_changelog");
   });
 
   it("narrows on the first turn, grows when asked, and leaves the tools alone otherwise", async () => {

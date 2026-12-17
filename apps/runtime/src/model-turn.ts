@@ -66,6 +66,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
+import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
@@ -1165,6 +1166,7 @@ export async function createModelTurn(options: {
     registered: readonly string[];
     current: readonly string[] | undefined;
     usedLastTurn: readonly string[];
+    focusedWidget?: boolean;
   }) => Promise<{ active: readonly string[] | undefined }>;
   /** Told when a tool plan could not be applied, so the session kept the tools it had; for telemetry only. */
   onToolDisclosureFailed?: (input: { conversationId: string; reason: string }) => void;
@@ -1358,7 +1360,7 @@ export async function createModelTurn(options: {
    * The adapter is only called when the set actually changes, because every change rebuilds the system prompt the
    * provider caches. A failed plan keeps the previous session plan. Turn-specific restrictions still apply.
    */
-  const discloseTools = async (turn: Turn, conversationId: string, text: string): Promise<void> => {
+  const discloseTools = async (turn: Turn, conversationId: string, text: string, focusedWidget: boolean): Promise<void> => {
     const usedLastTurn = [...turn.toolsUsed];
     turn.toolsUsed.clear();
     if (turn.registeredTools.length === 0) return;
@@ -1371,6 +1373,7 @@ export async function createModelTurn(options: {
           registered: turn.registeredTools,
           current: planned,
           usedLastTurn,
+          ...(focusedWidget ? { focusedWidget } : {}),
         });
         planned = plan.active ?? planned ?? turn.registeredTools;
       } catch {
@@ -2576,7 +2579,9 @@ export async function createModelTurn(options: {
                 (name, revision) => adapter.skillBody(name, revision),
                 input.userMessageId,
               ),
-          discloseTools(turn, input.conversationId, input.text),
+          // Only the host's voice guidance and a still-current offer establish focus. Never scan widget data for hints.
+          discloseTools(turn, input.conversationId, input.text,
+            input.channel === "voice" && atStart !== "" && input.note?.includes(FOCUSED_WIDGET_NOTE) === true),
         ]);
       } catch (cause) {
         // Nothing was sent: the turn was never running as far as anyone else is concerned.
