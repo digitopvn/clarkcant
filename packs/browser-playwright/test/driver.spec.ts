@@ -180,7 +180,7 @@ function action(driver: BrowserDriver, overrides: ActionOverrides): AutomationAc
 async function withFixture<T>(
   fn: (context: { driver: BrowserDriver; observation: Observation }) => Promise<T>,
   path = "",
-  display: { reducedMotion?: boolean; deviceScaleFactor?: number } = {},
+  { startLease = true, ...display }: { reducedMotion?: boolean; deviceScaleFactor?: number; startLease?: boolean } = {},
 ): Promise<T> {
   const created = createDriver({
     ...display,
@@ -193,7 +193,7 @@ async function withFixture<T>(
 
   const driver = created.driver;
   try {
-    driver.startLease();
+    if (startLease) driver.startLease();
     const navigated = await driver.act(
       action(driver, { observationId: "obs_none", operation: "navigate", arguments: { url: origin + path } }),
       { approvalGranted: false },
@@ -479,6 +479,17 @@ describe("in-memory browser capture", () => {
     }, path);
   });
 
+  it("does not give an unleased browser capture authority when takeover ends", async () => {
+    await withFixture(async ({ driver }) => {
+      driver.setHumanTakeover(true);
+      driver.setHumanTakeover(false);
+      const capture = async () => driver.captureArtifact(screenshot(driver, (await driver.observe()).observation), allowed);
+      expect(await capture()).toMatchObject({ ok: false, status: "refused" });
+      driver.startLease();
+      expect((await capture()).ok).toBe(true);
+    }, path, { startLease: false });
+  });
+
   it("rejects unobserved elements, malformed or clipped rectangles, and arbitrary Playwright options", async () => {
     await withFixture(async ({ driver, observation }) => {
       const rectangle = { kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: 10, height: 10 };
@@ -687,16 +698,76 @@ describe("local stop and human takeover outrank a plan (T59)", () => {
     });
   });
 
-  it("refuses input while a human has takeover", async () => {
-    await withFixture(async ({ driver }) => {
+  it("refuses input and all page reads while a human has takeover, then requires fresh references", async () => {
+    await withFixture(async ({ driver, observation }) => {
+      const click = action(driver, {
+        observationId: observation.observationId, arguments: { elementRef: observation.elementRefs[0] },
+      });
+      const navigation = action(driver, {
+        observationId: "obs_none", operation: "navigate", arguments: { url: origin + "/capture" },
+      });
+      expect((await driver.capturePreview()).bytes.length).toBeGreaterThan(0);
       driver.setHumanTakeover(true);
-      const { observation } = await driver.observe();
-      const result = await driver.act(
-        action(driver, { observationId: observation.observationId, arguments: { elementRef: observation.elementRefs[0] } }),
-        { approvalGranted: true },
-      );
+      const result = await driver.act(click, { approvalGranted: true });
       expect(result.status).toBe("refused");
       expect(result.message).toContain("takeover");
+      const reads = await Promise.allSettled([
+        driver.findRefByName(observation, "Continue"), driver.capturePreview(), driver.observe(),
+      ]);
+      expect(reads.map((read) => read.status)).toEqual(["rejected", "rejected", "rejected"]);
+
+      driver.setHumanTakeover(false);
+      await expect(driver.findRefByName(observation, "Continue")).rejects.toThrow(/observe again/);
+      expect((await driver.act(click, { approvalGranted: true })).status).toBe("refused");
+      expect((await driver.act(navigation, { approvalGranted: true })).status).toBe("refused");
+      const renewed = { ...navigation, leaseEpoch: driver.leaseEpoch };
+      expect((await driver.act(renewed, { approvalGranted: true })).status).toBe("refused");
+      const fresh = await driver.observe();
+      expect(fresh.url).toBe(origin + "/");
+      expect(await driver.findRefByName(fresh.observation, "Continue")).toBe(fresh.observation.elementRefs[0]);
+      expect((await driver.capturePreview()).bytes.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("discards pending reads across a handoff, lease renewal or Stop", async () => {
+    await withFixture(async ({ driver }) => {
+      for (const change of ["handoff", "renew", "stop"]) {
+        const { observation } = await driver.observe();
+        const pending = Promise.allSettled([
+          driver.findRefByName(observation, "Continue"), driver.capturePreview(), driver.observe(),
+        ]);
+        const text = driver.act(action(driver, {
+          observationId: observation.observationId, operation: "read-dom",
+        }), { approvalGranted: false });
+        if (change === "handoff") {
+          driver.setHumanTakeover(true);
+          driver.setHumanTakeover(false);
+        } else if (change === "renew") driver.startLease();
+        else driver.stop("stop");
+        const [reads, result] = await Promise.all([pending, text]);
+        expect(reads.map((read) => read.status)).toEqual(["rejected", "rejected", "rejected"]);
+        expect(result.status).toBe("refused");
+        expect(result.message).not.toContain("Fixture");
+      }
+      await expect(driver.observe()).rejects.toThrow(/stop/);
+      await expect(driver.capturePreview()).rejects.toThrow(/stop/);
+    });
+  });
+
+  it("never sends a navigation interrupted by takeover or planned under a previous lease", async () => {
+    await withFixture(async ({ driver }) => {
+      const navigation = () => action(driver, {
+        observationId: "obs_none", operation: "navigate", arguments: { url: origin + "/capture" },
+      });
+      const pending = driver.act(navigation(), { approvalGranted: false });
+      driver.setHumanTakeover(true);
+      driver.setHumanTakeover(false);
+      expect((await pending).status).toBe("refused");
+      const stale = navigation();
+      driver.startLease();
+      expect((await driver.act(stale, { approvalGranted: false })).status).toBe("refused");
+      expect((await driver.observe()).url).toBe(origin + "/");
+      expect((await driver.act(navigation(), { approvalGranted: false })).status).toBe("applied");
     });
   });
 });

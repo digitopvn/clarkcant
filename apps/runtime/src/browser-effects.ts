@@ -19,15 +19,14 @@ import type { NodeServices } from "./services.ts";
  * driver acts, and settled on what the driver reported:
  *
  *   - `applied` confirms it, `failed` and `refused` say it did not happen;
- *   - `unknown` (a timeout) marks it unknown, which moves the task to `uncertain` in the same write, and leaves one
+ *   - `unknown` (a timeout or interrupted input) moves the task to `uncertain` in the same write, and leaves one
  *     notice in the inbox under the task's own key — the same notice, with the same "It took effect" / "It did not take
  *     effect" answer, a command that timed out leaves.
  *
  * Once a task has an unknown effect, no later consequential action or click of it is handed to the driver: whether the
- * first one landed decides whether the second would do it twice. A non-consequential action (navigate, read, type) is passed
- * straight through — unless the driver reports it sent something all the same (a button a script turned into a
- * submission): that effect is written down after the fact, with the same settlement and the same notice, because an
- * effect nobody classified still happened outside.
+ * first one landed decides whether the second would do it twice. A click or fill that unexpectedly sent something,
+ * or lost control before the driver could tell, is recorded after the fact. An uncertain fill also blocks more
+ * typing until reconciled. Reading and navigating remain available to check the outcome.
  *
  * The task broker (`task-browser.ts`) is the production caller: every click and fill a task's worker asks for goes
  * through here.
@@ -125,6 +124,11 @@ function settleBrowserEffect(ledger: BrowserEffectLedger, effect: EffectRecord, 
   }
 }
 
+/** An interrupted browser may lose observation before the first outbound request can be classified. */
+export function possibleBrowserEffect(result: ActResult): boolean {
+  return result.sentEffect === true || (result.status === "unknown" && result.sentEffect === undefined);
+}
+
 export async function actWithLedger(
   ledger: BrowserEffectLedger,
   driver: BrowserActor,
@@ -136,10 +140,13 @@ export async function actWithLedger(
   },
 ): Promise<ActResult> {
   const act = { approvalGranted: options.approvalGranted };
-  // A click nobody classified can still send something, so while an earlier action's outcome is unknown no click is
-  // handed over at all; reading, filling in and opening a page stay possible, so the task can still look.
-  if (action.consequential || action.operation === "click") {
-    const unknown = effectsForTask(ledger.services.conductor.db, ledger.taskId).find((earlier) => earlier.state === "unknown");
+  const canSubmit = action.consequential || action.operation === "click";
+  if (canSubmit || action.operation === "fill") {
+    // Re-observing assigns new element refs. Comparing digests would let a page auto-submit the same field twice.
+    const unknown = effectsForTask(ledger.services.conductor.db, ledger.taskId).find(
+      (earlier) => earlier.state === "unknown" &&
+        (canSubmit || (earlier.capabilityRef === BROWSER_CAPABILITY && earlier.intent.startsWith("browser fill "))),
+    );
     if (unknown !== undefined) {
       const earlier = unknown.intent.split(" — ")[0] ?? unknown.intent;
       return refused(
@@ -150,9 +157,8 @@ export async function actWithLedger(
   }
   if (!action.consequential) {
     const result = await driver.act(action, act);
-    if (result.sentEffect === true) {
-      // Nobody classified it, and it sent something anyway: the ledger still has to hold it, settled on what came back.
-      // The click already happened, so a ledger that cannot be written is said, never turned into the click's result.
+    if ((action.operation === "click" || action.operation === "fill") && possibleBrowserEffect(result)) {
+      // Input reached the browser. Loss of control cannot establish that a page sent nothing.
       try {
         settleBrowserEffect(ledger, openBrowserEffect(ledger, action, options.press), result);
       } catch (cause) {
