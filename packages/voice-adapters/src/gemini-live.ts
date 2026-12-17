@@ -159,6 +159,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #muted = false;
   #sequence = 0;
   #interrupted = false;
+  #speechRequested = false;
   readonly #utterances = { user: 0, assistant: 0, system: 0 };
   readonly #fragmentCounts = new Map<VoiceRole, number>();
   #audioFramesSent = 0;
@@ -308,6 +309,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     const socket = this.#socket;
     if (socket === undefined || this.#state === "connecting" || text.trim() === "") return;
     socket.send(JSON.stringify(buildTextMessage(text)));
+    this.#speechRequested = true;
   }
 
   /**
@@ -437,12 +439,17 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         // Completion of the interrupted output says nothing about the person still speaking.
         this.#closeUtterance("assistant");
         if (!this.#interrupted) this.#closeUtterance("user");
+        // Even a silent reply must close the gateway's playback permission. A late
+        // completion of interrupted output belongs to the previous request.
+        const requested = this.#speechRequested && !this.#interrupted;
+        if (requested) this.#speechRequested = false;
         this.#interrupted = false;
-        this.#setState("listening");
+        this.#setState("listening", requested);
         return;
       }
       case "interrupted": {
         // Playback can still be draining even if the provider is already listening.
+        this.#speechRequested = false;
         for (const listener of this.#interruptionListeners) listener();
         this.#interrupted = true;
         this.#closeUtterance("assistant");
@@ -473,8 +480,8 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     }
   }
 
-  #setState(next: VoiceState): void {
-    if (this.#state === next) return;
+  #setState(next: VoiceState, repeat = false): void {
+    if (this.#state === next && !repeat) return;
     this.#state = next;
     for (const listener of this.#stateListeners) listener(next);
   }

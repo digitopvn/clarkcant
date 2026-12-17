@@ -481,6 +481,23 @@ describe("a session with a dedicated recognizer", () => {
     expect(client.userLines().filter((line) => line.text === "sửa lỗi stay closer trong use effect")).toEqual([]);
   });
 
+  it("discards a deferred reply at the first dedicated words and still answers the new request", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    live.report("speaking");
+    recognizer.emit("voice-1:s0", "begin", true);
+    await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
+    recognizer.emit("voice-1:s1", "stop", false);
+    live.report("listening");
+    expect(live.spoken).toEqual([]);
+    recognizer.emit("voice-1:s1", "stop Alpha", true);
+    await client.waitFor((control) => control["text"] === "ok 2", "the named request");
+    expect(agent.asked).toEqual(["begin", "stop Alpha"]);
+    expect(live.spoken).toEqual(["ok 2"]);
+  });
+
   it("silences speech on a dedicated final once without swallowing near matches or longer requests", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();

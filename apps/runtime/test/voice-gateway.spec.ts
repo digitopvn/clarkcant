@@ -118,6 +118,11 @@ class FakeAdapter implements VoiceProviderAdapter {
   interrupt(): void {
     this.#onInterrupted?.();
   }
+  startSpeaking(pcm16: Uint8Array): void {
+    // Gemini delivers the first frame before announcing the speaking state.
+    this.sendAudioBack(pcm16);
+    this.#onState?.("speaking");
+  }
   finishSpeaking(): void {
     this.#onState?.("listening");
   }
@@ -1396,6 +1401,89 @@ describe("a spoken sentence the agent answers", () => {
     adapter.emitTranscript(text, "user", false);
     adapter.emitTranscript("", "user", true);
   };
+
+  async function answerDuringProviderSpeech() {
+    const adapter = new FakeAdapter();
+    const requests: string[] = [];
+    const client = await opened({
+      answer: async ({ text }) => {
+        requests.push(text);
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    }, adapter);
+    say(adapter, "first");
+    adapter.startSpeaking(new Uint8Array([1, 2]));
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to first", "the fast answer");
+    return { adapter, client, requests };
+  }
+
+  it("waits out unrequested speech before sending a fast answer and plays only its turn", async () => {
+    const { adapter, client } = await answerDuringProviderSpeech();
+    // Sending text during this turn interrupts it, before the requested audio starts.
+    adapter.sendAudioBack(new Uint8Array([3, 4]));
+    expect(adapter.spoken).toEqual([]);
+    adapter.finishSpeaking();
+    expect(adapter.spoken).toEqual(["answer to first"]);
+    adapter.startSpeaking(new Uint8Array([5, 6]));
+    adapter.sendAudioBack(new Uint8Array([7, 8]));
+    adapter.finishSpeaking();
+    adapter.startSpeaking(new Uint8Array([9, 10]));
+    client.send({ type: "end" });
+    await client.control("ended");
+    expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual([[5, 6], [7, 8]]);
+    expect(adapter.spoken).toEqual(["answer to first"]);
+  });
+
+  it.each(["interruption", "stop", "speech", "activity", "failure", "end"])(
+    "discards a deferred answer on %s even if listening arrives late", async (reason) => {
+      const { adapter, client, requests } = await answerDuringProviderSpeech();
+      if (reason === "interruption") adapter.interrupt();
+      if (reason === "stop") say(adapter, "stop");
+      if (reason === "speech") adapter.emitTranscript("another", "user");
+      if (reason === "activity") adapter.activity({ kind: "start", sample: 16_000 });
+      if (reason === "failure") adapter.loseConnection();
+      if (reason === "end") {
+        client.send({ type: "end" });
+        await client.control("ended");
+      }
+      adapter.finishSpeaking();
+      adapter.startSpeaking(new Uint8Array([3, 4]));
+      if (reason !== "end") {
+        client.send({ type: "end" });
+        await client.control("ended");
+      }
+      expect(requests).toEqual(["first"]);
+      expect(adapter.spoken).toEqual([]);
+      expect(client.received.filter((m) => m.binary)).toEqual([]);
+    },
+  );
+
+  it("reads only the latest answer when two settle during unrequested speech", async () => {
+    const { adapter, client, requests } = await answerDuringProviderSpeech();
+    say(adapter, "second");
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to second", "the new answer");
+    adapter.finishSpeaking();
+    expect(requests).toEqual(["first", "second"]);
+    expect(adapter.spoken).toEqual(["answer to second"]);
+  });
+
+  it("does not defer a late answer over a sentence already in progress", async () => {
+    const adapter = new FakeAdapter();
+    const client = await opened({
+      answer: async ({ text }) => {
+        if (text === "first") adapter.emitTranscript("second", "user");
+        return { reply: `answer to ${text}`, recordedMessages: 1 };
+      },
+    }, adapter);
+    say(adapter, "first");
+    adapter.startSpeaking(new Uint8Array([1, 2]));
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to first", "the late answer");
+    adapter.finishSpeaking();
+    expect(adapter.spoken).toEqual([]);
+    adapter.emitTranscript("", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["text"] === "answer to second", "the new answer");
+    expect(adapter.spoken).toEqual(["answer to second"]);
+  });
 
   it("sends the utterance to the agent and reads its answer back", async () => {
     const adapter = new FakeAdapter();

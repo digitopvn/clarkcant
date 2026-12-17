@@ -49,6 +49,12 @@ Các số đo trong `msFromOpenAttempt` bắt đầu ngay trước khi Playwrigh
 
 Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh đến kết nối chưa cho biết loa phát lúc nào hay câu trả lời có hữu ích hay không. [Đợt thử với người thật](https://github.com/digitopvn/clarkcant/issues/796) vẫn cần đo riêng âm thanh phát ra và đánh giá nội dung.
 
+## Kiểm tra câu trả lời đến sớm
+
+Có lúc câu trả lời bằng chữ đã hiện ra trong khi Gemini vẫn đang tạo âm thanh mà Clark không yêu cầu. Clark bỏ phần âm thanh đó và chờ lượt này kết thúc rồi mới yêu cầu Gemini đọc câu trả lời mới nhất. Kiểm tra xem bạn có nghe đúng mỗi câu trả lời đó không. Thử hỏi câu mới khi câu trước vẫn còn chờ đọc. Kiểm tra nội dung câu trước còn trong cuộc trò chuyện và Clark bỏ qua phần đọc đang chờ. Kết thúc phiên rồi mở phiên khác để kiểm tra xem có tiếng từ phiên trước hay không.
+
+Chỉ nhận được một khung âm thanh chưa đủ để xác nhận loa đã phát đúng lời. Khi đo độ trễ, hãy ghi cả thời điểm có câu trả lời hoàn chỉnh bằng chữ và thời điểm nhận khung âm thanh đầu tiên. Tính cả thời gian chờ lượt trước kết thúc.
+
 ## Ngắt tiếng khi Clark đang đọc câu hỏi
 
 Trong lúc Clark đọc câu hỏi, chỉ nói “dừng” hoặc “stop”. Kiểm tra âm thanh đã ngắt và câu hỏi vẫn đang chờ. Sau đó trả lời câu hỏi và kiểm tra câu trả lời chỉ được ghi nhận một lần. Lệnh ngắt tiếng phải giữ nguyên các tác vụ đang chạy. Để kiểm tra riêng hành vi này, cho hai tác vụ chạy đồng thời rồi xem lại cả hai trạng thái sau khi ngắt tiếng. Ghi nguồn âm thanh, thiết bị, thời gian đến khi loa im và kết quả từng tác vụ. Kiểm thử tự động tại cổng giọng nói chưa đo độ trễ của loa.

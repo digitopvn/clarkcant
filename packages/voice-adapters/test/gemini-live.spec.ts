@@ -565,6 +565,28 @@ describe("reading a given text out loud", () => {
     expect(socket.sentObjects().some((message) => "realtimeInput" in message)).toBe(false);
   });
 
+  it("reports a requested turn ending without audio so the next turn cannot inherit playback", async () => {
+    const { adapter, socket } = await ready();
+    const states: VoiceState[] = [];
+    adapter.onStateChange((state) => states.push(state));
+    adapter.speak("read this");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening", "listening"]);
+  });
+
+  it("keeps a new speech request through late completion of an interrupted turn", async () => {
+    const { adapter, socket } = await ready();
+    socket.deliver({ serverContent: { interrupted: true } });
+    const states: VoiceState[] = [];
+    adapter.onStateChange((state) => states.push(state));
+    adapter.speak("read this");
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening"]);
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(states).toEqual(["listening", "listening"]);
+  });
+
   it("says nothing when there is nothing to say", async () => {
     const { adapter, socket } = await ready();
     const before = socket.sent.length;

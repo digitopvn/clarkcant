@@ -49,6 +49,12 @@ The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of t
 
 An attachment receipt measures delivery. Audio arriving at a socket cannot establish what was played or whether the answer was useful. The [pilot](https://github.com/digitopvn/clarkcant/issues/796) still needs human evaluation and separate playback measurements.
 
+## Check a quick reply
+
+A final text answer can arrive while Gemini is still producing audio that Clark did not request. Clark discards that audio and waits for the turn to finish before asking Gemini to read the latest answer. Check that you hear only that answer. Start another question while the first answer is waiting, then check that its text stays in the conversation and Clark skips the pending reading. End the session and start another one to check for delayed speech.
+
+A returned audio frame alone cannot establish which words reached the speaker. When reproducing a delay, record both the final text time and the first returned audio time. Include any wait for the preceding turn.
+
 ## Interrupt a spoken question
 
 While Clark reads a question aloud, say “stop” or “dừng” on its own. Check that playback falls silent and the question still waits. Give the actual answer next. The answer should be recorded once. A bare playback command must leave running tasks alone. To test this separately from a named cancellation, keep two tasks running and check both states after interrupting. Record the audio source, device, time to silence and task outcomes. The automated gateway tests do not measure speaker latency.
