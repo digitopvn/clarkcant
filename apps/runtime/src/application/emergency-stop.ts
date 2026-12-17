@@ -27,7 +27,7 @@ export interface EmergencyStopDeps {
     | {
         running(): string[];
         interrupt(conversationId: string): boolean;
-        stopBackgroundSessions?: () => Promise<number>;
+        stopBackgroundSessions?: (reason?: "stop" | "shutdown") => Promise<number>;
       }
     | undefined;
   /** Absent on a fixture node, which spawns no workers to kill. */
@@ -71,14 +71,10 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
     for (const runningIn of control.running()) {
       if (control.interrupt(runningIn)) turns += 1;
     }
-    // SAFETY: the stop is optional on the control object because a node can be built without background workers at
-    // all; reading it through a narrow shape keeps every other caller of `control` typed as it was.
-    // The supervisor's abort already reaches each worker; this is the backstop for one that was started around it, and
-    // the count is whichever saw more so a worker is not counted twice.
-    const stopBackground = (control as { stopBackgroundSessions?: () => Promise<number> }).stopBackgroundSessions;
-    const reached = stopBackground === undefined ? 0 : await stopBackground.call(control);
-    background = Math.max(background, reached);
   }
+  // A supervisor signal removes the worker from the backstop synchronously. Dispatch every
+  // other stop before waiting for any remaining provider cancellation to drain.
+  const remaining = control?.stopBackgroundSessions?.(deps.reason);
   // Dispatched task workers are their own child processes, outside `stopRunningCommands`'s registry
   // (which only tracks the guarded-command path) and outside the turn control (which only tracks model
   // turns). A stop that reached everything else and left a worker running would not be an emergency stop.
@@ -87,7 +83,11 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   // Before the services go down: a widget's call withdrawn first is reported as stopped, with its effect unknown, rather
   // than as a service that vanished mid-call.
   const actions = cancelAllActionRuns();
-  const services = (await deps.services?.stopAll({ restart: !shutdown }).catch(() => 0)) ?? 0;
+  const [services, additional] = await Promise.all([
+    deps.services?.stopAll({ restart: !shutdown }).catch(() => 0) ?? 0,
+    remaining ?? 0,
+  ]);
+  background += additional;
 
   const stopped = commands + turns + background + jobs + tasks + terminals + services + actions;
   if (stopped > 0) {

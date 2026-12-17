@@ -170,7 +170,7 @@ export interface BackgroundRunInput {
   conversationId: string;
   principal: Principal;
   text: string;
-  /** The supervisor's id for this run, which a stop names. A fresh one is made when absent. */
+  /** The supervisor's id for this run, when it has one. */
   workId?: string;
   /** Aborted when the run is stopped, overruns its deadline or the node shuts down; the reason says which. */
   signal?: AbortSignal;
@@ -267,13 +267,13 @@ export interface ModelTurn {
   runningMs: (conversationId: string) => number | undefined;
 
   /**
-   * Stops every background worker this process started, answering how many there were.
+   * Stops remaining background workers, counting only cancellations this sweep starts.
    *
    * The other half of the emergency stop. A background request returns as soon as it is accepted, so this is the only
    * reference to a worker nobody is awaiting — without it a stop would reach the foreground and leave the rest
    * running, which is the shape of an emergency control that cannot be trusted.
    */
-  stopBackgroundSessions: () => Promise<number>;
+  stopBackgroundSessions: (reason?: "stop" | "shutdown") => Promise<number>;
 
   /**
    * The providers and models this node can run, read from the SDK's own catalogue.
@@ -1544,13 +1544,14 @@ export async function createModelTurn(options: {
   };
   const availability = await adapter.availability();
   const turns = new Map<string, Turn>();
-  /**
-   * Background workers this process started, by the work id the supervisor gave them.
-   *
-   * Held so a stop can reach a worker nobody is awaiting: a background request returns as soon as it is accepted, so
-   * the only reference to that session is the one kept here.
-   */
-  const backgroundSessions = new Map<string, string>();
+  // Keep a stop handle per worker, including sessions started without a supervisor ID.
+  const backgroundStops = new Set<(reason: string) => Promise<void>>();
+  const drainingWorkers = new Set<Promise<void>>();
+  async function stopBackground(reason: string) {
+    const workers = [...backgroundStops];
+    await Promise.all(workers.map((stop) => stop(reason)));
+    return workers.length;
+  }
 
   /*
    * Drop sessions nobody is using: every idle one past the idle limit, then the least recently used past the count.
@@ -3151,7 +3152,6 @@ export async function createModelTurn(options: {
 
     runInBackground: async (input: BackgroundRunInput): Promise<string> => {
       const signal = input.signal;
-      const workId = input.workId ?? `bg-${input.conversationId}-${String(Date.now())}`;
       signal?.throwIfAborted();
       // What the host retrieved for this request, read before the session exists because its one tool is part of how
       // the session is created. A retrieval that fails is a run without it, not a run that fails.
@@ -3249,7 +3249,6 @@ export async function createModelTurn(options: {
         model: runsOn,
         ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       });
-      backgroundSessions.set(workId, handle.sessionId);
       pinPersonal(handle.sessionId, personal);
       let said = "";
       let providerFailed = false;
@@ -3257,11 +3256,20 @@ export async function createModelTurn(options: {
         if (event.type === "text-delta") said += event.delta;
         if (event.type === "error") providerFailed = true;
       });
-      // The supervisor's stop, deadline and shutdown all arrive as this signal; the worker is aborted with the reason's
-      // own words so the adapter's record says why.
+      // The supervisor and the emergency backstop can reach the same worker in one turn.
+      // Keep the first reason and let shutdown join the abort before releasing the session.
+      const release = () => disposeSession(handle.sessionId).catch(() => undefined);
+      const stop = (reason: string): Promise<void> => {
+        if (!backgroundStops.delete(stop)) return Promise.resolve();
+        const draining = adapter.abort(handle.sessionId, reason).catch(() => undefined)
+          .then(release).finally(() => drainingWorkers.delete(draining));
+        drainingWorkers.add(draining);
+        return draining;
+      };
+      backgroundStops.add(stop);
       const onAbort = (): void => {
         const reason = signal?.reason instanceof Error ? signal.reason.message : "việc nền đã bị dừng";
-        void adapter.abort(handle.sessionId, reason).catch(() => undefined);
+        void stop(reason);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
@@ -3271,6 +3279,7 @@ export async function createModelTurn(options: {
         await adapter.prompt(handle.sessionId, promptForTurn({ text: input.text, ...(data === "" ? {} : { data }) }));
         // A prompt that settles quietly after an abort is still a stopped run, not a result to report.
         signal?.throwIfAborted();
+        if (!backgroundStops.has(stop)) throw new DOMException("The background worker was stopped.", "AbortError");
         // Pi can resolve a failed prompt after streaming partial text. Only a successful run may publish its reply.
         // Provider diagnostics can echo credentials. The conversation and inbox persist this message.
         if (providerFailed) throw new Error(language() === "vi"
@@ -3279,9 +3288,7 @@ export async function createModelTurn(options: {
       } finally {
         signal?.removeEventListener("abort", onAbort);
         unsubscribe();
-        backgroundSessions.delete(workId);
-        // Disposed whatever happened: a worker nobody will ask again is a provider connection held open for nothing.
-        void disposeSession(handle.sessionId).catch(() => undefined);
+        if (backgroundStops.delete(stop)) void release();
       }
       return said.trim();
     },
@@ -3292,15 +3299,7 @@ export async function createModelTurn(options: {
      * The other half of the emergency stop. Aborted *and* disposed, in that order, because an abort that leaves the
      * session registered would let a later turn reach a worker the person has already stopped.
      */
-    stopBackgroundSessions: async (): Promise<number> => {
-      const started = [...backgroundSessions.entries()];
-      for (const [workId, sessionId] of started) {
-        backgroundSessions.delete(workId);
-        await adapter.abort(sessionId, "người dùng đã dừng công việc đang chạy").catch(() => undefined);
-        void disposeSession(sessionId).catch(() => undefined);
-      }
-      return started.length;
-    },
+    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
 
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go
@@ -3384,11 +3383,8 @@ export async function createModelTurn(options: {
         await disposeSession(turn.sessionId).catch(() => undefined);
       }
       turns.clear();
-      for (const [workId, sessionId] of [...backgroundSessions.entries()]) {
-        backgroundSessions.delete(workId);
-        await adapter.abort(sessionId, "node đang tắt").catch(() => undefined);
-        await disposeSession(sessionId).catch(() => undefined);
-      }
+      await stopBackground("node đang tắt");
+      await Promise.all(drainingWorkers);
     },
   };
 }

@@ -167,6 +167,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       interrupt: (conversationId) => modelTurn.interrupt(conversationId),
       steer: (conversationId, text, origin) => modelTurn.steer(conversationId, text, origin),
       runInBackground: (input) => modelTurn.runInBackground(input),
+      stopBackgroundSessions: (reason) => modelTurn.stopBackgroundSessions(reason),
       runningMs: (conversationId) => modelTurn.runningMs(conversationId),
     };
     // The same line, for the same reason: the adapter exists above this and the services below it.

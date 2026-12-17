@@ -235,6 +235,8 @@ export interface NodeServices {
     steer(conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean>;
     /** Runs one request in a worker of its own, answering with what it said. Honours `input.signal`. */
     runInBackground(input: BackgroundRunInput): Promise<string>;
+    /** Stop workers the supervisor did not already signal. */
+    stopBackgroundSessions?(reason?: "stop" | "shutdown"): Promise<number>;
     /** How long the conversation's running turn has gone on, when the control can tell. */
     runningMs?(conversationId: string): number | undefined;
   };

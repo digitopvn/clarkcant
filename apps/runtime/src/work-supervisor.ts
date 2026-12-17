@@ -129,7 +129,7 @@ export interface WorkSupervisor {
   submitBackground(input: BackgroundSubmission): SubmitOutcome;
   /** Stop one piece of work, of any kind, by the id a listing showed. */
   cancel(workId: string): CancelOutcome;
-  /** Stop every background run and empty the queue, answering how many there were. */
+  /** Stop every background run and empty the queue, counting only new cancellations. */
   cancelBackground(reason?: "stopped" | "shutdown"): number;
   /** Stop every registered source of one kind. */
   cancelKind(kind: Exclude<WorkKind, "background">): number;
@@ -299,7 +299,7 @@ export function createWorkSupervisor(
   };
 
   const cancelBackground = (reason: "stopped" | "shutdown" = "stopped"): number => {
-    const open = [...queue, ...running.values()];
+    const open = [...queue, ...running.values()].filter((entry) => !entry.controller.signal.aborted);
     for (const entry of open) cancelOpen(entry.workId, reason);
     return open.length;
   };
