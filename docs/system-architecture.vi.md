@@ -200,14 +200,16 @@ Memory & Search là **service dùng chung trong runtime process**, sống qua Pi
   User: "thêm skill mới cho dự án agentkit đi"
   → Finder tra **project index cache** (SQLite): repos/folders đã quét trong approved roots,
     có tên, path, git remote, markers (.git, package.json, README, CLAUDE.md), mtime, last-used
-  → cache miss/stale → quét bounded (approved roots, depth/ignore rules, incremental theo mtime)
+  → cache miss/stale → quét bounded (approved roots, depth/ignore rules, cập nhật theo thời điểm sửa và địa chỉ Git origin)
   → lexical + structured (tên, alias, remote, recent-use) → ≤K candidates
   → Jev Choice: "project nào?" (+ none) → host verify: path tồn tại, thuộc approved roots, không leased
   → tạo WorkerBrief { goal, projectRoots:[path] } → start pi session + initial prompt
   → 0 candidate: hỏi user chọn thư mục; uncertain: một câu hỏi làm rõ (T19), không đoán
 ```
 
-Finder là control extension của Main Pi theo sơ đồ. Root mặc định là **thư mục home của user**, vì app hướng đa tác vụ (tài liệu, ảnh, dự án viết, không chỉ code); ignore list hệ thống là bắt buộc và người dùng chỉnh roots/ignore qua chat. Cache là bảng `project_index` per node, làm mới incremental khi mở app và khi user nhắc tới thư mục không có trong cache; không quét ngoài roots, không theo symlink ra ngoài, không descend vào trong một project đã nhận diện, không đọc nội dung file để index (chỉ metadata và markers). Recent-use và alias do user đặt là tín hiệu xếp hạng mạnh hơn tên gần giống.
+Main Pi dùng [bộ tìm dự án](../apps/runtime/src/project-finder.ts) cho mã nguồn, tài liệu, ảnh và các công việc khác. Thư mục gốc mặc định là **thư mục nhà của người dùng**. Danh sách loại trừ của hệ thống luôn có hiệu lực. Người dùng có thể điều chỉnh thư mục gốc và các mục loại trừ bổ sung qua trò chuyện. Mỗi nút cập nhật từng phần bộ nhớ đệm `project_index` khi khởi động và khi chưa tìm thấy dự án. Lần dùng gần đây và bí danh do người dùng đặt có trọng số cao hơn tên gần giống.
+
+Khi quét, Clark bỏ qua liên kết thư mục và dừng ở các dấu hiệu nhận diện dự án đủ mạnh. Chỉ mục lưu siêu dữ liệu và dấu hiệu nhận diện. Để lấy địa chỉ Git `origin` nếu có, cả bước quét và bước đăng ký thư mục chỉ đọc tệp thường `.git/config` nằm trực tiếp trong dự án, có một liên kết và dung lượng tối đa 64 KiB. Nếu thiếu tệp, đường dẫn bị chuyển hướng hoặc không xác minh được tệp, Clark vẫn giữ dấu hiệu nhận diện và bỏ qua địa chỉ. Mỗi lần quét bổ sung đều so sánh địa chỉ, kể cả khi thời điểm sửa thư mục dự án không đổi.
 
 **Dự án Git cục bộ được gọi đích danh.** Trước khi định tuyến tác vụ chung, [máy chủ](../apps/runtime/src/local-project-turn.ts) xử lý những yêu cầu nhận diện được của chủ máy qua ô soạn tin hoặc giọng nói. Clark kiểm tra cả hai cách đặt tên trong câu tiếng Anh như “fix the bug in project Atlas” và “fix the bug in the Atlas project”, kể cả khi đang trả lời yêu cầu khác. Tên hoặc bí danh phải khớp chính xác với một kho Git duy nhất đã lập chỉ mục và vẫn nằm trong phạm vi được phép. Khi tra cứu, Clark chỉ trả về đường dẫn tương đối hoặc hỏi lại. Ngay cả khi người dùng yêu cầu tìm dự án rồi chẩn đoán lỗi, bước này cũng dừng trước khi đọc mã hay khởi chạy tác vụ.
 
