@@ -168,6 +168,36 @@ for (const surface of ["composer", "voice"] as const) {
     });
   });
 
+  for (const words of [
+    "Try again. Do not run commands.",
+    "Không chạy lệnh. Thử lại.",
+    "Ý mình là Pine. Không chạy lệnh.",
+    "Don't run commands, I meant Pine.",
+  ]) it(`keeps a correction with a command limit local on ${surface} (${words})`, async () => {
+    initCheckout(join(approved, "Pine"));
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("Find the local Git project OldPine.", surface);
+    await request(words, surface);
+    expect(scans).toBe(0);
+    expect(transcript()).not.toContain("outside-marker");
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    if (words.includes("Pine")) {
+      expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+        type: "text", content: expect.stringContaining("“Pine”"),
+      });
+    }
+  });
+
+  it("respects a distinct search with a command limit after a project miss on " + surface, async () => {
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    await request("Find the local Git project OldPine.", surface);
+    await request("Search all drives for outside-marker. Do not run commands.", surface);
+    expect(scans).toBe(1);
+    expect(adapter.allPrompts()).toHaveLength(1);
+    expect(transcript()).toContain("outside-marker.txt");
+  });
+
   it("keeps a correction local after permission loss without intercepting a new request on " + surface, async () => {
     initCheckout(join(approved, "Pine"));
     const adapter = await model("Inbox summary", { callTool: search, reply: "Searched." });

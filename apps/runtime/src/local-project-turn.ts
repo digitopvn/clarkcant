@@ -9,6 +9,7 @@ import {
 } from "./project-finder.ts";
 import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
+import { correctionBesideCommandLimit } from "./turn-command-limit.ts";
 
 const PROJECT_RETRY = "msg_project_retry";
 const RETRY_SCOPES = [PROJECT_RETRY, FOLDER_RETRY] as const;
@@ -26,12 +27,13 @@ export function projectCorrection(
   if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
       (input.surface !== "composer" && input.surface !== "voice") || input.attachmentRefs?.length || input.referenceBlocks?.length ||
       input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return;
-  const trimmed = input.text.trim().normalize();
-  if (!trimmed || trimmed.length > 512) return;
+  const raw = input.text.trim().normalize();
+  if (!raw || raw.length > 512) return;
   const [previous] = latestMessages(projects.db, conversationId, 1);
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
   if (!scope) return;
+  const trimmed = correctionBesideCommandLimit(raw);
   // A folder path may itself contain words such as "find/project".
   const folderPath = scope === FOLDER_RETRY && /[\\/]/u.test(trimmed);
   if (!folderPath && localProjectRequest(input.text)) return;
