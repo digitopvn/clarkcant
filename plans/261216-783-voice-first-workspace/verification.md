@@ -6,6 +6,8 @@ Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](ht
 
 [Bàn giao](reports/continuity.md) ghi các phép thử từng phần. [#868](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7807236153) còn mở sau khi lọc gợi ý dự án theo quyền lúc bắt đầu phiên và giới hạn tìm kiếm trong lúc lệnh hoặc terminal tra thư mục. UX-07 khôi phục được [điểm và khoản chi](reports/linked-survey.md) và đã thử ảnh, biểu đồ, bảng trên nhánh riêng. [Phép thử ngày 18/12](reports/voice-photos.md) tách kết quả UX-03, UX-07, UX-10 và UX-20 theo bản mã. UX-07 còn thiếu bảng sửa được. UX-10 còn thiếu kết quả đến muộn và phục hồi khi chưa rõ trạng thái tính phí. Với UX-20, [thay đổi thứ tự và hoàn tác bằng lời](reports/spoken-screenshot-edits.md) đã hoạt động trên ảnh công khai. Đã kiểm tra [bốn tệp và bản so sánh sau khi tải lại](reports/direct-readme-drafts.md). [Số đo ba lần tạo bản nháp](reports/shot-measurements.md) tách thời gian đã đo khỏi chi phí Pi ước tính. Tuy nhiên, [hai lần từ chối tại terminal](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7801387014) chưa kiểm chứng việc chụp và duyệt ảnh sau đăng nhập.
 
+[Đo ngắt tiếng và kiểm tra ảnh](reports/public-capture-and-voice.md) bổ sung bằng chứng cho UX-05 và UX-20. Hai lệnh Git thật vẫn trả lời sau khi ngắt tiếng. Hai ảnh công khai đã được hiển thị đúng thứ tự trong README ở hai kích thước, rồi hoàn tác sau khi tải lại. [UX-05 gặp hai lần dừng nhầm trong một lượt thử](https://github.com/digitopvn/clarkcant/issues/929). Còn thiếu hai tác nhân đồng thời và ảnh dashboard có sự đồng ý của chủ tài khoản.
+
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
 | UX-01 | M5 | #786 | Từ chối mic, thả ảnh, giữ bản nháp qua đăng nhập |
