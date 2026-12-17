@@ -9,6 +9,7 @@ import { type VocabularySources, buildRecognitionContext, vocabularyFromText } f
 
 import type { SpeechLocale } from "./application/action-speech.ts";
 import { isWithinRoot } from "./path-roots.ts";
+import { aliasBindingCurrent } from "./project-finder.ts";
 import { projectNameMatcher } from "./project-name.ts";
 import { textOfMessage } from "./session-search.ts";
 import type { NodeServices } from "./services.ts";
@@ -169,6 +170,7 @@ async function checkProject(services: NodeServices, project: ProjectRecord, conf
   const checked = await resolveInsideRoots([root], suffix || ".");
   // An indexed folder redirected to a sibling is no longer the project that supplied these aliases.
   if (!checked.ok || checked.path !== join(root.path, suffix) || !(await lstat(checked.path)).isDirectory()) return undefined;
+  if (!aliasBindingCurrent(project)) return undefined;
   return { project, configured, root, path: checked.path, stillApproved: () => currentRoots(services).includes(configured) };
 }
 

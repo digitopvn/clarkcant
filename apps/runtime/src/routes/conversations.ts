@@ -126,6 +126,7 @@ import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { projectCorrection } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
+import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
@@ -1185,12 +1186,12 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
   | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
-  | { kind: "message"; attachmentRefs: AttachmentRef[]; symbolEdit?: { selectionId?: string } }
+  | { kind: "message"; attachmentRefs: AttachmentRef[]; symbolEdit?: { selectionId?: string }; alias?: UserMessageInput["resolveAccepted"] }
 > {
   const { conversationId, text, at } = input;
   const attachments = resolveAttachmentRefs({
@@ -1214,6 +1215,8 @@ async function readSentMessage(
     return { kind: "slash", answer, messageId: appended.messageId };
   }
 
+  const alias = projectAliasTurn(services, principal.principalId, text, input.references, input.origin === "person" && !attachedFiles);
+  if (alias) return { kind: "message", attachmentRefs: attachments.refs, alias };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
   const asked = typedAppIntent(services, conversationId, text, at);
@@ -1342,6 +1345,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      references: parsed.value.references,
+      origin: composerSurface(request).origin,
       at,
     });
     if (sent.kind === "refused") return fail(400, "ATTACHMENT_NOT_AVAILABLE", sent.message);
@@ -1357,7 +1362,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const references = await resolveComposerReferences(services, { value: parsed.value.references });
     if (!references.ok) return fail(400, "REFERENCE_NOT_AVAILABLE", references.message);
 
-    const hostTurn = {
+    const hostTurn = sent.alias ? { resolveAccepted: sent.alias } : {
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
         ? websiteCaptureTurn(services, principal.principalId, text) : {}),
       ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
@@ -1533,6 +1538,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      references: parsed.value.references,
+      origin: composerSurface(request).origin,
       at,
     });
     if (sent.kind === "refused") return fail(400, "ATTACHMENT_NOT_AVAILABLE", sent.message);
@@ -1578,11 +1585,13 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
-              ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
-                ? websiteCaptureTurn(services, principal.principalId, text) : {}),
-              ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
-              ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
-              ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+              ...(sent.alias ? { resolveAccepted: sent.alias } : {
+                ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
+                  ? websiteCaptureTurn(services, principal.principalId, text) : {}),
+                ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
+                ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+                ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+              }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
               performsWidgets: performsWidgets(request),
