@@ -244,6 +244,15 @@ Giữ [#868](https://github.com/digitopvn/clarkcant/issues/868) chặn phát hà
 
 [#936](https://github.com/digitopvn/clarkcant/pull/936) tại `0cbb495c` đã giữ đúng tên dự án có dấu gạch nối khi tra cứu. [#868](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7821928072) tiếp tục trên `codex/868-success-correction`. Sau khi tìm thấy dự án, thử “I meant Cedar” và “Thử lại” trước và sau khi tải lại. Kiểm tra phạm vi tìm kiếm ở lượt sau và đối chiếu với một câu trả lời thông thường.
 
+## Bản tích hợp đến #944 ngày 18/12/2026
+
+[Hướng dẫn thử, số đo và giới hạn](voice-capture-and-stop.md) bao quát các thay đổi sau #936. Những mục đang làm ở các phần trước là trạng thái tại thời điểm ghi.
+
+- [#937](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7822966886) tại `b4393ae8` phân biệt ảnh còn thiếu với lỗi tạo bản nháp. [#940](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7823298040) tại `d8f88f22` đã giữ câu sửa tên trong phạm vi tra cứu qua cả lần tải lại.
+- [#942](https://github.com/digitopvn/clarkcant/issues/939#issuecomment-7823649913) tại `ea1a002a` xác nhận hai yêu cầu dừng đồng thời chỉ dừng mỗi việc một lần. [#943](https://github.com/digitopvn/clarkcant/issues/941#issuecomment-7823775893) tại `5a706bdb` đóng yêu cầu chọn việc cũ khi mọi việc trong danh sách đã kết thúc. Các hướng dẫn song ngữ đã lên staging qua [web #226](https://github.com/digitopvn/clarkcant-web/pull/226) và [web #227](https://github.com/digitopvn/clarkcant-web/pull/227).
+- [#944](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7824133789) tại `008a82f5` đã thử ba lệnh thoại đến hoàn tác trên ảnh công khai. Khi chạy `verify:full`, Chromium báo `ERR_NO_BUFFER_SPACE` lúc tải trang thử cục bộ của click-answer.spec.ts, trước khi bấm nút. Có 10.139 kiểm thử đơn vị đạt, một lỗi, 40 bỏ qua và một chưa làm. Ca đó và cả 16 ca trong tệp đều đạt khi chạy riêng. Cần kiểm tra kết quả lượt đầy đủ tiếp theo trước khi công nhận hồi quy.
+- [#945](https://github.com/digitopvn/clarkcant/pull/945) trên `codex/868-direct-git-metadata` tại `dbeae461` giới hạn cách đọc địa chỉ Git khi lập chỉ mục. [#946](https://github.com/digitopvn/clarkcant/pull/946) trên `codex/800-live-readme-voice` tại `4caf04fc` kiểm tra ba đoạn WAV qua Chromium. Cả hai đang chờ CI khi ghi báo cáo. Sau khi gộp, kiểm tra lại trên bản tích hợp. Với #868, kiểm tra riêng trường hợp tên thư mục của lệnh chỉ gần giống tên dự án được phép. Không dùng dữ liệu riêng tư để kiểm tra.
+
 ## Thứ tự tiếp theo
 
 1. Kiểm tra CI, rà soát độc lập và chạy lại trên mã gộp của từng PR. Dùng `corepack pnpm exec vitest run packs/project-work/test packs/browser-playwright/test --maxWorkers=1` và [phép thử bằng giọng nói](../../../docs/voice-live-provider.vi.md). Dùng `ak host gate --` cho lệnh nặng. Kiểm tra hồi quy bằng `corepack pnpm verify:full`.

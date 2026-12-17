@@ -8,7 +8,7 @@ Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](ht
 
 [Đo ngắt tiếng và kiểm tra ảnh](reports/public-capture-and-voice.md) bổ sung bằng chứng cho UX-05 và UX-20. Hai lệnh Git thật vẫn trả lời sau khi ngắt tiếng. Hai ảnh công khai đã được hiển thị đúng thứ tự trong README ở hai kích thước, rồi hoàn tác sau khi tải lại. UX-20 còn thiếu ảnh dashboard do chủ tài khoản duyệt.
 
-UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn/clarkcant/issues/929). Sau bản sửa, [hai tác nhân Pi cùng soạn văn bản](reports/two-workers.md) vẫn chạy khi ngắt tiếng. Chọn theo số hoặc tên chỉ hủy việc đã chọn. Còn thiếu người nói thật, tác nhân lập trình và phép thử dừng khẩn cấp.
+UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn/clarkcant/issues/929). Sau bản sửa, [hai tác nhân Pi cùng soạn văn bản](reports/two-workers.md) vẫn chạy khi ngắt tiếng. Chọn theo số hoặc tên chỉ hủy việc đã chọn. Đã kiểm tra [dừng khẩn cấp, trả lời muộn và ba lệnh chụp ảnh](reports/voice-capture-and-stop.md). UX-05 còn thiếu người nói thật và tác nhân lập trình. UX-20 đã đi đến hoàn tác bằng ba lần mở mic với ảnh công khai. Cần thử tiếp với một website khác, dashboard đã được duyệt và hội thoại liên tục.
 
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
