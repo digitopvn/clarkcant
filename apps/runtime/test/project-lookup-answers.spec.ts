@@ -618,6 +618,82 @@ it("checks the original folder choice before accepting a project chip after repl
   expect(scans).toBe(0);
 });
 
+it("keeps a project chip bound to the original choice when a second root adds the same display path", async () => {
+  const { cedar, questionId } = mixedFolderQuestion("single-choice");
+  const original = projectChip(cedar);
+  expect((await answer(questionId, { optionIds: ["none"] })).status).toBe(200);
+  const copy = join(other, "copies", "Cedar");
+  mkdirSync(copy, { recursive: true });
+  services.projects.roots = () => [other, approved];
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await submitChip(projectChip(copy), false);
+  expect(latestReply()).not.toContain("Cedar");
+  await submitChip(original, true);
+  expect(latestReply()).toContain("“copies/Cedar”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("keeps a project chip with trailing whitespace local but requires the exact live label", async () => {
+  const chip = projectChip(join(approved, "Pine"));
+  await pendingFolderCorrection();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  await submitChip({ ...chip, label: "Pine " }, false);
+  expect(scans).toBe(0);
+  expect(latestReply()).not.toContain("Pine");
+  await submitChip(chip, true);
+  expect(latestReply()).toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+for (const label of ["Pine", "Pine "]) it(`discards a delayed project chip “${label}” when a lookup prompt arrives after Send`, async () => {
+  const path = join(approved, "Pine");
+  initCheckout(path);
+  const chip = projectChip(path);
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const response = await handleRequest({ services }, correctionRequest("@Pine", true, [{ ...chip, label }]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  await request("Find the local Git project OldPine.", "composer");
+  const before = transcript();
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.map((chunk) => chunk.split("\n")[0])).toEqual(["event: error"]);
+  expect(chunks[0]).toContain("TURN_FAILED");
+  expect(transcript()).toBe(before);
+  await submitChip(chip, false);
+  expect(latestReply()).toContain("“Pine”");
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+it("preserves an independent instruction beside a delayed project chip across a new lookup prompt", async () => {
+  const adapter = await model("Ready to review.");
+  const chip = projectChip(join(approved, "Pine"));
+  const response = await handleRequest({ services }, correctionRequest("@Pine summarize this project", true, [chip]));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  await request("Find the local Git project OldPine.", "composer");
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.at(-1)).toMatch(/^event: done/u);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(latestReply()).toContain("Ready to review.");
+});
+
+it("leaves an unprompted project chip on the ordinary turn route", async () => {
+  const adapter = await model("Which task?");
+  const interrupts: string[] = [];
+  const unexpected = (): never => { throw new Error("A chip joined a running turn"); };
+  services.turnControl = {
+    running: () => [conversationId], steer: unexpected, runInBackground: unexpected,
+    interrupt(id) { interrupts.push(id); return true; },
+  };
+  await submitChip(projectChip(join(approved, "Pine")), false);
+  expect(interrupts).toEqual([conversationId]);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(latestReply()).toContain("Which task?");
+});
+
 it("discards a delayed multiword project chip if a different reply arrived first", async () => {
   const path = join(approved, "Pine Forest");
   mkdirSync(path);

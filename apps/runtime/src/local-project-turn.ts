@@ -1,11 +1,12 @@
-import { referenceToken, type AppIntentLocale, type MessageRecord } from "@clarkcant/contracts";
+import { referenceToken, type AppIntentLocale, type ComposerReference, type MessageRecord } from "@clarkcant/contracts";
 import { FOLDER_RETRY, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
 import { isFolderOption, PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { questionBlocks } from "./notice-actions.ts";
 import {
-  findProjectById, indexedFolderOption, indexedProjectIdAtLocation, matchesProjectName, relativePaths, type ProjectFinderDeps,
+  findProjectById, indexedFolderOption, indexedFolderOptionById, indexedProjectIdAtLocation, matchesProjectName,
+  relativePaths, type ProjectFinderDeps,
 } from "./project-finder.ts";
 import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
@@ -27,6 +28,11 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   return scope ? { scope, messageId: previous.messageId } : undefined;
 }
 
+/** Trim the rendered token only. The selected label still has to match the live name exactly. */
+export function isProjectToken(text: string, reference: ComposerReference | undefined) {
+  return reference?.kind === "project" && text.trim() === referenceToken(reference).trim();
+}
+
 /** A short correction to a host lookup stays local. A new request is still a new turn. */
 export function projectCorrection(
   projects: ProjectFinderDeps, owner: string, conversationId: string,
@@ -37,7 +43,7 @@ export function projectCorrection(
       input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return;
   const chip = input.referenceBlocks?.[0]?.reference;
   if (input.referenceBlocks?.length && (input.surface !== "composer" || input.referenceBlocks.length !== 1 ||
-      chip?.kind !== "project" || input.text.trim() !== referenceToken(chip))) return;
+      !isProjectToken(input.text, chip))) return;
   const raw = input.text.trim().normalize();
   if (!raw || raw.length > 512) return;
   const prompt = currentProjectPrompt(projects, conversationId);
@@ -103,14 +109,14 @@ function localCorrectionLocation(projects: ProjectFinderDeps, correction: NonNul
 
 // Changing the approved roots can rename a choice without changing the directory.
 // A stale card can only verify an identity it actually offered, even under a new label.
-function currentChoice(projects: ProjectFinderDeps, conversationId: string, questionId: string, location: string) {
+function currentChoice(projects: ProjectFinderDeps, conversationId: string, questionId: string, location: string, projectId?: string) {
   const card = questionBlocks(projects.db, conversationId, questionId)
     .find((block) => block.type === "question-card" && block.questionId === questionId);
   if (card?.type !== "question-card") return false;
   const folders = card.options.filter(isFolderOption);
   if (!folders.length) return true;
-  const current = indexedFolderOption(projects, location);
-  if (!current) return false;
+  const current = projectId === undefined ? indexedFolderOption(projects, location) : indexedFolderOptionById(projects, projectId);
+  if (!current || current.label !== location) return false;
   if (folders.some(({ id }) => id === current.id)) return true;
   // A new name is safe when every earlier option still resolves to its own directory.
   return folders.every(({ id, label }) => indexedFolderOption(projects, label)?.id === id);
@@ -125,7 +131,7 @@ export function resolveProjectCorrection(
   const location = localCorrectionLocation(projects, correction);
   const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
-  if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location))) {
+  if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location, correction.projectId))) {
     return { ...receipt, text: locale === "vi"
       ? `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.`
       : `Verified “${location}” in the approved folder. No work started.` };
