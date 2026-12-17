@@ -12,10 +12,10 @@ export function guardToolResult(tool: ToolDefinition, guard: ToolResultGuard | u
   if (guard === undefined) return tool;
   return {
     ...tool,
-    execute: async (params: Record<string, unknown>) => {
+    execute: async (params: Record<string, unknown>, sdkCallId?: string) => {
       let result: Awaited<ReturnType<ToolDefinition["execute"]>>;
       try {
-        result = await tool.execute(params);
+        result = await tool.execute(params, sdkCallId);
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         const decision = guard({ tool: tool.name, text: message });

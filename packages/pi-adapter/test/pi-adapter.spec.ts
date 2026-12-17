@@ -76,6 +76,22 @@ describe("a tool result that carries an image", () => {
   const withhold: NonNullable<WorkerBrief["toolResultGuard"]> = ({ tool, text }) =>
     text.includes("withhold me") ? { withheld: true, text: `${tool}: withheld` } : { withheld: false };
 
+  it("forwards the SDK call ID through the guard separately from the tool arguments", async () => {
+    const calls: unknown[] = [];
+    const captured = capture(guardToolResult({
+      name: "show_view",
+      label: "Show a view",
+      description: "Shows a view",
+      parameters: { type: "object", properties: {} },
+      execute: async (params, sdkCallId) => {
+        calls.push({ params, sdkCallId });
+        return { text: "shown" };
+      },
+    }, withhold));
+    await captured.execute?.("sdk-call", { toolCallId: "from-arguments" });
+    expect(calls).toEqual([{ params: { toolCallId: "from-arguments" }, sdkCallId: "sdk-call" }]);
+  });
+
   it("drops the image with the text when the guard withholds a result", async () => {
     const captured = capture(
       guardToolResult(

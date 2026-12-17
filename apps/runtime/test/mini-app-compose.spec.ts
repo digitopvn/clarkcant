@@ -353,6 +353,27 @@ describe("composeMiniApp", () => {
     expect(findCompositionByMessage(db(), "msg_replay", PRINCIPAL)).toBeDefined();
   });
 
+  it("distinguishes concurrent calls with identical arguments and captures a repeated receipt only once", async () => {
+    const request = {
+      conversationId: CONVERSATION,
+      messageId: "msg_concurrent",
+      principalId: PRINCIPAL,
+      intent: "Overview",
+      explicitTemplateId: "overview",
+    };
+    const call = (toolCallId: string) => composeMiniApp(compose, { ...request, toolCallId });
+    const [one, two, replay] = await Promise.all([call("show_view-1"), call("show_view-2"), call("show_view-1")]);
+    if (!one.ok || !two.ok) throw new Error("both calls must succeed");
+    expect(replay).toEqual(one);
+    expect(one.compositionId).not.toBe(two.compositionId);
+    expect(one.snapshotId).not.toBe(two.snapshotId);
+    expect(one.instanceId).not.toBe(two.instanceId);
+    expect(one.bundleId).not.toBe(two.bundleId);
+    expect(countRows("widget_instances")).toBe(2);
+    expect(countRows("surface_compositions")).toBe(2);
+    expect(countRows("presentation_bundles")).toBe(2);
+  });
+
   it("records a fallback as a fallback when the selector is not available", async () => {
     const outcome = await composeMiniApp(
       {

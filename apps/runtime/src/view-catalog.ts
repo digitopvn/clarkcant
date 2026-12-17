@@ -311,6 +311,7 @@ export function buildViewCatalog(
         const common: ComposeInput = {
           conversationId: request.conversationId,
           messageId: request.messageId,
+          ...(request.toolCallId === undefined ? {} : { toolCallId: request.toolCallId }),
           principalId: request.principal.principalId,
           // The caption is the model's own sentence about what it is showing, and it is the only
           // free text the selector is offered. The user's raw message is not sent.

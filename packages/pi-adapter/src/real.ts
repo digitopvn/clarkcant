@@ -227,8 +227,8 @@ export function toSdkTool(sdk: SdkModule, tool: ToolDefinition): SdkTool {
     ...(tool.promptGuidelines === undefined ? {} : { promptGuidelines: [...tool.promptGuidelines] }),
     // Same reason as `parameters`: a plain JSON Schema where the declaration expects a TypeBox one.
     ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema as never }),
-    execute: async (_toolCallId: string, params: Record<string, unknown>) => {
-      const result = await tool.execute(params);
+    execute: async (toolCallId: string, params: Record<string, unknown>) => {
+      const result = await tool.execute(params, toolCallId);
       // A tool that read a picture returns the picture. The SDK's content union has an image member, and
       // flattening it to the sentence beside it would tell the model that a picture exists while hiding what
       // is in it. The sentence stays, so a transcript still says which file the picture came from.
