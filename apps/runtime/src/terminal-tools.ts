@@ -200,17 +200,22 @@ export function createTerminalTools(
     promptSnippet: "terminal_open — open a real interactive terminal in the conversation, optionally prefilling or running a command",
     execute: async (params: Record<string, unknown>) => {
       if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      // Reserve the folder before the PTY probe. A concurrent tool must not search while the probe waits.
+      const directory = typeof params.cwd === "string" ? params.cwd.trim() : "";
+      const where = typeof params.where === "string" ? params.where.trim() : "";
+      const resolved = !directory && where && input.resolveFolder ? input.beginProjectLookup?.() : undefined;
       const reason = await unavailable();
       if (reason !== undefined) return { text: reason };
       // A relative directory is read from where commands run by default, not from wherever the node was started.
-      let cwd = typeof params.cwd === "string" && params.cwd.trim() !== "" ? resolve(input.fallbackCwd(), params.cwd.trim()) : undefined;
-      const where = typeof params.where === "string" ? params.where.trim() : "";
+      let cwd = directory ? resolve(input.fallbackCwd(), directory) : undefined;
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
           const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
           return { text: `${found.message}${options} Hỏi người dùng muốn mở ở đâu rồi gọi lại.` };
         }
+        resolved?.();
+        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
         cwd = found.cwd;
       }
       if (cwd !== undefined && containingRoot(input.resources(), cwd) === undefined) {

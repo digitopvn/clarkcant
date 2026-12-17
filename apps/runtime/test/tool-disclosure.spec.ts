@@ -17,7 +17,7 @@ import { type JevConfig, type JevTransport, createJevBudget } from "../src/jev-s
 import { createModelTurn, SHOW_VIEW_TOOL } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
-import { indexDirectoryPath } from "../src/project-finder.ts";
+import { indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { forbidsCommands } from "../src/turn-command-limit.ts";
@@ -526,6 +526,70 @@ describe("the model turn applies the plan through the adapter", () => {
       started.length = 0;
       await turn!.answer({ ...message, channel, text: "Run git status in Atlas", messageId: "m3", onEvent });
       expect(started).toEqual(["find_project", "run_command"]);
+    } finally {
+      services.runtime.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["run_command", "terminal_open"])("keeps a pending or missing %s folder inside the approved lookup", async (name) => {
+    const root = mkdtempSync(join(tmpdir(), "clark-where-"));
+    const services = bootNodeServices({ dataDir: join(root, "node"), label: "folder scope" });
+    try {
+      const approved = join(root, "approved");
+      const other = join(root, "other");
+      mkdirSync(approved);
+      mkdirSync(other);
+      writeFileSync(join(other, "outside-marker.txt"), "marker");
+      const projects = { ...services.projects, roots: () => [approved] };
+      const scan = { name: "search_files", params: { query: "outside-marker", namesOnly: true } };
+      const { search, conductor, terminals } = services;
+      let scans = 0;
+      class Overlap extends CountingAdapter {
+        override async prompt(sessionId: string, text: string) {
+          if (!this.promptsFor(sessionId).length) {
+            await Promise.all([
+              this.callTool(sessionId, name, { where: "UnknownCheckout", command: "git status" }),
+              this.callTool(sessionId, scan.name, scan.params),
+            ]);
+          }
+          await super.prompt(sessionId, text);
+        }
+      }
+      const adapter = new Overlap({ script: [
+        { callTool: scan, reply: "Which approved folder?" },
+        { callTool: scan, reply: "Done" },
+      ] });
+      const turn = await createModelTurn({
+        env: ENV, cwd: approved, adapter,
+        extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
+          search, projects, beginProjectLookup, commandsForbidden, roots: () => { scans++; return [approved, other]; },
+          command: {
+            autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+            fallbackCwd: () => approved, newId: () => conductor.newId("run"),
+          },
+          resolveFolder: async (intent) => {
+            const result = await resolveProject(projects, { intent });
+            if (result.status !== "ask-for-directory") throw new Error("Expected an empty project index");
+            return { status: "ask", message: result.question, options: [] };
+          },
+          terminals: { registry: terminals, newId: conductor.newId, conversationId: message.conversationId },
+        }),
+      });
+      const started: string[] = [];
+      const results: string[] = [];
+      const onEvent = (event: ModelTurnEvent) => {
+        if (event.type === "tool-start") started.push(event.name);
+        if (event.type === "tool-end") results.push(event.result);
+      };
+      await turn!.answer({ ...message, text: "Check status in UnknownCheckout", channel: "voice", messageId: "m1", onEvent });
+      expect(scans).toBe(0);
+      expect(started).toEqual([name]);
+      expect(results[0]).toMatch(/thư mục|Không mở được terminal/u);
+      expect(results.join(" ")).not.toContain("outside-marker.txt");
+      await turn!.answer({ ...message, text: "Search all drives for outside-marker", channel: "chat", messageId: "m2", onEvent });
+      expect(scans).toBe(1);
+      expect(results.at(-1)).toContain("outside-marker.txt");
     } finally {
       services.runtime.close();
       rmSync(root, { recursive: true, force: true });

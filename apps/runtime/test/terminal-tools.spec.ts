@@ -87,6 +87,8 @@ function fakeRegistry(fake: FakeOptions = {}): { registry: TerminalRegistry; pre
 function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions & {
   conversationId?: string;
   commandsForbidden?: () => boolean;
+  beginProjectLookup?: () => () => void;
+  resolveFolder?: () => Promise<{ status: "resolved"; cwd: string; relPath: string }>;
 } = {}) {
   const fake = fakeRegistry(options);
   const inForce: ExecutionPolicyConfig = {
@@ -101,6 +103,8 @@ function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions
     newId: () => "run_1",
     terminals: fake.registry,
     ...(options.commandsForbidden && { commandsForbidden: options.commandsForbidden }),
+    ...(options.beginProjectLookup && { beginProjectLookup: options.beginProjectLookup }),
+    ...(options.resolveFolder && { resolveFolder: options.resolveFolder }),
     newCardId: (prefix) => `${prefix}_1`,
     ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
   });
@@ -113,6 +117,25 @@ function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions
 }
 
 describe("opening a terminal", () => {
+  it("reserves a named folder before checking terminal availability and releases it after resolution", async () => {
+    let pending = 0;
+    const { registry, open } = tools({}, {
+      commandsForbidden: () => pending !== 0,
+      beginProjectLookup: () => { pending++; return () => { pending--; }; },
+      resolveFolder: async () => {
+        expect(pending).toBe(1);
+        return { status: "resolved", cwd: work, relPath: "." };
+      },
+    });
+    registry.availability = async () => {
+      expect(pending).toBe(1);
+      return { ok: true };
+    };
+    const answer = await open.execute({ where: "the approved checkout" });
+    expect(answer.hostBlocks?.[0]).toMatchObject({ type: "terminal-session-card" });
+    expect(pending).toBe(0);
+  });
+
   it("leaves the terminal empty if a steer forbids input while waiting for the first prompt", async () => {
     let forbidden = false;
     const { registry, open, prefills, runs } = tools({}, { commandsForbidden: () => forbidden });

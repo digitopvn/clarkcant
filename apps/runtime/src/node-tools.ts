@@ -288,6 +288,10 @@ export function createNodeTools(input: {
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
   const roots = input.roots ?? machineRoots;
+  const limits = {
+    ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
+    ...(input.beginProjectLookup && { beginProjectLookup: input.beginProjectLookup }),
+  };
   return [
     createSearchHistoryTool(input.search),
     createSearchFilesTool(roots),
@@ -298,7 +302,7 @@ export function createNodeTools(input: {
       : [
           createRunCommandTool({
             ...input.command,
-            ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
+            ...limits,
             ...(input.interactions === undefined ? {} : { interactions: input.interactions }),
             // The effect ledger, kept from main: `audit` above is the trail (who asked for what, and how it ended),
             // and this is the record of how far an external effect got, which is the question recovery asks.
@@ -311,7 +315,7 @@ export function createNodeTools(input: {
       ? []
       : createTerminalTools({
           ...input.command,
-          ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
+          ...limits,
           ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
           ...(input.resolveFolder === undefined ? {} : { resolveFolder: input.resolveFolder }),
           ...(input.origin === undefined ? {} : { origin: input.origin }),
@@ -770,6 +774,8 @@ export function createReadAttachmentTool(input: {
  */
 export interface CommandToolDeps {
   commandsForbidden?: () => boolean;
+  /** Reserve the current message before the first await. Only a resolved folder releases this lookup. */
+  beginProjectLookup?: () => () => void;
   /**
    * Where an approval request is recorded. Only `confirm` needs it.
    *
@@ -1072,6 +1078,7 @@ export function createRunCommandTool(
 
       const where = typeof params.where === "string" ? params.where.trim() : "";
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
+        const resolved = input.beginProjectLookup?.();
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
           /*
@@ -1087,6 +1094,8 @@ export function createRunCommandTool(
           const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
           return { text: `${found.message}${options} Hãy chọn một thư mục rồi đề xuất lại.` };
         }
+        resolved?.();
+        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
         cwd = found.cwd;
         because = hostText(input.language?.()).approvals.foundFrom(where, found.relPath);
       }
