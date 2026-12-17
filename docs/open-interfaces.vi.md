@@ -1350,7 +1350,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 | `POST /inbox/notices/{id}/actions/{action}` | khoan dung | `action`, `outcome` và `state`. Không nói rằng node mới hơn khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã trả lời nhưng ứng dụng không đọc được node đã làm gì; với một bản cập nhật, nó đề nghị xem hộp thư, nơi hiện bản cài đang chờ phê duyệt. |
 | `POST /effects/{id}/reconcile` | khoan dung | `outcome` và `settled`. Không nói khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã ghi nhận câu trả lời nhưng ứng dụng không đọc được phần node trả lời thêm. |
 | `GET /memory`: danh sách và từng mục | khoan dung | `counts`, nên một loại ứng dụng không biết làm danh sách bị từ chối. Thẻ Bộ nhớ nói rằng node mới hơn. |
-| `GET /suggestions`: câu trả lời và từng gợi ý | khoan dung | Mọi trường của gợi ý, vì bấm vào sẽ gửi `text` của nó. Không nói: gợi ý chỉ là lời mách, không phải hồ sơ. |
+| `GET /suggestions`: câu trả lời và từng gợi ý | khoan dung | Với `source: "conversation"`, hãy kiểm tra lại để bảo đảm vẫn chỉ có một gợi ý với cùng `suggestionId` và `ref` của cuộc trò chuyện trước khi mở qua cơ chế của hộp thư. Các gợi ý khác gửi `text`. Mỗi gợi ý chỉ mang tính tham khảo. |
 | `GET /composer/suggestions` | khoan dung | Từng dòng, vì tham chiếu của dòng được gửi lại nguyên vẹn. Không nói. |
 | Ảnh chụp và danh sách job của một widget | khoan dung | `status`, `progress` và `resultRefs`. Cả danh sách bị từ chối khi một job không đọc được. Không nói. |
 | `attachmentRef` của một artifact widget | khoan dung | Mọi trường. Không nói: tệp vẫn được đính kèm. |
