@@ -112,7 +112,7 @@ The browser preview does not reuse the main conversation WebContents. Links/redi
 
 ### Review one private page on this computer
 
-Use the [local operator probe](../tools/probe-protected-view.mjs) with a disposable account on a trusted service at `http://127.0.0.1` with an explicit port. From a source checkout with sandboxed Chromium installed, replace the four arguments below. Both pages must share an origin, serve HTML without JavaScript and use distinct paths. Choose a read-only target without a query or fragment. Keep private links and credentials out of the command.
+Use the [local operator probe](../tools/probe-protected-view.mjs) with a disposable account on a trusted service at `http://127.0.0.1` with an explicit port. From a source checkout with sandboxed Chromium installed, replace the four arguments below. Both pages must share an origin, serve HTML without JavaScript and use distinct paths. Choose a read-only target without a query, fragment or elements inside author shadow roots. Keep private links and credentials out of the command.
 
 ```sh
 node tools/probe-protected-view.mjs "SIGN_IN_URL" "READ_ONLY_URL" "ACCOUNT_SELECTOR" "SIGNED_OUT_SELECTOR" --observe --capture
@@ -120,7 +120,7 @@ node tools/probe-protected-view.mjs "SIGN_IN_URL" "READ_ONLY_URL" "ACCOUNT_SELEC
 
 1. Supply a CSS selector for one visible account label and another for a signed-out indicator. Enter the expected label at the terminal prompt. Sign in only in the fresh browser. Browser protocol messages can include form data in the separate [driver process](../packs/browser-playwright/src/protected-process.ts). Its channel to the controller carries a handback request, a refusal or one verified frame with capture metadata. A separate process still runs as the same OS user.
 2. Check the account, then type `READY` in the terminal to return control. The driver reloads the target before and after taking a 1280 × 720 viewport screenshot. A mismatched label, sign-in prompt or failed check blocks delivery. The label depends on what the service displays. The probe cannot independently verify the account owner.
-3. Inspect the image offline. Drag a rectangle or enter pixel coordinates to mask details. Undo removes the last mask. Escape discards the image. The default is review only. To permit storage, start with `--save-in "EXISTING_DIRECTORY"` on a local filesystem that supports hard links. After at least one mask, check the entire frame and choose **Save image** to create a new PNG. Undo cannot recall a saved file. The probe never attaches it to a conversation. Sending the file later may share its contents with a model.
+3. Inspect the image offline. Drag a rectangle or enter pixel coordinates to mask details. Undo removes the last mask. Escape discards the image. The default is review only. To permit storage, start with `--save-in "EXISTING_DIRECTORY"` on a local filesystem that supports hard links. Use a private directory you control. Keep it in place and free of other writers. If the save cannot be confirmed, check the original directory for the new file or a hidden partial file before retrying. After at least one mask, check the entire frame and choose **Save image** to create a new PNG. Undo cannot recall a saved file. The probe never attaches it to a conversation. Sending the file later may share its contents with a model.
 
 Use `--vi` for Vietnamese prompts and `XONG` for handback. Stop with Ctrl+C. The probe has a five-minute limit. It does not handle remote sign-in, JavaScript applications or automated redaction.
 

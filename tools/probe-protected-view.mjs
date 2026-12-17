@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Owner-only local probe. No node gateway, model, saved browser profile or website-provided instructions.
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, open, realpath, stat, unlink } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { fork } from "node:child_process";
+import { realpath, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { chromium } from "@playwright/test";
 import { captureProtectedDocument } from "../packs/browser-playwright/src/driver.ts";
-import { inspectCaptures } from "../packs/browser-playwright/src/inspect-captures.ts";
+import { inspectReviewPng } from "../packs/browser-playwright/src/inspect-captures.ts";
 import { reviewFrame } from "./protected-view-review.mjs";
 
 export async function grantOutputDirectory(directory) {
@@ -32,40 +33,45 @@ async function verifyDirectory(output) {
 async function saveReviewed(output, image, signal) {
   await verifyDirectory(output);
   if (image.contentType !== "image/png") return;
-  const name = "reviewed-" + randomUUID() + ".png";
   const bytes = Buffer.from(image.bytes);
   if ("sha256:" + createHash("sha256").update(bytes).digest("hex") !== image.digest) return;
   signal.throwIfAborted();
-  const staging = join(output.path, "." + name + ".partial");
-  const file = await open(staging, "wx", 0o600);
-  let owned;
-  const stillOurs = async () => owned && sameFile(owned, await lstat(staging, { bigint: true }));
-  try {
-    try {
-      owned = await file.stat({ bigint: true });
-      await verifyDirectory(output);
-      await file.writeFile(bytes, { signal });
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await verifyDirectory(output);
-    if (!(await stillOurs())) throw new Error("The staged file changed.");
-    signal.throwIfAborted();
-    await link(staging, join(output.path, name));
-  } finally {
-    if (await stillOurs()) await unlink(staging);
-  }
-  return { name, digest: image.digest, width: image.width, height: image.height };
+  // The writer sees only the approved revision, with no inherited provider or debug configuration.
+  const writer = fork(new URL("./save-reviewed-png.mjs", import.meta.url), [], {
+    cwd: output.path, env: { SystemRoot: process.env.SystemRoot, NODE_V8_COVERAGE: "" }, execArgv: [],
+    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", windowsHide: true,
+  });
+  const name = await new Promise((resolve, reject) => {
+    let committed = false;
+    let saved;
+    writer.on("message", (message) => {
+      if (!committed && message === "staged" && writer.connected) {
+        committed = !signal.aborted;
+        writer.send(committed ? "commit" : "cancel");
+      } else if (committed && typeof message === "string" && /^reviewed-[a-f0-9-]{36}\.png$/.test(message)) {
+        saved = message;
+      }
+    });
+    writer.once("error", reject);
+    writer.once("close", (code) => {
+      if (code === 0 && !committed && signal.aborted) resolve(undefined);
+      else if (code === 0 && saved) resolve(saved);
+      else reject(new Error("Unable to confirm the save. Check the original directory before retrying."));
+    });
+    writer.send({ grant: output, digest: image.digest, bytes });
+  });
+  if (name) return { name, digest: image.digest, width: image.width, height: image.height };
 }
 
 /** Render only decoded pixels in a separate offline page. Never run review code on the signed-in origin. */
 export async function reviewProtectedCapture(page, artifact, { signal, language, output }) {
   if (output) await verifyDirectory(output);
+  const browser = page.context().browser();
+  if (!browser) throw new Error("The review browser is unavailable.");
   const rectangles = [];
   while (!signal.aborted && !page.isClosed()) {
     const mask = { sourceDigest: artifact.digest, space: "image-px", rectangles };
-    const [image] = await inspectCaptures([rectangles.length ? { ...artifact, mask } : artifact], signal, "png");
+    const image = await inspectReviewPng(browser, rectangles.length ? { ...artifact, mask } : artifact, signal);
     if (!image?.ok || image.sourceDigest !== artifact.digest || signal.aborted) {
       throw new Error("The private image could not be verified.");
     }

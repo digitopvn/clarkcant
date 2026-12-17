@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
 import { digestSchema, type Digest } from "@clarkcant/contracts";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 
 import { fitsCaptureSize, MAX_CAPTURE_BYTES, type BrowserCaptureArtifact } from "./capture.ts";
 
@@ -81,8 +81,8 @@ export function completePng(bytes: Buffer, width: number, height: number): boole
   return false;
 }
 
-async function offlineDecoder(browser: Browser) {
-  const page = await browser.newPage({ offline: true, serviceWorkers: "block", acceptDownloads: false });
+async function offlineDecoder(context: BrowserContext) {
+  const page = await context.newPage();
   // Web Crypto needs a secure context. Fulfil this empty document locally, with no connection to a site.
   const blank = "https://capture.invalid/";
   await page.route("**/*", (route) => route.request().url() === blank
@@ -160,13 +160,27 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
  * no pixels, including frames that finished decoding before Stop.
  */
 export async function inspectCaptures(
-  artifacts: readonly InspectionInput[], signal?: AbortSignal, format: "smallest" | "png" = "smallest",
+  artifacts: readonly InspectionInput[], signal?: AbortSignal,
+): Promise<BrowserCaptureInspection[]> {
+  return inspectBatch(artifacts, signal);
+}
+
+// A mask edit gets a fresh offline context inside the separate review browser. Never reuse the
+// signed-in browser, decoder state or the previous edit's duplicate set. Attachments require PNG.
+export async function inspectReviewPng(browser: Browser, artifact: InspectionInput, signal: AbortSignal) {
+  const [image] = await inspectBatch([artifact], signal, browser);
+  return image;
+}
+
+async function inspectBatch(
+  artifacts: readonly InspectionInput[], signal?: AbortSignal, reviewBrowser?: Browser,
 ): Promise<BrowserCaptureInspection[]> {
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
   let decoder: Awaited<ReturnType<typeof offlineDecoder>> | undefined;
   let closing: Promise<void> | undefined;
-  const close = () => { closing ??= browser?.close().catch(() => undefined); };
+  const close = () => { closing ??= (browser ?? context)?.close().catch(() => undefined); };
   signal?.addEventListener("abort", close, { once: true });
   try {
     signal?.throwIfAborted();
@@ -187,12 +201,16 @@ export async function inspectCaptures(
       }
       // Playwright does not accept a launch signal. Wait for this bounded start so finally owns any
       // browser that arrives after Stop, before a page can be opened in it.
-      browser ??= await chromium.launch({ chromiumSandbox: true, timeout: 10_000 });
+      if (!reviewBrowser) browser ??= await chromium.launch({ chromiumSandbox: true, timeout: 10_000 });
       signal?.throwIfAborted();
-      decoder ??= await offlineDecoder(browser);
+      const host = reviewBrowser ?? browser;
+      if (!host) throw new Error("No decoder available.");
+      context ??= await host.newContext({ offline: true, serviceWorkers: "block", acceptDownloads: false });
+      signal?.throwIfAborted();
+      decoder ??= await offlineDecoder(context);
       signal?.throwIfAborted();
       const result = await decoder.page.evaluate(inspectPixels, {
-        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen, pngOnly: format === "png",
+        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen, pngOnly: !!reviewBrowser,
       });
       signal?.throwIfAborted();
       if ("reason" in result) {
@@ -218,7 +236,7 @@ export async function inspectCaptures(
     close();
     await closing;
   }
-  if (signal?.aborted || browser?.isConnected()) {
+  if (signal?.aborted || browser?.isConnected() || (context && reviewBrowser?.contexts().includes(context))) {
     return artifacts.map(({ digest: sourceDigest }) => ({ ok: false, sourceDigest, reason: "unavailable" }));
   }
   return results;

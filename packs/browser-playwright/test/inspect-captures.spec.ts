@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { capturePng, MAX_CAPTURE_BYTES, readLayout, type BrowserCaptureArtifact } from "../src/capture.ts";
-import { inspectCaptures, type BrowserCaptureMask } from "../src/inspect-captures.ts";
+import { inspectCaptures, inspectReviewPng, type BrowserCaptureMask } from "../src/inspect-captures.ts";
 
 const { it, settled } = trackedTests(60_000);
 let browser: Browser;
@@ -185,7 +185,9 @@ it("returns the reviewed mask as a PNG for a PNG-only attachment even if WebP wo
   const mask: BrowserCaptureMask = {
     sourceDigest: frame.digest, space: "image-px", rectangles: [{ x: 0, y: 0, width: 300, height: 24 }],
   };
-  const [image] = await inspectCaptures([{ ...frame, mask }], undefined, "png");
+  const original = browser.contexts();
+  const image = await inspectReviewPng(browser, { ...frame, mask }, AbortSignal.timeout(10_000));
+  expect(browser.contexts()).toEqual(original);
   if (!image?.ok) throw new Error("expected a masked image");
   expect(image.contentType).toBe("image/png");
   expect(image.digest).not.toBe(frame.digest);

@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
+import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,14 +27,44 @@ async function addMask(page: Page) {
   await page.locator("#undo:enabled").waitFor();
 }
 
+it.each(["edit", "cancel"])("discards a staged PNG on %s before publication", async (operation) => {
+  const bytes = await readFile(new URL("../../apps/desktop/assets/icon.png", import.meta.url));
+  const dir = await mkdtemp(join(tmpdir(), "cc-private-stage-"));
+  const grant = await grantOutputDirectory(dir);
+  const child = fork(new URL("../save-reviewed-png.mjs", import.meta.url), [], {
+    cwd: dir, env: { SystemRoot: process.env.SystemRoot, NODE_V8_COVERAGE: "" }, execArgv: [],
+    stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", windowsHide: true,
+  });
+  const exited = once(child, "exit");
+  try {
+    const staged = once(child, "message");
+    child.send({ grant, bytes, digest: hash(bytes) });
+    expect((await staged)[0]).toBe("staged");
+    const files = await readdir(dir);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/\.partial$/);
+    if (operation === "edit") {
+      const changed = Buffer.from(bytes);
+      changed[0] = changed[0]! ^ 1;
+      await writeFile(join(dir, files[0]!), changed);
+    }
+    child.send(operation === "cancel" ? "cancel" : "commit");
+    expect((await exited)[0]).toBe(operation === "cancel" ? 0 : 1);
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    if (child.connected) child.disconnect();
+    await exited;
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 it("requires a storage grant and a fresh decision on the masked PNG, preserving undo and discard", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cc-private-review-"));
   let browser;
   try {
     browser = await chromium.launch({ chromiumSandbox: true });
     const page = await browser.newPage({ offline: true, serviceWorkers: "block", viewport: { width: 900, height: 720 } });
-    // A review step can launch an isolated image decoder before the next control appears.
-    page.setDefaultTimeout(15_000);
+    page.setDefaultTimeout(8_000);
     let requests = 0;
     page.on("request", () => { requests += 1; });
     const frame = await localFrame(page);
