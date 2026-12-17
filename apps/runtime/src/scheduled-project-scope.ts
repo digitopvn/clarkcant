@@ -12,7 +12,7 @@ import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery,
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
-import { exactProjectName, mentionsProject } from "./project-name.ts";
+import { projectTarget } from "./project-name.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 
 type LocalNode = Pick<TaskServiceDeps, "db" | "nodeId">;
@@ -48,39 +48,20 @@ export function namedTimerFields(params: Record<string, unknown>): boolean {
 
 /** A relative path from the finder is for display. Only the local index resolves a named repository. */
 export function namedTimerProject(
-  projects: ProjectFinderDeps, conversationId: string, owner: string, messageId: string, name: string, recurring = false,
+  projects: ProjectFinderDeps, conversationId: string, owner: string, messageId: string, name?: string, recurring = false,
 ) {
   const message = ownerMessage(projects, conversationId, owner, messageId);
   if (message?.origin !== "person") return;
   const normalize = (text: string) => text.normalize().toLowerCase();
-  const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
-  // Check the request before the index. An absent second project cannot authorize a partial edit.
-  const targets = text.match(/(?:^|\s)(?:project|repository|repo|kho git|dự án|du an)(?=\s|[.,;:!?]|$)/gu);
-  if (targets && targets.length > 1) return;
   if (recurring && !/(?:\bevery (?:[\da-z]+ )?(?:minutes?|hours?)\b|(?:mỗi|cứ) (?:[\p{L}\d]+ )?(?:phút|giờ))/u.test(text)) return;
-  if (!requested || requested.length > 128 || !text.includes(requested)) return;
-  const mentions = [...text.matchAll(exactProjectName(requested))];
-  if (!mentions.length) return;
-  // Even an unindexed alternative makes a named edit ambiguous. Delimiters around
-  // a complete name don't change that, and a file sharing its prefix isn't a mention.
-  const ungroup = (s: string) => s.replace(/["'“”‘’`()[\]{}]/gu, "");
-  for (const mention of mentions) {
-    const prefix = ungroup(text.slice(0, mention.index));
-    const suffix = ungroup(text.slice(mention.index + requested.length));
-    if (/(?:^|\s)(?:or|either|hoặc|hoac|hay)\s+(?:(?:the|in|project|git|repository|repo|kho|dự án)\s+)*$/u.test(prefix) ||
-        /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
-    if (/(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
-  }
-  const named = (value: string) => mentionsProject(text, value);
-  const matches = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
-    [project.name, ...project.aliases].some(named));
-  const [project] = matches;
-  if (matches.length !== 1 || !project || ![project.name, ...project.aliases].some((value) => normalize(value) === requested)) return;
+  const target = projectTarget(text, listProjects(projects.db, projects.nodeId, -1));
+  if (!target || (name !== undefined && normalize(name.trim()) !== normalize(target.name))) return;
+  const { project } = target;
   const current = verifyProjectLocation(projects, project.projectId);
   if (!current.ok || !ownsReadmeProject(projects, project.path) ||
       !lstatSync(join(project.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) return;
-  return { projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
+  return { name: target.name, projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
 }
 
 /** Only the node's timer consumes a slot and writes this particular delivery in the same transaction. */

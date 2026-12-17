@@ -103,6 +103,8 @@ for (const surface of ["voice", "composer"] as const) it(`keeps a local project 
     "Sửa lỗi trong dự án Atlas-UI.",
     "In one minute fix the bug in the local Git repository Unknown.",
     "In 1 minute update project Unknown and project Atlas.",
+    "In 1 minute update project Atlas and Unknown.",
+    "Một phút nữa, sửa dự án Atlas và Orion.",
     "Một phút nữa, sửa lỗi trong kho Git Atlas hoặc Beta trên máy này.",
   ]) {
     const outcome = await ask(text, surface);
@@ -165,6 +167,17 @@ it("retains the named project boundary when a voice turn includes an image or th
       expect(result?.timer).toBeUndefined();
     }
   }
+});
+
+it("binds a whole name containing a project marker, never its indexed prefix", async () => {
+  const name = "Atlas Project";
+  const fullId = indexRepository(join(dir, "projects", name));
+  const found = await ask("Find the local project Atlas Project.", "voice");
+  expect(JSON.stringify(found.messages)).toContain(name);
+  const deps = turn('In one minute, edit README.md in project "Atlas Project".');
+  await expectRefusal(deps);
+  expect((await tool(deps).execute({ ...timer, project: name })).text).toContain("Set up.");
+  expect(listPersistentIntents(deps.db, deps.principalId)[0]?.namedProject?.projectId).toBe(fullId);
 });
 
 it("keeps both explicitly requested delays available through the accepted voice binding", async () => {
@@ -319,6 +332,10 @@ for (const field of ["goal", "match"]) {
 }
 
 for (const alternative of [
+  "In one minute, update project Atlas and Unknown.",
+  "In one minute, update project Unknown and Atlas.",
+  "In one minute, update project “Atlas”, “Unknown”.",
+  "Một phút nữa, sửa dự án Atlas và Orion.",
   "In one minute, edit README.md locally in Atlas or Orion.",
   "Một phút nữa, sửa tệp README.md cục bộ trong dự án Atlas hoặc Orion.",
   "In one minute, edit Atlas.md in Atlas or Orion.",

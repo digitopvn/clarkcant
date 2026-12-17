@@ -1,31 +1,10 @@
 import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
-import { listPersistentIntents, listProjects } from "@clarkcant/storage";
+import { listPersistentIntents } from "@clarkcant/storage";
 
 import { relativePaths, type ProjectFinderDeps } from "./project-finder.ts";
-import { exactProjectName } from "./project-name.ts";
 import { namedTimerProject } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
-
-/** Require a name in the project slot. A file, a delay or a common word elsewhere cannot name a checkout. */
-function namedTarget(projects: ProjectFinderDeps, request: string) {
-  const text = request.normalize().toLowerCase();
-  const names = new Set<string>();
-  for (const project of listProjects(projects.db, projects.nodeId, -1)) {
-    for (const value of [project.name, ...project.aliases]) {
-      const name = value.normalize().toLowerCase();
-      if (!name || name.length > 128 || !text.includes(name)) continue;
-      for (const match of text.matchAll(exactProjectName(name))) {
-        const before = text.slice(0, match.index).replace(/["“‘'`]/gu, "");
-        const after = text.slice(match.index + name.length).replace(/["”’'`]/gu, "");
-        const follows = /(?:^|\s)(?:project|repository|repo|kho git|dự án|du an)\s+(?:(?:called|named|tên|ten)\s+)?$/u.test(before) &&
-          /^(?:$|\s*$|[.,;:!?\n]|\s+(?:and|on|in|at|for|to|with|trên|tren|và|va|để|de|rồi|roi|sau|lúc|luc)(?:\s|$))/u.test(after);
-        if (follows || /^\s+(?:project|repo|repository)(?=\s|[.,;:!?]|$)/u.test(after)) names.add(value);
-      }
-    }
-  }
-  return names.size === 1 ? [...names][0] : undefined;
-}
 
 /** An exact local lookup never needs to inspect other directories or start general work. */
 export function resolveLocalProject(
@@ -45,13 +24,12 @@ export function resolveLocalProject(
     : "I couldn't identify one approved Git project. Please repeat the request with its exact project name." };
   if (input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return unclear;
   try {
-    const name = namedTarget(projects, input.text);
-    if (!name) return unclear;
-    const resolve = () => namedTimerProject(projects, message.conversationId, owner, message.messageId, name);
+    const resolve = () => namedTimerProject(projects, message.conversationId, owner, message.messageId);
     const bound = resolve();
     if (!bound) return { text: locale === "vi"
       ? "Mình chưa xác minh được một kho Git duy nhất. Hãy kiểm tra thư mục được phép và tên dự án trước khi thử lại."
       : "I couldn't verify a single Git checkout. Check the approved folder and project name before trying again." };
+    const { name } = bound;
     const location = relativePaths(projects, bound.path);
     if (kind === "lookup") return { text: locale === "vi"
       ? `Đã tìm thấy dự án Git “${name}” tại “${location}” trong thư mục được phép. Mình chỉ xác minh vị trí, chưa đọc mã hay thay đổi tệp.`
