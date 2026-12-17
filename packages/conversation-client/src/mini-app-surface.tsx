@@ -7,6 +7,8 @@ import {
   type LayoutContainerNode,
   type LayoutNode,
   GRAPH_EVENTS,
+  MAP_SELECT_OPERATION,
+  MAP_VIEW_OPERATION,
   applyGraphEvent,
   describeLayout,
   graphFeedState,
@@ -129,12 +131,18 @@ const AVAILABILITY_TEXT_KEY: Record<RegionAvailability, MessageKey | undefined> 
 export const STATE_EVENT_OPERATION = "state.event";
 
 /**
- * Events that only describe the view: a search's settled query, a list's selection, a calendar's view, a timeline's
- * selected entry and a gallery's or carousel's picture. Unless the surface's graph listens to them they stay on the page, like the table sort, because nothing
- * on the node answers them; forwarding one would reach the action route as if a person had pressed something. A calendar's selected day is still
- * sent as `date.select`, which the surface itself answers.
+ * These events describe the local view. Only a declared graph rule can report one to the node, through
+ * `state.event`. For maps this keeps the camera local even when a selection drives another section.
+ * A calendar's selected day still goes to `date.select`, which the surface itself answers.
  */
-const VIEW_EVENTS: ReadonlySet<string> = new Set(["query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select", "media.select"]);
+const VIEW_EVENTS: ReadonlySet<string> = new Set([
+  "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select",
+  "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION,
+]);
+
+export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], intent: SurfaceIntent): void {
+  if (!VIEW_EVENTS.has(intent.action)) onIntent?.(intent);
+}
 
 /**
  * The binding an intent goes to: a section's `state.event` binding for a graph event, and its other binding for
@@ -194,10 +202,6 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     () => new Set(view.actions.filter((action) => action.operation === STATE_EVENT_OPERATION).map((action) => action.sectionId)),
     [view.actions],
   );
-
-  const emit = (sectionId: string, action: string, input: Record<string, unknown>): void => {
-    onIntent?.({ sectionId, action, input });
-  };
 
   /*
    * The surface's state. The page applies an event at once, by the same rules the node applies it with, so the tables and
@@ -366,13 +370,12 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                     // still does below.
                     if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
                       if (applyLocally(section, action, payload) && graphBound.has(section.sectionId)) {
-                        emit(section.sectionId, STATE_EVENT_OPERATION, { event: action, payload });
+                        emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event: action, payload } });
                       }
                       // What the leaf also does on its own reaches the node only through a binding it has.
                       if (!actionBySection.has(section.sectionId)) return;
                     }
-                    if (VIEW_EVENTS.has(action)) return;
-                    emit(section.sectionId, action, payload);
+                    emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action, input: payload });
                   },
                 })}
           />
