@@ -187,10 +187,15 @@ export function hintedFamilies(text: string): Set<string> {
 
 const projectEdit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u;
 
+// Keep an identifier such as Tools-for-Teams together for routing only. The index
+// still checks the original spelling, including every separator, against approved roots.
+function foldProjectWords(text: string): string {
+  return fold(text.normalize().replace(/(?<=[\p{L}\p{N}])[._-]+(?=[\p{L}\p{N}])/gu, ""));
+}
+
 /** Detect a possible target before checking the index. An unknown name needs the same boundary. */
 function postfixEditTarget(text: string): boolean {
-  // Keep separators within an identifier from turning Tools-for-Teams into three words.
-  const line = fold(text.replace(/(?<=[\p{L}\p{N}])[._-]+(?=[\p{L}\p{N}])/gu, ""));
+  const line = foldProjectWords(text);
   const suffix = / (?:project|repo|repository) /u.exec(line);
   if (!suffix || !projectEdit.test(line.slice(0, suffix.index + 1))) return false;
   const after = line.slice(suffix.index + suffix[0].length).trim();
@@ -209,10 +214,12 @@ function postfixEditTarget(text: string): boolean {
   return name.length > 0 && !/^(?:a|this|that)$/u.test(name[0]!);
 }
 
+const searchQualification = / (?:no|not|never|except|without|dont|don t|khong|dung|tru|but|nhung|then|roi|and|va) /u;
+
 /** A drive scope must belong directly to an affirmative search, never to an alternative or exclusion. */
 function separateSearch(line: string): boolean {
   const request = line.trim().replace(/^(?:(?:hey )?clark )?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
-  if (/ (?:no|not|never|except|without|dont|don t|khong|dung|tru|but|nhung|then|roi|and|va) /u.test(line)) return false;
+  if (searchQualification.test(line)) return false;
   const object = request.replace(/^(?:search for|look for|find|locate|tim kiem|tim) /u, "");
   if (object === request) return false;
   if (/^(?:the |my )?(?:emails?|messages?|updates?|news|notes?|mail|thu|tin nhan|tin tuc) (?:about|regarding|concerning|on|ve) /u.test(object)) return true;
@@ -220,6 +227,18 @@ function separateSearch(line: string): boolean {
   if (object === target) return false;
   // For a longer or ambiguous phrase, keep the approved-folder boundary and allow a separate general search.
   return /^(?:(?:the|my) )?(?:[\p{L}\p{N}]+ (?:project|repo|repository)|(?:project|repo|repository|du an|kho git) [\p{L}\p{N}]+)$/u.test(target);
+}
+
+function lookupBeforeMarker(text: string, line: string): boolean {
+  const namedLookup = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u;
+  if (namedLookup.test(line)) return true;
+  // Joining a punctuated name must not turn project documentation into a checkout
+  // or discard a separate request to search every drive.
+  const joined = foldProjectWords(text);
+  const name = namedLookup.exec(joined);
+  if (!name || separateSearch(joined)) return false;
+  const after = joined.slice(name.index + name[0].length).trim();
+  return projectContinuation(after) || /^(?:or|hoac) /u.test(after) || searchQualification.exec(` ${after} `)?.index === 0;
 }
 
 /** Route explicit local lookups and named project timers before a provider chooses tools. */
@@ -239,7 +258,7 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   if (!edit && separateSearch(line)) return;
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
-  const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
+  const namedFirst = lookupBeforeMarker(text, line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
   if (lookup || namedFirst || location || edit && targeted || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
   return undefined;

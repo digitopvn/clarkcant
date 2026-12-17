@@ -625,6 +625,16 @@ describe("the model turn applies the plan through the adapter", () => {
 
   it("keeps lookup, reminder and general search authority separate", () => {
     expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
+    expect(localProjectRequest("Locate the North-East-Regional-Analytics-SDK-v2 project please.")).toBe("lookup");
+    expect(localProjectRequest("Find the North-East-Regional-Analytics-SDK-v2 project documentation.")).toBeUndefined();
+    expect(localProjectRequest("Find the Tools-for-Teams project notes.")).toBeUndefined();
+    expect(localProjectRequest("Find the Tools-for-Teams project documentation and notes.")).toBeUndefined();
+    expect(localProjectRequest("Find the Tools-for-Teams project or a different repository.")).toBe("lookup");
+    expect(localProjectRequest("Find the Tools-for-Teams project on all drives.")).toBeUndefined();
+    expect(localProjectRequest("Find the Tools-for-Teams project, not on all drives.")).toBe("lookup");
+    for (const form of ["NFC", "NFD"]) {
+      expect(localProjectRequest("Find the Cà-Và-Đà-Là-Mà-Nà project.".normalize(form))).toBe("lookup");
+    }
     expect(localProjectRequest("Fix the bug in the Aurora project.")).toBe("lookup");
     expect(localProjectRequest("Fix the bug in the North-East-Regional-Analytics-SDK-v2 project.")).toBe("lookup");
     expect(localProjectRequest("Update the Aurora project label on this canvas.")).toBeUndefined();

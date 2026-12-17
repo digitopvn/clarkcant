@@ -132,6 +132,13 @@ for (const surface of ["voice", "composer"] as const) it(`verifies the checkout 
   const long = await ask(`Fix the bug in the ${longName} project.`, surface);
   expect(long.taskId).toBeUndefined();
   expect(JSON.stringify(long.messages)).toContain(longName);
+  for (const name of [longName, "Tools-for-Teams", "Tools_for_Teams", "Tools.for.Teams"]) {
+    if (name !== longName) indexRepository(join(dir, "projects", name));
+    const result = await ask(`Find the ${name} project.`, surface);
+    expect(result.resolution, name).toBe("clarification");
+    expect(result.taskId).toBeUndefined();
+    expect(JSON.stringify(result.messages)).toContain(name);
+  }
   for (const text of [
     "Fix the bug in the Atlas project.", "Edit README.md in the Atlas repository.", "Update the Atlas repo.",
     "Fix the bug in the Atlas project, run tests.", "Fix the bug in the Atlas project please.",
