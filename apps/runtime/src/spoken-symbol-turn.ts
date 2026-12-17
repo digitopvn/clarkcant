@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { QuestionOption, TurnOrigin } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
-import { inspectSymbolLocations } from "@clarkcant/project-work";
+import { discoverSymbolLocations, inspectSymbolLocations } from "@clarkcant/project-work";
 import { latestMessages, messageById } from "@clarkcant/storage";
 import type { spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 
@@ -22,7 +22,19 @@ function requestedBranch(text: string) {
   const words = text.normalize().trim().replace(/[.!?]$/u, "");
   const ending = /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
   if (!ending || /(?:^|\s)(?:branch|nhánh|trên|on|not|never|đừng|không|or|hay|hoặc)(?=\s|[,.:!?]|$)/iu.test(words.slice(0, ending.index))) return;
-  return ending[1];
+  return { branch: ending[1]!, request: words.slice(0, ending.index).trim() };
+}
+
+// With a chip, accept only the edit and a single spoken identifier. Location clauses could
+// contradict the selection. Do not delete them and then search the project that was left over.
+function selectedIdentifier(request: string) {
+  const direct = request.replace(/^(?:please|hãy)\s+/iu, "")
+    .replace(/^(?:giao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
+  const match = /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct);
+  const name = match?.[1];
+  if (!name || !/^[a-z_][a-z0-9_]*(?:\s+[a-z0-9_]+){0,7}$/iu.test(name) ||
+      /(?:^|\s)(?:project|repository|repo|in|inside|within|from|for|under|at|of|trong|cua|tai|and|then|va|roi)(?:\s|$)/iu.test(name)) return;
+  return name.toLowerCase().replace(/\s+/gu, "");
 }
 
 async function inspect(
@@ -42,24 +54,25 @@ async function inspect(
     const reference = second?.type === "reference" && second.reference.kind === "project" ? second.reference : undefined;
     if (message.blocks.length !== (reference ? 2 : 1) ||
         (pinned && !isDeepStrictEqual(pinned.reference, reference))) return;
-    const branch = requestedBranch(first.content);
-    if (!branch) return;
+    const requested = requestedBranch(first.content);
+    if (!requested) return;
+    const { branch, request } = requested;
+    const folded = reference && selectedIdentifier(request);
+    const expectedHead = second?.type === "reference" ? second.note : undefined;
+    if (reference && (!folded || !expectedHead || (pinned && pinned.heads.get(branch) !== expectedHead))) return;
     const resolve = () => {
-      const named = () => namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
-      if (!reference) return named();
+      if (!reference) return namedTimerProject(projects, conversationId, ownerPrincipalId, messageId);
       if (!ownerProjectRequest(projects, conversationId, ownerPrincipalId, messageId)) return;
-      // An explicit second target, even one absent from the local index, cannot override a selection.
-      if (/(?:^|[\s"'(])(?:in|trong|project|repository|repo|kho git|dự án|du an)(?=\s|[.,;:!?]|$)|@/iu.test(first.content) &&
-          named()?.projectId !== reference.projectId) return;
       return selectedProject(services, reference);
     };
     const target = resolve();
-    if (!target || (pinned && (target.repositoryId !== pinned.repositoryId || !pinned.heads.has(branch)))) return;
-    const observed = await inspectSymbolLocations({
-      projectId: target.projectId, root: target.path, branch, spellings, signal,
-    });
+    if (!target || (pinned && target.repositoryId !== pinned.repositoryId)) return;
+    const input = { projectId: target.projectId, root: target.path, branch, signal };
+    const observed = folded && expectedHead
+      ? await discoverSymbolLocations({ ...input, folded, expectedHead })
+      : await inspectSymbolLocations({ ...input, spellings });
     if (!observed || observed.repositoryId !== target.repositoryId || observed.branch !== branch || signal.aborted ||
-        (pinned && pinned.heads.get(branch) !== observed.head) || !mayReadSymbols(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
+        (reference && expectedHead !== observed.head) || !mayReadSymbols(services, messageId) || !isDeepStrictEqual(target, resolve()) ||
         !isDeepStrictEqual(latestMessages(db, conversationId, 40).findLast((row) => row.role === "user"), message)) return;
     const { matches, head } = observed;
     if (matches.length > 8 || spellings.some((name) => !matches.some((match) => match.symbol === name))) return;
@@ -87,15 +100,19 @@ export function spokenSymbolTurn(
   voiceProject?: VoiceProject,
 ): Pick<UserMessageInput, "resolveAccepted" | "referenceBlocks"> {
   if (!voiceProject && (!collisions?.length || !isSymbolEdit(text))) return {};
+  const requested = voiceProject && requestedBranch(text);
+  const note = requested && selectedIdentifier(requested.request) ? voiceProject?.heads.get(requested.branch) : undefined;
   return {
-    ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference }] } : {}),
+    ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference, ...(note && { note }) }] } : {}),
     async resolveAccepted(message) {
       const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
       const unclear = { text: en
         ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
         : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
-      if (!isSymbolEdit(text) || collisions?.length !== 1 || message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
-      const found = await inspect(services, message.conversationId, message.messageId, collisions[0]!.candidates, signal, voiceProject);
+      if (!isSymbolEdit(text) || (voiceProject ? !note : collisions?.length !== 1) ||
+          message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
+      const spellings = voiceProject ? [] : collisions![0]!.candidates;
+      const found = await inspect(services, message.conversationId, message.messageId, spellings, signal, voiceProject);
       if (signal?.aborted) return { text: en ? "Stopped checking the names. No work started." : "Đã dừng tra tên. Chưa chạy tác vụ." };
       if (!found) return unclear;
       const { name, branch, options } = found;

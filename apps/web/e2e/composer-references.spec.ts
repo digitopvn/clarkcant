@@ -247,10 +247,8 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
     demoGit("checkout", "-q", "main");
 
     await openApp(page);
-    // The node builds its vocabulary from earlier messages when the microphone opens.
-    await composer(page).fill("Thử audio giả lập với hai tên getUserId và getUserID.");
-    await composer(page).press("Enter");
-    await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Fixture đã nhận câu bạn nói");
+    // No earlier conversation supplied either spelling.
+    await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
 
     const projectMic = page.locator("[data-voice-project-open]");
     await composer(page).fill("Bản nháp cho @demo");

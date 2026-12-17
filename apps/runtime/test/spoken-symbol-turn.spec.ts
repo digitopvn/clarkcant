@@ -24,6 +24,7 @@ import { answerQuestionForNode, interactionDepsFor } from "../src/routes/convers
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
+import { prepareVoiceProject } from "../src/voice-project.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
 const { it, settled } = trackedTests(30_000);
@@ -173,7 +174,7 @@ function projectSelection() {
 }
 
 for (const scenario of ["select", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
-  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command"]) {
+  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
     const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
@@ -191,7 +192,7 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       createAdapter: () => { connects++; return new FixtureLiveAdapter({ words: () => words.shift() }); },
       recognitionContext: async ({ projectId }) => {
         selectedId = projectId;
-        return buildRecognitionContext({ symbols: ["getUserId", "getUserID"] });
+        return buildRecognitionContext({ symbols: [] });
       },
       resolveAppIntent: () => { appCommands++; return { kind: "none" }; },
       pendingFor: (id) => {
@@ -210,8 +211,10 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
     const frames: Record<string, unknown>[] = [];
     const frame = (type: string) => frames.find((row) => row["type"] === type);
     const speak = () => { for (let i = 0; i < 10; i++) ws.send(Buffer.alloc(3200)); };
+    // The Git reader has a ten-second I/O deadline. Wait for its actual protocol response.
+    const response = { timeout: 10_000 };
     const denied = async () => {
-      await expect.poll(() => frame("denied")?.["code"]).toBe("VOICE_PROJECT_UNAVAILABLE");
+      await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_PROJECT_UNAVAILABLE");
       expect(turns).toEqual([]);
     };
     try {
@@ -227,7 +230,7 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
         expect(connects).toBe(0);
         return;
       }
-      await expect.poll(() => frame("ready")?.["projectSelectionVersion"]).toBe(1);
+      await expect.poll(() => frame("ready")?.["projectSelectionVersion"], response).toBe(1);
       expect(selectedId).toBe(selection.projectId);
       if (scenario === "moved branch") {
         git("checkout", "-q", "dev");
@@ -245,21 +248,29 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
         await denied();
         return;
       }
-      await expect.poll(() => frames.some((row) => row["role"] === "assistant" && row["final"])).toBe(true);
+      await expect.poll(() => frames.some((row) => row["role"] === "assistant" && row["final"]), response).toBe(true);
       const questions = () => pendingForConversation(interactionDepsFor(services, conversationId));
-      if (scenario === "select") {
+      if (scenario === "select" || scenario === "moved before answer") {
         expect(questions()[0]?.prompt).toContain("Atlas");
         expect(questions()[0]?.prompt).toContain("dev");
         const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
-        expect(stored.blocks[1]).toEqual({ type: "reference", reference: {
+        expect(stored.blocks[1]).toEqual({ type: "reference", note: git("rev-parse", "dev"), reference: {
           kind: "project", projectId: selection.projectId, label: "Atlas",
         } });
         expect(JSON.stringify(stored)).not.toContain(selection.revision);
+        if (scenario === "moved before answer") {
+          git("branch", "-f", "dev", "main");
+          speak();
+          await expect.poll(() => questions().length, response).toBe(0);
+          expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0))).not.toContain('"decision":"answered"');
+          expect(turns).toEqual([text]);
+          return;
+        }
         speak();
-        await expect.poll(() => questions().length).toBe(0);
+        await expect.poll(() => questions().length, response).toBe(0);
         expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0).at(-1))).toContain("legacy.ts");
         speak();
-        await expect.poll(() => frame("denied")?.["code"]).toBe("VOICE_PROJECT_UNAVAILABLE");
+        await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_PROJECT_UNAVAILABLE");
       } else {
         expect(questions()).toHaveLength(0);
         expect(JSON.stringify(frames)).not.toContain("legacy.ts");
@@ -274,6 +285,28 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
     }
   });
 }
+
+it("declines additional locations even when the selected project is named first", async () => {
+  const selection = projectSelection();
+  const other = join(dir, "projects", "Borealis");
+  mkdirSync(other);
+  writeFileSync(join(other, "package.json"), "{}");
+  expect(indexDirectoryPath(services.projects, other).ok).toBe(true);
+  const voiceProject = await prepareVoiceProject(services, selection, new AbortController().signal);
+  if (!voiceProject) throw new Error("Expected an approved project");
+  for (const text of [
+    "Fix getUserId within Borealis on branch dev.",
+    "Fix getUserId in project Atlas in Borealis on branch dev.",
+    "Ở Borealis sửa get user ID trên nhánh dev.",
+    "Sửa get user ID trong dự án khác trên nhánh dev.",
+    "Fix get user ID for the Borealis repository on branch dev.",
+  ]) {
+    const result = await answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+    expect(result.pendingInteraction).toBeUndefined();
+    expect(result.reply).not.toContain("legacy.ts");
+  }
+  noWork();
+});
 
 for (const phase of ["lookup", "selection"]) {
   it("keeps speech received during " + phase + " out of the general agent turn", async () => {

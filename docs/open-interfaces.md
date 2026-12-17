@@ -204,7 +204,7 @@ The origin stays with the work it started:
   for the first check of the same live selection. Otherwise return false. A changed conversation, expired
   selection (two minutes), missing reply or mismatched revision invalidates the lookup. Handle
   `VOICE_PROJECT_UNAVAILABLE` without opening a regular microphone. Only the spelling question can be
-  answered in that session. The accepted message contains the spoken text and a project reference. Draft
+  answered in that session. The accepted message contains the spoken text and a project reference with the pinned commit in its `note` when resolved. Draft
   text and the list of branch tips stay local to their respective owners.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.

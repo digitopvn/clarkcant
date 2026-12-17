@@ -208,7 +208,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `current: true` ở lần kiểm tra đầu tiên nếu lựa chọn vẫn còn nguyên. Trường hợp khác trả về false. Hội
   thoại thay đổi, lựa chọn hết hạn sau hai phút, thiếu phản hồi hoặc sai phiên bản đều làm lần tra cứu mất
   hiệu lực. Khi nhận `VOICE_PROJECT_UNAVAILABLE`, không tự mở mic thông thường. Phiên này chỉ cho trả lời
-  câu hỏi chọn cách viết. Tin nhắn đã nhận chứa lời nói và tham chiếu dự án. Bản nháp ở lại trên thiết bị
+  câu hỏi chọn cách viết. Tin nhắn đã nhận chứa lời nói và tham chiếu dự án kèm mã commit đã xác định trong trường `note`. Bản nháp ở lại trên thiết bị
   soạn tin và danh sách commit ở lại trên máy giữ kho Git.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự

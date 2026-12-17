@@ -1,11 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { inspectSymbolLocations, managedRepositoryId, snapshotSymbolBranches } from "../src/index.ts";
+import { discoverSymbolLocations, inspectSymbolLocations, managedRepositoryId, snapshotSymbolBranches } from "../src/index.ts";
 
 const { it, settled } = trackedTests(60_000);
 const spellings = ["getUserId", "getUserID"];
@@ -30,6 +31,10 @@ function commit() {
 
 function inspect(overrides: Partial<Parameters<typeof inspectSymbolLocations>[0]> = {}) {
   return inspectSymbolLocations({ root, projectId, spellings, signal: new AbortController().signal, ...overrides });
+}
+
+function discover(overrides: Partial<Parameters<typeof discoverSymbolLocations>[0]> = {}) {
+  return discoverSymbolLocations({ root, projectId, branch: "main", folded: "getuserid", signal: new AbortController().signal, ...overrides });
 }
 
 function snapshot(signal = new AbortController().signal) {
@@ -89,6 +94,80 @@ describe("local branch snapshot", () => {
     const observation = snapshot(controller.signal);
     controller.abort();
     expect(await observation).toBeUndefined();
+  });
+});
+
+describe("discovering project spellings", () => {
+  it("finds unmentioned spellings on the selected branch and keeps an exact lookup restricted to its input", async () => {
+    git("switch", "-qc", "dev");
+    writeFileSync(join(root, "src/api.ts"), "getUserID(); getUserID(); GetUserId(); // source stays local\n");
+    writeFileSync(join(root, "src/other.ts"), "getUserID2 myGetUserId $GETUSERID GETUSERID_ ĐgetUSERid get_user_id\n");
+    writeFileSync(join(root, "src/credentials.ts"), "GETUSERID();\n");
+    const head = commit();
+    git("switch", "-q", "main");
+    const expected = {
+      repositoryId: managedRepositoryId(projectId, root), branch: "dev", head,
+      matches: [
+        { symbol: "getUserID", path: "src/api.ts" }, { symbol: "GetUserId", path: "src/api.ts" },
+        { symbol: "getUserId", path: "src/user.ts" },
+      ],
+    };
+    expect(await discover({ branch: "dev", expectedHead: head })).toEqual(expected);
+    expect(await inspect({ branch: "dev", expectedHead: head })).toEqual({
+      ...expected, matches: [expected.matches[0], expected.matches[2]],
+    });
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(await discover()).toBeUndefined();
+  });
+
+  it("stops both lookups before reading source when the selected branch has moved", async () => {
+    const expectedHead = git("rev-parse", "HEAD");
+    writeFileSync(join(root, "src/api.ts"), "getUserID();\n");
+    const head = commit();
+    const children: ChildProcess[] = [];
+    const spawned = channel("child_process");
+    const track = (event: unknown) => {
+      if (event && typeof event === "object" && "process" in event && event.process instanceof ChildProcess) children.push(event.process);
+    };
+    spawned.subscribe(track);
+    try {
+      expect(await discover({ expectedHead })).toBeUndefined();
+      expect(await inspect({ expectedHead })).toBeUndefined();
+    } finally {
+      spawned.unsubscribe(track);
+    }
+    const args = children.filter((child) => child.spawnargs.includes(root)).flatMap((child) => child.spawnargs);
+    expect(args).toContain("for-each-ref");
+    for (const command of ["ls-tree", "grep", "cat-file"]) expect(args).not.toContain(command);
+    expect((await discover({ expectedHead: head }))?.matches).toHaveLength(2);
+    writeFileSync(join(root, "src/api.ts"), "getUserId();\n");
+    expect(await discover({ expectedHead: head })).toBeUndefined();
+  });
+
+  it("only matches whole ASCII variants and rejects a ninth spelling or any credential-shaped casing", async () => {
+    const folded = "asia" + "x".repeat(16);
+    writeFileSync(join(root, "src/names.ts"), [
+      "k2_ K2_ K2_ k2_ä $K2_",
+      "abcd Abcd aBcd abCd abcD ABcd AbCd AbcD aBCd",
+      folded + " Asia" + "x".repeat(16) + " " + folded.toUpperCase(),
+    ].join("\n"));
+    commit();
+    expect((await discover({ folded: "k2_" }))?.matches).toEqual([
+      { symbol: "k2_", path: "src/names.ts" }, { symbol: "K2_", path: "src/names.ts" },
+    ]);
+    expect(await discover({ folded: "abcd" })).toBeUndefined();
+    expect(await discover({ folded })).toBeUndefined();
+  });
+
+  it("requires a compact lowercase identifier, an explicit branch and distinct spellings across the project", async () => {
+    for (const folded of ["", "ab", "getUserId", "get user id", "get.user.id", "2load", "$read", "đọc", "_".repeat(81), "key_abcdefgh"]) {
+      expect(await discover({ folded })).toBeUndefined();
+    }
+    writeFileSync(join(root, "src/repeat.ts"), "getUserId(); getUserId(); unrelated(); UNRELATED();\n");
+    commit();
+    expect(await discover()).toBeUndefined();
+    expect(await discover({ branch: "", folded: "unrelated" })).toBeUndefined();
+    expect(await discover({ signal: AbortSignal.abort(), folded: "unrelated" })).toBeUndefined();
   });
 });
 
