@@ -221,6 +221,17 @@ The origin stays with the work it started:
   Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total. The editor calls no image provider.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
+- **Adjust by voice** in the photo editor listens for one instruction on the visible revision. Try
+  “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
+  The default step is 10. Sliders stay within −100 to 100. A mixed or unsupported final asks for a single
+  instruction. Stopping the mic leaves the preview and any background work in place.
+  The only fields of this `/voice` auth frame are `type`, `token` and `photoEdit: { version: 1, revision }`
+  with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
+  file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
+  in `ready` before capture. The node sends at most one `{ type: "photo-edit", version: 1, revision, edit }`
+  and closes without recording a conversation turn. See [the schema](../packages/contracts/src/voice.ts).
+  Apply only while the matching preview is still listening. A manual adjustment, closing or hiding the
+  preview, a disconnect or a 30-second timeout ends the request. There is no automatic retry, tool call or export.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more

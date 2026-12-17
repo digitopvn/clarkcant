@@ -33,6 +33,30 @@ export type VoiceState = z.infer<typeof voiceStateSchema>;
 /** A playback receipt describes this socket's audio queue only. It never authorizes a decision. */
 export const VOICE_PLAYBACK_VERSION = 1;
 
+/** A single local preview revision. No image, file authority or conversation travels with it. */
+export const photoEditBindingSchema = z.strictObject({
+  version: z.literal(1),
+  revision: z.uuid(),
+});
+export type PhotoEditBinding = z.infer<typeof photoEditBindingSchema>;
+
+const photoEditIntentSchema = z.union([
+  z.strictObject({
+    kind: z.literal("adjust"),
+    field: z.enum(["brightness", "contrast"]),
+    delta: z.int().min(-100).max(100).refine((value) => value !== 0),
+  }),
+  z.strictObject({ kind: z.enum(["undo", "redo", "before", "after", "clarify"]) }),
+]);
+export type PhotoEditIntent = z.infer<typeof photoEditIntentSchema>;
+
+/** A suggestion for the client to apply only if the same preview is still current. */
+export const photoEditResultSchema = photoEditBindingSchema.extend({
+  type: z.literal("photo-edit"),
+  edit: photoEditIntentSchema,
+});
+export type PhotoEditResult = z.infer<typeof photoEditResultSchema>;
+
 /**
  * Who currently controls a media device.
  *

@@ -14,6 +14,9 @@ import {
   type Instant,
   MACHINE_SURFACE_HEADER,
   machineSurfaceOf,
+  type PhotoEditBinding,
+  type PhotoEditResult,
+  photoEditBindingSchema,
   type QuestionKind,
   type RecognitionContext,
   type RecognitionProvenance,
@@ -63,6 +66,7 @@ import {
 import type { NodeServices } from "./services.ts";
 import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
+import { photoEditIntent } from "./photo-edit-intent.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
@@ -89,6 +93,7 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
+ *   `{ type: "auth", token, photoEdit }`        — exclusive one-shot preview, PCM input only after ready
  *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
@@ -102,6 +107,8 @@ import { focusedSemanticView } from "./widget-semantic.ts";
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
+ *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, willRecord: false }`
+ *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
  *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion? }`
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "freeze-website-review", requestId }`
@@ -565,6 +572,7 @@ const CLOSE_POLICY = 1008;
 const CLOSE_TRY_LATER = 1013;
 /** The longest a dedicated recognizer may delay a session's `ready` before the session opens without it. */
 const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
+const PHOTO_CAPTURE_MS = 30_000;
 /** An acknowledgement that arrives after the page was unresponsive cannot establish visibility. */
 const REVIEW_TIMEOUT_MS = 2000;
 
@@ -643,6 +651,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const holder = `${request.socket.remoteAddress ?? "unknown"}#${sessionId}`;
 
     let authenticated = false;
+    let photo: { ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
     let conversationId: ConversationId | undefined;
@@ -1799,6 +1808,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (finishing) return;
       finishing = true;
       closing = true;
+      if (photo) clearTimeout(photo.timeout);
       cancelRecognizerStart?.();
       if (projectMode) checkingSymbol?.controller.abort();
       forgetReview();
@@ -1809,13 +1819,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
       await recognitionQueue;
-      const recordedMessages = record();
+      const recordedMessages = photo ? 0 : record();
       // Only the socket that owns the slot may release it. A refused second socket closes too,
       // and clearing the slot unconditionally here would end a session that is still running —
       // which is how this was found.
       if (active?.sessionId === sessionId) {
         active = undefined;
-        if (options.voiceLiveUtterance) delete options.voiceLiveUtterance.sendUserText;
+        if (!photo && options.voiceLiveUtterance) delete options.voiceLiveUtterance.sendUserText;
       }
       const stopping = recognizer;
       recognizer = undefined;
@@ -1826,8 +1836,75 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         recognizerReady,
         stopping?.stop().catch(() => undefined),
       ]);
-      send({ type: "ended", recordedMessages });
+      if (!photo) send({ type: "ended", recordedMessages });
     };
+
+    // Use the same voice lease and input adapters, with no conversation, vocabulary, playback or
+    // fallback. A provider's final is the only boundary. A pause or a partial can still precede a
+    // correction, and the normal recognition queue can settle after the preview has gone away.
+    async function listenForPhoto(binding: PhotoEditBinding, credential: string): Promise<void> {
+      authenticated = true;
+      active = { sessionId, holder };
+      const fail = () => {
+        if (!currentSession()) return;
+        void finish();
+        deny("VOICE_PHOTO_UNAVAILABLE", "Photo voice input ended. The preview is unchanged.");
+      };
+      const expiresAt = Date.parse(now()) + PHOTO_CAPTURE_MS;
+      const startLimit = options.createRecognizer
+        ? options.recognizerStartTimeoutMs ?? DEFAULT_RECOGNIZER_START_TIMEOUT_MS : PHOTO_CAPTURE_MS;
+      photo = { ready: false, started: false, expiresAt, timeout: setTimeout(fail, Math.min(startLimit, PHOTO_CAPTURE_MS)) };
+      const stateChanged = (state: VoiceState) => {
+        if (state === "failed" || state === "ended" || state === "reconnecting") fail();
+      };
+      let utteranceId: string | undefined;
+      const sameInput = (input: { voiceSessionId: string; utteranceId: string }) => {
+        utteranceId ??= input.utteranceId;
+        return photo?.started && input.voiceSessionId === sessionId && input.utteranceId === utteranceId
+          && Date.parse(now()) < expiresAt;
+      };
+      const complete = (text: string) => {
+        send({ type: "photo-edit", ...binding, edit: photoEditIntent(text) } satisfies PhotoEditResult);
+        // Closing becomes visible synchronously, before any replay or stop-time final.
+        void finish();
+        ws.close(1000, "photo request finished");
+      };
+      const input = { sessionId, tokenProvider: async () => credential };
+      try {
+        if (options.createRecognizer) {
+          recognizer = options.createRecognizer();
+          recognizer.onStateChange(stateChanged);
+          let revision = -1;
+          recognizer.onUtterance((utterance) => {
+            if (!currentSession()) return;
+            if (!sameInput(utterance) || utterance.settledBy === "session-end" || utterance.revision <= revision) return fail();
+            revision = utterance.revision;
+            if (utterance.isFinal) complete(utterance.text);
+          });
+          if (currentSession()) await recognizer.start(input);
+        } else {
+          adapter = createAdapter();
+          adapter.onStateChange(stateChanged);
+          let next = 0;
+          adapter.onTranscript((fragment) => {
+            if (!currentSession() || fragment.role !== "user") return;
+            if (!sameInput(fragment) || fragment.fragmentIndex !== next++) return fail();
+            liveText += fragment.text;
+            if (liveText.length > 8000) return fail();
+            if (fragment.isFinal) complete(liveText);
+          });
+          if (currentSession()) await adapter.connect(input);
+        }
+      } catch {
+        return fail();
+      }
+      if (!currentSession()) return;
+      const remaining = expiresAt - Date.parse(now());
+      if (remaining <= 0) return fail();
+      clearTimeout(photo.timeout);
+      photo.timeout = setTimeout(fail, remaining);
+      photo.ready = send({ type: "ready", sessionId, inputSampleRateHz: 16000, photoEditVersion: 1, willRecord: false });
+    }
 
     ws.on("message", (data: RawData, isBinary: boolean) => {
       if (closing || ws.readyState !== ws.OPEN) return;
@@ -1838,6 +1915,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         void authenticate(data);
+        return;
+      }
+
+      if (photo) {
+        // End, mute, focus changes and any other control revoke this one-shot capture.
+        if (!isBinary || !photo.ready || Date.parse(now()) >= photo.expiresAt) {
+          void finish();
+          ws.close(1000, "photo request cancelled");
+          return;
+        }
+        const frame = new Uint8Array(data as Buffer);
+        if (frame.byteLength === 0) return;
+        photo.started = true;
+        (recognizer ?? adapter)?.sendAudio(frame);
         return;
       }
 
@@ -1941,6 +2032,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           CLOSE_TRY_LATER,
         );
         return;
+      }
+
+      if (message["photoEdit"] !== undefined) {
+        const binding = photoEditBindingSchema.safeParse(message["photoEdit"]).data;
+        if (!binding || machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER])
+          || Object.keys(message).some((key) => !["type", "token", "photoEdit"].includes(key))) {
+          deny("VOICE_PHOTO_UNAVAILABLE", "A photo request needs one local preview and no other selection.");
+          return;
+        }
+        return listenForPhoto(binding, credential);
       }
 
       const requested = message["conversationId"];

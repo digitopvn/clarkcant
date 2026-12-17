@@ -226,6 +226,17 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nhà cung cấp xử lý ảnh. Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
+- **Chỉnh bằng giọng nói** trong trình chỉnh ảnh nghe một lệnh cho bản đang xem. Thử nói
+  “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
+  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. Nếu câu nhận được có nhiều
+  yêu cầu hoặc chưa được hỗ trợ, Clark sẽ nhắc bạn nói một lệnh. Dừng mic vẫn giữ bản xem trước và công việc nền.
+  Frame xác thực `/voice` chỉ có `type`, `token` và `photoEdit: { version: 1, revision }` với UUID mới.
+  Dịch vụ nhận dạng nhận âm thanh từ mic. Yêu cầu không kèm ảnh, lịch sử trò chuyện, danh sách tệp
+  hay mã hội thoại. Chỉ mở mic khi `ready` có `photoEditVersion: 1` và `willRecord: false`.
+  Node gửi tối đa một `{ type: "photo-edit", version: 1, revision, edit }` rồi đóng kết nối, không lưu
+  lượt hội thoại. Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
+  bản xem trước tương ứng vẫn đang nghe. Chỉnh thủ công, đóng hoặc ẩn bản xem trước, mất kết nối
+  hoặc hết 30 giây đều dừng yêu cầu. Không tự thử lại, gọi công cụ hay xuất ảnh.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
   hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.

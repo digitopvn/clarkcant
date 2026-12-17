@@ -721,6 +721,7 @@ export function Conversation({
           onOpenVoiceWithFiles={openVoiceWithFiles}
           onOpenVoiceWithProject={openVoiceWithProject}
           voiceOpening={voiceOpening || voiceOpen}
+          photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
           modelAlias={modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}

@@ -10,6 +10,7 @@ import {
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
 } from "./local-photo.ts";
 import { Modal } from "./Modal.tsx";
+import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
 export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
@@ -25,12 +26,13 @@ export interface PhotoHistory {
 
 interface EditorProps {
   chip: ReadyPhoto;
+  voiceClient: PhotoVoiceClient | undefined;
   histories: WeakMap<AttachmentChip, PhotoHistory>;
   onClose: () => void;
 }
 
 /** A preview belongs to the picked bytes, never to whichever file is first when decoding finishes. */
-export function LocalPhotoEditor({ chip, histories, onClose }: EditorProps): ReactElement {
+export function LocalPhotoEditor({ chip, histories, onClose, voiceClient }: EditorProps): ReactElement {
   const t = useT();
   const [photo, setPhoto] = useState<LocalPhoto>();
   const [failed, setFailed] = useState(false);
@@ -46,12 +48,12 @@ export function LocalPhotoEditor({ chip, histories, onClose }: EditorProps): Rea
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t("photo.failed")}</p> :
-        photo ? <Adjustments chip={chip} photo={photo} histories={histories} /> : <p role="status">{t("photo.read")}</p>}
+        photo ? <Adjustments chip={chip} photo={photo} histories={histories} voiceClient={voiceClient} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
-function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & { photo: LocalPhoto }): ReactElement {
+function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, "onClose"> & { photo: LocalPhoto }): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(() => {
@@ -106,7 +108,33 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
     setNotice("");
     setHistory({ ...history, current: history.current + by });
   };
+  // Only this client owns the pixels. The node can suggest one change, never save or send.
+  const voice = usePhotoVoice(voiceClient, (intent) => {
+    switch (intent.kind) {
+      case "adjust": {
+        const { field, delta } = intent;
+        const value = Math.max(-100, Math.min(100, edit[field] + delta));
+        change({ ...edit, [field]: value });
+        return `${t(`photo.${field}`)} ${value}`;
+      }
+      case "undo":
+        if (!history.current) return t("photo.voiceNoUndo");
+        go(-1);
+        return t("photo.voiceUndone");
+      case "redo":
+        if (history.current + 1 >= history.edits.length) return t("photo.voiceNoRedo");
+        go(1);
+        return t("photo.voiceRedone");
+      case "before":
+      case "after":
+        setBefore(intent.kind === "before");
+        return t(intent.kind === "before" ? "photo.source" : "photo.after");
+      case "clarify":
+        return t("photo.voiceClarify");
+    }
+  });
   const choose = (region: PhotoRegion) => {
+    voice.stop();
     const { brightness, contrast } = edit;
     change(region.width === width && region.height === height
       ? { brightness, contrast } : { brightness, contrast, region });
@@ -130,6 +158,7 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
 
   const save = async () => {
     if (saving) return;
+    voice.stop();
     setSaving(true);
     setNotice("");
     try {
@@ -161,6 +190,7 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
               ref={canvas} data-photo-preview role="img" aria-label={chip.filename}
               onPointerDown={(event) => {
                 if (saving || before || !event.isPrimary || event.button !== 0) return;
+                voice.stop();
                 event.currentTarget.setPointerCapture(event.pointerId);
                 drag.current = { ...point(event), pointer: event.pointerId };
               }}
@@ -189,13 +219,26 @@ function Adjustments({ chip, photo, histories }: Omit<EditorProps, "onClose"> & 
         </div>
         <div className="cc-photo-meta">
           <span>{before || !history.current ? t("photo.source") : fillMessage(t("photo.revision"), { n: history.current })}</span>
-          <button type="button" className="cc-action" data-photo-compare aria-pressed={before} onClick={() => setBefore(!before)}>
+          <button type="button" className="cc-action" data-photo-compare aria-pressed={before} onClick={() => { voice.stop(); setBefore(!before); }}>
             {t(before ? "photo.after" : "photo.before")}
           </button>
         </div>
       </div>
       <div className="cc-photo-tools">
-        <fieldset className="cc-photo-tools" disabled={saving}>
+        {voiceClient && (
+          <>
+            <button type="button" className="cc-action" data-photo-voice disabled={saving || !!area}
+              aria-pressed={voice.phase !== "idle"} onClick={() => void voice.toggle()}>
+              {t(voice.phase === "idle" ? "photo.voice" : "photo.voiceStop")}
+            </button>
+            <p role="status" data-photo-voice-notice>
+              {voice.phase === "opening" ? t("photo.voiceOpening") : voice.phase === "listening" ?
+                t("photo.voiceListening") : voice.message || t("photo.voiceHint")}
+            </p>
+          </>
+        )}
+        <fieldset className="cc-photo-tools" disabled={saving} onInputCapture={voice.stop}
+          onPointerDownCapture={voice.stop} onClickCapture={voice.stop}>
           {(["brightness", "contrast"] as const).map((field) => (
             <label key={field}>
               <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
