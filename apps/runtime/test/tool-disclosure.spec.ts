@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -562,6 +562,15 @@ describe("the model turn applies the plan through the adapter", () => {
       expect(await resolveCommandFolder(projects, "project Tools")).toMatchObject({ status: "resolved", cwd: tools });
       expect.soft(await resolveCommandFolder(projects, "project Tools for Teams")).toMatchObject({ status: "ask" });
       expect.soft(await resolveCommandFolder(projects, "dự án Tools trên máy khác")).toMatchObject({ status: "ask" });
+      const team = join(approved, "Tools for Teams");
+      const letter = join(approved, "A");
+      mkdirSync(team);
+      mkdirSync(letter);
+      expect(indexDirectoryPath(projects, team).ok).toBe(true);
+      expect(indexDirectoryPath(projects, letter).ok).toBe(true);
+      expect.soft(await resolveCommandFolder(projects, "project A")).toMatchObject({ status: "resolved", cwd: letter });
+      renameSync(tools, join(home, "moved"));
+      expect.soft(await resolveCommandFolder(projects, "Tools for Teams")).toMatchObject({ status: "resolved", cwd: team });
       const spaced = join(approved, "Cedar team");
       mkdirSync(spaced);
       expect(indexDirectoryPath(projects, spaced).ok).toBe(true);

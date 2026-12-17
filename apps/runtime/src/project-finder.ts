@@ -885,7 +885,7 @@ export function indexDirectoryPath(
  */
 export async function resolveProject(
   deps: ProjectFinderDeps,
-  input: { intent: string; kind?: ProjectKind; forCommand?: boolean },
+  input: { intent: string; kind?: ProjectKind },
 ): Promise<ProjectResolution> {
   // The path is read from the user's own words, *before* redaction, and everything that travels keeps
   // using the redacted form below. Two reasons, and the first one was a live defect: the redactor
@@ -894,20 +894,14 @@ export async function resolveProject(
   // forever. The second is that this is the answer to a question the node asked: it is used locally to
   // open a directory, never sent to a provider, and Phase 11 requires the selector's state to carry no
   // absolute home path at all.
-  const ask = { status: "ask-for-directory", question: "Bạn muốn dùng thư mục được phép nào?" } as const;
-  const location = input.intent.trim().replace(/^(["'])(.+)\1$/u, "$2");
-  const typedPath = input.forCommand && looksLikePath(location) ? location : pathFromIntent(input.intent.slice(0, 500));
+  const typedPath = pathFromIntent(input.intent.slice(0, 500));
   const usableIntent = redactSecrets(input.intent).slice(0, 300);
-  if (input.forCommand && (typedPath ? typedPath !== location : usableIntent !== input.intent)) return ask;
 
   // A path is checked first, and deliberately: searching on the words of a path returns whatever else
   // happens to share them, and then the user is asked for the directory they just gave.
   if (typedPath !== undefined) {
-    // The model sees ~/ as the finder's approved-root label, including when home is also a root.
-    const fromIndex = input.forCommand && typedPath.startsWith("~");
-    const indexed = fromIndex ? indexedFolder(deps, typedPath, false) : indexDirectoryPath(deps, typedPath);
-    if (!indexed) return ask;
-    if ("ok" in indexed && !indexed.ok) return { status: "rejected", code: indexed.code, message: indexed.message };
+    const indexed = indexDirectoryPath(deps, typedPath);
+    if (!indexed.ok) return { status: "rejected", code: indexed.code, message: indexed.message };
     const verified = verifyProject(deps, indexed.projectId);
     if (!verified.ok) return { status: "rejected", code: verified.code, message: verified.message };
     return {
@@ -925,8 +919,7 @@ export async function resolveProject(
   // A miss on a cold index is a scan, not a failure. The scan is awaited here because the caller is
   // about to answer the user; the *background* refresh on mount is the one that must not block.
   if (!result.recovery && result.candidates.length === 0) {
-    const scan = await refreshProjectIndex(deps, { full: false });
-    if (input.forCommand && (scan.truncated || scan.stoppedEarly)) return ask;
+    await refreshProjectIndex(deps, { full: false });
     result = currentProjectCandidates(deps, query);
   }
 
@@ -1002,29 +995,6 @@ export async function resolveProject(
   const resolve = (candidate: { how: string; id: string; relPath: string }, mode: ProjectResolutionMode): ProjectResolution =>
     candidate.how === "recent" ? offerRecent(candidate) : pick(candidate.id, mode);
 
-  // A search suggestion can help someone choose a session. It cannot authorize a command in that directory.
-  if (input.forCommand) {
-    // Match the whole field, including words such as "for" that may be part of a longer name.
-    // Check exact names outside the ranked window too, since suggestions can crowd out a namesake.
-    const name = location.replace(/^(?:(?:in (?:the )?)?(?:project|repository|repo)|(?:trong )?(?:dự án|kho git))\s+/iu, "");
-    const matches = (project: ProjectRecord) => matchesProjectName(project, location) || matchesProjectName(project, name);
-    const rows = listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT + 1);
-    if (rows.length > INDEX_ROW_LIMIT) return ask;
-    const named = rows.filter(matches);
-    if (named.length > PROJECT_PROBE_LIMIT) return ask;
-    const exact = named.flatMap(({ projectId }) => {
-      const checked = verifyProjectLocation(deps, projectId);
-      return checked.ok && matches(checked.project) ? [checked.project] : [];
-    });
-    if (exact.length === 1 && exact[0]) {
-      const choice = pick(exact[0].projectId, "alias");
-      return choice.status === "resolved" && !matches(choice.project) ? ask : choice;
-    }
-    const options = exact.length
-      ? exact.slice(0, 5).map((item) => relativePaths(deps, item.path))
-      : candidates.slice(0, 5).map((item) => item.relPath);
-    return { status: "clarify", question: ask.question, options };
-  }
   const single = candidates[0];
   if (candidates.length === 1 && single !== undefined) {
     return resolve(single, single.how === "alias" ? "alias" : "rank");
@@ -1067,22 +1037,59 @@ export async function resolveProject(
   return { status: "clarify", question: asked.question, options: asked.options };
 }
 
-/** Resolve the working folder for run_command and terminal_open using the same host checks. */
-export async function resolveCommandFolder(projects: ProjectFinderDeps, intent: string) {
-  const resolution = await resolveProject(projects, { intent, forCommand: true });
-  if (resolution.status === "resolved") {
-    return { status: "resolved", cwd: resolution.project.path, relPath: resolution.relPath } as const;
+/** A command can run immediately. Only a verified folder can release the turn's lookup guard. */
+export async function resolveCommandFolder(deps: ProjectFinderDeps, intent: string) {
+  const ask = (options: string[] = [], message = "Bạn muốn dùng thư mục được phép nào?") => {
+    // Different roots can show the same relative label. A reply could not bind it to one folder.
+    if (options.some((label) => !indexedFolderOption(deps, label))) {
+      return { status: "ask", message: "Bạn cho biết đường dẫn chính xác đến thư mục cần dùng nhé.", options: [] } as const;
+    }
+    return { status: "ask", message, options } as const;
+  };
+  const location = intent.trim().replace(/^(["'])(.+)\1$/u, "$2");
+  const name = location.replace(/^(?:(?:in (?:the )?)?(?:project|repository|repo)|(?:trong )?(?:dự án|kho git))\s+/iu, "");
+  const matches = (project: ProjectRecord) => matchesProjectName(project, location) || matchesProjectName(project, name);
+  const choose = (id: string, byName: boolean) => {
+    const checked = verifyProject(deps, id);
+    if (!checked.ok) return ask([], checked.message);
+    if (byName && !matches(checked.project)) return ask();
+    return { status: "resolved", cwd: checked.project.path, relPath: relativePaths(deps, checked.project.path) } as const;
+  };
+
+  // In find_project results ~/ means an indexed location under an approved root, even when home is also a root.
+  if (location.startsWith("~")) {
+    const folder = indexedFolder(deps, location, false);
+    return folder ? choose(folder.projectId, false) : ask();
   }
-  // Different approved roots can show the same relative label. A reply could not bind it to one folder.
-  const options = resolution.status === "clarify" ? resolution.options : [];
-  if (options.some((label) => !indexedFolderOption(projects, label))) {
-    return { status: "ask", message: "Bạn cho biết đường dẫn chính xác đến thư mục cần dùng nhé.", options: [] } as const;
+  if (looksLikePath(location)) {
+    const indexed = indexDirectoryPath(deps, location);
+    return indexed.ok ? choose(indexed.projectId, false) : ask([], indexed.message);
   }
-  return {
-    status: "ask",
-    message: resolution.status === "rejected" ? resolution.message : resolution.question,
-    options,
-  } as const;
+  if (!location || location.length > 300 || redactSecrets(location) !== location || pathFromIntent(location)) return ask();
+
+  // Use full names and current aliases before considering search rank. Suggestions can crowd out a
+  // namesake, and full-text search may discard a short name or match only part of a longer one.
+  const lookup = () => {
+    const rows = listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT + 1);
+    if (rows.length > INDEX_ROW_LIMIT) return ask();
+    const named = rows.filter(matches);
+    if (named.length > PROJECT_PROBE_LIMIT) return ask();
+    const exact = named.flatMap(({ projectId }) => {
+      const checked = verifyProjectLocation(deps, projectId);
+      return checked.ok && matches(checked.project) ? [checked.project] : [];
+    });
+    if (exact.length === 1 && exact[0]) return choose(exact[0].projectId, true);
+    if (exact.length) return ask(exact.slice(0, 5).map((item) => relativePaths(deps, item.path)));
+
+    const { candidates, recovery } = currentProjectCandidates(deps, { query: location });
+    if (recovery) return ask(recovery.status === "clarify" ? recovery.options : []);
+    if (candidates.length) return ask(candidates.slice(0, 5).map((item) => item.relPath));
+    return undefined;
+  };
+  const cached = lookup();
+  if (cached) return cached;
+  const scan = await refreshProjectIndex(deps, { full: false });
+  return scan.truncated || scan.stoppedEarly ? ask() : lookup() ?? ask();
 }
 
 /** Record a use, which is what makes recent-use a real signal on the next question. */
