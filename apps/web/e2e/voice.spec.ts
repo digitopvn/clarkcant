@@ -61,16 +61,16 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
-/**
- * Start a conversation.
- *
- * A voice session records into a conversation, and a node asked to record into nothing says so
- * instead. The scripted suggestion is used because it creates the conversation without calling a
- * provider, so this suite stays account-free.
- */
+/** The first suggestion may reopen a previous voice session. Send the local chart request directly. */
 async function startConversation(page: Page): Promise<void> {
-  await page.locator("[data-suggestion]").first().click();
-  await expect(page.locator('[data-role="user"]')).toHaveCount(1, { timeout: 15_000 });
+  const request = "cho tui xem biểu đồ";
+  await page.locator('[data-composer="true"]').fill(request);
+  await page.locator('[data-send="true"]').click();
+  const user = page.locator('[data-role="user"]');
+  await expect(user).toHaveCount(1, { timeout: 15_000 });
+  await expect(user).toContainText(request);
+  await expect(page.locator('[data-role="assistant"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("cc_conversation"))).not.toBeNull();
 }
 
 test("a session opened before any conversation exists still gets an answer", async ({ page }) => {
