@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
@@ -198,10 +200,37 @@ function extensionOf(name: string): string {
   return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
 
+const MAX_GIT_CONFIG_BYTES = 64n * 1024n;
+
+/** A marker can identify a project without authorizing a read through a link or a worktree pointer. */
+function readGitConfig(path: string): string | undefined {
+  const git = join(realpathSync.native(path), ".git");
+  if (!lstatSync(git).isDirectory()) return;
+  const file = join(git, "config");
+  const info = lstatSync(file, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || info.size > MAX_GIT_CONFIG_BYTES || realpathSync.native(file) !== file) return;
+
+  // Check both the descriptor and its current path before reading. O_NOFOLLOW alone
+  // cannot guard a replaced parent directory and is unavailable on Windows.
+  const unchanged = (stats: BigIntStats) => stats.isFile() && stats.nlink === 1n &&
+    stats.dev === info.dev && stats.ino === info.ino && stats.size === info.size && stats.ctimeNs === info.ctimeNs;
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!unchanged(fstatSync(fd, { bigint: true })) || realpathSync.native(file) !== file ||
+        !unchanged(lstatSync(file, { bigint: true }))) return;
+    const bytes = Buffer.alloc(Number(info.size));
+    if (readSync(fd, bytes) !== bytes.length || !unchanged(fstatSync(fd, { bigint: true }))) return;
+    return bytes.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The origin remote, read from `.git/config`. The one file this scanner opens, and only for its URL. */
 export function readGitRemote(path: string): string | undefined {
   try {
-    const config = readFileSync(join(path, ".git", "config"), "utf8");
+    const config = readGitConfig(path);
+    if (config === undefined) return;
     const remoteSection = /\[remote "origin"\]([^[]*)/.exec(config);
     const url = remoteSection === null ? undefined : /\n\s*url\s*=\s*(\S+)/.exec(remoteSection[1] ?? "");
     return url?.[1];
@@ -416,9 +445,9 @@ export async function refreshProjectIndex(
   let kept = 0;
   for (const project of scan.projects) {
     const existing = known.get(project.path) ?? findProjectByPath(deps.db, deps.nodeId, project.path);
-    // Incremental: a directory whose mtime has not moved is already indexed, and re-writing it would
-    // churn the search index for nothing. A name or marker change moves the directory's mtime.
-    if (options.full !== true && existing !== undefined && existing.mtime === project.mtime) {
+    // Replacing .git/config can invalidate a cached origin without changing the project directory's mtime.
+    if (options.full !== true && existing !== undefined && existing.mtime === project.mtime &&
+        existing.gitRemote === project.gitRemote) {
       kept += 1;
       continue;
     }

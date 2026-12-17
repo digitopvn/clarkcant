@@ -200,14 +200,16 @@ Path C — finding a project/folder to open a pi session (Workspace & Project Fi
   User: "add a new skill to the agentkit project"
   → Finder looks up the **project index cache** (SQLite): repos/folders already scanned within approved roots,
     with name, path, git remote, markers (.git, package.json, README, CLAUDE.md), mtime, last-used
-  → cache miss/stale → bounded scan (approved roots, depth/ignore rules, incremental by mtime)
+  → cache miss/stale → bounded scan (approved roots, depth/ignore rules, incremental by mtime and Git origin)
   → lexical + structured (name, alias, remote, recent-use) → ≤K candidates
   → Jev Choice: "which project?" (+ none) → host verify: path exists, is within approved roots, not leased
   → create WorkerBrief { goal, projectRoots:[path] } → start pi session + initial prompt
   → 0 candidates: ask the user to pick a folder; uncertain: one clarifying question (T19), no guessing
 ```
 
-Following the diagram, the Finder is a control extension of Main Pi. The default root is **the user's home directory**, because the app is aimed at many kinds of work (documents, photos, writing projects, not just code); the system ignore list is mandatory, and the user adjusts roots/ignore through chat. The cache is a per-node `project_index` table, refreshed incrementally when the app opens and when the user mentions a folder that is not in the cache; it never scans outside the roots, never follows symlinks outside, never descends into an already recognized project, and never reads file contents to index them (metadata and markers only). Recent use and user-set aliases are stronger ranking signals than a similar name.
+Main Pi uses the [project finder](../apps/runtime/src/project-finder.ts) for code, documents, photos and other work. The default root is **the user's home directory**. The system ignore list always applies. The user can adjust roots and additional exclusions in chat. Each node refreshes its `project_index` cache incrementally on startup and on a lookup miss. Recent use and user-set aliases carry more weight than a similar name.
+
+The scan skips linked directory entries and stops at strong project markers. It indexes metadata and markers. For the optional Git origin, the scanner and folder registration read only a direct `.git/config` regular file with one link and at most 64 KiB. A missing, redirected or unverifiable config leaves the marker usable without an origin. Incremental scans compare the origin even when the project directory's modification time is unchanged.
 
 **Named local Git projects.** Before general task routing, the [host](../apps/runtime/src/local-project-turn.ts) handles recognized requests from the local owner in the composer or by voice. The same check covers edit requests such as “fix the bug in project Atlas” and “fix the bug in the Atlas project”, including when another answer is running. An exact name or alias must identify one indexed Git checkout that is still approved. A lookup returns only its relative location or asks for clarification. Even a combined request to find a project and diagnose a bug stops here, without reading code or starting work.
 
