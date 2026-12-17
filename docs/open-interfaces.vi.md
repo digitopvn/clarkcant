@@ -263,6 +263,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Gửi `version: 1`, `taskId`, `cardId`, `conversationId` và mã `revision` mới cho lần xem này. Liệt kê hai
   phần tử `{ slot, digest }` trong `shots` theo thứ tự hiển thị. Số thứ tự tính theo vị trí hiện tại, kể cả
   khi người dùng đã đổi chỗ hai ảnh. Nếu thiếu cặp ảnh hoặc cặp ảnh không còn hợp lệ, host sẽ hỏi lại.
+- Với câu “Thử lại ảnh dashboard”, gửi cùng đối tượng `websiteReview` cho cặp ảnh công khai ban đầu còn hạn.
+  Yêu cầu ban đầu phải bao gồm dashboard. Khi máy bận hoặc lần duyệt trước kết thúc mà chưa chia sẻ,
+  người dùng được thử lại một lần trước khi ảnh hết hạn. [Host](../apps/runtime/src/dashboard-review.ts)
+  kiểm tra lại quyền và hỏi lại người vận hành tại máy. Ứng dụng khách không thể tự duyệt việc chụp ảnh
+  hay thay thế bản xem trước đã chia sẻ.
 - Với [giọng nói](../apps/runtime/src/voice-session.ts), gửi cùng đối tượng `websiteReview` khi xác thực
   qua `/voice`, không kèm `attachmentSelection`. Chỉ gửi âm thanh khi `ready` có `websiteReviewVersion: 1`.
   Chỉ lượt nói đầu tiên được dùng cặp ảnh này. Khi nhận `freeze-website-review`, hãy trả lời trong hai giây

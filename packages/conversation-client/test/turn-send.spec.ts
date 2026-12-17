@@ -146,15 +146,15 @@ const READY: Chip = { id: "chip_1", filename: "a.png", mime: "image/png", sizeBy
 /** A file attached for the next message while a command was being read. */
 const FILE: Chip = { id: "chip_2", filename: "bao-cao.pdf", mime: "application/pdf", sizeBytes: 20, state: "ready", attachmentId: "att_2" };
 
-describe("sending a numbered retake", () => {
+describe("sending a website review request", () => {
   const review = websiteReviewSchema.parse({
     version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_1", revision: "rev_1",
     shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
   });
 
-  it("reads the typed request's visible review before clearing the draft", async () => {
+  it.each(["Chụp lại ảnh số 2.", "Thử lại ảnh dashboard."])("reads the visible review before clearing the draft for %s", async (text) => {
     const { render, streams, messages, draft } = harness([]);
-    draft.value = "Chụp lại ảnh số 2.";
+    draft.value = text;
     const sending = render().send(draft.value, { readWebsiteReview: () => draft.value ? review : undefined });
     expect(messages[0]?.websiteReview).toEqual(review);
     expect(draft.value).toBe("");
@@ -177,6 +177,8 @@ describe("sending a numbered retake", () => {
     { text: "What time is it?", chips: [] },
     { text: "Retake screenshot 3.", chips: [] },
     { text: "Retake screenshot 1.", chips: [READY] },
+    { text: "Retry the dashboard screenshot and send it.", chips: [] },
+    { text: "Retry the dashboard screenshot.", chips: [READY] },
   ])("does not select the preview for $text with $chips", async ({ text, chips }) => {
     const { render, streams, messages } = harness(chips);
     const readWebsiteReview = vi.fn(() => review);

@@ -256,6 +256,10 @@ The origin stays with the work it started:
   with both images ready. Include `version: 1`, `taskId`, `cardId`, `conversationId` and a fresh `revision`
   for this view. List both `{ slot, digest }` entries in `shots` in display order. The number refers to that
   order, including any swap. If the pair is missing or stale, the host asks for clarification.
+- For “Retry the dashboard screenshot”, send the same `websiteReview` with the original live public pair.
+  The original request must have included the dashboard. A busy terminal or an unshared review permits
+  one retry before expiry. The [host](../apps/runtime/src/dashboard-review.ts) rechecks access and asks
+  the local operator again. A client cannot approve capture or replace an already shared preview.
 - For [voice](../apps/runtime/src/voice-session.ts), send the same `websiteReview` in the `/voice` auth frame
   without `attachmentSelection`. Require `websiteReviewVersion: 1` in `ready` before sending audio. Only the first
   utterance can use the pair. On `freeze-website-review`, reply within two seconds with

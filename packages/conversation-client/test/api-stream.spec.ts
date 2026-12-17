@@ -93,7 +93,7 @@ describe("reading an event stream", () => {
 });
 
 describe("streaming a message", () => {
-  it("sends review metadata in the message body only for a matching, unambiguous numbered request", async () => {
+  it("sends review metadata only for a matching, unambiguous retake or dashboard retry", async () => {
     const review = websiteReviewSchema.parse({
       version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_1", revision: "rev_1",
       shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
@@ -102,6 +102,9 @@ describe("streaming a message", () => {
     for (const [text, websiteReview, included] of [
       ["Retake screenshot 1.", review, true],
       ["Chụp lại ảnh số 2.", review, true],
+      ["Retry the dashboard screenshot.", review, true],
+      ["Thử lại ảnh dashboard và tải lên.", review, false],
+      ["Thử lại ảnh dashboard.", withExtraField, false],
       ["Retake screenshot 3.", review, false],
       ["Tell me about this screenshot", review, false],
       ["Retake screenshot 2.", websiteReviewSchema.parse({ ...review, conversationId: "conv_other" }), false],

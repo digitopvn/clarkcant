@@ -144,6 +144,8 @@ For a local test, start the runtime or desktop from an interactive terminal with
 3. Mask at least one region and check the whole image. Press Escape to discard it or choose **Share preview with this conversation**. Clients with access to that conversation can see this version. The runtime receives only the approved PNG and its receipt. The preview expires with the public result, at most ten minutes after public capture. Eviction or a restart also clears the pixels. No image is automatically attached, saved to a file or sent to a model.
 4. Check the separate dashboard preview and choose whether to attach it. Attaching saves a copy on the node. Sending the message may expose it to the model. A numbered retake acts only on the public pair. If the checkout, access or account changes during review, request fresh screenshots.
 
+If the terminal was busy or the review ended without sharing, open both images in the original public report. With only that pair visible, type “Retry the dashboard screenshot” or start voice and say it first. The original request must have included the dashboard. One retry is available while that pair remains valid. Check the terminal again and decide whether to allow capture. A retry keeps the public images and their original expiry. It cannot replace a shared dashboard preview.
+
 This tests a preconfigured local service. Discovery of a protected site from its name alone and production account sign-in remain unverified.
 
 ### Check a public project homepage
@@ -155,6 +157,8 @@ For up to two images, ask “Take some screenshots of the Atlas website.” Only
 Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Public capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
 
 Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. Check each image for private information. The initial pair shows the homepage first, followed by the guide. Use **Swap order**, **Omit** or **Undo** before attaching. The node keeps up to four preview images in memory for at most ten minutes. A pair expires together and counts as two images. Restarting clears previews. The conversation retains the addresses, dimensions, digests and expiry.
+
+If you scroll away in a long conversation, reopen the same report to see your order, omissions and Undo history. Clark checks the selected images again. Images already attached to the current draft remain linked. These choices last only in the current conversation while the preview is available.
 
 To replace one image, keep just one preview open and wait for both images to load. Choose **Retake** beside the image or type “Retake the second screenshot without the sidebar.” The number follows the order shown. If you swap the initial pair, the second image is the homepage. For voice, turn on the mic with the pair in view and make this your first request. Keep the pair visible and unchanged while speaking.
 
@@ -183,6 +187,8 @@ For an approved checkout with a public guide and a homepage that supports a side
 ```sh
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 ```
+
+To check cancellation as well, append `--decline-dashboard /absolute/path/to/review.json` in an interactive terminal. Use the local configuration above and press Enter at both prompts to decline. Verify both terminal prompts yourself. The probe checks the two reports and the unchanged public pair. A failure before the prompt can also produce a report without a shared image. This does not verify an authenticated capture.
 
 ## 6. Computer Use on macOS
 

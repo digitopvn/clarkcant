@@ -144,6 +144,8 @@ Bỏ `--vi` để dùng tiếng Anh và gõ `READY` khi trả quyền. Nhấn Ct
 3. Che ít nhất một vùng và kiểm tra toàn bộ ảnh. Nhấn Escape để bỏ ảnh hoặc chọn **Chia sẻ bản xem trước với cuộc trò chuyện này**. Ứng dụng có quyền truy cập cuộc trò chuyện có thể xem phiên bản này. Runtime chỉ nhận ảnh PNG đã duyệt và thông tin xác minh. Ảnh hết hạn cùng kết quả công khai, tối đa mười phút từ lúc chụp trang công khai. Ảnh cũng mất khi bị đẩy khỏi bộ nhớ tạm hoặc khi khởi động lại. Clark không tự đính kèm, lưu thành tệp hay gửi ảnh cho mô hình.
 4. Kiểm tra ảnh dashboard riêng và quyết định có đính kèm hay không. Khi đính kèm, máy lưu một bản sao. Khi gửi tin nhắn, mô hình có thể thấy ảnh. Lệnh chụp lại theo số chỉ áp dụng cho cặp ảnh công khai. Nếu dự án, quyền hoặc tài khoản thay đổi lúc duyệt, hãy yêu cầu chụp lại.
 
+Nếu máy đang bận duyệt ảnh khác hoặc bạn kết thúc mà chưa chia sẻ, hãy mở cả hai ảnh trong báo cáo công khai ban đầu. Khi chỉ cặp ảnh đó hiện trên màn hình, hãy gõ “Thử lại ảnh dashboard” hoặc bật mic và nói ngay câu này. Yêu cầu ban đầu phải bao gồm dashboard. Bạn có thể thử lại một lần khi cặp ảnh còn hiệu lực. Kiểm tra lại cửa sổ dòng lệnh và quyết định có cho phép chụp hay không. Clark giữ nguyên ảnh công khai và hạn xem ban đầu. Lần thử lại không thể thay thế ảnh dashboard đã chia sẻ.
+
 Phạm vi thử nghiệm là dịch vụ cục bộ đã cấu hình. Chưa xác minh khả năng tự tìm trang riêng tư từ tên dự án hoặc đăng nhập bằng tài khoản thật trên hệ thống đang vận hành.
 
 ### Kiểm tra trang chủ công khai của dự án
@@ -155,6 +157,8 @@ Trong bản dựng từ mã nguồn có tính năng thử nghiệm này, hãy n�
 Clark chỉ tra cứu địa chỉ khi được phép đọc và không bị cấm chụp. Nếu chính sách yêu cầu phê duyệt, hãy kiểm tra các địa chỉ trước khi xác nhận. Với mỗi trang, Clark kiểm tra lại quyền rồi tải trang bằng một hồ sơ trình duyệt mới đã tắt JavaScript. Tác vụ chụp trang công khai không đăng nhập, mở bảng điều khiển hay sửa kho mã. Dừng tác vụ sẽ loại bỏ ảnh chưa xác minh. Chỉ tắt tiếng trả lời thì tác vụ vẫn chạy.
 
 Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem trước 2 ảnh chụp**. Kiểm tra từng ảnh xem có thông tin riêng tư hay không. Ban đầu, ảnh trang chủ đứng trước ảnh trang hướng dẫn. Bạn có thể chọn **Đổi thứ tự**, **Bỏ ảnh** hoặc **Hoàn tác** trước khi đính kèm. Máy chạy Clark giữ tối đa bốn ảnh xem trước trong bộ nhớ, mỗi ảnh tối đa mười phút. Một cặp được tính là hai ảnh và hết hạn cùng lúc. Khởi động lại sẽ xóa các ảnh xem trước. Cuộc trò chuyện lưu địa chỉ trang, kích thước, mã băm và hạn xem.
+
+Nếu đã cuộn ra xa trong cuộc trò chuyện dài, hãy mở lại báo cáo đó để xem thứ tự, các ảnh đã bỏ và lịch sử hoàn tác. Clark kiểm tra lại ảnh đã chọn và nhận ra những ảnh đã đính kèm vào bản nháp hiện tại. Các lựa chọn này chỉ được giữ trong cuộc trò chuyện hiện tại khi ảnh còn xem được.
 
 Để thay một ảnh, chỉ mở một bản xem trước và chờ cả hai ảnh tải xong. Chọn **Chụp lại** bên cạnh ảnh hoặc gõ “Chụp lại hình thứ hai, bỏ thanh bên.” Số thứ tự tính theo vị trí trên màn hình. Nếu bạn đổi chỗ hai ảnh ban đầu, ảnh thứ hai là ảnh trang chủ. Nếu dùng giọng nói, hãy bật mic khi đang xem cặp ảnh và nói yêu cầu này ngay ở lượt đầu tiên. Trong lúc nói, hãy giữ cặp ảnh trên màn hình và giữ nguyên thứ tự.
 
@@ -183,6 +187,8 @@ Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với 
 ```sh
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake
 ```
+
+Để kiểm tra thêm thao tác hủy, hãy thêm `--decline-dashboard /đường/dẫn/tuyệt/đối/review.json` vào cuối lệnh trong cửa sổ dòng lệnh tương tác. Dùng cấu hình cục bộ ở trên và nhấn Enter ở cả hai lần hỏi để từ chối. Hãy kiểm tra cả hai lần cửa sổ dòng lệnh hỏi quyền. Lệnh kiểm tra hai báo cáo và xác minh cặp ảnh công khai còn nguyên. Nếu gặp lỗi trước khi hỏi quyền, máy cũng có thể báo chưa chia sẻ ảnh. Bước này chưa xác minh việc chụp sau khi đăng nhập.
 
 ## 6. Computer Use trên macOS
 
