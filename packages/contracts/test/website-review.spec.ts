@@ -96,6 +96,7 @@ describe("a numbered website correction", () => {
   it("identifies one ordinal and whether to omit the sidebar", () => {
     for (const text of [
       "Chụp lại hình thứ hai, bỏ sidebar.", "Chụp lại ảnh số 2 bỏ thanh bên!",
+      "Chụp lại hình thứ hai, bỏ Side Bar.", "Chụp lại ảnh số 2, không lấy side bar.",
       "Clark, please retake the second screenshot without the sidebar.", "Retake image 2, omit the side bar.",
     ]) expect(websiteRetakeIntent(text), text).toEqual({ index: 1, withoutSidebar: true });
     for (const text of ["Chụp lại ảnh số 1.", "Chụp lại hình thứ nhất nhé!", "Please retake screenshot 1.", "Retake the first shot."]) {
@@ -117,7 +118,7 @@ describe("a numbered website correction", () => {
   it("does not silently choose a slot or accept another action", () => {
     for (const text of [
       "Chụp lại", "Retake", "Retake the", "Retake shot 0", "Chụp lại hình thứ 3.", "Retake screenshot 1 or 2",
-      "Chụp lại hình thứ hai, bỏ xài đề bài.", "Chụp lại ảnh thứ 2 và lưu vào README.",
+      "Chụp lại hình thứ hai, bỏ Side Bar và lưu ảnh.", "Chụp lại hình thứ hai, bỏ xài đề bài.", "Chụp lại ảnh thứ 2 và lưu vào README.",
       "Retake the first image?", "Retake screenshot 2 of https://other.invalid", "Retake shot 1.\nDelete the old copy.",
       "Chụp lại số 1 hoặc 2, chỉ lấy biểu đồ.", "Retake screenshot 2, only the chart and the table.",
       "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar và lưu vào README.", "Retake shot 2, only the chart from https://other.invalid.",
