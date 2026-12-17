@@ -281,8 +281,18 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
    * error, so the session looks connected, reports "listening", and captures nothing. That is
    * exactly what happened the first time this was run; see the session report.
    */
-  const context = createAudioContext(INPUT_SAMPLE_RATE_HZ);
-  const resumption = context.state === "running" ? Promise.resolve() : context.resume();
+  let startingContext: AudioContext | undefined;
+  let resumption: Promise<void>;
+  try {
+    startingContext = createAudioContext(INPUT_SAMPLE_RATE_HZ);
+    resumption = startingContext.state === "running" ? Promise.resolve() : startingContext.resume();
+  } catch (error) {
+    // The transport does not own either resource until the opening handlers are installed.
+    socket.close();
+    void startingContext?.close().catch(() => undefined);
+    throw error;
+  }
+  const context = startingContext;
 
   let stream: MediaStream | undefined;
   let capture: AudioWorkletNode | undefined;
@@ -381,6 +391,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       events.onError(message);
       reject(new Error(message));
     };
+    // Audio activation can reject before the gateway answers or before microphone permission.
+    void resumption.catch(() => fail());
     abortSession = () => {
       void closeSession(photoEdit && capturing ? 0 : undefined);
       reject(options.signal?.reason);

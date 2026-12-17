@@ -195,7 +195,7 @@ async function open(
   h: ReturnType<typeof harness>,
   options: Pick<StartVoiceSessionOptions,
     "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit"
-    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices"> = {},
+    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -217,6 +217,29 @@ async function open(
     ...options,
   });
 }
+
+describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
+  it.each(["create", "resume", "rejected"])("releases the socket when audio fails during %s", async (stage) => {
+    const h = harness(undefined, { photoEditVersion: 1 });
+    const createAudioContext = () => {
+      if (stage === "create") throw new Error("audio unavailable");
+      return Object.assign(h.context as AudioContext, {
+        state: "suspended",
+        resume() {
+          if (stage === "resume") throw new Error("cannot resume");
+          return Promise.reject(new Error("activation denied"));
+        },
+      });
+    };
+    await expect(open(h, {
+      createAudioContext,
+      ...(mode === "photo" && { photoEdit: { version: 1, revision: crypto.randomUUID() }, onPhotoEdit: vi.fn() }),
+    })).rejects.toThrow();
+    expect((h.socket as WebSocket).readyState).toBe(3);
+    expect(h.contextClosed()).toBe(stage !== "create");
+    expect(h.audioSent).toEqual([]);
+  });
+});
 
 describe("one spoken edit in a local photo preview", () => {
   const photoEdit = { version: 1, revision: crypto.randomUUID() } as const;

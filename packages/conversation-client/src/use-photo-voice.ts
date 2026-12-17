@@ -41,7 +41,9 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
       controller.abort();
       setMessage(t("photo.voiceFailed"));
     };
-    const timeout = window.setTimeout(fail, 30_000);
+    const duration = 30_000;
+    const deadline = performance.now() + duration;
+    const timeout = window.setTimeout(fail, duration);
     signal.addEventListener("abort", () => {
       window.clearTimeout(timeout);
       active.current = undefined;
@@ -56,6 +58,8 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
         photoEdit: { version: 1, revision: crypto.randomUUID() },
         onPhotoEdit(edit) {
           if (signal.aborted || document.hidden) return;
+          // A queued socket message can run before an overdue timer on a busy page.
+          if (performance.now() >= deadline) return fail();
           controller.abort();
           setMessage(apply(edit));
         },
