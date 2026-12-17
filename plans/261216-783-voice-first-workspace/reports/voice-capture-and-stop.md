@@ -6,9 +6,9 @@ Ngày 18/12/2026, trên Windows tại [`008a82f5`](https://github.com/digitopvn/
 
 1. Dùng Node 24, Corepack và hồ sơ thử có giọng nói. Chạy `corepack pnpm install --frozen-lockfile` nếu chưa cài, sau đó `corepack pnpm dev:desktop`. Chỉ dùng kho công khai tin cậy đã cho phép, có README.md ở gốc và liên kết đến trang hướng dẫn. Ví dụ dùng bản sao [Multix CLI](https://github.com/mrgoonie/multix-cli) đặt tên Multix. Bắt đầu khi chưa có ảnh.
 2. Nói “Chụp một vài screenshot của Multix website, và Multix dashboard, để đưa vào README.” Xem kỹ trạng thái từng nguồn. Khi chỉ có quyền trên trang công khai, Clark báo phần dashboard chưa chụp. Nếu sai tên dự án, kiểm tra lại tên và đánh vần M U L T I X.
-3. Đổi chỗ hai ảnh để trang chủ nằm ở vị trí thứ hai. Nói “Chụp lại hình thứ hai, bỏ sidebar.” Có thể dùng “bỏ thanh bên”. Ảnh hướng dẫn phải giữ nguyên.
+3. Đổi chỗ hai ảnh để trang chủ nằm ở vị trí thứ hai. Khi cặp ảnh vẫn hiển thị, mở mic và nói “Chụp lại hình thứ hai, bỏ sidebar.” Có thể dùng “bỏ thanh bên”. Ảnh hướng dẫn phải giữ nguyên.
 4. Đính kèm hai ảnh vừa duyệt. Mở mic dành cho tệp đã chọn rồi nói “Thêm mấy ảnh này vào README của Multix.” Kiểm tra cặp ảnh đúng thứ tự trong bản nháp. Tải lại, hoàn tác và kiểm tra bản gốc.
-5. Để thử riêng thao tác dừng, dùng một hồ sơ chỉ có [hai tác vụ soạn văn bản thử nghiệm](two-workers.md). Nói “Cancel that job, please.” rồi kiểm tra cả hai vẫn chạy khi Clark hỏi lại. Sau khi dừng khẩn cấp cả hai và chờ xác nhận, trả lời bằng số hoặc “Name” kèm tên cũ. Clark phải đóng câu hỏi, không gửi lệnh dừng lần nữa. Không thực hiện bước này trên hồ sơ có công việc cần giữ.
+5. Chỉ thử trên một nút ClarkCant riêng có giọng nói, không có công việc nào khác. Dừng khẩn cấp áp dụng cho toàn bộ nút đó, kể cả tác vụ từ cuộc trò chuyện hoặc thiết bị khác. Tạo [hai tác vụ soạn văn bản thử nghiệm](two-workers.md). Nói “Cancel that job, please.” rồi kiểm tra cả hai vẫn chạy khi Clark hỏi lại. Sau khi dừng khẩn cấp cả hai và chờ xác nhận, trả lời bằng số hoặc “Name” kèm tên cũ. Clark phải đóng câu hỏi, không gửi lệnh dừng lần nữa.
 
 ## Kết quả trên máy
 
