@@ -1,5 +1,7 @@
 import {
   type AppIntentDecision,
+  type PhotoEditBinding,
+  type PhotoEditIntent,
   type VoiceAttachmentSelection,
   type VoiceProjectSelection,
   type VoiceState,
@@ -10,6 +12,8 @@ import {
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   conversationIdSchema,
+  photoEditBindingSchema,
+  photoEditResultSchema,
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
@@ -156,7 +160,11 @@ export interface StartVoiceSessionOptions {
   websiteReview?: WebsiteReviewSelection;
   /** Local edits can include Undo after an omission, when there is no pair to retake. */
   websiteEdit?: WebsiteEditSelection;
-  /** Cancel while the connection or microphone permission is pending. */
+  /** One spoken edit for a local preview. Exclusive of conversation and other selections. */
+  photoEdit?: PhotoEditBinding;
+  /** Synchronous. Apply only if the preview that opened this session is still current. */
+  onPhotoEdit?: (edit: PhotoEditIntent) => void;
+  /** Cancel while opening, or at any time while the one-shot photo microphone is active. */
   signal?: AbortSignal;
   events: VoiceSessionEvents;
   /** Injection points, so this module is testable without a browser. */
@@ -199,6 +207,13 @@ function sameAttachmentIds(expected: readonly string[], received: unknown): bool
  */
 export async function startVoiceSession(options: StartVoiceSessionOptions): Promise<VoiceSession> {
   options.signal?.throwIfAborted();
+  const onPhotoEdit = options.onPhotoEdit;
+  const photoEdit = options.photoEdit === undefined ? undefined : photoEditBindingSchema.safeParse(options.photoEdit).data;
+  if ((options.photoEdit !== undefined || onPhotoEdit !== undefined)
+    && (!photoEdit || typeof onPhotoEdit !== "function" || options.conversationId !== undefined
+      || options.attachmentIds || options.pickWhileSpeaking || options.project || options.websiteReview || options.websiteEdit)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]);
+  }
   const project = options.project;
   const projectSelection = project && voiceProjectSelectionSchema.safeParse(project.selection).data;
   if (project && (!projectSelection || projectSelection.conversationId !== options.conversationId
@@ -266,8 +281,18 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
    * error, so the session looks connected, reports "listening", and captures nothing. That is
    * exactly what happened the first time this was run; see the session report.
    */
-  const context = createAudioContext(INPUT_SAMPLE_RATE_HZ);
-  const resumption = context.state === "running" ? Promise.resolve() : context.resume();
+  let startingContext: AudioContext | undefined;
+  let resumption: Promise<void>;
+  try {
+    startingContext = createAudioContext(INPUT_SAMPLE_RATE_HZ);
+    resumption = startingContext.state === "running" ? Promise.resolve() : startingContext.resume();
+  } catch (error) {
+    // The transport does not own either resource until the opening handlers are installed.
+    socket.close();
+    void startingContext?.close().catch(() => undefined);
+    throw error;
+  }
+  const context = startingContext;
 
   let stream: MediaStream | undefined;
   let capture: AudioWorkletNode | undefined;
@@ -338,35 +363,48 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     stream = undefined;
   };
 
+  let abortSession: (() => void) | undefined;
   const finish = async (recordedMessages?: number): Promise<void> => {
     if (closed) return;
     closed = true;
+    if (abortSession) options.signal?.removeEventListener("abort", abortSession);
     stopCapture();
     stopPlayback();
     await context.close().catch(() => undefined);
+    if (photoEdit) setState(recordedMessages === undefined ? "failed" : "ended");
     if (recordedMessages !== undefined) events.onEnded(recordedMessages);
     ended?.();
   };
 
-  let cancelOpening: (() => void) | undefined;
+  let closing: Promise<void> | undefined;
+  const closeSession = (recordedMessages?: number): Promise<void> => {
+    closing = finish(recordedMessages);
+    socket.close();
+    return closing;
+  };
+
   let ready = false;
   const opened = new Promise<void>((resolve, reject) => {
-    const fail = (message: string): void => {
+    const fail = (message = CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]): void => {
       if (closed) return;
-      void finish();
-      socket.close();
+      void closeSession();
       events.onError(message);
       reject(new Error(message));
     };
-    cancelOpening = () => {
-      void finish();
-      socket.close();
+    // Audio activation can reject before the gateway answers or before microphone permission.
+    void resumption.catch(() => fail());
+    abortSession = () => {
+      void closeSession(photoEdit && capturing ? 0 : undefined);
       reject(options.signal?.reason);
     };
-    options.signal?.addEventListener("abort", cancelOpening, { once: true });
+    options.signal?.addEventListener("abort", abortSession, { once: true });
 
     socket.addEventListener("open", () => {
       if (closed) return;
+      if (photoEdit) {
+        socket.send(JSON.stringify({ type: "auth", token: options.token, photoEdit }));
+        return;
+      }
       if (project && !project.current()) {
         fail(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
         return;
@@ -392,6 +430,20 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
     socket.addEventListener("message", (event) => {
       if (closed) return;
+      const control = typeof event.data === "string" ? safeJson(event.data) : undefined;
+      if (photoEdit && control?.["type"] !== "ready") {
+        // Nothing on this socket may play audio, dispatch an app command or start a second edit.
+        const result = photoEditResultSchema.safeParse(control).data;
+        if (!result || result.revision !== photoEdit.revision || !capturing || muted || context.state !== "running"
+          || !stream?.getTracks().some((track) => track.readyState === "live" && track.enabled && !track.muted)
+          || options.signal?.aborted || socket.readyState !== WebSocket.OPEN) {
+          fail();
+          return;
+        }
+        void closeSession(0);
+        onPhotoEdit?.(result.edit);
+        return;
+      }
       if (typeof event.data !== "string") {
         const generation = playbackGeneration;
         receivedThrough += 1;
@@ -404,7 +456,6 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         return;
       }
 
-      const control = safeJson(event.data);
       if (project && (control?.["type"] === "denied" || control?.["type"] === "error")
         && control["code"] === "VOICE_PROJECT_UNAVAILABLE") {
         const message = CATALOGS[readStoredLocale()]["voice.projectUnavailable"];
@@ -414,6 +465,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       }
       switch (control?.["type"]) {
         case "ready": {
+          if (photoEdit && (ready || control["photoEditVersion"] !== photoEdit.version || control["willRecord"] !== false)) {
+            fail();
+            return;
+          }
           if (ready) return;
           if (projectSelection && control["projectSelectionVersion"] !== projectSelection.version) {
             fail(CATALOGS[readStoredLocale()]["voice.projectUnsupported"]);
@@ -442,7 +497,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           ready = true;
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
           willRecord = control["willRecord"] === true;
-          void beginCapture().then(resolve).catch((cause: unknown) => {
+          void beginCapture(() => fail()).then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
           return;
@@ -604,6 +659,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     });
 
     socket.addEventListener("close", () => {
+      if (photoEdit) return fail();
       if (!closed) {
         if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
         setState("failed");
@@ -612,13 +668,14 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     });
 
     socket.addEventListener("error", () => {
+      if (photoEdit) return fail();
       if (!closed) events.onError("the voice connection to the node failed");
     });
   });
 
   let willRecord = false;
 
-  async function beginCapture(): Promise<void> {
+  async function beginCapture(onDeviceLost: () => void): Promise<void> {
     stream = await mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -634,6 +691,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     if (closed) {
       stopCapture();
       return;
+    }
+    if (photoEdit) {
+      for (const track of stream.getTracks()) {
+        track.onended = onDeviceLost;
+        track.onmute = onDeviceLost;
+      }
     }
     await resumption;
     if (closed) return;
@@ -693,7 +756,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   try {
     await opened;
   } finally {
-    if (cancelOpening !== undefined) options.signal?.removeEventListener("abort", cancelOpening);
+    if (!photoEdit && abortSession) options.signal?.removeEventListener("abort", abortSession);
   }
 
   return {
@@ -720,6 +783,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       return true;
     },
     setMuted(next: boolean): void {
+      if (photoEdit) {
+        if (next && !closed) void closeSession(0);
+        return;
+      }
       muted = next;
       // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
       if (muted) {
@@ -733,14 +800,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "mute", muted: next }));
     },
     focus(instanceId: string | undefined): void {
-      if (socket.readyState !== WebSocket.OPEN) return;
+      if (photoEdit || socket.readyState !== WebSocket.OPEN) return;
       // Saying "nothing is focused" explicitly is not the same as never saying anything: a person who closes the
       // surface must stop being able to drive it out loud, and the node cannot tell "closed it" from "has not said
       // anything yet" unless the frame arrives.
       socket.send(JSON.stringify(instanceId === undefined ? { type: "focus" } : { type: "focus", instanceId }));
     },
     async end(): Promise<void> {
-      if (closed) return;
+      if (closed) return closing;
+      if (photoEdit) return closeSession(0);
       // End stops the microphone immediately, even while the node is still acknowledging the request.
       stopCapture();
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));

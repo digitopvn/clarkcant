@@ -78,6 +78,26 @@ const original = {
   sun: [[255, 255, 255, 128], [0, 0, 0, 0]],
 };
 
+function watchTransfers(page: Page) {
+  const transfers: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, protocol } = new URL(request.url());
+    if ((protocol === "http:" || protocol === "https:") && request.method() !== "OPTIONS" &&
+      (request.method() !== "GET" || pathname.startsWith("/attachments/"))) transfers.push(pathname);
+  });
+  return transfers;
+}
+
+async function expectStoredOriginal(attachmentId: string, digest: string) {
+  // Chromium may discard the response body after creating the image blob. Read the stored bytes independently.
+  const stored = await fetch(`${GATEWAY}/attachments/${encodeURIComponent(attachmentId)}/content`, {
+    headers: { authorization: `Bearer ${token()}` },
+  });
+  expect(stored.status).toBe(200);
+  expect(stored.headers.get("content-type")).toBe("image/png");
+  expect(createHash("sha256").update(new Uint8Array(await stored.arrayBuffer())).digest("hex")).toBe(digest);
+}
+
 test("a typed photo edit compares and exports a full-size region adjustment while the original goes to chat", async ({ page }) => {
   const source = await landscape(page);
   const digest = createHash("sha256").update(source.buffer).digest("hex");
@@ -87,12 +107,7 @@ test("a typed photo edit compares and exports a full-size region adjustment whil
   expect(attachmentRef.sha256).toBe(`sha256:${digest}`);
   await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
 
-  const transfers: string[] = [];
-  page.on("request", (request) => {
-    const { pathname, protocol } = new URL(request.url());
-    if ((protocol === "http:" || protocol === "https:") && request.method() !== "OPTIONS" &&
-      (request.method() !== "GET" || pathname.startsWith("/attachments/"))) transfers.push(pathname);
-  });
+  const transfers = watchTransfers(page);
   const composer = page.locator("[data-composer]");
   await composer.fill("Chỉnh ảnh này");
   await composer.press("Enter");
@@ -162,13 +177,113 @@ test("a typed photo edit compares and exports a full-size region adjustment whil
   await expect(block).toHaveAttribute("data-attachment-id", attachmentRef.attachmentId);
   await expect.poll(() => block.locator("[data-attachment-image]").evaluate((img) =>
     [(img as HTMLImageElement).naturalWidth, (img as HTMLImageElement).naturalHeight])).toEqual([2048, 1024]);
-  // Chromium may discard the response body after creating the image blob. Read the stored bytes independently.
-  const stored = await fetch(`${GATEWAY}/attachments/${encodeURIComponent(attachmentRef.attachmentId)}/content`, {
-    headers: { authorization: `Bearer ${token()}` },
+  await expectStoredOriginal(attachmentRef.attachmentId, digest);
+});
+
+/** The fixture transcribes only after it receives a second of audio from Chromium's microphone. */
+async function startPhotoVoice(page: Page, words: string) {
+  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, {
+    headers: { authorization: `Bearer ${token()}` }, data: { words },
   });
-  expect(stored.status).toBe(200);
-  expect(stored.headers.get("content-type")).toBe("image/png");
-  expect(createHash("sha256").update(new Uint8Array(await stored.arrayBuffer())).digest("hex")).toBe(digest);
+  expect(scripted.status()).toBe(200);
+  const mic = page.locator("[data-photo-editor] [data-photo-voice]");
+  const authKeys: string[][] = [];
+  const results: string[] = [];
+  const connected = page.waitForEvent("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/voice") return false;
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      // Keep only field names. A failed assertion must never print the credential.
+      const frame = JSON.parse(payload) as { type: string; photoEdit?: object };
+      if (frame.type === "auth") authKeys.push(Object.keys(frame).sort(), Object.keys(frame.photoEdit ?? {}).sort());
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload) as { type: string; edit: { kind: string } };
+      if (frame.type === "photo-edit") results.push(frame.edit.kind);
+    });
+    return true;
+  });
+  const [socket] = await Promise.all([connected, mic.press("Enter")]);
+  await Promise.all([
+    expect(mic).toHaveAttribute("aria-pressed", "true"),
+    socket.waitForEvent("framesent", {
+      predicate: ({ payload }) => Buffer.isBuffer(payload) && payload.length > 0, timeout: 15_000,
+    }),
+  ]);
+  expect(authKeys).toEqual([["photoEdit", "token", "type"], ["revision", "version"]]);
+  return {
+    mic,
+    async expectEnded(result?: "adjust" | "clarify") {
+      await expect.poll(() => socket.isClosed(), { timeout: 20_000 }).toBe(true);
+      await expect(mic).toHaveAttribute("aria-pressed", "false");
+      expect(results).toEqual(result ? [result] : []);
+    },
+  };
+}
+
+test("one spoken adjustment stays with the selected preview and a mixed request leaves it unchanged", async ({ page }) => {
+  const source = await landscape(page);
+  const digest = createHash("sha256").update(source.buffer).digest("hex");
+  const draft = "Giữ câu hỏi này cho lần sau";
+  const composer = page.locator("[data-composer]");
+  await composer.fill(draft);
+  await page.locator("[data-attachment-input]").setInputFiles([await landscape(page, "rgb(90, 30, 70)"), source]);
+  const edit = page.locator('[data-attachment-chip][data-attachment-state="ready"] [data-photo-edit]');
+  await expect(edit).toHaveCount(2);
+  const transfers = watchTransfers(page);
+  await edit.nth(1).click();
+  const editor = page.locator("[data-photo-editor]");
+  await expect(editor).toHaveAttribute("data-photo-source", digest);
+  const id = await editor.getAttribute("data-photo-editor");
+  if (!id) throw new Error("The preview has no attachment id");
+  await expect.poll(() => pixels(page)).toEqual(original);
+
+  const adjustment = await startPhotoVoice(page, "Làm sáng ảnh này.");
+  await adjustment.expectEnded("adjust");
+  await expect(editor.locator("[data-photo-brightness]")).toHaveValue("10");
+  const lighterSky = [66, 126, 186, 255];
+  const lighterGround = [231, 106, 56, 255];
+  const brighter = { ...original, inside: [lighterSky, lighterGround], outside: [lighterSky, lighterSky, lighterGround, lighterGround] };
+  await expect.poll(() => pixels(page)).toEqual(brighter);
+
+  const mixed = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
+  await mixed.expectEnded("clarify");
+  await expect(editor.locator('[data-photo-voice-notice][role="status"]')).toContainText("Hãy nói một lệnh");
+  expect(await pixels(page)).toEqual(brighter);
+  const undo = editor.locator("[data-photo-undo]");
+  await undo.click();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  await expect(undo).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(edit.nth(1)).toBeFocused();
+  await expect(composer).toHaveValue(draft);
+  await expect(page.locator('[data-role="user"], [data-role="assistant"]')).toHaveCount(0);
+  expect(transfers, "speech must not send chat, upload or fetch the photo again").toEqual([]);
+  await expectStoredOriginal(id, digest);
+});
+
+test("stopping the microphone or changing the selection ends capture without a spoken edit", async ({ page }) => {
+  await page.locator("[data-attachment-input]").setInputFiles(await landscape(page));
+  await page.locator("[data-photo-edit]").click();
+  const editor = page.locator("[data-photo-editor]");
+  const undo = editor.locator("[data-photo-undo]");
+  const stopped = await startPhotoVoice(page, "Làm sáng ảnh này.");
+  await stopped.mic.click();
+  await stopped.expectEnded();
+  await expect(undo).toBeDisabled();
+
+  const changed = await startPhotoVoice(page, "Làm sáng ảnh này.");
+  const width = editor.locator('[data-photo-region="width"]');
+  await width.fill("768");
+  await width.press("Enter");
+  await changed.expectEnded();
+  await expect(width).toHaveValue("768");
+  await expect(editor.locator("[data-photo-brightness]")).toHaveValue("0");
+  expect(await pixels(page)).toEqual(original);
+  await undo.click();
+  await expect(width).toHaveValue("2048");
+  await expect(undo).toBeDisabled();
 });
 
 test("Escape leaves a reply running and a slider drag belongs only to the chosen same-name photo", async ({ page }) => {

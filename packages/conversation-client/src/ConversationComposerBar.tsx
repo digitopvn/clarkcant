@@ -13,6 +13,7 @@ import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
+import type { PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
 
 export interface ConversationComposerBarProps {
@@ -38,6 +39,7 @@ export interface ConversationComposerBarProps {
   onStop: () => void;
   onOpenVoice: () => void;
   voiceOpening?: boolean;
+  photoVoiceClient?: PhotoVoiceClient | undefined;
   onOpenVoiceWithProject?: (() => void) | undefined;
   onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
@@ -216,6 +218,7 @@ export function ConversationComposerBar({
   onStop,
   onOpenVoice,
   voiceOpening = false,
+  photoVoiceClient,
   onOpenVoiceWithProject,
   onOpenVoiceWithFiles,
   modelAlias,
@@ -261,7 +264,7 @@ export function ConversationComposerBar({
   return (
     <>
     {selected && (
-      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} onClose={() => setEditing(undefined)} />
+      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient} onClose={() => setEditing(undefined)} />
     )}
     <div
       className="cc-composer-wrap"

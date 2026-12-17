@@ -42,6 +42,7 @@ const AT = instantSchema.parse("2026-10-06T03:00:00.000Z") as Instant;
 const NODE = nodeIdSchema.parse("node_voice_recognition");
 const CONVERSATION = "conv_voice_recognition" as never;
 const TOKEN = "test_local_token_value";
+const photoEdit = { version: 1, revision: "7858c1cb-912d-4105-8433-c18aa69d6674" };
 const CONTEXT: RecognitionContext = buildRecognitionContext({ symbols: ["voiceSession", "voice_session"] });
 
 class FakeLive implements VoiceProviderAdapter {
@@ -199,7 +200,7 @@ class FakeRecognizer implements SpeechRecognitionAdapter {
     });
   }
 
-  fail(state: "failed" | "ended" = "failed"): void {
+  fail(state: "failed" | "ended" | "reconnecting" = "failed"): void {
     this.#state?.(state);
   }
 }
@@ -257,7 +258,7 @@ afterEach(async () => {
   running = undefined;
 });
 
-async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: VoiceProviderAdapter, conversation = true) {
+async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: VoiceProviderAdapter, conversation = true, auth: Control = {}) {
   const db = openDatabase({ path: ":memory:" });
   migrate(db);
   createConversation(db, { conversationId: CONVERSATION, homeNodeId: NODE, title: "voice", at: AT });
@@ -309,7 +310,7 @@ async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: Voic
       });
     });
   await new Promise<void>((resolve) => ws.on("open", () => resolve()));
-  ws.send(JSON.stringify({ type: "auth", token: TOKEN, ...(conversation ? { conversationId: CONVERSATION } : {}) }));
+  ws.send(JSON.stringify({ type: "auth", token: TOKEN, ...(conversation ? { conversationId: CONVERSATION } : {}), ...auth }));
   return {
     ws,
     db,
@@ -357,6 +358,24 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     });
     return { socket, live };
   }
+
+  it.each(["turn complete", "lost"])("requires a complete Live photo utterance across a pause (%s)", async (boundary) => {
+    const { live, socket } = liveWithSocket();
+    const client = await openBeforeReady({ utteranceSettleMs: 5 }, live, false, { photoEdit });
+    await client.waitFor((control) => control["photoEditVersion"] === 1, "ready");
+    client.sendAudio([0, 1]);
+    await until(() => live.audioFrameCounts.sent === 1);
+    socket.deliver({ serverContent: { inputTranscription: { text: "Increase brightness" } } });
+    await settle();
+    expect(client.received).toHaveLength(1);
+    if (boundary === "lost") socket.drop(1006, "connection lost");
+    socket.deliver({ serverContent: { inputTranscription: { text: " by 20" }, turnComplete: true } });
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    const results = client.received.filter((control) => control["type"] === "photo-edit");
+    expect(results).toEqual(boundary === "lost" ? [] : [{
+      type: "photo-edit", ...photoEdit, edit: { kind: "adjust", field: "brightness", delta: 20 },
+    }]);
+  });
 
   it("ends a text-only reading on barge-in without cancelling a task or accepting late reader audio", async () => {
     const input = liveWithSocket();
@@ -592,6 +611,77 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
       expect(turns()).toHaveLength(1);
     },
   );
+});
+
+describe("a single photo request with a dedicated recognizer", () => {
+  async function openPhoto(recognizer = new FakeRecognizer()) {
+    const agent = recordingAgent();
+    const live = new FakeLive();
+    const otherSources: string[] = [];
+    const client = await openBeforeReady({
+      createRecognizer: () => recognizer,
+      createAdapter: () => { otherSources.push("live"); return live; },
+      recognitionContext: async () => { otherSources.push("vocabulary"); return CONTEXT; },
+      onRecognition: () => { otherSources.push("normalization"); },
+      answer: agent.answer,
+      recognizerStartTimeoutMs: 100,
+    }, live, false, { photoEdit });
+    const capture = async () => {
+      await client.waitFor((control) => control["photoEditVersion"] === 1, "ready");
+      client.sendAudio([1, 2, 3, 4]);
+      await until(() => recognizer.frames.length === 1);
+    };
+    const stopped = async () => {
+      await until(() => client.ws.readyState === WebSocket.CLOSED);
+      expect(recognizer.stopped).toBe(1);
+      expect(running?.gateway.activeSessionCount()).toBe(0);
+      expect(otherSources).toEqual([]);
+      expect(agent.asked).toEqual([]);
+      expect(client.userLines()).toEqual([]);
+      expect(messagesSince(client.db, CONVERSATION, 0)).toEqual([]);
+      return client.received.filter((control) => control["type"] === "photo-edit");
+    };
+    return { client, recognizer, capture, stopped };
+  }
+
+  it("takes only the corrected final, without vocabulary, another audio recipient or a second action", async () => {
+    const { recognizer, capture, stopped } = await openPhoto();
+    await capture();
+    expect(recognizer.started).toBeUndefined();
+    recognizer.emit("one", "Làm sáng ảnh này", false);
+    recognizer.emit("one", "Giảm độ tương phản 20.", true, { settledBy: "provider" });
+    recognizer.emit("one", "Undo", true);
+    recognizer.emit("two", "Redo", true);
+    expect(await stopped()).toEqual([{
+      type: "photo-edit", ...photoEdit, edit: { kind: "adjust", field: "contrast", delta: -20 },
+    }]);
+  });
+
+  it.each(["failed", "ended", "reconnecting", "session-end", "other session", "other utterance", "old revision"] as const)(
+    "keeps a final out after %s and never falls back to Live", async (reason) => {
+      const { recognizer, capture, stopped } = await openPhoto();
+      await capture();
+      recognizer.emit("one", "Undo", false);
+      if (reason === "session-end") recognizer.emit("one", "Undo", true, { settledBy: "session-end" });
+      else if (reason === "other session") recognizer.emit("one", "Undo", true, { voiceSessionId: "stale" });
+      else if (reason === "other utterance") recognizer.emit("two", "Undo", true);
+      else if (reason === "old revision") recognizer.emit("one", "Undo", true, { revision: 0 });
+      else recognizer.fail(reason);
+      recognizer.emit("one", "Undo", true, { settledBy: "provider" });
+      expect(await stopped()).toEqual([]);
+    },
+  );
+
+  it.each(["failed", "timeout", "cancelled"])("releases the slot on %s startup without awaiting a blocked start", async (reason) => {
+    const recognizer = new FakeRecognizer();
+    recognizer.failStart = reason === "failed";
+    recognizer.hangStart = !recognizer.failStart;
+    const { client, stopped } = await openPhoto(recognizer);
+    await until(() => recognizer.startCount === 1);
+    if (reason === "cancelled") client.send({ type: "end" });
+    expect(await stopped()).toEqual([]);
+    expect(client.received.some((control) => control["type"] === "ready")).toBe(false);
+  });
 });
 
 describe("a session with a dedicated recognizer", () => {

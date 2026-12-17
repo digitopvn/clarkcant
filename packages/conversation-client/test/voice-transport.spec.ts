@@ -43,7 +43,7 @@ interface Frame {
  */
 function harness(attachmentSelectionVersion?: number, {
   autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
-  sampleRate = 16000, autoEchoPicks = true,
+  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, willRecord = false,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
@@ -51,12 +51,15 @@ function harness(attachmentSelectionVersion?: number, {
   websiteReviewVersion?: number | undefined;
   websiteEditVersion?: number | undefined;
   projectSelectionVersion?: number | undefined;
+  photoEditVersion?: number | undefined;
+  willRecord?: boolean;
   sampleRate?: number;
   autoEchoPicks?: boolean;
 } = {}): {
   sent: Frame[];
-  tracks: { enabled: boolean; stopped: number; stop(): void }[];
+  tracks: { enabled: boolean; stopped: number; stop(): void; onended?: () => void; onmute?: () => void }[];
   deliver: (data: string | ArrayBuffer | Blob) => void;
+  disconnect: (event: "close" | "error") => void;
   sources: { startAt: number; stopped: boolean }[];
   finishSource: (index: number) => void;
   capture: (frame: Float32Array) => void;
@@ -80,6 +83,7 @@ function harness(attachmentSelectionVersion?: number, {
   const tracks = [
     {
       enabled: true,
+      readyState: "live",
       stopped: 0,
       stop(): void {
         this.stopped += 1;
@@ -122,8 +126,8 @@ function harness(attachmentSelectionVersion?: number, {
         // made the first version of this harness hang.
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
-            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
-            websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
+            type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion,
           }) });
         });
       }
@@ -180,6 +184,7 @@ function harness(attachmentSelectionVersion?: number, {
     finishSource: (index) => finishes[index]!(),
     sources,
     deliver: (data) => emit("message", { data }),
+    disconnect: (event) => emit(event, {}),
     capture: (frame) => capture?.port.onmessage?.(new MessageEvent("message", { data: { frame } })),
     echoPick,
     audioSent,
@@ -188,7 +193,9 @@ function harness(attachmentSelectionVersion?: number, {
 
 async function open(
   h: ReturnType<typeof harness>,
-  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit" | "signal" | "mediaDevices"> = {},
+  options: Pick<StartVoiceSessionOptions,
+    "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit"
+    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -210,6 +217,160 @@ async function open(
     ...options,
   });
 }
+
+describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
+  it.each(["create", "resume", "rejected"])("releases the socket when audio fails during %s", async (stage) => {
+    const h = harness(undefined, { photoEditVersion: 1 });
+    const createAudioContext = () => {
+      if (stage === "create") throw new Error("audio unavailable");
+      return Object.assign(h.context as AudioContext, {
+        state: "suspended",
+        resume() {
+          if (stage === "resume") throw new Error("cannot resume");
+          return Promise.reject(new Error("activation denied"));
+        },
+      });
+    };
+    await expect(open(h, {
+      createAudioContext,
+      ...(mode === "photo" && { photoEdit: { version: 1, revision: crypto.randomUUID() }, onPhotoEdit: vi.fn() }),
+    })).rejects.toThrow();
+    expect((h.socket as WebSocket).readyState).toBe(3);
+    expect(h.contextClosed()).toBe(stage !== "create");
+    expect(h.audioSent).toEqual([]);
+  });
+});
+
+describe("one spoken edit in a local photo preview", () => {
+  const photoEdit = { version: 1, revision: crypto.randomUUID() } as const;
+  const edit = { kind: "adjust", field: "brightness", delta: 10 };
+  const result = { type: "photo-edit", ...photoEdit, edit };
+  const supported = { photoEditVersion: 1 };
+
+  it("sends only the revision and stops capture before delivering the first matching edit synchronously", async () => {
+    const h = harness(undefined, supported);
+    const onPhotoEdit = vi.fn(() => expect(h.tracks[0]?.stopped).toBe(1));
+    const onEnded = vi.fn();
+    const session = await open(h, { photoEdit, onPhotoEdit }, { onWidgetPerform: vi.fn(), onEnded });
+    expect(session.willRecord).toBe(false);
+    session.focus("widget_unrelated");
+    h.capture(new Float32Array([1]));
+    h.deliver(JSON.stringify(result));
+    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith(edit);
+    h.deliver(JSON.stringify({ ...result, edit: { kind: "undo" } }));
+    h.capture(new Float32Array([1]));
+    expect(onPhotoEdit).toHaveBeenCalledTimes(1);
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", photoEdit }]);
+    expect(h.audioSent).toHaveLength(1);
+    expect(h.socket).toMatchObject({ readyState: 3 });
+    await session.end();
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("requires a valid exclusive binding and its handler before opening the socket", async () => {
+    const h = harness(undefined, supported);
+    const onPhotoEdit = vi.fn();
+    const options = { photoEdit, onPhotoEdit };
+    const invalid = [
+      { photoEdit }, { onPhotoEdit },
+      { ...options, photoEdit: { ...photoEdit, revision: "old" } },
+      { ...options, photoEdit: { ...photoEdit, attachmentId: "att_one" } },
+      { ...options, conversationId: "conv_photo" },
+      { ...options, attachmentIds: ["att_one"] },
+      { ...options, websiteEdit: { revision: "rev_1", current: () => true, apply: () => true } },
+    ];
+    for (const conflict of invalid) await expect(open(h, conflict)).rejects.toThrow();
+    expect(h.sent).toEqual([]);
+  });
+
+  it.each([{}, { photoEditVersion: 2 }, { ...supported, willRecord: true }])(
+    "never requests the microphone when ready lacks non-recording photo support %j", async (ready) => {
+      const h = harness(undefined, ready);
+      const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
+      await expect(open(h, { photoEdit, onPhotoEdit: vi.fn(), mediaDevices: { getUserMedia } })).rejects.toThrow();
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(h.contextClosed()).toBe(true);
+    },
+  );
+
+  it.each([{ type: "ready", ...supported }, { type: "denied" }, { type: "error" }])(
+    "rejects %j before a later ready can start capture", async (frame) => {
+      const h = harness(undefined, supported);
+      const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
+      const pending = open(h, { photoEdit, onPhotoEdit: vi.fn(), mediaDevices: { getUserMedia } });
+      h.deliver(JSON.stringify(frame));
+      await expect(pending).rejects.toThrow(CATALOGS.vi["voice.startFailedGeneric"]);
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(h.socket).toMatchObject({ readyState: 3 });
+    },
+  );
+
+  it.each(["end", "mute", "abort", "close", "error", "device lost", "device muted"] as const)(
+    "discards a result racing %s and never resumes capture", async (reason) => {
+      const h = harness(undefined, { ...supported, autoEnd: false });
+      const controller = new AbortController();
+      const onPhotoEdit = vi.fn();
+      const session = await open(h, { photoEdit, onPhotoEdit, signal: controller.signal });
+      if (reason === "end") void session.end();
+      if (reason === "mute") { session.setMuted(true); session.setMuted(false); }
+      if (reason === "abort") controller.abort();
+      if (reason === "close" || reason === "error") h.disconnect(reason);
+      if (reason === "device lost") h.tracks[0]?.onended?.();
+      if (reason === "device muted") h.tracks[0]?.onmute?.();
+      expect(h.tracks[0]?.stopped).toBe(1);
+      h.deliver(JSON.stringify(result));
+      h.capture(new Float32Array([1]));
+      expect(onPhotoEdit).not.toHaveBeenCalled();
+      expect(h.audioSent).toEqual([]);
+      expect(h.contextClosed()).toBe(true);
+    },
+  );
+
+  it.each([
+    JSON.stringify({ ...result, revision: crypto.randomUUID() }),
+    JSON.stringify({ ...result, version: 2 }),
+    JSON.stringify({ ...result, edit: { ...edit, delta: 101 } }),
+    JSON.stringify({ ...result, edit: { kind: "export" } }),
+    JSON.stringify({ type: "error", message: "provider unavailable" }),
+    JSON.stringify({ type: "denied" }),
+    JSON.stringify({ type: "transcript", text: "undo", final: true }),
+    JSON.stringify({ type: "widget-action-result", ok: true }),
+    "{",
+    new ArrayBuffer(16),
+  ])("closes on an invalid or unrelated frame %j, even before a valid edit", async (frame) => {
+    const h = harness(undefined, supported);
+    const onPhotoEdit = vi.fn();
+    const onError = vi.fn();
+    const unrelated = vi.fn();
+    await open(h, { photoEdit, onPhotoEdit }, { onError, onTranscript: unrelated, onWidgetActionResult: unrelated });
+    h.deliver(frame);
+    h.deliver(JSON.stringify(result));
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(onPhotoEdit).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(unrelated).not.toHaveBeenCalled();
+    expect(h.contextClosed()).toBe(true);
+    await Promise.resolve();
+    expect(h.sources).toEqual([]);
+  });
+
+  it("rejects a result received before permission and releases a late microphone grant", async () => {
+    const h = harness(undefined, supported);
+    const onPhotoEdit = vi.fn();
+    let grant!: (stream: MediaStream) => void;
+    const pending = open(h, {
+      photoEdit, onPhotoEdit,
+      mediaDevices: { getUserMedia: () => new Promise((resolve) => { grant = resolve; }) },
+    });
+    await Promise.resolve();
+    h.deliver(JSON.stringify(result));
+    await expect(pending).rejects.toThrow();
+    grant({ getTracks: () => h.tracks } as unknown as MediaStream);
+    await Promise.resolve();
+    expect(onPhotoEdit).not.toHaveBeenCalled();
+    expect(h.tracks[0]?.stopped).toBe(1);
+  });
+});
 
 describe("one spoken lookup in a chosen project", () => {
   const conversationId = "conv_project";

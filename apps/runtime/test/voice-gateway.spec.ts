@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema, voicePromptFor,
-  type VoiceState, type WebsiteReview,
+  type VoiceState, type VoiceTranscriptFragment, type WebsiteReview,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
 import {
@@ -148,7 +148,7 @@ class FakeAdapter implements VoiceProviderAdapter {
   }
 
   /** A transcript fragment the provider would have produced, for either side. */
-  emitTranscript(text: string, role: "user" | "assistant" = "assistant", final = false): void {
+  emitTranscript(text: string, role: "user" | "assistant" = "assistant", final = false, extra: Partial<VoiceTranscriptFragment> = {}): void {
     this.#onTranscript?.({
       voiceSessionId: "session",
       utteranceId: role === "user" ? "session:u0" : "session:a0",
@@ -158,6 +158,7 @@ class FakeAdapter implements VoiceProviderAdapter {
       role,
       at: AT,
       sequence: 0,
+      ...extra,
     });
   }
 
@@ -1022,6 +1023,101 @@ afterEach(async () => {
   await context.gateway.close();
   await new Promise<void>((resolve) => context?.server.close(() => resolve()));
   context = undefined;
+});
+
+describe("one spoken adjustment for a local photo preview", () => {
+  const photoEdit = { version: 1, revision: "22c83034-51a4-4f02-82d0-292050e37436" };
+  const auth = { type: "auth", token: TOKEN, photoEdit };
+
+  async function openPhoto() {
+    const adapter = new FakeAdapter();
+    let clock = AT;
+    const conversationCalls: string[] = [];
+    const voiceLiveUtterance: VoiceGatewayOptions["voiceLiveUtterance"] = {};
+    context = await startGateway(() => "credential", adapter, {
+      now: () => clock,
+      utteranceSettleMs: 5,
+      voiceLiveUtterance,
+      recognitionContext: async () => { conversationCalls.push("vocabulary"); throw new Error("unexpected project read"); },
+      pendingFor: () => { conversationCalls.push("question"); return undefined; },
+      resolveAppIntent: () => { conversationCalls.push("intent"); return { kind: "none" }; },
+      answer: async () => { conversationCalls.push("answer"); return undefined; },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.send(auth);
+    const ready = await client.control("ready");
+    if (ready.binary) throw new Error("Expected a photo microphone");
+    expect(ready.control).toEqual({
+      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, inputSampleRateHz: 16000, willRecord: false,
+    });
+    expect(voiceLiveUtterance.sendUserText).toBeUndefined();
+    client.sendAudio([1, 2]);
+    await expect.poll(() => adapter.frames.length).toBe(1);
+    const emit = (text: string, fragmentIndex: number, final = false) => {
+      adapter.emitTranscript(text, "user", final, { voiceSessionId: String(ready.control["sessionId"]), fragmentIndex });
+    };
+    return {
+      adapter, client, emit, conversationCalls, ...context,
+      expire: () => { clock = instantSchema.parse("2026-09-17T03:00:31.000Z"); },
+    };
+  }
+
+  it.each([
+    ["Làm sáng ảnh này", ".", { kind: "adjust", field: "brightness", delta: 10 }],
+    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh.", { kind: "clarify" }],
+    ["Open settings", "", { kind: "clarify" }],
+  ])("waits beyond a pause in %s and returns only the bound final", async (first, rest, edit) => {
+    const { adapter, client, conversationCalls, emit, gateway, deps } = await openPhoto();
+    adapter.startSpeaking(Uint8Array.of(1, 2));
+    adapter.emitTranscript("undo", "assistant", true);
+    emit(first, 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(client.received).toHaveLength(1);
+    emit(rest, 1);
+    emit("", 2, true);
+    emit("Undo", 0, true);
+    await client.closed;
+    expect(client.received.slice(1)).toEqual([{ binary: false, control: { type: "photo-edit", ...photoEdit, edit } }]);
+    expect(conversationCalls).toEqual([]);
+    expect(adapter.spoken).toEqual([]);
+    expect(adapter.disconnected).toBe(1);
+    expect(gateway.activeSessionCount()).toBe(0);
+    expect(messagesSince(deps.db, CONVERSATION, 0)).toEqual([]);
+  });
+
+  it.each(["mute", "end", "focus", "lost", "expired", "gap"])("revokes a partial on %s before the final", async (reason) => {
+    const { adapter, client, emit, expire, gateway } = await openPhoto();
+    emit("Undo", 0);
+    if (reason === "lost") adapter.loseConnection();
+    else if (reason === "expired" || reason === "gap") {
+      if (reason === "expired") expire();
+      emit("", reason === "gap" ? 2 : 1, true);
+    } else client.send({ type: reason, muted: true });
+    await client.closed;
+    emit("", 1, true);
+    expect(client.received.some((message) => !message.binary && message.control["type"] === "photo-edit")).toBe(false);
+    expect(adapter.disconnected).toBe(1);
+    expect(gateway.activeSessionCount()).toBe(0);
+  });
+
+  it("refuses mixed, malformed and machine offers before opening any provider", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter);
+    for (const extra of [
+      { conversationId: CONVERSATION }, { conversationId: "" }, { websiteEdit: EDIT }, { websiteReview: REVIEW },
+      { attachmentSelection: {} }, { attachmentPickVersion: 1 }, { projectSelection: {} }, { widgetPerform: 1 },
+      { photoEdit: null }, { photoEdit: EDIT }, { photoEdit: { ...photoEdit, version: 2 } },
+      { photoEdit: { ...photoEdit, attachmentId: "attachment" } }, { image: "bytes" }, {},
+    ]) {
+      const client = connect(context.url, Object.keys(extra).length ? undefined : { "x-clarkcant-surface": "relay" });
+      await client.opened;
+      client.send({ ...auth, ...extra });
+      expect(await client.control("denied")).toMatchObject({ control: { code: "VOICE_PHOTO_UNAVAILABLE" } });
+      await client.closed;
+    }
+    expect(adapter.connected).toBe(0);
+  });
 });
 
 describe("a spoken website review request", () => {
