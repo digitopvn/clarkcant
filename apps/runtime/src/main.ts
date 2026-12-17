@@ -37,6 +37,7 @@ import { detectContainerEngine } from "./container-engine.ts";
 import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
 import { createNodeTools } from "./node-tools.ts";
+import { configureDashboardReview } from "./dashboard-review.ts";
 import { bootNodeServices, type NodeServices } from "./services.ts";
 
 interface CliOptions {
@@ -45,6 +46,7 @@ interface CliOptions {
   port: number;
   label: string;
   allowPublicBind: boolean;
+  dashboardReview: string | undefined;
   /** When set, the node listens on a Unix socket instead of a port. */
   socket: string | undefined;
   /** When false, `./.env` is not read, so the node sees only the environment it was started with. */
@@ -63,6 +65,7 @@ function parseArgs(argv: string[]): CliOptions {
     label: get("label") ?? "local runtime",
     allowPublicBind: argv.includes("--allow-public-bind"),
     socket: get("socket"),
+    dashboardReview: get("dashboard-review"),
     readEnvFile: !argv.includes("--no-env-file"),
   };
 }
@@ -222,6 +225,12 @@ async function main(): Promise<void> {
           },
         }),
   });
+
+  const dashboard = options.dashboardReview === undefined ? undefined
+    : await configureDashboardReview(services.runtime.db, options.dashboardReview);
+  if (options.dashboardReview !== undefined && !dashboard) {
+    process.stderr.write("Dashboard review disabled. Check the local configuration and interactive terminal.\n");
+  }
 
   /*
    * Publish what the node owns, and report what it is.
@@ -527,6 +536,7 @@ async function main(): Promise<void> {
   let closing = false;
   // An exit before a stop's grace has run out would skip its SIGKILL, since no timer fires after exit: taken now.
   const killChildrenNow = (): void => {
+    dashboard?.stopDashboardReviewNow();
     killRunningCommandsNow();
     services.taskDispatch?.killAllNow();
   };
@@ -576,6 +586,7 @@ async function main(): Promise<void> {
           work: work.supervisor,
           reason: "shutdown",
         });
+        if (dashboard && !await dashboard.drainDashboardReview(1_800)) dashboard.stopDashboardReviewNow();
         await work.supervisor.drain(1_500);
         // A child given SIGTERM gets its grace before the group is killed; exiting first would skip the second step.
         if (stopped.commands + stopped.tasks + stopped.jobs > 0) {

@@ -5,14 +5,14 @@ import { automationTargetIdSchema, digestSchema, instantSchema, observationIdSch
 import { MAX_CAPTURE_BYTES, refuseCapture, type BrowserCaptureArtifact, type BrowserCaptureResult } from "./capture.ts";
 import { completePng } from "./inspect-captures.ts";
 
-type Scope = {
-  nodeId: string;
+export type DashboardScope = {
   signInUrl: string;
   documentUrl: string;
   accountSelector: string;
-  expectedAccount: string;
   signedOutSelector: string;
 };
+
+type Scope = DashboardScope & { nodeId: string; expectedAccount: string };
 
 export interface ProtectedDocumentInput extends Scope {
   signal: AbortSignal;
@@ -29,7 +29,7 @@ type Frame = {
 };
 type Reply = { type: "handback"; session: string } | { type: "refused" } | Frame;
 const LIMIT_MS = 5 * 60_000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const protectedPage = Symbol("protectedPage");
 export const refused = () => refuseCapture("The protected view or account could not be verified. No image was returned.");
 
@@ -37,15 +37,24 @@ function scopeOf({ nodeId, signInUrl, documentUrl, accountSelector, expectedAcco
   return { nodeId, signInUrl, documentUrl, accountSelector, expectedAccount, signedOutSelector };
 }
 
-export function approved(input: Scope) {
-  if (!Object.values(scopeOf(input)).every((s) => typeof s === "string" && s.trim() && s.length <= 2048) ||
-    input.nodeId.length > 128) return;
+function validText(s: string) {
+  return typeof s === "string" && s.length <= 2048 && !!s.trim();
+}
+
+// The host can check the configured location without collecting the operator's account label.
+export function approvedDashboardScope(input: DashboardScope) {
+  if (![input.signInUrl, input.documentUrl, input.accountSelector, input.signedOutSelector].every(validText)) return;
   const login = URL.parse(input.signInUrl);
   const view = URL.parse(input.documentUrl);
   return login && view && view.protocol === "http:" && view.hostname === "127.0.0.1" && view.port && view.port !== "0" &&
     view.origin + view.pathname === input.documentUrl && login.origin === view.origin &&
     login.origin + login.pathname + login.search === input.signInUrl && login.pathname !== view.pathname
     ? { login, view } : undefined;
+}
+
+export function approved(input: Scope) {
+  if (!validText(input.nodeId) || input.nodeId.length > 128 || !validText(input.expectedAccount)) return;
+  return approvedDashboardScope(input);
 }
 
 // Reconstruct the fixed viewport provenance on both sides. Only release a frame that matches the
@@ -75,7 +84,7 @@ export function checkedFrame(value: unknown, start: Start, permit: string, since
   };
 }
 
-export function launchProtectedWorker(entry: URL): ChildProcess {
+export function protectedWorkerEnvironment(): NodeJS.ProcessEnv {
   // Node can forward coverage even with a custom environment unless explicitly disabled.
   const env: NodeJS.ProcessEnv = { NODE_V8_COVERAGE: "" };
   for (const key of [
@@ -84,8 +93,12 @@ export function launchProtectedWorker(entry: URL): ChildProcess {
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
+  return env;
+}
+
+export function launchProtectedWorker(entry: URL): ChildProcess {
   return fork(entry, [], {
-    env, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json",
+    env: protectedWorkerEnvironment(), execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json",
   });
 }
 

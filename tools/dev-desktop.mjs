@@ -31,6 +31,7 @@ function option(name, fallback) {
 
 const dataDir = resolve(option("data-dir", join(ROOT, ".data")));
 const envFile = option("env-file", undefined);
+const dashboardReview = option("dashboard-review", undefined);
 const nodePort = Number.parseInt(option("port", "8765"), 10);
 const webPort = Number.parseInt(option("web-port", "5173"), 10);
 const nodeUrl = `http://${HOST}:${nodePort}`;
@@ -127,6 +128,7 @@ start(
     dataDir,
     "--port",
     String(nodePort),
+    ...(dashboardReview === undefined ? [] : ["--dashboard-review", dashboardReview]),
     "--label",
     "dev",
   ],

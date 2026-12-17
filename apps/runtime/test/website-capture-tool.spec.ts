@@ -10,12 +10,13 @@ import { afterEach, beforeEach, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { readDashboardConfig } from "../src/dashboard-review.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
-import { createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "../src/website-capture-tool.ts";
+import { captureRequest, createWebsiteCaptureTool, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "../src/website-capture-tool.ts";
 
 const { it, settled } = trackedTests(45_000);
 const conversationId = conversationIdSchema.parse("conv_website");
@@ -107,6 +108,58 @@ const review = websiteReviewSchema.parse({
   shots: [{ slot: "section", digest: "sha256:" + "a".repeat(64) }, { slot: "overview", digest: "sha256:" + "b".repeat(64) }],
 });
 const retakeText = "Chụp lại hình thứ hai, bỏ sidebar.";
+
+it("enables a private handoff only for the original explicit dashboard request", () => {
+  index("Multix");
+  function asks(text: string, fields?: Partial<MessageRecord>) {
+    return captureRequest(projects, conversationId, principalId, message(text, fields), "Multix")?.dashboard;
+  }
+  expect(asks(request, { surface: "voice" })).toBe(true);
+  expect(asks("Take a screenshot of the Multix website and dashboard.")).toBe(true);
+  expect(asks("Chụp vài ảnh trang web của Multix.")).toBe(false);
+  expect(asks("Take a screenshot of the Multix website for the README.")).toBe(false);
+  expect(asks("Take a screenshot of the Multix website and another dashboard.")).toBeUndefined();
+  expect(asks("Take a screenshot of the Multix website but not the dashboard.")).toBeUndefined();
+  expect(asks(retakeText)).toBeUndefined();
+  expect(asks(request, { hostWritten: { kind: "host-continuation", version: 1 } })).toBeUndefined();
+  expect(asks(request, { origin: "mcp" })).toBeUndefined();
+  expect(asks(request, { delivery: "failed" })).toBeUndefined();
+  expect(asks(request, { authorNodeId: "node_other" as never })).toBeUndefined();
+  index("Multix", "second");
+  expect(asks(request)).toBeUndefined();
+});
+
+it("accepts only a local, credential-free startup binding outside the target checkout", async () => {
+  index();
+  const config = {
+    projectDirectory: join(root, "first", "Multix"), repository: "example/multix",
+    signInUrl: "http://127.0.0.1:8123/login", documentUrl: "http://127.0.0.1:8123/reports",
+    accountSelector: "header strong", signedOutSelector: "form",
+  };
+  const file = join(root, "binding.json");
+  const inside = join(config.projectDirectory, "settings.json");
+  writeFileSync(file, JSON.stringify(config));
+  writeFileSync(inside, JSON.stringify(config));
+  expect(await readDashboardConfig(file)).toEqual(config);
+  expect(await readDashboardConfig(inside)).toBeUndefined();
+  expect(await readDashboardConfig("binding.json")).toBeUndefined();
+  expect(await readDashboardConfig(config.projectDirectory)).toBeUndefined();
+  for (const extra of [
+    { projectDirectory: "." }, { projectDirectory: file }, { repository: "../multix" },
+    { expectedAccount: "do not store" }, { token: "do not store" }, { captureAllowed: true },
+    { signInUrl: config.signInUrl + "?key=avoid" }, { accountSelector: " " },
+    { signInUrl: "http://name@127.0.0.1:8123/start" }, { signInUrl: config.documentUrl },
+    { documentUrl: config.documentUrl + "#private" }, { documentUrl: "http://127.0.0.1:8124/reports" },
+    { documentUrl: "https://example.org/dashboard" },
+  ]) {
+    writeFileSync(file, JSON.stringify({ ...config, ...extra }));
+    expect(await readDashboardConfig(file)).toBeUndefined();
+  }
+  writeFileSync(file, " ".repeat(16_384) + JSON.stringify(config));
+  expect(await readDashboardConfig(file)).toBeUndefined();
+  writeFileSync(file, "{");
+  expect(await readDashboardConfig(file)).toBeUndefined();
+});
 
 it("binds a correction to the exact person request and deduplicates across surfaces and reopened reviews", () => {
   const change = { review, index: 1 as const, withoutSidebar: true };

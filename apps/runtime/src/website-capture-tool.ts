@@ -55,7 +55,7 @@ function directCapture(text: string, name: string) {
 
 /** Re-read this exact accepted message, including on replay after an approval. Neither the model
  * nor a prior turn may supply a missing name, resolve an ambiguous one, or pick a URL. */
-function captureRequest(
+export function captureRequest(
   deps: Pick<TaskServiceDeps, "db" | "nodeId">, conversationId: string, principalId: string, messageId: string, name: string,
 ) {
   const record = messageById(deps.db, conversationId, messageId);

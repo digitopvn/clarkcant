@@ -106,7 +106,7 @@ Download/upload is allowed within approved roots; archive/file payload scan/type
 
 An action already sent may still take effect. If the driver cannot verify a click or fill, the [task ledger](../apps/runtime/src/browser-effects.ts) records the uncertainty without the typed value. Observing again cannot authorize a second click or repeat an uncertain fill. Reconcile the outcome first.
 
-These checks cover the driver. Project screenshots do not yet offer an interactive sign-in. A login flow must leave passwords, OAuth consent and verification codes to the person. Never record their keystrokes or send credentials to the model.
+These checks cover the driver. Public project capture never signs in. An optional local review below has its own authorization. A login flow must leave passwords, OAuth consent and verification codes to the person. Never record their keystrokes or send credentials to the model.
 
 The browser preview does not reuse the main conversation WebContents. Links/redirects go through URL policy; the raw CDP endpoint is not handed to a widget or a peer without a session grant. An embedded mini-app and a browser automation target are two different security contexts.
 
@@ -124,13 +124,35 @@ node tools/probe-protected-view.mjs "SIGN_IN_URL" "READ_ONLY_URL" "ACCOUNT_SELEC
 
 Use `--vi` for Vietnamese prompts and `XONG` for handback. Stop with Ctrl+C. The probe has a five-minute limit. It does not handle remote sign-in, JavaScript applications or automated redaction.
 
+### Return a masked preview to a conversation
+
+For a local test, start the runtime or desktop from an interactive terminal with `--dashboard-review /absolute/path/to/review.json`. This is optional and off by default. Keep the file outside the target checkout. Replace all six values with the details of a single indexed project and a trusted local service meeting the requirements above. Use absolute paths, distinct URLs without query strings and a disposable account. Leave out secrets and account names.
+
+```json
+{
+  "projectDirectory": "/home/me/Atlas",
+  "repository": "example/atlas",
+  "signInUrl": "http://127.0.0.1:8123/login",
+  "documentUrl": "http://127.0.0.1:8123/reports",
+  "accountSelector": "header strong",
+  "signedOutSelector": "form[action='/login']"
+}
+```
+
+1. Ask “Take screenshots of the Atlas website and Atlas dashboard.” Only an explicit request for both can offer this step. The public website must pass the checks below first. A public capture approval alone cannot open the private page.
+2. At the local terminal check the project, conversation, task and node. Press Enter to decline or type `CAPTURE` to allow observation and capture. Follow the sign-in and handback steps above. Only one review can run at a time. The five-minute limit includes sign-in. Emergency Stop cancels pending review. Silencing Clark leaves it running.
+3. Mask at least one region and check the whole image. Press Escape to discard it or choose **Share preview with this conversation**. Clients with access to that conversation can see this version. The runtime receives only the approved PNG and its receipt. The preview expires with the public result, at most ten minutes after public capture. Eviction or a restart also clears the pixels. No image is automatically attached, saved to a file or sent to a model.
+4. Check the separate dashboard preview and choose whether to attach it. Attaching saves a copy on the node. Sending the message may expose it to the model. A numbered retake acts only on the public pair. If the checkout, access or account changes during review, request fresh screenshots.
+
+This tests a preconfigured local service. Discovery of a protected site from its name alone and production account sign-in remain unverified.
+
 ### Check a public project homepage
 
 In source builds with this preview, say or type “Take a screenshot of the Atlas website.” Use the exact name of one indexed project under an approved root. If Clark mishears the name, repeat the whole request or type it. The [host tool](../apps/runtime/src/website-capture-tool.ts) needs an unchanged, tracked root `README.md`, a matching GitHub remote, a public repository with an HTTPS homepage at the site root, a stored GitHub CLI login and sandboxed Chromium. A direct request with a URL uses the existing named-site browser.
 
 For up to two images, ask “Take some screenshots of the Atlas website.” Only a request for multiple website screenshots triggers a [guide lookup](../apps/runtime/src/project-website.ts). Clark uses the first eligible inline Markdown link in the README to a public guide on the same HTTPS origin, such as `https://atlas.example/guides/setup`. If the guide is missing or fails to produce a distinct image, you may get just the homepage. Asking specifically for the homepage always limits capture to that page.
 
-Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
+Clark looks up the site only when reads are allowed and capture is not denied. If policy requires approval, check the listed addresses before confirming. Clark checks access again for each page and loads it in a fresh browser profile with scripts disabled. Public capture never signs in, opens a dashboard or edits the repository. Stop cancels the task and discards unverified pixels. Silencing speech alone leaves the task running.
 
 Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. Check each image for private information. The initial pair shows the homepage first, followed by the guide. Use **Swap order**, **Omit** or **Undo** before attaching. The node keeps up to four preview images in memory for at most ten minutes. A pair expires together and counts as two images. Restarting clears previews. The conversation retains the addresses, dimensions, digests and expiry.
 

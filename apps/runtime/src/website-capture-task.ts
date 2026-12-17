@@ -12,7 +12,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
-import { type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "./website-capture-tool.ts";
+import { captureRequest, type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteCaptureRequested, websiteRetakeRequested } from "./website-capture-tool.ts";
 
 export const PUBLIC_HOMEPAGE: Omit<CapabilityDescriptor, "executionNodeId" | "readiness"> = {
   ref: WEBSITE_CAPTURE_CAPABILITY,
@@ -96,6 +96,27 @@ export function websitePreviewBytes(
   } catch {
     return;
   }
+}
+
+/** The public grant is never a dashboard grant. Bind any separate local handoff to the
+ * original direct request and the still-readable host preview, never to a retake. */
+export function dashboardSource(
+  deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, taskId: string, conversationId: string,
+) {
+  const source = previews.get(deps.db)?.get(taskId);
+  const first = source?.frames[0]?.pointer;
+  if (!source || !first || source.request.retake || first.conversationId !== conversationId ||
+    !websitePreviewBytes(deps, projects, principalId, taskId, first)) return;
+  const asked = captureRequest(deps, conversationId, principalId, source.request.messageId, source.request.name);
+  const task = getTask(deps.db, taskId);
+  if (!asked?.dashboard || asked.taskId !== taskId || !task) return;
+  const policy = readExecutionPolicy(deps, principalId);
+  const intent = executionIntentOf(task.origin);
+  const operationDigest = `sha256:task-effect:${taskId}:browser.dashboard-review@1`;
+  const decision = (category: "read" | "media-capture") =>
+    decideExecution({ policy, intent, action: { kind: "effect", category, operationDigest } }).kind;
+  // The local operator must explicitly approve even an otherwise autonomous capture.
+  return decision("read") === "execute" && ["ask", "execute"].includes(decision("media-capture")) ? source : undefined;
 }
 
 /** Only the host supplies pixels and site metadata. The client may permute the two visible slots. */

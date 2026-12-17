@@ -112,7 +112,9 @@ cửa sổ tự tải lại khi renderer thay đổi:
 pnpm dev:desktop --data-dir ./.data [--env-file <path>]
 ```
 
-Dừng bằng Ctrl+C; lệnh dừng cả ba.
+Nhấn Ctrl+C để dừng cả ba.
+
+Để thử [duyệt ảnh dashboard riêng tư](browser-computer-use.vi.md#chia-sẻ-ảnh-đã-che-với-cuộc-trò-chuyện), thêm `--dashboard-review <đường-dẫn-json-tuyệt-đối>` trong cửa sổ dòng lệnh tương tác. Không có cấu hình hợp lệ thì vẫn chụp được trang công khai.
 
 ## Chạy bằng Docker
 
