@@ -39,6 +39,8 @@ export interface OrbProps extends OrbOptions {
   appearanceRevision?: string;
   /** Rendered size. The orb is round, so this is both width and height. */
   size: number;
+  /** Scale applied by the enclosing stage as the orb moves between the hero and the composer. */
+  layoutScale?: number;
   /** Class applied alongside the orb's own, for the fallback background and layout. */
   className?: string;
   /** Describes the orb for a screen reader, which otherwise reads an empty canvas. */
@@ -110,6 +112,7 @@ export function readCanvasColor(element: Element): readonly number[] | undefined
 
 export function Orb({
   size,
+  layoutScale,
   className,
   label,
   pointerTarget,
@@ -150,6 +153,29 @@ export function Orb({
    * a preference about the orb in general, so the more specific one wins.
    */
   const effective: OrbOptions = { ...orbOptionsFromProfile(profile), ...options };
+
+  // Both the setup card and docking can change the orb's scale. A CSS transform leaves the canvas's layout
+  // box unchanged, so ResizeObserver cannot tell us when to match its buffer to the new size on screen.
+  const resizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (layoutScale === undefined) return;
+    const transition = canvasRef.current?.parentElement?.getAnimations().find(
+      (animation) => animation instanceof CSSTransition && animation.transitionProperty === "transform",
+    );
+    if (transition === undefined) {
+      // With reduced motion the stage changes size immediately.
+      resizeRef.current?.();
+      return;
+    }
+    let active = true;
+    const settled = (): void => {
+      if (active) resizeRef.current?.();
+    };
+    void transition.finished.then(settled, settled);
+    return () => {
+      active = false;
+    };
+  }, [layoutScale]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -255,6 +281,7 @@ export function Orb({
       // which shows as the orb blinking out while the window is resized.
       renderer.frame(reduceMotion ? 0 : performance.now());
     };
+    resizeRef.current = onResize;
     window.addEventListener("resize", onResize);
 
     const observer = new IntersectionObserver(
@@ -271,6 +298,7 @@ export function Orb({
     return () => {
       stop();
       observer.disconnect();
+      resizeRef.current = null;
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", invalidateRect, true);
       if (target !== null) {

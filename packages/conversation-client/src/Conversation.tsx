@@ -735,6 +735,7 @@ export function Conversation({
           >
             <Orb
               size={ORB_DRAW_SIZE}
+              layoutScale={orbPlacement.scale}
               radius={ORB_RADIUS}
               className="cc-empty-orb"
               label={localeState.t("shell.hero.orbLabel")}
