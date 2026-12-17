@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase } from "@clarkcant/contracts";
 import { GatewayError } from "./api.ts";
@@ -67,6 +67,9 @@ const PAIR_COPY: Partial<Record<State, MessageKey>> = {
   attaching: "blocks.website.pairAttaching", draft: "blocks.website.pairDraft", declined: "blocks.website.pairDeclined",
 };
 
+const idle = () => false;
+const noSubscription = () => () => {};
+
 function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: PreviewProps & {
   taskId: string;
   cardId: string;
@@ -83,7 +86,9 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const both = selected.length === 2;
   const [reads, setReads] = useState<Partial<Record<WebsiteShot["slot"], ReadState>>>({});
   const [stage, setStage] = useState<State | "open">(() => expires <= Date.now() ? "expired" : "closed");
-  const receipt = submitted && websiteShotReceipt(actions.chips, submitted);
+  const pendingUpload = submitted?.pending ?? idle;
+  const storing = useSyncExternalStore(submitted?.subscribe ?? noSubscription, pendingUpload, pendingUpload);
+  const receipt = storing ? "attaching" : submitted && websiteShotReceipt(actions.chips, submitted.files);
   const attaching = useRef<AbortController | undefined>(undefined);
   const current = useRef(actions);
   const explanation = useId();
@@ -95,11 +100,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
       if (receipt !== "declined" && document.activeElement === attachButton.current) toggle.current?.focus();
       setStage(receipt === "declined" ? "declined" : "closed");
     }
-    if (receipt === "declined") {
-      reviews?.save(taskId, cardId, history);
-      setReview({ history, submitted: undefined });
-    }
-  }, [stage, receipt, reviews, taskId, cardId, history]);
+  }, [stage, receipt]);
   useLayoutEffect(() => { current.current = actions; }, [actions]);
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
@@ -124,7 +125,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const canAttach = open && ready && !inDraft && !busy;
   const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
   const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot)}`;
-  const attachedIndex = submitted?.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
+  const attachedIndex = submitted?.files.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
   const list = useRef<HTMLOListElement>(null);
   const single = useRef<HTMLDivElement>(null);
   const unregister = useRef<(() => void) | undefined>(undefined);
@@ -168,6 +169,9 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     unregister.current?.();
     const controller = new AbortController();
     attaching.current = controller;
+    // An empty chip snapshot can precede the first composer render, even after settlement.
+    // Keep the weak matches until the person actually starts another attempt or edits the selection.
+    if (submitted) setReview({ history, submitted: undefined });
     setStage("attaching");
     let rejected: WebsiteShot | undefined;
     try {

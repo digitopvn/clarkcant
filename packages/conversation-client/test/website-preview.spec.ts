@@ -200,7 +200,7 @@ describe("the numbered website review on screen", () => {
   });
 });
 
-function page(reply: () => Response | Promise<Response> = image, refuseUpload = false) {
+function page(reply: () => Response | Promise<Response> = image, refuseUpload = false, onUpload?: () => Promise<void>) {
   const requests: Request[] = [];
   const client = new GatewayClient({
     baseUrl: "http://127.0.0.1:8765", token: "test",
@@ -208,6 +208,7 @@ function page(reply: () => Response | Promise<Response> = image, refuseUpload = 
       const request = new Request(input, init);
       requests.push(request);
       if (new URL(request.url).pathname === "/attachments") {
+        await onUpload?.();
         if (refuseUpload) return Response.json({ code: "ATTACHMENT_QUOTA_EXCEEDED" }, { status: 413 });
         return Response.json({ attachmentRef: { attachmentId: "att_one" } });
       }
@@ -240,6 +241,47 @@ function page(reply: () => Response | Promise<Response> = image, refuseUpload = 
 }
 
 describe("reviewing a homepage and guide", () => {
+  it.each([false, true])("keeps a remount busy before the first chip render until the upload settles (refused: %s)", async (refused) => {
+    let started!: () => void;
+    let release!: () => void;
+    const uploading = new Promise<void>((resolve) => { started = resolve; });
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    const { draw, requests } = page(image, refused, () => { started(); return response; });
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const actions = { ...draw(pair).actions!, reviews };
+    const history = editWebsiteShots([pair.websiteShots], "section");
+    const controller = new AbortController();
+    const batch = attachWebsiteShots(pair.taskId, history.at(-1)!, () => actions, controller.signal,
+      undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, history, submitted));
+    await uploading;
+    controller.abort(); // The submitting row left the transcript after the composer took ownership.
+    const remount = (chips: readonly AttachmentChip[]) => renderToStaticMarkup(createElement(WebsitePreview, {
+      block: pair, actions: { ...actions, chips }, t: (key) => CATALOGS.en[key], locale: "en",
+    }));
+    const beforeChips = remount(actions.chips);
+    const submission = reviews.resume(pair.taskId, pair.cardId, pair.websiteShots)!.submitted!;
+    const changes: boolean[] = [];
+    const unsubscribe = submission.subscribe(() => changes.push(true));
+    unsubscribe();
+    submission.subscribe(() => changes.push(submission.pending()));
+    release();
+    const file = (await batch)![0]!;
+    expect(changes).toEqual([false]);
+    expect(beforeChips).toContain('data-website-preview="attaching" aria-expanded="false" aria-disabled="true"');
+    expect(beforeChips).not.toMatch(/<img|data-website-attach|data-website-retake/u);
+    expect(reviews.capture()).toBeUndefined();
+    expect(remount(actions.chips)).toContain('data-website-preview="closed"');
+    const chips: AttachmentChip[] = [{
+      id: "chip_1", filename: file.name, mime: file.type, sizeBytes: file.size, localImage: file, state: "checking",
+    }];
+    const settled = attachmentReducer(chips, refused
+      ? { type: "failed", id: "chip_1", reason: "Quota exceeded" }
+      : { type: "stored", id: "chip_1", attachmentId: "att_one" });
+    expect(remount(settled)).toContain(`data-website-preview="${refused ? "closed" : "draft"}" aria-expanded="false" aria-disabled="false"`);
+    expect(remount([])).toContain('data-website-preview="closed" aria-expanded="false" aria-disabled="false"');
+    expect(requests).toHaveLength(2);
+  });
+
   it("remounts a submitted review closed and recognizes only its own surviving draft chips", async () => {
     let reads = 0;
     const { requests, draw } = page(() => ++reads === 1 ? guideImage() : image());
