@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   type ActionBinding,
   type AppIntentLocale,
@@ -25,8 +27,9 @@ import {
 } from "@clarkcant/widget-host";
 import {
   type Database,
-  findBundleForMessage,
   findCompositionByMessage,
+  getPresentationBundle,
+  getSurfaceComposition,
   listSnapshotsForMessage,
 } from "@clarkcant/storage";
 
@@ -398,6 +401,8 @@ export interface ComposeDeps {
 export interface ComposeInput {
   conversationId: string;
   messageId: string;
+  /** The host's tool receipt. Without one a direct caller composes once per message. */
+  toolCallId?: string;
   principalId: Principal["principalId"];
   /** The user's words, which is all the selector is allowed to see. */
   intent: string;
@@ -432,7 +437,7 @@ export type ComposeOutcome =
 export const DEFAULT_TEMPLATE_ID = "overview";
 
 /**
- * Compose one surface for one message.
+ * Compose one surface for a template request.
  *
  * The order matters: candidates are built from what the catalog holds and what data exists, the
  * template is chosen (deterministically when the caller named one), the leaves are chosen for the
@@ -471,6 +476,9 @@ export async function composeMiniApp(deps: ComposeDeps, input: ComposeInput): Pr
     return { ok: false, code: "COMPILE_FAILED", message: "the template did not compile", problems: compiled.problems };
   }
 
+  // A replay may have finished while this call awaited the selectors. Capture is synchronous from here.
+  const completed = replayComposition(deps, input, overview);
+  if (completed !== undefined) return completed;
   return persistComposition(deps, input, overview, {
     templateId: template.template.templateId,
     templateVersion: template.template.templateVersion,
@@ -495,28 +503,46 @@ export function composeLocale(deps: Pick<ComposeDeps, "locale">, principalId: st
   return deps.locale?.(principalId) ?? "vi";
 }
 
-/**
- * The surface a message already has, when a turn is replayed.
- *
- * A replayed turn is the same operation. The key is the message and the tool call that produced it, not a
- * hash of the intent: two identical requests from a user are two operations.
- */
+type CompositionCall = Pick<ComposeInput, "conversationId" | "messageId" | "principalId" | "toolCallId">;
+
+/** Use the existing primary key to remember the receipt across restarts, bounded independently of the input ids. */
+function compositionIdForCall(input: CompositionCall): string | undefined {
+  if (input.toolCallId === undefined) return undefined;
+  const key = JSON.stringify([input.principalId, input.conversationId, input.messageId, input.toolCallId]);
+  return `comp_${createHash("sha256").update(key).digest("hex")}`;
+}
+
+/** Only a direct call without a receipt uses the original one-composition-per-message lookup. */
 export function replayComposition(
   deps: ComposeDeps,
-  input: Pick<ComposeInput, "messageId" | "principalId">,
+  input: CompositionCall,
   overview: WidgetDefinition,
 ): ComposeOutcome | undefined {
-  const existing = findCompositionByMessage(deps.db, input.messageId, input.principalId);
+  const id = compositionIdForCall(input);
+  const existing = id === undefined
+    ? findCompositionByMessage(deps.db, input.messageId, input.principalId)
+    : getSurfaceComposition(deps.db, id, input.principalId);
   if (existing === undefined) return undefined;
-  const snapshot = listSnapshotsForMessage(deps.db, input.messageId)[0];
-  if (snapshot === undefined) return undefined;
-  const bundle = findBundleForMessage(deps.db, input.messageId, input.principalId);
+  const snapshot = listSnapshotsForMessage(deps.db, input.messageId).find(
+    (entry) => entry.instanceId === existing.instanceId && entry.bundleRef !== undefined,
+  );
+  const bundle = snapshot?.bundleRef === undefined
+    ? undefined
+    : getPresentationBundle(deps.db, snapshot.bundleRef, input.principalId);
+  // A removed capture must stay removed. Never substitute a neighbour or rebuild it from today's data.
+  if (
+    snapshot === undefined || bundle === undefined || bundle.tombstone !== undefined ||
+    bundle.snapshotId !== snapshot.snapshotId || bundle.instanceId !== existing.instanceId ||
+    bundle.messageId !== input.messageId || bundle.composition.compositionId !== existing.compositionId
+  ) {
+    return { ok: false, code: "PERSIST_FAILED", message: "the original composed view is no longer available" };
+  }
   return {
     ok: true,
     block: { type: "surface", definitionRef: { id: overview.id, version: overview.version }, snapshot },
     instanceId: existing.instanceId,
     snapshotId: snapshot.snapshotId,
-    bundleId: bundle?.bundleId ?? "",
+    bundleId: bundle.bundleId,
     compositionId: existing.compositionId,
     templateId: existing.templateId,
     selectorMode: existing.provenance.selector.mode === "jev" ? "jev" : existing.provenance.selector.mode === "explicit" ? "explicit" : "fallback",
@@ -574,14 +600,14 @@ export interface PersistRequest {
  */
 export function persistComposition(
   deps: ComposeDeps,
-  input: Pick<ComposeInput, "conversationId" | "messageId" | "principalId" | "signal">,
+  input: CompositionCall & Pick<ComposeInput, "signal">,
   overview: WidgetDefinition,
   request: PersistRequest,
 ): ComposeOutcome {
   const registry = deps.registry;
   const instanceId = deps.newId("winst");
   const bindings = compileBindings(deps, request.sections, instanceId, composeLocale(deps, input.principalId), request.graph);
-  const compositionId = deps.newId("comp");
+  const compositionId = compositionIdForCall(input) ?? deps.newId("comp");
   const provenance = {
     createdAt: deps.now(),
     templateId: request.templateId,

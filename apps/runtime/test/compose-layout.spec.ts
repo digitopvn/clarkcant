@@ -4,16 +4,35 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type Instant, LAYOUT_COMPOSITION_SCHEMA_VERSION, MAP_ID, MAX_LAYOUT_DEPTH, MAX_MAP_VERTICES, SECTION_TEXT_LIMIT } from "@clarkcant/contracts";
-import { appendMessage, findBundleForMessage, findCompositionByMessage, insertLocalImage, type Database } from "@clarkcant/storage";
+import {
+  type ConversationId,
+  type Instant,
+  type Principal,
+  LAYOUT_COMPOSITION_SCHEMA_VERSION,
+  MAP_ID,
+  MAX_LAYOUT_DEPTH,
+  MAX_MAP_VERTICES,
+  SECTION_TEXT_LIMIT,
+} from "@clarkcant/contracts";
+import { FakePiAdapter } from "@clarkcant/pi-adapter";
+import {
+  type Database,
+  appendMessage,
+  findBundleForMessage,
+  findCompositionByInstance,
+  findCompositionByMessage,
+  getPresentationBundle,
+  insertLocalImage,
+  tombstonePresentationBundle,
+} from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
-import { type ComposeDeps } from "../src/compose-mini-app.ts";
+import { type ComposeDeps, rowsBySlotOf } from "../src/compose-mini-app.ts";
 import { compileLayout, composeLayout } from "../src/compose-layout.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
-import { rowsBySlotOf } from "../src/compose-mini-app.ts";
 import { publishMiniAppData } from "../src/mini-app-data.ts";
-import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createModelTurn } from "../src/model-turn.ts";
+import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
 import { buildViewCatalog } from "../src/view-catalog.ts";
 
 /**
@@ -309,6 +328,28 @@ describe("storing a proposed layout", () => {
     expect(count("surface_compositions")).toBe(1);
   });
 
+  it("recovers a layout without a tool receipt beside an older list, and respects removal of its bundle", async () => {
+    const messageId = "msg_legacy";
+    const list = buildViewCatalog(services.conductor).find((view) => view.id === "canvas.list@1");
+    if (list === undefined) throw new Error("no list view");
+    await list.build({
+      conversationId: CONVERSATION,
+      messageId,
+      principal: { principalId: PRINCIPAL, kind: "user", nodeId: services.runtime.identity.nodeId } as Principal,
+      props: { items: [{ id: "a", title: "A" }] },
+      at: AT,
+      caption: "",
+    });
+    const request = { conversationId: CONVERSATION, messageId, principalId: PRINCIPAL, intent: "", layout: DASHBOARD };
+    const first = composeLayout(compose, request);
+    if (!first.ok) throw new Error(first.message);
+    expect(composeLayout(compose, request)).toEqual(first);
+    expect(tombstonePresentationBundle(db(), first.bundleId, "source removed", AT)).toBe(true);
+    expect(composeLayout(compose, request)).toMatchObject({ ok: false, code: "PERSIST_FAILED" });
+    expect(count("surface_compositions")).toBe(1);
+    expect(count("presentation_bundles")).toBe(1);
+  });
+
   it("gives each filter in a tree its own binding", () => {
     const outcome = composeLayout(compose, {
       conversationId: CONVERSATION,
@@ -354,6 +395,97 @@ describe("storing a proposed layout", () => {
 });
 
 describe("a model proposing a layout through show_view", () => {
+  async function showViews(messageId: string, calls: Record<string, unknown>[]) {
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    const principal = { kind: "user", principalId: ownerPrincipalId, nodeId } as Principal;
+    const turn = await createModelTurn({
+      env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
+      cwd: dir,
+      adapter: new FakePiAdapter({ script: [{ callTools: calls.map((params) => ({ name: "show_view", params })) }] }),
+      views: () => buildViewCatalog(services.conductor, compose),
+    });
+    if (turn === undefined) throw new Error("no model turn");
+    try {
+      const reply = await turn.answer({ conversationId: CONVERSATION as ConversationId, messageId, principal, text: "Show the views" });
+      return reply.segments.flatMap((segment) => segment.kind === "block" ? [segment.block] : []);
+    } finally {
+      await turn.dispose();
+    }
+  }
+
+  it("reuses each composition when a fresh session repeats a turn's calls in order", async () => {
+    const calls = [
+      { view: "canvas.overview@1", props: { templateId: "focused" } },
+      { view: "canvas.overview@1", props: { layout: DASHBOARD } },
+    ];
+    const first = (await showViews("msg_repeat", calls)).filter((block) => block.type === "surface");
+    const replay = (await showViews("msg_repeat", calls)).filter((block) => block.type === "surface");
+    expect(first).toHaveLength(2);
+    expect(first[0]!.snapshot.instanceId).not.toBe(first[1]!.snapshot.instanceId);
+    expect(replay).toEqual(first);
+  });
+
+  it("keeps a list and two layouts distinct across a failed call, a restart and replay", async () => {
+    const messageId = "msg_mixed";
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    const table = leaf("canvas.table@1");
+    const map = leaf(MAP_ID, {
+      features: [{ id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } }],
+    });
+    const blocks = await showViews(messageId, [
+      { view: "canvas.list@1", props: { items: [{ id: "a", title: "Hà Nội" }] } },
+      { view: "canvas.overview@1", props: { layout: table } },
+      { view: "canvas.overview@1", props: { layout: leaf("canvas.unknown@1") } },
+      { view: "canvas.overview@1", props: { layout: map } },
+    ]);
+    const surfaces = blocks.filter((block) => block.type === "surface");
+    const receipts = blocks.filter((block) => block.type === "tool-activity");
+    expect(new Set(surfaces.map(({ snapshot }) => snapshot.snapshotId)).size).toBe(3);
+    expect(surfaces).toHaveLength(3);
+    expect(receipts.map((receipt) => receipt.result)).toEqual([
+      expect.stringContaining("Shown: canvas.list@1"),
+      expect.stringContaining("Shown: canvas.overview@1"),
+      expect.stringContaining("could not be built"),
+      expect.stringContaining("Shown: canvas.overview@1"),
+    ]);
+    appendMessage(db(), {
+      conversationId: CONVERSATION, messageId, authorNodeId: nodeId, role: "assistant", delivery: "accepted", createdAt: AT, blocks,
+    }, 1);
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: dir, label: "test node" });
+    compose = services.compose;
+    const timeline = buildTimeline(services, { conversationId: CONVERSATION });
+    expect(timeline.messages[0]).toMatchObject({ messageId, blocks });
+    expect(timeline.instances).toHaveLength(3);
+    expect(timeline.snapshots).toHaveLength(3);
+    // The receipt identifies the call even if the replays arrive in a different order.
+    for (const [layout, block, receipt] of [[map, surfaces[2]!, receipts[3]!], [table, surfaces[1]!, receipts[1]!]] as const) {
+      const { snapshot } = block;
+      const spec = findCompositionByInstance(db(), snapshot.instanceId!, ownerPrincipalId);
+      expect(spec?.sections[0]?.definitionRef.id).toBe(layout.widget);
+      const bundle = getPresentationBundle(db(), snapshot.bundleRef!, ownerPrincipalId);
+      expect(bundle?.snapshotId).toBe(snapshot.snapshotId);
+      expect(bundle?.composition).toEqual(spec);
+      const replay = composeLayout(compose, {
+        conversationId: CONVERSATION,
+        messageId,
+        principalId: ownerPrincipalId as Principal["principalId"],
+        toolCallId: receipt.toolCallId,
+        intent: "",
+        layout,
+      });
+      expect(replay).toMatchObject({
+        ok: true,
+        block,
+        instanceId: snapshot.instanceId,
+        snapshotId: snapshot.snapshotId,
+        bundleId: snapshot.bundleRef,
+        compositionId: spec?.compositionId,
+      });
+    }
+    expect(buildTimeline(services, { conversationId: CONVERSATION }).snapshots).toHaveLength(3);
+  });
+
   it("is told the tree's grammar, its bounds and the widgets a leaf may name", () => {
     const overview = buildViewCatalog(services.conductor, compose).find((view) => view.id === "canvas.overview@1");
     expect(overview?.notes).toContain("props.layout");

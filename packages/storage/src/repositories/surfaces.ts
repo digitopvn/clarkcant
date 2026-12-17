@@ -71,7 +71,7 @@ export function getSurfaceComposition(
     : surfaceCompositionSpecSchema.parse(parseJson<unknown>(row.document, "surface_compositions.document"));
 }
 
-/** The composition a message produced, if any. The idempotency key for a replayed turn. */
+/** The most recent composition on a message. A message may contain several view calls. */
 export function findCompositionByMessage(
   db: Database,
   messageId: string,

@@ -152,6 +152,8 @@ export interface ViewRequest {
   principal: Principal;
   /** The message this view will be captured into, allocated before the turn. */
   messageId: string;
+  /** The host's receipt for this call within the message. Direct placements have no receipt. */
+  toolCallId?: string;
   /** The conversation the turn belongs to, so a view can be persisted against it. */
   conversationId: string;
   /** Aborted when the turn is stopped, so a build in flight does not persist anything. */
@@ -806,6 +808,11 @@ function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean
   }
 }
 
+/** The host assigns the receipt before dispatch, separately from the model's arguments. */
+type TurnTool = Omit<ToolDefinition, "execute"> & {
+  execute: (params: Record<string, unknown>, toolCallId: string) => ReturnType<ToolDefinition["execute"]>;
+};
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -827,7 +834,7 @@ function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean
  */
 function withActivity(
   turn: Turn,
-  tool: ToolDefinition,
+  tool: TurnTool,
   rowLanguage: () => "vi" | "en",
   afterCall?: (name: string, params: Record<string, unknown>) => string,
   gate?: ChannelToolGate,
@@ -895,7 +902,7 @@ function withActivity(
       try {
         // A participant's call beyond the conversation is decided before it runs: only what the owner opened runs.
         const held = channelHold(turn, tool.name, label, params, rowLanguage(), gate);
-        const answer = held ?? (await tool.execute(params));
+        const answer = held ?? (await tool.execute(params, toolCallId));
         if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
           turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
         }
@@ -1773,7 +1780,7 @@ export async function createModelTurn(options: {
     views: readonly ViewDescriptor[],
     viewById: ReadonlyMap<string, ViewDescriptor>,
     datasetRefs: readonly string[],
-  ): ToolDefinition {
+  ): TurnTool {
     const keepDataset = options.keepStatedDataset;
     return {
       name: SHOW_VIEW_TOOL,
@@ -1791,7 +1798,7 @@ export async function createModelTurn(options: {
       // model that cannot see its tools answers with invented tool syntax instead of calling one.
       promptSnippet: "show_view — show a chart, table, diagram or card in the conversation",
       promptGuidelines: SHOW_VIEW_GUIDELINES,
-      execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      execute: async (params, toolCallId): Promise<{ text: string }> => {
         const requested = typeof params.view === "string" ? params.view : "";
         const descriptor = viewById.get(requested);
         if (descriptor === undefined) {
@@ -1840,6 +1847,7 @@ export async function createModelTurn(options: {
             at: new Date().toISOString() as Instant,
             principal,
             messageId: turn.messageId,
+            toolCallId,
             conversationId: turn.conversationId,
             signal: turn.abort.signal,
           });
