@@ -1,13 +1,17 @@
+---
+title: ClarkCant qua giọng nói
+---
+
 # ClarkCant qua giọng nói
 
 Cập nhật ngày 17/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
-Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#877](https://github.com/digitopvn/clarkcant/pull/877) tại `f5305507`. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
+Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#882](https://github.com/digitopvn/clarkcant/pull/882) tại `c74493fe`. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
 
 | Giai đoạn | Điều kiện qua mốc | Trạng thái |
 | --- | --- | --- |
 | [M0–M1](phase-01-baseline-and-voice.md) | Build lặp lại, thống nhất quy tắc, kiểm chứng giọng nói và đích thao tác | [Đã đo độ trễ](reports/voice-timing.md). [Tra cứu Git theo tên](https://github.com/digitopvn/clarkcant/issues/868#issuecomment-7800481924) dừng để hỏi lại khi nghe sai. Còn thiếu phép đo với người thật và kiểm tra phạm vi ở lượt sau. |
-| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | Đã thử [sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356), [chụp lại theo số](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7789997396), [hoàn tác](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7788781164) và [giữ lựa chọn khi cuộn](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7800782487). [Lần thử lại dashboard](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7801387014) mới xác minh đường từ chối. |
-| [M5–M14](phase-03-platform.md) | Không gian làm việc, công cụ, thiết bị và kiểm thử phát hành | [Đã thu nhỏ và khôi phục trên Windows](https://github.com/digitopvn/clarkcant/issues/786#issuecomment-7790405962). Đang kiểm tra [lựa chọn trên bản đồ](https://github.com/digitopvn/clarkcant/issues/789#issuecomment-7800900409) sau khi tải lại. |
+| [M2–M4](phase-02-alpha.md) | Giao việc, chọn ảnh và tự chụp đến bản xem trước README có thể hoàn tác | Đã thử [sửa đích bằng lời](https://github.com/digitopvn/clarkcant/issues/797#issuecomment-7783132356), [chụp lại theo số](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7789997396), [hoàn tác](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7788781164) và [giữ lựa chọn khi cuộn](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7800782487). [Sửa danh sách ảnh bằng lời](reports/spoken-screenshot-edits.md) đã qua trên ảnh công khai, có hai lượt nhận dạng sai. [Lần thử lại dashboard](https://github.com/digitopvn/clarkcant/issues/800#issuecomment-7801387014) mới xác minh đường từ chối. |
+| [M5–M14](phase-03-platform.md) | Không gian làm việc, công cụ, thiết bị và kiểm thử phát hành | [Đã thu nhỏ và khôi phục trên Windows](https://github.com/digitopvn/clarkcant/issues/786#issuecomment-7790405962). Đã khôi phục [điểm trên bản đồ và khoản chi tương ứng](reports/linked-survey.md) sau khi tải lại. |
 
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
 [Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
