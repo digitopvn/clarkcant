@@ -460,7 +460,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
   const [graphReadThrough, setGraphReadThrough] = useState(0);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [readState, setReadState] = useState<"current" | "stale" | "blocked">("current");
+  const failed = readState === "blocked";
   const readImage = useMemo(() => detachedImageReader(bridge), [bridge]);
   const refs = useMemo(
     () => failed ? [] : composedImageRefs(live.sections.filter((section) => live.availability[section.sectionId] === "live")),
@@ -477,7 +478,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   // A lost reply may mean a committed write. Read before sending the next intent, never retry the old one.
   // A newer local pick may already be on screen. In that case use the revision now and draw only the final read.
-  const refresh = useCallback(async (through: number): Promise<void> => {
+  const refresh = useCallback(async (through: number, reason: "required" | "availability" = "required"): Promise<void> => {
     const answer = await relayAnswer(() => bridge.compositionRead?.());
     if (queue.closed) return;
     const fresh = answer?.ok ? answer.live : undefined;
@@ -485,8 +486,14 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       fresh?.kind !== "composition" || fresh.spec?.instanceId !== instanceRef || fresh.compositionId !== initial.compositionId ||
       !Number.isSafeInteger(fresh.revision) || fresh.revision < queue.revision
     ) {
+      // A missed poll leaves the last confirmed revision usable. The node still validates each queued press.
+      // Only a failed reconciliation after a write must stop the queue until a manual read succeeds.
+      if (reason === "availability") {
+        setReadState("stale");
+        return;
+      }
       queue.blocked = true;
-      setFailed(true);
+      setReadState("blocked");
       return;
     }
     queue.blocked = false;
@@ -496,7 +503,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     if (queue.needsRead) return;
     setLive(fresh);
     setGraphReadThrough(through);
-    setFailed(false);
+    setReadState("current");
   }, [bridge, initial.compositionId, instanceRef, queue]);
 
   // Removing an import does not advance the widget revision. Read metadata only, sharing the action queue so a
@@ -513,7 +520,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       queue.chain = queue.chain.then(async () => {
         if (queue.closed || queue.blocked || through !== queue.submitted) return;
         lastRead = performance.now();
-        await refresh(through);
+        await refresh(through, "availability");
       }).finally(() => { checking = false; });
     };
     window.addEventListener("focus", check);
@@ -578,6 +585,11 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       {notice !== undefined && (
         <p className="cc-freshness" data-detached-notice="true" role="status">
           {notice}
+        </p>
+      )}
+      {readState === "stale" && (
+        <p className="cc-freshness" data-detached-stale="true" role="status">
+          {t("widgets.detached.checkFailed")}
         </p>
       )}
       {failed ? (

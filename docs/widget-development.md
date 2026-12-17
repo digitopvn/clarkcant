@@ -2373,9 +2373,9 @@ reference against the current live section and its saved definition before readi
 sections list surviving imports as `{imageId, altText}` rows. The original indices and descriptions stay in
 `props`. The node refuses a selection if the import has gone. While it has pictures, the window rechecks on
 focus and every 15 seconds. It releases the removed picture's URL and keeps its text alternative. Older nodes
-that omit these rows cannot report a partial removal this way. The window receives image bytes and the
-revision after a successful action. The
-conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
+that omit these rows cannot report a partial removal this way. A missed background check marks the view
+as stale until the next successful check. The window receives image bytes and the revision after a successful
+action. The conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
 reads the current selection before sending another action. If that read fails, retry the read without replaying
 the action.
 

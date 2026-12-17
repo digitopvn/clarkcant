@@ -763,6 +763,36 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     await expect(viewport).toBeFocused();
     await expect(chosen).toHaveCount(0);
     expect((await read()).state.graph?.place).toBe("");
+
+    // A failed background check must not discard a press queued behind it. Only the node confirms the press.
+    const beforeFailure = reads;
+    const stale = detached.locator("[data-detached-stale]");
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    failRead = true;
+    try {
+      await detached.clock.fastForward(30_000);
+      await expect.poll(() => reads).toBe(beforeFailure + 1);
+      await gallery.press("Enter");
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+      expect(statuses).toHaveLength(7);
+    } finally {
+      release();
+    }
+    await expect.poll(() => statuses).toEqual([200, 409, 200, 200, 200, 200, 200, 200]);
+    expect(last.input).toEqual({ event: "media.select", payload: { selectedIndex: 2 } });
+    expect((await read()).state.graph?.place).toBe("hanoi");
+    await expect(stale).toHaveText(/sẽ tự kiểm tra lại|will check again automatically/u);
+    await expect(detached.locator("[data-detached-error]")).toHaveCount(0);
+    await expect(gallery).toBeFocused();
+    await expect(gallery.locator("img")).toHaveAttribute("src", urls[2]!);
+    failRead = false;
+    await detached.clock.fastForward(15_000);
+    await expect(stale).toHaveCount(0);
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    await expect(gallery).toBeFocused();
+    expect(reads).toBe(beforeFailure + 2);
+    expect(statuses).toHaveLength(8);
+    expect(pictures).toHaveLength(beforeRemoval);
     expect(direct).toEqual([]);
     expect(await detached.evaluate(() => [sessionStorage.getItem("cc_token"), localStorage.getItem("cc_token")])).toEqual([null, null]);
   } finally {
