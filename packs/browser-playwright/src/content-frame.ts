@@ -1,4 +1,4 @@
-import { fitsCaptureSize, type BrowserCaptureRegion, type BrowserCaptureSource } from "./capture.ts";
+import { fitsCaptureSize, INTRO_MARGIN, type BrowserCaptureRegion, type BrowserCaptureSource } from "./capture.ts";
 import type { ObserveResult } from "./driver.ts";
 
 type Bounds = BrowserCaptureRegion["bounds"];
@@ -72,17 +72,16 @@ function cutsControl(frame: Bounds, controls: Bounds[]): boolean {
 
 // Keep a little space for glyphs that reach the edge of a line box. Only public observations
 // supply control geometry. At the reference cap or with unmeasured inputs, keep the exact crop.
-function padIntroduction(frame: Bounds, view: Bounds, regions: BrowserCaptureRegion[], observed: ObserveResult): Bounds {
+function padIntroduction(frame: Bounds, view: Bounds, regions: BrowserCaptureRegion[], observed: ObserveResult, nearby: Bounds[]): Bounds {
   const { captureControls, elements } = observed;
   if (!captureControls || elements.length >= 500 ||
     elements.some(({ tag }) => tag === "input" || tag === "select" || tag === "textarea")) return frame;
 
-  const margin = 16;
-  let x = Math.max(view.x, frame.x - margin);
-  let y = Math.max(view.y, frame.y - margin);
-  let endX = Math.min(right(view), right(frame) + margin);
-  let endY = Math.min(bottom(view), bottom(frame) + margin);
-  const neighbors = [...captureControls];
+  let x = Math.max(view.x, frame.x - INTRO_MARGIN);
+  let y = Math.max(view.y, frame.y - INTRO_MARGIN);
+  let endX = Math.min(right(view), right(frame) + INTRO_MARGIN);
+  let endY = Math.min(bottom(view), bottom(frame) + INTRO_MARGIN);
+  const neighbors = [...captureControls, ...nearby];
   for (const { role, bounds } of regions) {
     if ((role === "main" || role === "article") && contains(bounds, frame)) {
       x = Math.max(x, bounds.x);
@@ -130,7 +129,9 @@ function introduction(regions: BrowserCaptureRegion[], main: Bounds | undefined,
     const content = regions.filter(({ role, bounds }) => overlaps(frame, bounds) &&
       !((role === "main" || role === "article") && contains(bounds, frame)));
     if (content.length === 2 && !cutsControl(frame, observed.captureControls ?? [])) {
-      return { kind: "rectangle", space: "viewport-css", ...padIntroduction(frame, view, regions, observed) };
+      const margin = title.margins?.find(({ paragraph }) => contains(paragraph, copy.bounds) && contains(copy.bounds, paragraph));
+      const bounds = margin ? padIntroduction(frame, view, regions, observed, margin.neighbors) : frame;
+      return { kind: "rectangle", space: "viewport-css", ...bounds };
     }
   }
   return;

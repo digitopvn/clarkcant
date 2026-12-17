@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { contentFrame } from "../src/content-frame.ts";
-import { createDriver, type BrowserDriver, type BrowserCaptureRegion } from "../src/driver.ts";
+import { createDriver, type BrowserDriver, type BrowserCaptureRegion, type ObserveResult } from "../src/driver.ts";
 
 const { it, settled } = trackedTests(60_000);
 const server = createServer((request, response) => {
@@ -24,6 +24,15 @@ const server = createServer((request, response) => {
     <img width="160" height="174" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
   </div>`;
   const cards = `<article class="cards"><h2>More articles</h2></article>`;
+  const marginContent: Record<string, string> = {
+    "/summary": '<details><summary>+</summary></details>',
+    "/unmarked": '<span>+</span>',
+    "/generated": '<style>.edge::after { content:"+"; position:absolute; left:16px; top:40px; pointer-events:none }</style>',
+    "/paint": '<style>.edge::before { content:""; position:absolute; left:16px; top:40px; width:16px; height:8px; background:red }</style>',
+    "/canvas": '<canvas width="16" height="8"></canvas>',
+    "/video": '<video width="16" height="8"></video>',
+    "/dialog": '<dialog open style="padding:0;border:none">+</dialog>',
+  };
   const pages: Record<string, string> = {
     "/home": `<main>${intro}</main>`,
     "/hero": `<header>${intro}</header><main></main>`,
@@ -35,12 +44,15 @@ const server = createServer((request, response) => {
     "/overlapping-cards": `${split}${cards}`,
     "/retake": `<main><nav><h1>Guide index</h1><p>Contents</p></nav>
       <aside><h1>Related</h1><p>More reading</p></aside><article>${content}</article></main>`,
-    "/spaced-retake": `<main><nav>Contents</nav><article style="position:relative;padding:32px">
-      <p>Getting started</p><h1>Typography</h1><p style="height:100vh">Read the guide</p>
+    "/spaced-retake": `<style>nav::before { content:""; position:absolute; inset:0 }</style>
+    <main><nav>Contents</nav><article style="position:relative;padding:32px">
+      <p>Getting started</p><h1><em>Typography</em></h1><p style="height:100vh">Read the guide</p>
       <button aria-label="Menu" style="position:absolute;top:40px;right:16.5px;width:8px;height:8px;padding:0"></button>
     </article><aside>More reading</aside></main>`,
   };
-  const page = pages[request.url ?? ""] ?? guide;
+  const extra = marginContent[request.url ?? ""];
+  const page = extra ? `<main><article class="edge" style="position:relative;padding:32px">
+    ${lead}${extra}</article></main>` : pages[request.url ?? ""] ?? guide;
   response.writeHead(200, { "content-type": "text/html" });
   response.end(`<!doctype html><style>
     * { margin: 0 }
@@ -58,6 +70,7 @@ const server = createServer((request, response) => {
     p { height: 32px }
     h1 + p { margin-top: 11px }
     p + p { margin-top: 12px }
+    .edge > :is(details, span, canvas, video, dialog) { position:absolute; left:16px; top:40px; width:16px; font-size:8px }
     h2 { margin-top: 23px; height: 36px }
   </style><div style="height:48px">Site menu</div>${page}`);
 });
@@ -159,8 +172,8 @@ it("retakes only the heading and introduction between navigation and complementa
   expect(shot.artifact.provenance.bounds).toEqual({ x: frame.x, y: frame.y, width: frame.width, height: frame.height });
 });
 
-it("leaves room around a public introduction without crossing nearby content or controls", async () => {
-  const url = origin + "/spaced-retake";
+async function withPublicPage(path: string, run: (view: ObserveResult, browser: BrowserDriver) => Promise<void>) {
+  const url = origin + path;
   const created = createDriver({
     nodeId: "node_test", profileName: "retake", profileDir, allowedOrigins: [origin], publicDocument: url, deviceScaleFactor: 1.25,
   });
@@ -170,7 +183,14 @@ it("leaves room around a public introduction without crossing nearby content or 
     browser.startLease();
     const navigation = await browser.act(action("navigate", { url }, "obs_none", browser), { approvalGranted: false });
     if (navigation.status !== "applied") throw new Error(navigation.message);
-    const view = await browser.observe();
+    await run(await browser.observe(), browser);
+  } finally {
+    await browser.close();
+  }
+}
+
+it("leaves room around a public introduction without crossing nearby content or controls", async () => {
+  await withPublicPage("/spaced-retake", async (view, browser) => {
     const { viewport, observationId } = view.observation;
     if (!viewport || !view.captureRegions) throw new Error("no layout");
     const tight = { x: 179 + 32, y: 48 + 32, width: viewport.width - 179 - 137 - 64, height: 32 + 60 };
@@ -205,8 +225,22 @@ it("leaves room around a public introduction without crossing nearby content or 
       const captureRegions = view.captureRegions.map((part) => part.role === role ? { ...part, bounds: tight } : part);
       expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject(tight);
     }
-  } finally {
-    await browser.close();
+  });
+});
+
+it("keeps unreferenced content and generated paint outside a public retake", async () => {
+  for (const path of ["/summary", "/unmarked", "/generated", "/paint", "/canvas", "/video", "/dialog"]) {
+    await withPublicPage(path, async (view, browser) => {
+      expect(view.captureControls).toEqual([]);
+      const frame = contentFrame(view, "overview", true);
+      if (!frame) throw new Error("expected an introduction");
+      expect(frame.x, path).toBe(179 + 32);
+      const shot = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId, browser), {
+        approvalGranted: false, captureAllowed: true,
+      });
+      if (!shot.ok) throw new Error(path + " " + shot.message);
+      expect(shot.artifact.provenance.bounds.x).toBe(frame.x);
+    });
   }
 });
 

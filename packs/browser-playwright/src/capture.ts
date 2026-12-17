@@ -13,7 +13,11 @@ export type BrowserCaptureRegion = {
   clipped: boolean;
   /** Only the public document profile can identify a single static chart. The label stays in the page. */
   chart?: true;
+  /** Public heading and paragraph pairs with complete geometry around their outer edges. */
+  margins?: { paragraph: Rect; neighbors: Rect[] }[];
 };
+
+export const INTRO_MARGIN = 16;
 
 export const REF_ATTRIBUTE = "data-cc-ref";
 
@@ -94,6 +98,8 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
   const references = [];
   const regions = [];
   const charts = [];
+  const headings = [], paragraphs = [];
+  let generatedPaint = false;
   const rendered = [];
   const roles = new Map([
     ["main", "main"], ["article", "article"], ["aside", "complementary"], ["nav", "navigation"],
@@ -140,6 +146,10 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
             if (width > 0 && height > 0) {
               const region = { role, bounds: { x, y, width, height }, clipped };
               regions.push(region);
+              if (publicDocument && !clipped) {
+                if (role === "heading") headings.push({ node, region });
+                if (role === "paragraph") paragraphs.push({ node, region });
+              }
               if (publicDocument && role === "img" && (node instanceof HTMLImageElement || node instanceof SVGSVGElement)) {
                 const label = node.getAttribute("aria-label") ?? (node instanceof HTMLImageElement ? node.alt : "");
                 if (label && label.length <= 256 && /(?:^|[^\p{L}\p{N}])(?:chart|biểu\s+đồ)(?![\p{L}\p{N}])/iu.test(label)) {
@@ -159,6 +169,13 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
             if (styleBudget < 0) return null;
           }
           generated.push([nodeIndex, pseudo, values]);
+          // There is no client rectangle for generated paint. Empty, transparent layout
+          // boxes are harmless, but any possible paint disables extra space for a retake.
+          if (publicDocument && (style.content !== '""' || style.backgroundImage !== "none" ||
+              style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.borderWidth !== "0px" ||
+              style.borderImageSource !== "none" || style.outlineStyle !== "none" ||
+              style.boxShadow !== "none" || style.filter !== "none" || style.backdropFilter !== "none" ||
+              style.display === "list-item")) generatedPaint = true;
         }
         const ref = node.getAttribute("${REF_ATTRIBUTE}");
         if (ref && /^el_[a-z0-9]{1,20}_[0-9]{1,3}$/.test(ref)) {
@@ -209,6 +226,51 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
     return true;
   }
   if (charts.length === 1 && clearChart(charts[0])) charts[0].region.chart = true;
+  // The action references omit native controls, plain text and unmarked paint. Only
+  // offer margins after checking the rendered fragments around this exact pair.
+  function marginNeighbors(title, copy) {
+    const a = title.region.bounds, b = copy.region.bounds;
+    if (a.x + a.width <= b.x || b.x + b.width <= a.x || (a.y < b.y + b.height && b.y < a.y + a.height)) return;
+    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+    const right = Math.max(a.x + a.width, b.x + b.width), bottom = Math.max(a.y + a.height, b.y + b.height);
+    const margin = ${INTRO_MARGIN};
+    const neighbors = [];
+    for (const [node, fragments] of rendered) {
+      for (const rect of fragments) {
+        if (rect.left >= right + margin || rect.right < x - margin || rect.top >= bottom + margin || rect.bottom < y - margin) continue;
+        if (!rect.width || !rect.height) {
+          if (node.nodeType === Node.ELEMENT_NODE && node.matches("canvas, video")) return;
+          continue;
+        }
+        if (rect.left >= x && rect.right <= right && rect.top >= y && rect.bottom <= bottom) continue;
+        const text = node.nodeType === Node.TEXT_NODE;
+        const element = text ? node.parentElement : node;
+        if (!element) return;
+        if (!element.closest('a, button, input, select, textarea, summary, label, [tabindex], [contenteditable], [role="button"], [role="link"]')) {
+          if (node.contains(title.node) || node.contains(copy.node)) continue;
+          if ((title.node.contains(node) || copy.node.contains(node)) &&
+              (text || (element.matches("span,em,strong,b,i,small") && getComputedStyle(element).position === "static"))) continue;
+          // Ignore only the background layer itself. Its text and children are checked separately.
+          if (!text && element.matches('div[aria-hidden="true"]') && getComputedStyle(element).pointerEvents === "none" &&
+              rect.left <= 0 && rect.top <= 0 && rect.right >= innerWidth && rect.bottom >= innerHeight) continue;
+        }
+        // A fragment crossing an edge already has pixels in the crop. Its visible
+        // continuation cannot be separated from the requested content reliably.
+        if (rect.left < right && rect.right > x && rect.top < bottom && rect.bottom > y) return;
+        if (neighbors.length >= 128) return;
+        neighbors.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      }
+    }
+    return neighbors;
+  }
+  if (!generatedPaint && headings.length * paragraphs.length <= 64) {
+    for (const title of headings) {
+      for (const copy of paragraphs) {
+        const neighbors = marginNeighbors(title, copy);
+        if (neighbors) (title.region.margins ??= []).push({ paragraph: copy.region.bounds, neighbors });
+      }
+    }
+  }
   // Generated content may include private text. Compare only in this document's isolated world, never send
   // the text or a content digest to the host. A change advances the same revision as a DOM mutation.
   const signature = JSON.stringify(generated);
