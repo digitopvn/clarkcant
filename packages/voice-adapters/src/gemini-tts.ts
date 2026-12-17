@@ -17,7 +17,7 @@
  * that want the high-fidelity model pass `GEMINI_TTS_FLASH_MODEL` explicitly.
  *
  * No UI wires into this yet. Clark's spoken replies today come from `GeminiLiveAdapter.speak`, which
- * sends text into the already-open live session rather than making a separate synthesis call. This
+ * uses a text-only Live connection for each reading in the default gateway. This
  * module exists as the provider seam for the day a non-live speech path — reading a reply aloud without
  * an open live session, for instance — has a caller; until then it is proven by its own tests rather than
  * by a settings row with nothing behind it (see `docs/research/adr-002-gemini-tts-flash.md`).

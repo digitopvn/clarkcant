@@ -44,6 +44,7 @@ import {
 } from "@clarkcant/voice-adapters";
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
+import { createReplyReader } from "./live-reply-reader.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
 import { tokenMatches } from "./gateway.ts";
@@ -307,11 +308,13 @@ export interface VoiceGatewayOptions {
   focusedWidgetContext?: (input: { conversationId: ConversationId; instanceId: string }) => string | undefined;
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
+  /** A separate adapter that accepts only reply text and identifies its speech frames. */
+  createReader?: () => VoiceProviderAdapter;
   /**
    * A dedicated recognizer for what the person says.
    *
    * Absent: the live session's own input transcription is the person's words, as it always was. Present: the same
-   * audio goes to both, the live session stays the voice (and the barge-in), and the person's words come from this
+   * audio goes to both for recognition failover, and the person's words and barge-in come from this
    * recognizer - its interim hypotheses shown as they change, and only its settled final utterance dispatched. If it
    * cannot open, or fails during the session, the live transcription takes over rather than the session going deaf.
    */
@@ -583,6 +586,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   const createAdapter =
     options.createAdapter ?? ((): VoiceProviderAdapter => new GeminiLiveAdapter(voiceAdapterDefaults(options)));
 
+  // Supplied providers can bring their own duplex implementation. The default
+  // Live provider cannot attribute microphone and text output on one socket.
+  const createReader = options.createReader ?? (options.createAdapter ? undefined : createAdapter);
   const wss = new WebSocketServer({ noServer: true });
   let active: { sessionId: string; holder: string } | undefined;
   let sessionCounter = 0;
@@ -633,6 +639,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const askAgain = (): string =>
       locale() === "en" ? "I did not catch that. Say “yes” or “no”, please." : "Tui chưa rõ ý bạn. Bạn nói “đồng ý” hoặc “không” giúp tui nhé.";
     let adapter: VoiceProviderAdapter | undefined;
+    let reader: ReturnType<typeof createReplyReader> | undefined;
 
     /*
      * The person's words, when a dedicated recognizer hears them.
@@ -684,15 +691,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The first PCM frame can arrive before the provider reports "speaking".
       speech = "requested";
       try {
-        adapter?.speak(text);
+        if (reader) reader.read(text);
+        else adapter?.speak(text);
       } catch {
+        void reader?.stop();
         speech = undefined;
         send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
       }
     };
     const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
-      const busy = providerState === "speaking" || adapter?.pendingOutput !== undefined;
+      const busy = reader ? reader.busy() : providerState === "speaking" || adapter?.pendingOutput !== undefined;
       // Completed requests can still be read in order on an idle provider. Never borrow
       // permission from an utterance still being recognised or from a fresh voice onset.
       const ordered = !busy && turn < sentence && dispatchedEpoch === inputEpoch && epoch >= lastActivity;
@@ -709,15 +718,25 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const playing = (): boolean => activeSpeech() !== undefined || performance.now() < queuedUntil;
     const interruptPlayback = (): void => {
       speech = undefined;
+      void reader?.stop();
       queuedUntil = 0;
       if (!closing) send({ type: "playback-interrupted" });
     };
     const noteInput = (source: "activity" | "words"): void => {
       inputEpoch++;
       if (source === "activity") lastActivity = inputEpoch;
+      // A text-only connection never hears barge-in. The active recognizer
+      // interrupts it, including audio already queued on the page.
+      if (reader && playing() && (source === "activity" || speech === "playing" || !activeSpeech())) {
+        interruptedAt = performance.now();
+        interruptPlayback();
+        send({ type: "state", state: "listening" });
+        return;
+      }
       // A partial "stop" might still name a task. Withhold unstarted audio immediately,
       // but let the final transcript decide whether to send a playback interruption.
       if (source === "words" && speech === "requested") {
+        void reader?.stop();
         speech = "suppressed";
         return;
       }
@@ -1568,6 +1587,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       forgetReview();
       picks?.cancel();
       selectionLifetime.abort();
+      const readingStopped = reader?.stop();
       const disconnecting = adapter?.disconnect().catch(() => undefined);
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
@@ -1585,6 +1605,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       utteranceAudio?.clear();
       await Promise.all([
         disconnecting,
+        readingStopped,
         recognizerReady,
         stopping?.stop().catch(() => undefined),
       ]);
@@ -1606,8 +1627,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (isBinary) {
         const frame = new Uint8Array(data as Buffer);
         if (picks && (muted || !picks.audio(frame.byteLength))) return discardPicks();
-        // The live session always hears the audio: it is the voice, and hearing the person is what lets it stop
-        // talking when they talk over it.
+        // Keep the microphone live for barge-in and recognition failover. The reader never gets this frame.
         adapter?.sendAudio(frame);
         if (recognizer !== undefined) {
           recognizer.sendAudio(frame);
@@ -1786,6 +1806,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           forgetReview();
           if (picks) return discardPicks();
         }
+        if (reader) {
+          if (state === "speaking" || (state === "listening" && providerState === "listening")) return;
+          if (state !== "listening") {
+            void reader.stop();
+            speech = undefined;
+          }
+          providerState = state;
+          send({ type: "state", state });
+          return;
+        }
         providerState = state;
         send({ type: "state", state });
         if (state === "speaking" || (state === "listening" && adapter?.pendingOutput !== undefined)) return;
@@ -1795,16 +1825,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       if (!currentSession()) return;
       adapter.onPlaybackInterrupted?.(() => {
-        if (!currentSession()) return;
+        if (reader || !currentSession()) return;
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
         // A provider may already be listening while the browser still has queued audio.
         if (!playing()) return;
         interruptedAt = performance.now();
         interruptPlayback();
       });
-      adapter.onAudio((pcm16) => {
-        // Not ours to play: the agent did not ask for this to be said, so it is not said.
-        if (!currentSession() || adapter?.pendingOutput === "microphone" || (speech !== "requested" && speech !== "playing")) return;
+      const play = (pcm16: Uint8Array) => {
+        if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
+        if (reader && speech === "requested") send({ type: "state", state: "speaking" });
         speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
@@ -1814,7 +1844,24 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           queuedUntil = reportsPlayback ? Infinity : Math.max(queuedUntil, performance.now()) + pcm16.byteLength / 48;
           ws.send(pcm16, { binary: true });
         }
-      });
+      };
+      if (createReader) {
+        reader = createReplyReader({
+          create: createReader, sessionId, tokenProvider: async () => credential, timeoutMs: MAX_DEFERRED_SPEECH_MS, play,
+          settled: (completed) => {
+            if (!currentSession()) return;
+            const pending = activeSpeech();
+            speech = undefined;
+            send({ type: "state", state: "listening" });
+            if (!completed) send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
+            else if (typeof pending === "object") requestSpeech(pending.deferred);
+          },
+        });
+      } else {
+        adapter.onAudio((pcm) => {
+          if (adapter?.pendingOutput !== "microphone") play(pcm);
+        });
+      }
       adapter.onTranscript((fragment) => {
         if (!currentSession()) return;
         if (fragment.role === "user" && recognizer !== undefined) {

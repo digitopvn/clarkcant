@@ -51,13 +51,13 @@ An attachment receipt measures delivery. Audio arriving at a socket cannot estab
 
 ## Check a quick reply
 
-A final text answer can arrive while Gemini is still producing audio that Clark did not request. Clark discards that audio and waits for the turn to finish before asking Gemini to read the latest answer. Check that you hear only that answer. Start another question while the first answer is waiting, then check that its text stays in the conversation and Clark skips the pending reading. End the session and start another one to check for delayed speech.
+The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.
 
-On a shared microphone and playback connection, the [adapter](../packages/voice-adapters/src/provider.ts) can report pending output even before the first audio frame. The [gateway](../apps/runtime/src/voice-session.ts) holds at most one reading during that wait. If the provider gives no clear boundary within 30 seconds, Clark skips the reading and keeps the text. A fresh voice onset, interruption or session end can discard it earlier.
+Check that you hear only the answer. Start another question while the previous reading is opening and again while it plays. Check that the previous text remains, the next reply plays, and ending the session leaves no delayed speech. If a reading fails to open or stalls for 30 seconds, the microphone can still take the next question. The text remains available. Clark does not retry through the microphone connection.
 
-With dedicated recognition, the same microphone reaches two connections. If Live reports input late, even alongside the first audio, Clark discards ambiguous audio. You may see the answer without hearing it. Check that the next answer still plays.
+A supplied duplex [adapter](../packages/voice-adapters/src/provider.ts) can identify pending microphone or speech output. With a shared connection, Clark defers at most the latest answer until a clear turn boundary, for at most 30 seconds. Late input can suppress ambiguous audio. For a provider with uncorrelated microphone and reply output, supply a separate reader.
 
-A returned audio frame alone cannot establish which words reached the speaker. When reproducing a delay, record both the final text time and the first returned audio time. Include any wait for the preceding turn.
+A returned audio frame alone cannot establish which words reached the speaker. Record the time to the final text and to the first returned audio separately.
 
 ## Interrupt a spoken question
 

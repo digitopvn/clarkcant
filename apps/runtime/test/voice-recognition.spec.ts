@@ -358,6 +358,110 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     return { socket, live };
   }
 
+  it("ends a text-only reading on barge-in without cancelling a task or accepting late reader audio", async () => {
+    const input = liveWithSocket();
+    const first = liveWithSocket();
+    const next = liveWithSocket();
+    const agent = recordingAgent();
+    const recognizer = new FakeRecognizer();
+    let count = 0;
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer,
+      createReader: () => count++ === 0 ? first.live : next.live }, input.live);
+    expect(count).toBe(0);
+    recognizer.emit("voice-1:s0", "first", true);
+    await until(() => first.live.pendingOutput === "speech");
+    client.sendAudio([0, 1]);
+    await until(() => input.live.audioFrameCounts.sent === 1);
+    expect(first.live.audioFrameCounts.sent).toBe(0);
+    const frame = (data: string) => ({ serverContent: {
+      modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] },
+    } });
+    first.socket.deliver(frame("AQI="));
+    await until(() => client.audio.length === 1);
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    await client.waitFor((m) => m["type"] === "playback-interrupted", "local interruption");
+    expect(first.live.state).toBe("ended");
+    first.socket.deliver(frame("AwQ="));
+    recognizer.emit("voice-1:s1", "dừng", true);
+    recognizer.emit("voice-1:s2", "stop Alpha", true);
+    await until(() => next.live.pendingOutput === "speech");
+    next.socket.deliver(frame("BQY="));
+    client.send({ type: "end" });
+    await client.waitFor((m) => m["type"] === "ended", "end");
+    expect(agent.asked).toEqual(["first", "stop Alpha"]);
+    expect(next.live.state).toBe("ended");
+    expect(client.audio).toEqual([[1, 2], [5, 6]]);
+  });
+
+  it("keeps the microphone available after a reader rejection without using it for playback", async () => {
+    const input = liveWithSocket();
+    const first = liveWithSocket();
+    const next = liveWithSocket();
+    let count = 0;
+    const client = await open({ answer: recordingAgent().answer, createReader: () => count++ ? next.live : first.live }, input.live);
+    const sentence = (text: string) => input.socket.deliver({ serverContent: { inputTranscription: { text, finished: true } } });
+    sentence("one");
+    await until(() => first.live.pendingOutput === "speech");
+    first.socket.drop(1011, "private provider error");
+    const error = await client.waitFor((m) => m["code"] === "VOICE_ANSWER_FAILED", "reader rejection");
+    expect(JSON.stringify(error)).not.toContain("private");
+    sentence("two");
+    await until(() => next.live.pendingOutput === "speech");
+    expect(next.socket.sent.at(-1)).toContain("ok 2");
+    expect(input.socket.sent.some((line) => line.includes("clientContent"))).toBe(false);
+    client.send({ type: "end" });
+    await client.waitFor((m) => m["type"] === "ended", "end");
+    expect(next.live.state).toBe("ended");
+  });
+
+  it("closes a connecting reader on end before any text can be submitted", async () => {
+    const input = liveWithSocket();
+    const socket = new TranscribeSocket();
+    const reader = new GeminiLiveAdapter({ createSocket: () => socket });
+    const client = await open({ createReader: () => reader, answer: recordingAgent().answer }, input.live);
+    input.socket.deliver({ serverContent: { inputTranscription: { text: "one", finished: true } } });
+    await until(() => reader.state === "connecting");
+    client.send({ type: "end" });
+    await client.waitFor((m) => m["type"] === "ended", "end");
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    expect(reader.state).toBe("ended");
+    expect(socket.sent).toEqual([]);
+  });
+
+  it.each(["before activity", "after completion"])(
+    "reads only the approved answer when microphone metadata arrives %s", async (order) => {
+      const input = liveWithSocket();
+      const output = liveWithSocket();
+      const recognizer = new FakeRecognizer();
+      const agent = recordingAgent();
+      const client = await open({ createRecognizer: () => recognizer, createReader: () => output.live,
+        answer: agent.answer }, input.live);
+      const frame = (data: string) => ({ modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] } });
+      if (order === "after completion") input.socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
+      recognizer.emit("voice-1:s0", "first", true);
+      await client.waitFor((control) => control["text"] === "ok 1", "the dedicated answer");
+      if (order === "after completion") {
+        input.socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "1s" } });
+        input.socket.deliver({ serverContent: { turnComplete: true } });
+      }
+      const texts = (socket: TranscribeSocket) => socket.sent.filter((f) => f.includes('"clientContent"'));
+      await until(() => texts(output.socket).length + texts(input.socket).length > 0);
+      input.socket.deliver({ serverContent: frame("AQI=") });
+      input.socket.deliver({ serverContent: { inputTranscription: { text: "first", finished: true } } });
+      output.socket.deliver({ serverContent: { ...frame("AwQ="), turnComplete: true } });
+      input.socket.deliver({ serverContent: { ...frame("BQY="), turnComplete: true } });
+      client.send({ type: "end" });
+      await client.waitFor((control) => control["type"] === "ended", "the end");
+      expect(agent.asked).toEqual(["first"]);
+      expect(client.audio).toEqual([[3, 4]]);
+      expect(texts(input.socket)).toEqual([]);
+      expect(texts(output.socket)).toEqual([expect.stringContaining("ok 1")]);
+      expect(output.live.audioFrameCounts.sent).toBe(0);
+      expect(output.live.state).toBe("ended");
+    },
+  );
+
   it.each(["activity", "words", "bundled", "interrupted"])(
     "keeps late Live microphone PCM out after a fast dedicated answer (%s)", async (source) => {
       const { socket, live } = liveWithSocket();
