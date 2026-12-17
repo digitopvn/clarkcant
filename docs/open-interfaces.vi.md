@@ -210,6 +210,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   hiệu lực. Khi nhận `VOICE_PROJECT_UNAVAILABLE`, không tự mở mic thông thường. Phiên này chỉ cho trả lời
   câu hỏi chọn cách viết. Tin nhắn đã nhận chứa lời nói và tham chiếu dự án kèm mã commit đã xác định trong trường `note`. Bản nháp ở lại trên thiết bị
   soạn tin và danh sách commit ở lại trên máy giữ kho Git.
+  [Lệnh giao Pi sửa](voice-live-provider.vi.md#giao-việc-riêng-cho-pi) ngay sau câu trả lời có thể tạo
+  [tác vụ](../packages/contracts/src/tasks.ts) tương tác với `symbolEdit.version` bằng 1. Chỉ máy chủ xác định
+  nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
+  tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
+  một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
   cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
   hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.

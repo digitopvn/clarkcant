@@ -206,6 +206,11 @@ The origin stays with the work it started:
   `VOICE_PROJECT_UNAVAILABLE` without opening a regular microphone. Only the spelling question can be
   answered in that session. The accepted message contains the spoken text and a project reference with the pinned commit in its `note` when resolved. Draft
   text and the list of branch tips stay local to their respective owners.
+  A separate [Pi edit request](voice-live-provider.md#give-pi-a-separate-instruction) immediately following
+  the answer can produce an interactive [task](../packages/contracts/src/tasks.ts) with `symbolEdit.version`
+  set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
+  case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
+  and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
   with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
   The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more

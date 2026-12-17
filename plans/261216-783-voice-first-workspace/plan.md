@@ -16,6 +16,7 @@ Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#894](https://git
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
 [Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
 [Lựa chọn tên trong mã](phase-04-spoken-symbols.md) tách gợi ý nhận dạng khỏi quyền giao việc.
+[Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
 [Bàn giao](reports/continuity.md) ghi bản đã gộp, các nhánh đang làm và bước kiểm tra tiếp theo.
 [Quyết định sản phẩm](../../docs/research/adr-005-voice-first-workspace.vi.md) giữ nguyên quyền của máy thực thi và khả năng quay lại chat.
 

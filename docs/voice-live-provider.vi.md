@@ -65,6 +65,14 @@ Khi từ vựng của phiên có cả hai tên, [bộ tra cứu trên máy](../a
 
 Thử lại, đổi commit của nhánh trước khi trả lời và kiểm tra xem Clark có từ chối lựa chọn cũ không. Khi thiếu tên dự án hay nhánh, không có quyền đọc hoặc không tra cứu được đầy đủ, tác vụ phải giữ nguyên trạng thái chưa giao. [Bộ đọc Git](../packs/project-work/src/symbol-locations.ts) quy định loại tệp và kích thước kho được hỗ trợ. Trên nhánh đang mở, nếu một tệp có tên cần tra khác commit dù chỉ ở ký tự xuống dòng, Clark có thể từ chối lựa chọn. Khi bạn nói thêm trong lúc tra cứu, Clark dừng kiểm tra. Hãy nói lại yêu cầu sau khi Clark dừng. Ghi riêng kết quả nhận dạng trực tiếp, độ chính xác theo người nói và kết quả dùng bản chép lời có sẵn.
 
+### Giao việc riêng cho Pi
+
+Sau khi chọn cách viết qua **Tra tên mã bằng giọng nói**, hãy đóng phiên đó. Dùng mic thông thường hoặc gửi tin nhắn mới, không kèm tệp đính kèm hay thẻ tham chiếu. Nếu hàm trong tệp đã chọn trả về một số, hãy thử “Giao Pi sửa tệp vừa chọn để trả về số ba.” Đây phải là tin nhắn kế tiếp. Việc đã nhắc đến Claude hoặc Codex trước đó không khởi chạy hai công cụ này.
+
+Pi cần mô hình đã cấu hình cho tác vụ và quyền làm việc với dự án. Pi có thể đọc bản sao riêng của dự án và chỉ được ghi vào tệp đã chọn. Mô hình có thể nhận mục tiêu cùng dữ liệu dự án được phép gửi. Trong chế độ này, Pi không thể chạy lệnh, tạo tệp, commit hay đẩy mã. Nếu Clark không xác minh được lựa chọn hoặc nhánh, hãy chọn lại. Nếu tác vụ thất bại, hãy xem báo cáo để biết có bản sao nào được giữ lại trước khi thử lại.
+
+Giữ nguyên nhánh `main` đang mở khi chọn `dev`. Kiểm tra bản sao ghi trong báo cáo, nội dung sửa thực tế và thư mục gốc còn nguyên. Đối chiếu kết quả Git trong hội thoại rồi sửa tiếp tệp ở bản sao và đối chiếu lại. Kết quả cũ phải được đánh dấu không còn khớp. Xác minh thay đổi tệp chưa chứng minh mã chạy đúng. Hãy chạy riêng các kiểm thử của dự án trong bản sao đó.
+
 ## Kiểm tra câu trả lời đến sớm
 
 [Cổng giọng nói](../apps/runtime/src/voice-session.ts) mặc định giữ kết nối micro để nhận dạng và dự phòng. Clark không phát âm thanh sinh ra trên kết nối này. Khi có câu trả lời cần đọc, [bộ đọc](../apps/runtime/src/live-reply-reader.ts) mở một kết nối riêng đến mô hình Live đã cấu hình cho đúng đoạn văn bản đó. Bộ đọc không nhận âm thanh micro. Việc mở kết nối cần thêm thời gian và có thể tiêu tốn thêm hạn mức của nhà cung cấp. Hãy thử cả nhận dạng trực tiếp bằng Live và bộ nhận dạng riêng.
