@@ -159,13 +159,15 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const delayed = / (?:phut nua|gio nua|hen gio|len lich|sau [a-z0-9]+ (?:phut|gio)|schedule|(?:in|after) [a-z0-9]+(?: [a-z]+)? (?:minutes?|hours?)) /u.test(line);
   const edit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u.test(line);
   const recurring = / (?:every [a-z0-9]+ (?:minutes?|hours?)|every (?:minute|hour)|moi (?:[a-z0-9]+ )?(?:phut|gio)) /u.test(line);
-  if ((delayed || recurring) && edit) return "timer";
+  const atTime = / (?:at|luc|vao) \d+(?: \d+)?(?: am| pm)? /u.test(line);
   const local = / (?:local|locally|on (?:this|my) (?:computer|machine|pc)|tren may|cuc bo) /u.test(line);
   if (!local && / (?:github|gitlab|bitbucket|on the web|tren mang) /u.test(line)) return;
+  const targeted = local || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
+  if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
-  if (lookup || namedFirst || location || edit || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
+  if (lookup || namedFirst || location || edit && targeted || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
   return undefined;
 }
 

@@ -356,6 +356,10 @@ describe("the model turn applies the plan through the adapter", () => {
   it("keeps lookup, reminder and general search authority separate", () => {
     expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
     expect(localProjectRequest("Find the GitHub repository for React.")).toBeUndefined();
+    expect(localProjectRequest("Draft a project update for the team.")).toBeUndefined();
+    expect(localProjectRequest("Change the project title on this canvas.")).toBeUndefined();
+    expect(localProjectRequest("At 4 pm edit the README in project Aurora.")).toBe("timer");
+    expect(localProjectRequest("Lúc 16:00 sửa lỗi trong dự án Aurora.")).toBe("timer");
     expect(localProjectRequest("Where is the local Git project Aurora?")).toBe("lookup");
     expect(localProjectRequest("Dự án Aurora nằm ở đâu?")).toBe("lookup");
     expect(localProjectRequest("Thêm dự án Add Lat trên máy và kiểm tra lỗi.")).toBe("lookup");

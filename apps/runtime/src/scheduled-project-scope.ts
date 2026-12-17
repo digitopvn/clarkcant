@@ -55,6 +55,9 @@ export function namedTimerProject(
   const normalize = (text: string) => text.normalize().toLowerCase();
   const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
+  // Check the request before the index. An absent second project cannot authorize a partial edit.
+  const targets = text.match(/(?:^|\s)(?:project|repository|repo|kho git|dự án|du an)(?=\s|[.,;:!?]|$)/gu);
+  if (targets && targets.length > 1) return;
   if (recurring && !/(?:\bevery (?:[\da-z]+ )?(?:minutes?|hours?)\b|(?:mỗi|cứ) (?:[\p{L}\d]+ )?(?:phút|giờ))/u.test(text)) return;
   if (!requested || requested.length > 128 || !text.includes(requested)) return;
   const mentions = [...text.matchAll(exactProjectName(requested))];

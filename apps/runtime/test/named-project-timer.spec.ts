@@ -102,6 +102,7 @@ for (const surface of ["voice", "composer"] as const) it(`keeps a local project 
     "Please fix the bug in project Atlas-UI.",
     "Sửa lỗi trong dự án Atlas-UI.",
     "In one minute fix the bug in the local Git repository Unknown.",
+    "In 1 minute update project Unknown and project Atlas.",
     "Một phút nữa, sửa lỗi trong kho Git Atlas hoặc Beta trên máy này.",
   ]) {
     const outcome = await ask(text, surface);
@@ -164,6 +165,23 @@ it("retains the named project boundary when a voice turn includes an image or th
       expect(result?.timer).toBeUndefined();
     }
   }
+});
+
+it("keeps both explicitly requested delays available through the accepted voice binding", async () => {
+  const text = "After 1 minute and 5 minutes, update the README in project Atlas.";
+  const deps = turn(text, "voice");
+  const message = messageById(deps.db, conversationId, deps.userMessageId!()!);
+  if (!message) throw new Error("missing accepted request");
+  const bound = services.conductor.resolveLocalProject!({
+    conversationId: conversationId as never, text, surface: "voice", channel: "voice", origin: "person",
+    principal: { principalId: deps.principalId as never, kind: "user", nodeId: deps.nodeId as never },
+  }, message, "en")?.timer;
+  for (const afterMinutes of [1, 5]) {
+    expect(bound?.current()).toBe(true);
+    expect((await tool(deps).execute({ ...timer, schedule: { afterMinutes } })).text).toContain("Set up.");
+  }
+  expect(bound?.current()).toBe(false);
+  expect(listPersistentIntents(deps.db, deps.principalId).map((i) => i.nextFireAt).sort()).toEqual([later(60_000), later(300_000)]);
 });
 
 it("does not let a one-time project request write unrelated preferences or create a recurring timer", async () => {
@@ -322,6 +340,7 @@ it("keeps a file choice separate from the target and rejects a negated project",
 });
 
 it("refuses an unknown name, a partial match, an unrelated project or a choice between repositories", async () => {
+  await expectRefusal(turn("In 1 minute update project Unknown and project Atlas."));
   await expectRefusal(turn("In one minute, edit Orion locally."), { project: "Orion" });
   await expectRefusal(turn("In one minute, edit Atlas-UI locally."));
   await expectRefusal(turn("In one minute, edit Orion locally."));

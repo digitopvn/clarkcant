@@ -38,7 +38,7 @@ export function resolveLocalProject(
   const images = imageToolScope(input.text, input.channel ?? "chat", input.attachmentRefs ?? []);
   if (images === "website") return;
   // Count explicit time expressions, not words such as "again" in a file name or a task description.
-  const delays = input.text.match(/\b(?:in|after) (?:\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b|(?:sau [\p{L}\d]+ (?:phút|giờ)|(?:phút|giờ) nữa)/giu);
+  const delays = input.text.match(/\b(?:in|after|and) (?:\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b|(?:sau [\p{L}\d]+ (?:phút|giờ)|(?:phút|giờ) nữa)/giu);
   const slots = Math.max(1, delays?.length ?? 0);
   const unclear = { text: locale === "vi"
     ? "Mình chưa xác định được một dự án Git được phép. Hãy nói lại yêu cầu kèm tên chính xác của một dự án."
