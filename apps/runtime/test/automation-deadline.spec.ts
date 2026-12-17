@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { instantSchema, type Instant } from "@clarkcant/contracts";
 import { createAutomation, updateAutomation } from "@clarkcant/core";
-import { createConversation, getPersistentIntent, getSignalDelivery, recentIntentRuns } from "@clarkcant/storage";
+import { createConversation, dueTimerIntents, getPersistentIntent, getSignalDelivery, nextTimerFireAfter, recentIntentRuns } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
@@ -66,6 +66,25 @@ function expectDelivery(intentId: string, at: Instant): void {
   expect(Date.parse(signal.receivedAt)).toBeGreaterThanOrEqual(Date.parse(at));
   expect(getPersistentIntent(db, intentId)?.nextFireAt).toBeUndefined();
 }
+
+it("compares existing UTC slots by time without changing the original slot keys", () => {
+  const { db } = services.runtime;
+  const base = Math.ceil((Date.now() + 60_000) / 60_000) * 60_000;
+  const prefix = new Date(base).toISOString().slice(0, 16);
+  const start = instantSchema.parse(prefix + ":00.000Z");
+  const before = instantSchema.parse(new Date(base - 1).toISOString());
+  const next = instantSchema.parse(prefix + ":00.1Z");
+  const later = instantSchema.parse(prefix + ":00.129Z");
+  const whole = instantSchema.parse(prefix + ":00Z");
+  for (const at of [later, whole, next]) remind(at);
+
+  expect(dueTimerIntents(db, before)).toHaveLength(0);
+  expect(Date.parse(nextTimerFireAfter(db, before, 30_000)!)).toBe(base);
+  expect(dueTimerIntents(db, start).map((slot) => slot.nextFireAt)).toEqual([whole]);
+  expect(nextTimerFireAfter(db, start, 30_000)).toBe(next);
+  expect(nextTimerFireAfter(db, instantSchema.parse(prefix + ":00.100Z"), 30_000)).toBe(later);
+  expect(nextTimerFireAfter(db, later, 30_000)).toBeUndefined();
+});
 
 it("wakes for successive slots between polls without polling sources or replaying a consumed slot", async () => {
   const first = after(300);

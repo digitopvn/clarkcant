@@ -261,25 +261,46 @@ export function putSignalPollState(db: Database, state: SignalPollState): void {
   );
 }
 
-/** Active timer intents whose next firing is due. */
-export function dueTimerIntents(db: Database, now: Instant): PersistentIntent[] {
-  return allRows<IntentRow>(
-    db,
-    `SELECT document FROM persistent_intents
-     WHERE state = 'active' AND next_fire_at IS NOT NULL AND next_fire_at <= ?
-     ORDER BY next_fire_at ASC, intent_id ASC`,
-    now,
-  ).map(intentFromRow);
+// Stored UTC slots can have different fractional precision. The index can bound whole
+// seconds, but e.g. :00Z sorts after :00.100Z. Keep the original spelling for deduplication.
+function utcSecond(at: Instant): string {
+  return at.slice(0, 19);
 }
 
-/** The next active slot beyond the last due-timer scan, read from the (state, next_fire_at) index. */
-export function nextTimerFireAfter(db: Database, after: Instant): Instant | undefined {
-  return oneRow<{ next_fire_at: Instant }>(
+/** Active timer intents whose next firing is due. */
+export function dueTimerIntents(db: Database, now: Instant): PersistentIntent[] {
+  const cutoff = Date.parse(now);
+  return allRows<IntentRow & { next_fire_at: Instant }>(
+    db,
+    `SELECT document, next_fire_at FROM persistent_intents
+     WHERE state = 'active' AND next_fire_at <= ?
+     ORDER BY next_fire_at ASC, intent_id ASC`,
+    utcSecond(now) + "Z",
+  ).filter((row) => Date.parse(row.next_fire_at) <= cutoff)
+    .sort((a, b) => Date.parse(a.next_fire_at) - Date.parse(b.next_fire_at))
+    .map(intentFromRow);
+}
+
+/** Scan just the indexed UTC seconds between this tick and the next regular poll. */
+export function nextTimerFireAfter(db: Database, after: Instant, intervalMs: number): Instant | undefined {
+  const cutoff = Date.parse(after);
+  const end = new Date(cutoff + intervalMs).toISOString() as Instant;
+  const slots = allRows<{ next_fire_at: Instant }>(
     db,
     `SELECT next_fire_at FROM persistent_intents
-     WHERE state = 'active' AND next_fire_at > ? ORDER BY next_fire_at LIMIT 1`,
-    after,
-  )?.next_fire_at;
+     WHERE state = 'active' AND next_fire_at BETWEEN ? AND ?`,
+    utcSecond(after), utcSecond(end) + "Z",
+  );
+  let next: Instant | undefined;
+  let earliest = cutoff + intervalMs;
+  for (const { next_fire_at: at } of slots) {
+    const time = Date.parse(at);
+    if (time > cutoff && time < earliest) {
+      next = at;
+      earliest = time;
+    }
+  }
+  return next;
 }
 
 interface RunRow {

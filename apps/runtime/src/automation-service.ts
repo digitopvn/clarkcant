@@ -373,7 +373,7 @@ export function startAutomationService(
       // while a slot the scan could not advance must wait for periodic recovery instead of spinning.
       const cutoff = now();
       fireDueTimers({ ...deps, now: () => cutoff });
-      const next = nextTimerFireAfter(deps.db, cutoff);
+      const next = nextTimerFireAfter(deps.db, cutoff, intervalMs);
       if (next !== undefined) {
         const due = Date.parse(next);
         const delay = due - Date.parse(now());
