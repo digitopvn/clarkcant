@@ -5,7 +5,7 @@ title: ClarkCant qua giọng nói
 # ClarkCant qua giọng nói
 
 Cập nhật ngày 18/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
-Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#920](https://github.com/digitopvn/clarkcant/pull/920) tại `35faba46`. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
+Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#928](https://github.com/digitopvn/clarkcant/pull/928) tại `1c529fc1`. [#929](https://github.com/digitopvn/clarkcant/issues/929) ghi nhận hai tiến trình thử bị dừng nhầm. Chưa có kịch bản nào được xác nhận đạt ở cấp phát hành.
 
 | Giai đoạn | Điều kiện qua mốc | Trạng thái |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#920](https://git
 [Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
 [Chi phí một lần chạy Pi](reports/worker-usage.md) ghi số token, thời gian và những khoản chưa đo.
 [Thử trong năm phút](reports/voice-photos.md) hướng dẫn đặt tên dự án, chỉnh ảnh và đối chiếu các phép đo.
+[Ngắt tiếng và kiểm tra README](reports/public-capture-and-voice.md) ghi riêng thời điểm người dùng bấm dừng, khi âm thanh kết thúc và khi tiến trình thoát.
 [Bàn giao](reports/continuity.md) ghi bản đã gộp, các nhánh đang làm và bước kiểm tra tiếp theo.
 [Quyết định sản phẩm](../../docs/research/adr-005-voice-first-workspace.vi.md) giữ nguyên quyền của máy thực thi và khả năng quay lại chat.
 
