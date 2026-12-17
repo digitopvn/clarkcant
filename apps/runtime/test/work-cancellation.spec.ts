@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vitest";
 
 import { conversationIdSchema } from "@clarkcant/contracts";
+import { setPreference } from "@clarkcant/core";
 import { allRows, createConversation } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
@@ -25,6 +26,7 @@ let services: NodeServices;
 let previous: WorkSupervisor;
 let aborted: string[];
 let finishReport: () => Promise<void>;
+let finishPhotos: () => Promise<void>;
 
 function start(title: string, conversation = conversationId) {
   let finish!: () => void;
@@ -50,7 +52,7 @@ beforeEach(() => {
   }
   aborted = [];
   finishReport = start(report);
-  start(photos);
+  finishPhotos = start(photos);
 });
 
 afterEach(async () => {
@@ -127,6 +129,76 @@ it("never transfers a stale choice to a new job with the same title or the other
   expect(aborted).toEqual([]);
   expect(nodeWork().background().running).toBe(2);
   noTasks();
+});
+
+async function endedJobs() {
+  const { reportChoice } = await ask("voice");
+  await finishReport();
+  await finishPhotos();
+  return { ...reportChoice, commandLimit: { forbidden: false } };
+}
+
+function expectCancelledOnce(questionId: string, message: string) {
+  const receipts = interactionDepsFor(services, conversationId).blocks().filter((block) =>
+    block.type === "tool-activity" && block.name === "ask_user_question" && block.args.questionId === questionId);
+  expect(receipts).toMatchObject([{ args: { decision: "cancelled" }, result: message }]);
+}
+
+for (const replacement of [false, true]) {
+  const later = replacement ? "a new job has the same name" : "no jobs remain";
+  it(`closes the original list on a late spoken name when ${later}`, async () => {
+    const choice = await endedJobs();
+    const { questionId, commandLimit } = choice;
+    if (replacement) start(report);
+    const result = await answerSpokenQuestion(services, { conversationId, questionId, text: `Name, ${report}.`, commandLimit });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/Không còn việc nào.*Chưa gửi yêu cầu dừng/u) });
+    expect(pending()).toEqual([]);
+    expect((await answerSpokenQuestion(services, choice)).ok).toBe(false);
+    expectCancelledOnce(questionId, result.message);
+    expect(aborted).toEqual([]);
+    noTasks();
+  });
+}
+
+it("only lets the local owner retire an obsolete numbered choice, then accepts a new question and skip", async () => {
+  const { ownerPrincipalId, nodeId } = services.runtime.identity;
+  setPreference(services.conductor, {
+    principalId: ownerPrincipalId, key: "experience.language", scope: "global", source: "user", value: "en",
+  });
+  const choice = await endedJobs();
+  const principal = { principalId: ownerPrincipalId, kind: "user" as const, nodeId };
+  const input = { ...choice, principal, at: services.conductor.now() };
+  const remote = { ...principal, nodeId: "node_other" };
+  expect((await answerQuestionForNode(services, { ...input, origin: "mcp" })).ok).toBe(false);
+  expect((await answerQuestionForNode(services, { ...input, origin: "person", principal: remote })).ok).toBe(false);
+  expect(pending()).toMatchObject([{ questionId: choice.questionId }]);
+  const result = await answerSpokenQuestion(services, choice);
+  expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/None of the jobs.*No stop was requested/u) });
+  expectCancelledOnce(choice.questionId, result.message);
+
+  start(report);
+  start(photos);
+  const { photosChoice } = await ask("voice");
+  const skip = await answerSpokenQuestion(services, {
+    conversationId, questionId: photosChoice.questionId, commandLimit: choice.commandLimit, cancel: true,
+  });
+  expect(skip).toMatchObject({ ok: true, message: expect.stringContaining("Skipped") });
+  expect(pending()).toEqual([]);
+  expect(aborted).toEqual([]);
+  noTasks();
+});
+
+it("keeps the remaining choice available when the owner names a job that ended", async () => {
+  const { photosChoice } = await ask("voice");
+  await finishReport();
+  const commandLimit = { forbidden: false };
+  const stale = await answerSpokenQuestion(services, {
+    conversationId, questionId: photosChoice.questionId, commandLimit, text: `Name, ${report}.`,
+  });
+  expect(stale.ok).toBe(false);
+  expect(pending()).toMatchObject([{ questionId: photosChoice.questionId }]);
+  expect((await answerSpokenQuestion(services, { ...photosChoice, commandLimit })).ok).toBe(true);
+  expect(aborted).toEqual([photos]);
 });
 
 it("binds only one exact live target to the person's current request", async () => {

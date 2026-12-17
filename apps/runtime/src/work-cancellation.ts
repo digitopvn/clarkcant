@@ -95,13 +95,23 @@ export function answerWorkQuestion(
   const invalid = { ok: false as const, code: "INVALID_ANSWER", message: en
     ? "Select one job yourself." : "Hãy tự chọn đúng một việc." };
   if (input.origin !== "person" || principal.principalId !== ownerPrincipalId || principal.nodeId !== nodeId ||
-      !Array.isArray(optionIds) || optionIds.length !== 1 || input.text !== undefined || input.confirmed !== undefined) return invalid;
+      !Array.isArray(optionIds) || input.text !== undefined || input.confirmed !== undefined) return invalid;
+  // A spoken title can resolve to no option after the last original run ends.
+  if (optionIds.length !== 1 && !(input.viaVoice && optionIds.length === 0)) return invalid;
   const question = pendingForConversation(deps).find((q) => q.questionId === questionId);
   if (!question) return { ok: false as const, code: "QUESTION_CLOSED", message: en
     ? "This question is closed." : "Câu hỏi này đã đóng." };
+  const live = cancellableWork(deps.conversationId).map((job) => ({ id: optionId(questionId, job), job }));
+  if (!live.some(({ id }) => question.options.some((option) => option.id === id))) {
+    const message = en
+      ? "None of the jobs on that list are still available. No stop was requested."
+      : "Không còn việc nào trong danh sách đó để hủy. Chưa gửi yêu cầu dừng.";
+    cancelQuestion(deps, questionId, message);
+    return { ok: false as const, code: "QUESTION_CLOSED", message };
+  }
   const choice = question.options.find((option) => option.id === optionIds[0]);
   if (!choice) return invalid;
-  const matches = cancellableWork(deps.conversationId).filter((job) => optionId(questionId, job) === choice.id);
+  const matches = live.filter(({ id }) => id === choice.id).map(({ job }) => job);
   const selected = matches[0];
   if (matches.length !== 1 || !selected) {
     const message = en
