@@ -181,10 +181,12 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
     const excluded = 'nav, aside, [role="navigation"], [role="complementary"], [aria-hidden="true" i], ' +
       '[aria-busy="true" i], a, button, label, summary, [role="button"], [role="link"], [contenteditable], [usemap], [tabindex]';
     // Rounding a fractional edge inward would remove part of the requested graphic.
-    if (region.clipped || box.width !== region.bounds.width || box.height !== region.bounds.height ||
+    // Generated paint has no client rectangles, even for overlays with pointer-events disabled.
+    if (generated.length || region.clipped || box.width !== region.bounds.width || box.height !== region.bounds.height ||
         !node.closest('main, [role="main"]') || node.closest(excluded) || node.hasAttribute("aria-labelledby")) return false;
     if (node instanceof HTMLImageElement) {
-      if (!node.complete || !node.naturalWidth || !node.naturalHeight || getComputedStyle(node).objectFit === "cover") return false;
+      if (!node.complete || !node.naturalWidth || !node.naturalHeight ||
+          !["fill", "contain", "scale-down"].includes(getComputedStyle(node).objectFit)) return false;
     } else if (!node.querySelector("rect, path, line, polyline, polygon, circle, ellipse") ||
         node.querySelector(excluded + ", foreignObject, image, animate, animateTransform, animateMotion, set")) return false;
     for (let parent = node; parent; parent = parent.parentElement) {
