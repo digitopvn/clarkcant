@@ -132,6 +132,7 @@ export type TerminalEvent =
   | { type: "resize"; cols: number; rows: number };
 
 export type TerminalRunResult =
+  | { status: "forbidden" }
   | { status: "finished"; record: TerminalCommandRecord }
   | { status: "running"; record: TerminalCommandRecord }
   | { status: "busy"; running: { command: string | null; startedAt: string } }
@@ -144,6 +145,7 @@ export interface TerminalRegistry {
   availability(): Promise<{ ok: true } | { ok: false; reason: string }>;
   open(input: {
     cwd: string;
+    commandsForbidden?: () => boolean;
     title?: string;
     conversationId?: string;
     cols?: number;
@@ -163,7 +165,7 @@ export interface TerminalRegistry {
    */
   prefill(terminalId: string, text: string): { ok: true } | { ok: false; reason: string };
   /** Type a command and press Enter, then wait up to `waitMs` for it to finish. */
-  run(terminalId: string, command: string, options?: { waitMs?: number }): Promise<TerminalRunResult>;
+  run(terminalId: string, command: string, options?: { waitMs?: number; commandsForbidden?: () => boolean }): Promise<TerminalRunResult>;
   commands(terminalId: string): TerminalCommandRecord[];
   subscribe(terminalId: string, listener: (event: TerminalEvent) => void): (() => void) | undefined;
   /** Take the keyboard. Any other attachment becomes an observer. */
@@ -588,6 +590,7 @@ export function createTerminalRegistry(options: {
         opening -= 1;
       }
       if (!loaded.ok) return { ok: false, reason: loaded.reason };
+      if (input.commandsForbidden?.()) return { ok: false, reason: "Lượt này không cho phép mở shell." };
 
       // Without what the node put into its own environment (`child-env.ts`): a shell has two drivers, and a key the
       // person never exported is not theirs to hand to either of them. Their rc file still runs, so what they did
@@ -789,6 +792,8 @@ export function createTerminalRegistry(options: {
       if (afterWait.status !== "running") return { status: "gone" };
       if (afterWait.running !== null) return { status: "busy", running: { ...afterWait.running } };
       if (terminal.line === "person") return { status: "typing" };
+      // Permission to type can narrow while the shell draws its first prompt.
+      if (runOptions.commandsForbidden?.()) return { status: "forbidden" };
 
       const before = terminal.commands.at(-1);
       // Control characters are keystrokes, not text: a tab completes, a ^U erases. What runs is exactly what was judged.

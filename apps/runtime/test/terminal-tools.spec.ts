@@ -84,7 +84,10 @@ function fakeRegistry(fake: FakeOptions = {}): { registry: TerminalRegistry; pre
   return { registry, prefills, runs };
 }
 
-function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions & { conversationId?: string } = {}) {
+function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions & {
+  conversationId?: string;
+  commandsForbidden?: () => boolean;
+} = {}) {
   const fake = fakeRegistry(options);
   const inForce: ExecutionPolicyConfig = {
     ...DEFAULT_EXECUTION_POLICY_CONFIG,
@@ -97,6 +100,7 @@ function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions
     fallbackCwd: () => work,
     newId: () => "run_1",
     terminals: fake.registry,
+    ...(options.commandsForbidden && { commandsForbidden: options.commandsForbidden }),
     newCardId: (prefix) => `${prefix}_1`,
     ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
   });
@@ -109,6 +113,20 @@ function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions
 }
 
 describe("opening a terminal", () => {
+  it("leaves the terminal empty if a steer forbids input while waiting for the first prompt", async () => {
+    let forbidden = false;
+    const { registry, open, prefills, runs } = tools({}, { commandsForbidden: () => forbidden });
+    registry.ready = async () => {
+      forbidden = true;
+      return true;
+    };
+    const answer = await open.execute({ command: "git status" });
+    expect(answer.hostBlocks?.[0]).toMatchObject({ type: "terminal-session-card" });
+    expect(answer.hostBlocks?.[0]).not.toHaveProperty("prefill");
+    expect(prefills).toEqual([]);
+    expect(runs).toEqual([]);
+  });
+
   it("puts a host card in the conversation and types nothing", async () => {
     const { open, prefills, runs } = tools();
     const answer = await open.execute({});
@@ -165,6 +183,16 @@ describe("opening a terminal", () => {
 });
 
 describe("running in an open terminal", () => {
+  it.each(["ask", "autonomous"] as const)("rechecks a steer before typing in an existing terminal under %s", async (mode) => {
+    let forbidden = false;
+    const { run, prefills, runs } = tools({ mode }, { commandsForbidden: () => forbidden });
+    const pending = run.execute({ command: "git status", terminalId: "term_1" });
+    forbidden = true;
+    expect((await pending).text).toContain("does not allow commands");
+    expect(prefills).toEqual([]);
+    expect(runs).toEqual([]);
+  });
+
   it("runs under the default policy", async () => {
     const { run, runs } = tools();
     const answer = await run.execute({ terminalId: "term_1", command: "git status" });

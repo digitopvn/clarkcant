@@ -66,6 +66,8 @@ import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 export interface AutomationToolDeps {
   origin?: () => TurnOrigin | undefined;
   userMessageId?: () => string | undefined;
+  /** Read for each call because the model session outlives a request and can be steered. */
+  commandsForbidden?: () => boolean;
   db: Database;
   nodeId: string;
   principalId: string;
@@ -558,6 +560,13 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const action = readAction(params, ownedResources(deps.ownedRoots()));
         if (!action.ok) return { text: action.text };
         const task = action.action.kind === "task" ? action.action : undefined;
+        const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);
+        if (deps.commandsForbidden?.() && task && (!localProjectRequest ||
+            task.resources.length !== 1 || task.resources[0]?.kind !== "repository" ||
+            task.allowedCategories.length !== 2 || !task.allowedCategories.includes("read") ||
+            !task.allowedCategories.includes("local-write"))) {
+          return { text: "No task scheduled. This request forbids commands. A local file edit needs a timer, one Git repository, and only read and local-write permissions." };
+        }
         const minutes = readMaxMinutes(params.maxMinutesPerRun, task?.executor !== undefined);
         if (!minutes.ok) return { text: minutes.text };
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
@@ -569,7 +578,6 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (handed !== undefined && !handed.ok) return { text: handed.text };
         const remembered = rememberSelfLogins(deps, params.githubSelfLogins);
         if (!remembered.ok) return { text: remembered.text };
-        const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);
         const created = createAutomation(serviceDeps, {
           ...(localProjectRequest && { localProjectRequest }),
           principalId: deps.principalId,
