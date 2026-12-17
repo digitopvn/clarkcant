@@ -57,11 +57,12 @@ export interface ToolFamily {
  * The families a conversation's tools fall into.
  *
  * Inclusion is cheap and exclusion is a wrong answer, so the hints are generous: a short Vietnamese syllable that is
- * sometimes about something else still switches its family on. A tool in no family is always offered.
+ * sometimes about something else still switches its family on. Every built-in belongs here or in CORE_TOOLS.
+ * Unknown tools from other registrations stay available for compatibility.
  */
 export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
   projects: {
-    tools: ["find_project", "search_files", "search_directory", "draft_readme_images"],
+    tools: ["find_project", "search_files", "draft_readme_images"],
     hints: ["project", "du an", "repo", "repository", "readme", "read me", "file", "files", "tep", "thu muc", "folder", "directory", "code", "ma nguon", "source"],
     about: "finding a project, files or folders on this machine",
   },
@@ -85,17 +86,43 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     tools: ["control_app", "inspect_ui", "set_map_tiles"],
     hints: [
       "giao dien", "cai dat", "settings", "setting", "theme", "mở", "open", "man hinh", "screen", "ui", "nut", "button",
-      "ban do", "map", "tile", "tiles", "widget", "che do", "dark", "light", "tối", "sáng",
+      "ban do", "map", "tile", "tiles", "widget", "widgets", "che do", "dark", "light", "tối", "sáng",
     ],
     about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles",
   },
+  widgets: {
+    tools: ["develop_widget", "place_widget", "perform_widget_action"],
+    hints: ["widget", "widgets", "spreadsheet", "spreadsheets", "selected cells", "text editor", "bang tinh", "o da chon", "trinh soan thao"],
+    about: "developing a widget from a folder, placing an installed widget or using its actions",
+  },
   packages: {
-    tools: ["manage_package", "invoke_capability"],
+    tools: ["search_directory", "manage_package", "invoke_capability"],
     hints: [
-      "package", "packages", "gói", "extension", "marketplace", "capability", "plugin", "skill", "go cai",
-      "uninstall", "update", "cap nhat",
+      "package", "packages", "gói", "tim goi", "extension", "extensions", "marketplace", "marketplaces", "capability",
+      "capabilities", "plugin", "plugins", "skill", "skills", "tien ich", "phan mo rong", "kho widget", "chợ widget",
+      "go cai", "uninstall", "update", "cap nhat",
     ],
-    about: "installing, updating or running packages and their capabilities",
+    about: "searching the marketplace for packages, managing installed packages or running their capabilities",
+  },
+  feedback: {
+    tools: ["report_feedback"],
+    hints: [
+      "bug report", "report a bug", "report this bug", "report a problem", "report an issue", "feature request",
+      "request a feature", "send feedback", "submit feedback", "feedback for clark", "feedback for clarkcant",
+      "i wish clark", "i wish clarkcant",
+      "bao loi", "bao cao loi", "bao su co", "de xuat tinh nang", "gui phan hoi", "gui gop y", "gop y cho clark", "gop y cho clarkcant",
+    ],
+    about: "preparing a bug report or feature request about ClarkCant",
+  },
+  changelog: {
+    tools: ["show_changelog"],
+    hints: [
+      "changelog", "release notes", "what s new in clark", "what s new in clarkcant", "what is new in clark",
+      "what is new in clarkcant", "clark version", "clarkcant version", "version of clark", "version of clarkcant",
+      "ghi chu phat hanh", "nhat ky thay doi", "clark co gi moi", "clarkcant co gi moi", "phien ban clark",
+      "phien ban clarkcant", "phien ban moi", "ban cap nhat", "current version", "latest version", "latest update",
+    ],
+    about: "what changed in ClarkCant, its installed version and release notes",
   },
   automation: {
     tools: ["create_automation", "list_automations", "update_automation", "allow_peer_tasks", "list_peers"],
@@ -137,7 +164,10 @@ const ASCII = /^[\x20-\x7e]*$/;
 
 /** The families a message's own words point at, by whole-word match, diacritics-aware (see `ToolFamily.hints`). */
 export function hintedFamilies(text: string): Set<string> {
-  const folded = fold(text);
+  // These phrases use filesystem words for other operations. Preserve separate requests for local files.
+  const folded = fold(text)
+    .replace(/ (package|marketplace) directory(?= )/gu, " $1")
+    .replace(/ file (a bug|an issue|a feature request)(?= )/gu, " report $1");
   const exact = words(text);
   const families = new Set<string>();
   for (const [family, entry] of Object.entries(TOOL_FAMILIES)) {
