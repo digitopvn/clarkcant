@@ -69,6 +69,7 @@ import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFile
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { focusedSemanticView } from "./widget-semantic.ts";
@@ -852,6 +853,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let answerQueue: Promise<void> = Promise.resolve();
     const outstandingAnswers = new Set<{ forbidden: boolean }>();
+    const queuedLookups = new Map<AbortSignal, string>();
     const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
       const limit = { forbidden };
       outstandingAnswers.add(limit);
@@ -1375,7 +1377,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       // A delayed transcript or a page's playback report cannot decide a pending question.
-      if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
+      if ((pending || waitingWidget || waitingIntent) && bareStop(text)) {
+        // Playback interruptions were consumed at speech onset. An idle card must stay unanswered.
+        if (pending?.kind === "question" && [...queuedLookups].some(([signal, id]) => !signal.aborted && id === pending.questionId)) {
+          stopTurnOnNode(options.services, { conversationId: askIn, source: "voice" });
+        }
+        return;
+      }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1513,8 +1521,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const queuedId = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
         const queued = queuedId ? beginActionRun({ invocationId: queuedId, conversationId: askIn }) : undefined;
         if (queuedId && !queued) return;
+        if (queued) queuedLookups.set(queued.signal, pending.questionId);
+        const releaseQueue = () => {
+          if (queuedId && queued && queuedLookups.delete(queued.signal)) endActionRun(queuedId);
+        };
         answerQueue = queueModelAnswer(forbidden, async (commandLimit) => {
-          if (queuedId) endActionRun(queuedId);
+          releaseQueue();
           if (queued && (queued.signal.aborted || !currentSession())) return;
           const recorded = await record({
             conversationId: askIn,
@@ -1545,7 +1557,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
         }).finally(() => {
-          if (queuedId) endActionRun(queuedId);
+          releaseQueue();
           if (check) checkingSymbol = undefined;
         }).catch(dispatchFailed);
         return;

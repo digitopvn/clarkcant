@@ -951,13 +951,15 @@ export function findProjectAtPath(deps: ProjectFinderDeps, path: string): Projec
 
 // A relative location may occur under more than one root. Never pick a winner by
 // search rank, by root order or by silently indexing a new folder on an answer.
-function indexedFolder(deps: ProjectFinderDeps, location: string, typed: boolean) {
+function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
+  // On a lookup card "~/" is the finder's approved-root prefix, including when
+  // copied into a text answer. Expanding it against home could select a sibling.
+  const location = input.replace(/^~[\\/]/u, "");
+  if (!location || location.startsWith("~") || location.split(/[\\/]/u).includes("..")) return;
   const roots = deps.roots();
   const absolute = looksLikePath(location);
-  if ((absolute && !typed) || location.split(/[\\/]/u).includes("..")) return;
-  const paths = absolute
-    ? [resolve(expandHome(location, deps.home()))]
-    : roots.map((root) => resolve(root, location));
+  if (absolute && (!typed || input !== location)) return;
+  const paths = absolute ? [resolve(location)] : roots.map((root) => resolve(root, location));
   let match: QuestionOption | undefined;
   for (const path of new Set(paths)) {
     const project = findProjectByPath(deps.db, deps.nodeId, path);
@@ -979,8 +981,7 @@ function indexedFolder(deps: ProjectFinderDeps, location: string, typed: boolean
 
 /** Convert the finder's display spelling into a host choice before a card is stored. */
 export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOption): QuestionOption {
-  const location = option.label.replace(/^~\//u, "");
-  const folder = indexedFolder(deps, location, false);
+  const folder = indexedFolder(deps, option.label, false);
   return folder ? { ...option, ...folder } : option;
 }
 
@@ -1004,7 +1005,7 @@ export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () 
     name: "find_project",
     label: "Tìm thư mục project",
     description:
-      "Find a project or folder by name, alias or topic within approved roots. Paths are relative to a root. " +
+      "Find a project or folder by name, alias or topic within approved roots. ~/ marks a path relative to an approved root. " +
       "Use it when the user names a project without giving a path. Pass refresh: true to rescan approved roots. " +
       "If the result asks for clarification, ask the person for the approved directory and wait for a new message.",
     parameters: {

@@ -415,7 +415,7 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
-  it("stops a spoken project answer already queued behind another turn without consuming the card", async () => {
+  it.each(["chat", "stop", "dừng lại"] as const)("stops a spoken project answer queued behind another turn via %s without consuming the card", async (source) => {
     const { client, questions } = await openLookup("initial");
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -433,11 +433,15 @@ describe("one spoken turn with selected files", () => {
       if (!asked.ok) throw new Error(asked.message);
       sayFor(adapter, "Pine");
       await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Pine" && msg.control["final"] === true, "queued answer");
-      const result = stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" });
+      if (source === "chat") {
+        expect(stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" }).stopped).toBe(true);
+      } else {
+        sayFor(adapter, source);
+        await client.waitFor((msg) => !msg.binary && msg.control["text"] === source && msg.control["final"] === true, "spoken Stop");
+      }
       release();
       await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
       await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
-      expect(result.stopped).toBe(true);
       expect(requests).toHaveLength(1);
       expect(pendingForConversation(questions)).toHaveLength(1);
       sayFor(adapter, "Maple");

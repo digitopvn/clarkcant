@@ -278,6 +278,31 @@ for (const kind of ["relative", "absolute", "outside"]) it(`keeps a typed ${kind
   expect(scans).toBe(0);
 });
 
+for (const state of ["live", "moved", "revoked", "ambiguous"]) it(`checks the copied finder location when it is ${state}`, async () => {
+  const original = indexCopy();
+  const home = state === "ambiguous" ? other : join(other, "person");
+  const homonym = join(home, "copies", "Pine");
+  mkdirSync(homonym, { recursive: true });
+  services.projects.home = () => home;
+  services.projects.roots = () => [approved, other];
+  expect(indexDirectoryPath(services.projects, homonym).ok).toBe(true);
+  const adapter = await model({ callTools: [find("Pine"), question], reply: "Which folder?" });
+  const result = await send("Where is Pine?");
+  const lookup = result.messages.flatMap((message) => message.blocks)
+    .find((block) => block.type === "tool-activity" && block.name === "find_project");
+  if (lookup?.type !== "tool-activity") throw new Error("Missing project lookup");
+  const displayed = lookup.result?.match(/ at (~\/copies\/Pine)$/mu)?.[1];
+  if (!displayed) throw new Error("The lookup did not display the indexed location");
+  if (state === "moved") renameSync(original, join(approved, "moved"));
+  if (state === "revoked") services.projects.roots = () => [other];
+  expect((await answer(pending().questionId, { text: displayed })).status).toBe(200);
+  if (state === "live") expect(latestReply()).toContain("“copies/Pine”");
+  else expect(latestReply()).not.toContain("Pine");
+  expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(scans).toBe(0);
+});
+
 it("bounds questions in a reply even when a provider asks before completing its lookup", async () => {
   await model(
     { callTools: [form, question, find("Unknown")], reply: "Which one?" },
