@@ -10,7 +10,7 @@ import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@
 
 import { attachmentBytesMatch } from "./attachments.ts";
 import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
-import { ownsReadmeProject, readmeRequest, type ImageRequest } from "./readme-images-tool.ts";
+import { mayReadDraft, ownsReadmeProject, readmeRequest, type ImageRequest } from "./readme-images-tool.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
 
@@ -31,6 +31,10 @@ export function ownedReadmeSourcePath(host: ImageDraftHost, task: TaskRecord, re
 }
 
 export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, signal: AbortSignal) {
+  // A local-write approval can outlive the owner's permission to read the source.
+  if (task.origin?.kind !== "interactive" || !mayReadDraft(host.projects, task.origin.principalId, task.taskId)) {
+    throw new Error("Reading the README source is no longer allowed.");
+  }
   const path = ownedReadmeSourcePath(host, task, request, "write");
   const source = await inspectReadmeSource(path, task.taskId, signal);
   if (source.repositoryId !== request.repositoryId || source.head !== request.head || source.branch !== request.branch) {
@@ -48,6 +52,7 @@ type DraftAdmission = DraftGrant & { request: ImageRequest };
 
 export function mayWriteDraft(input: DraftAdmission, operationDigest: string): boolean {
   const { task, request, deps, principalId } = input;
+  if (!mayReadDraft(deps, principalId, task.taskId)) return false;
   const selected = readmeRequest(deps, task.conversationId, request.messageId, principalId);
   return selected?.taskId === task.taskId && selected.selection === request.selection && selected.count === request.count &&
     hasDraftGrant(input, operationDigest);
@@ -79,6 +84,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   if (tree.repositoryId !== request.repositoryId || tree.baseSha !== request.head || tree.reused ||
     await inspectionGit(["rev-parse", "--verify", "HEAD"], tree.path, signal) !== request.head ||
     await inspectionGit(["status", "--porcelain"], tree.path, signal)) return failure(changed);
+  if (!mayReadDraft(deps, principalId, task.taskId)) return failure(changed);
   const selection = await readSelectedImages({
     db: deps.db, nodeId: deps.nodeId, dataDir: host.dataDir, principalId, conversationId, messageId: request.messageId, signal,
   });
@@ -103,7 +109,8 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
     authorized: (digest) => mayWriteDraft(input, digest),
     checkInputs: async () => {
       const allowed = await currentReadmeSource(host, task, request, signal);
-      return allowed.text === source.text && attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
+      return allowed.text === source.text && mayReadDraft(deps, principalId, task.taskId) &&
+        attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
     },
   });
 }

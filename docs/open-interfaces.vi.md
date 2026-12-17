@@ -251,8 +251,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   [tin nhắn đã nhận](../apps/runtime/src/readme-images-turn.ts) trước khi định tuyến đến mô hình ở cả hai
   API gửi tin nhắn và khi dùng giọng nói. Clark kiểm tra quyền đọc rồi xác minh lại ảnh đã chọn, kho Git
   và dự án đích trước khi xếp hàng tạo bản nháp trong bản sao riêng. Tác vụ vẫn cần quyền ghi cục bộ.
-  Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Thông báo xếp hàng chỉ xác nhận
-  Clark đã tiếp nhận tác vụ.
+  Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Chờ báo cáo để xác nhận kết quả.
+  Duyệt quyền ghi không khôi phục quyền đọc đã thu hồi. Nếu chưa rõ đích, hãy nói “README của Atlas”
+  và thay Atlas bằng tên chính xác của dự án.
 - Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
   [thẻ kết quả](../packages/contracts/src/surfaces.ts) của host có trường `websitePreview` nếu có một ảnh hoặc
   `websiteShots` nếu có hai ảnh đã xác minh. Đọc hai phần tử `{ slot, preview }` theo thứ tự trong mảng.

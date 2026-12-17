@@ -245,7 +245,9 @@ The origin stays with the work it started:
   [accepted message](../apps/runtime/src/readme-images-turn.ts) before model routing on both message endpoints
   and in voice. Clark checks read permission and verifies the selection, Git checkout and destination again
   before queuing the isolated draft. The task still requires local write permission. No chat model is needed
-  for this route. Voice still requires a recognizer. A queued reply confirms only that the task started.
+  for this route. Voice still requires a recognizer. Wait for the task report to confirm the edit.
+  A write approval cannot restore revoked read access. If the target is unclear, say the project name before
+  “README” or use “the README for Atlas”, substituting the exact project name.
 - For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s
   [summary card](../packages/contracts/src/surfaces.ts) carries `websitePreview` for one image or `websiteShots`
   for a verified pair. Read the two `{ slot, preview }` entries in array order. The initial pair starts with

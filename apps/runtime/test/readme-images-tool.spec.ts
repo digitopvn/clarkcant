@@ -251,6 +251,53 @@ it("refuses machine surfaces, ambiguous targets, truncated conditions and stale 
   expect(git(atlas.path, "status", "--porcelain")).toBe("");
 });
 
+it("matches only the project slot and never treats a polite ending as a destination", async () => {
+  const { db, projects, tasks, files, atlas } = setupHost("ask");
+  const other = repository(projects, "Images");
+  upsertProject(db, { ...getProject(db, other.projectId)!, aliases: ["Please", "Nha", "Nhé", "The"] });
+  const ids = files.map(({ ref }) => ref.attachmentId);
+  for (const text of [
+    "Add these images to the README please.", "Thêm mấy ảnh này vào README nha.",
+    "Thêm mấy ảnh này vào README nhé.", "Add these images to the README.",
+  ]) {
+    expect.soft((await requestDraft(text, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  }
+  expect.soft(tasks()).toEqual([]);
+  const sent = await requestDraft("Add these images to the Atlas README please.", ids);
+  expect(sent.body).toMatchObject({ resolution: "task-dispatched" });
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(getTask(db, tasks()[0]!.task_id)?.resources).toEqual([{ kind: "repository", path: atlas.path }]);
+});
+
+it("does not inspect or draft the repository if read permission is revoked before write approval", async () => {
+  const { files, projects, db, tasks, principalId, nodeId, atlas } = setupHost("ask");
+  await requestDraft("Add these images to the Atlas README.", files.map(({ ref }) => ref.attachmentId));
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  const taskId = tasks()[0]!.task_id;
+  const approval = oneRow<{ approval_id: string; operation_digest: string }>(
+    db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId,
+  );
+  if (!approval) throw new Error("Expected a pending write approval");
+  expect(writeRegisteredPreference(services.conductor, {
+    principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [
+      { effectCategory: "read", decision: "deny" }, { effectCategory: "local-write", decision: "ask" },
+    ] },
+  }).ok).toBe(true);
+  const roots = projects.roots;
+  let probes = 0;
+  projects.roots = () => { probes++; return roots(); };
+  expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
+    taskId, approvalId: approval.approval_id, decision: "granted",
+    decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,
+  })).toMatchObject({ ok: true, redispatched: true });
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(probes).toBe(0);
+  expect(getTask(db, taskId)?.state).toBe("failed");
+  expect(effectsForTask(db, taskId)).toEqual([]);
+  expect(git(atlas.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+});
+
 it("respects the local read policy before inspecting a checkout on either path", async () => {
   const { files, tasks, principalId, tool } = setup();
   for (const decision of ["ask", "deny"]) {

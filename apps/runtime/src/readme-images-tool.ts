@@ -50,13 +50,6 @@ export function ownsReadmeProject(projects: ProjectFinderDeps, path: string): bo
   });
 }
 
-function namedIn(text: string, name: string): boolean {
-  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name)) return false;
-  if (!text.includes(name.toLowerCase())) return false;
-  const words = text.replace(/\bread\s?me(?:\.md)?\b/giu, " ");
-  return new RegExp(`(?<![\\p{L}\\p{N}_.-])${name.replaceAll(".", "\\.")}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "iu").test(words);
-}
-
 /** Recognize a placement before routing. Check the exact count when binding the stored selection. */
 export function readmePlacement(text: string, count?: number) {
   const request = text.normalize().toLowerCase().trim().replace(/\s+/gu, " ").replace(/[.!]$/, "")
@@ -76,21 +69,25 @@ export function readmePlacement(text: string, count?: number) {
   return destination;
 }
 
-function directEdit(text: string, project: string, count: number): boolean {
-  if (!namedIn(text.toLowerCase(), project) || text.includes("@")) return false;
-  const destination = readmePlacement(text, count)?.replace(project.toLowerCase(), "@");
-  return !!destination && /^(?:the |file |tệp )?(?:readme (?:for |of |của |cho )?(?:the |dự án |project )?@(?: project)?|@(?:['’]s| project)? readme)(?: nhé| nha| please)?$/u.test(destination);
+/** Only the destination names a project. Articles, selection words and polite endings are not targets. */
+function projectInPlacement(text: string, count: number) {
+  const destination = readmePlacement(text, count)?.replace(/ (?:nhé|nha|please)$/u, "")
+    .replace(/^(?:the|file|tệp) /u, "");
+  if (!destination) return;
+  const before = /^(.+?)(?:['’]s| project)? readme$/u.exec(destination);
+  const after = /^readme (?:(?:for|of|của|cho) (?:the |dự án |project )?|(?:dự án|project) )(.+?)(?: project)?$/u.exec(destination);
+  const name = before?.[1] ?? after?.[1];
+  if (name && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name) && !/\breadme\b/u.test(name)) return name;
+  return undefined;
 }
 
 /** Both a correction and a draft require the entire destination to match one indexed project. */
 export function readmeDestination(tasks: Pick<TaskServiceDeps, "db" | "nodeId">, text: string, count: number) {
-  const lower = text.normalize().toLowerCase();
-  const named = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
-    [project.name, ...project.aliases].some((word) => namedIn(lower, word.normalize())));
-  const [project] = named;
-  if (!project || named.length !== 1) return;
-  return [project.name, ...project.aliases].some((word) => directEdit(lower, word.normalize(), count))
-    ? project.projectId : undefined;
+  const name = projectInPlacement(text, count);
+  if (!name) return;
+  const matches = listProjects(tasks.db, tasks.nodeId, -1).filter((project) =>
+    [project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === name));
+  return matches.length === 1 ? matches[0]?.projectId : undefined;
 }
 
 /** Re-read the exact ordered selection, even when a newer turn has already arrived. */
@@ -124,7 +121,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
       ("accepted" in source && !isDeepStrictEqual(request.record, source.accepted))) return missing;
     const { taskId, selection, count, text, refs } = request;
     const existing = { kind: "existing", taskId } as const;
-    if (!decideRead(tasks, principalId, taskId)) return denied;
+    if (!mayReadDraft(tasks, principalId, taskId)) return denied;
     const projectId = readmeDestination(tasks, text, count);
     if (!projectId) return readmePlacement(text, count) ? { kind: "unresolved" } as const : missing;
     const target = () => {
@@ -136,7 +133,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
       if (!checked.ok || !ownsReadmeProject(projects, checked.project.path)) return;
       const name = [checked.project.name, ...checked.project.aliases].find((candidate) =>
         (!("project" in source) || candidate.normalize().toLowerCase() === source.project.toLowerCase()) &&
-        directEdit(text, candidate.normalize(), count));
+        candidate.normalize().toLowerCase() === projectInPlacement(text, count));
       return name ? { name, path: checked.project.path } : undefined;
     };
     const bound = target();
@@ -145,7 +142,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     const { name, path } = bound;
     const { repositoryId, head, branch } = await inspectReadmeSource(path, taskId, signal);
     if (getTask(tasks.db, taskId)) return existing;
-    if (!decideRead(tasks, principalId, taskId)) return denied;
+    if (!mayReadDraft(tasks, principalId, taskId)) return denied;
     if (!isDeepStrictEqual(messageById(tasks.db, conversationId, messageId), request.record) ||
       readmeDestination(tasks, text, count) !== projectId || !isDeepStrictEqual(target(), bound)) return missing;
     const readmeImages: ImageRequest = { version: 1, messageId, projectId, repositoryId, head, branch, selection, count };
@@ -168,7 +165,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
   }
 }
 
-function decideRead(tasks: TaskServiceDeps, principalId: string, taskId: string) {
+export function mayReadDraft(tasks: TaskServiceDeps, principalId: string, taskId: string) {
   return decideExecution({
     policy: readExecutionPolicy(tasks, principalId),
     action: { kind: "effect", category: "read", operationDigest: `sha256:task-effect:${taskId}:${CONTROLLED_CODE_TASK.ref}` },
