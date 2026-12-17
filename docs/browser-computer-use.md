@@ -211,6 +211,16 @@ node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
 
 The flag allows a temporary public clone, observation, capture, attachment, a local draft and Undo for this run. The disposable node disables Jev and allows local writes only in this isolated test setup. The script uses the web composer to request two pictures, swap them, retake the second without the sidebar, attach the pair and send a separate README request. It compares the draft files with the capture digests and checks the rendered images at 1280 and 390 pixels, including after reload. After Undo it rechecks both Git directories and the original README bytes. The script removes the clone and node, leaving two public gallery screenshots in the temporary evidence directory it prints. Inspect those images for framing and legibility. This check does not use a chat model, voice or a signed-in dashboard.
 
+To repeat the same check by voice, use an existing Gemini account. Set `CC_LIVE_PROVIDER_TEST=1` and supply `GEMINI_API_KEY` privately in the environment. This sends audio to Gemini Live and configures Gemini Transcribe Live for recognition. Calls can consume paid quota. Check the recognizer log for each clip because Gemini Live can take over transcription. Use only recordings cleared for this purpose. Keep credentials, personal data and private dashboards out of the recordings and the checkout.
+
+```sh
+node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo --voice <project> <capture.wav> <retake.wav> <draft.wav>
+```
+
+The project argument names the disposable checkout. Use the same short name in both requests that name the project. Record three separate PCM WAV files with a single utterance each, about one second of leading silence and several seconds of trailing silence. Use local paths without `%` and files up to 16 MiB each. For example, for a checkout named Cedar, say “Take some screenshots of the Cedar website”, “Retake the second screenshot without the sidebar” and “Add these screenshots to the Cedar README”.
+
+Chromium uses one recording per session and reopens the same conversation between recordings. The check swaps the two previews before the retake and explicitly attaches the reviewed pair before opening the attachment microphone. It requires three accepted voice messages and one confirmed draft with the expected project, Git revision and image order. A refusal fails the check. The timings include recognition. These recordings exercise the provider and browser path. Measure microphone hardware, continuous conversation and speaker accuracy separately.
+
 ## 6. Computer Use on macOS
 
 The app must guide the user to grant Accessibility and capture-related permissions through the OS-supported flow. Never use the computer tool to click through permission grants itself. Signing/updates can affect TCC; test the binary from the actual distribution, not only the CLI in a dev terminal [R15–R16].
