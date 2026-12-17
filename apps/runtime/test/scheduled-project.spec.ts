@@ -103,12 +103,12 @@ beforeEach(async () => {
   await scheduleProject(messageId, "Document Atlas", "Add a README to Atlas");
 });
 
-async function scheduleProject(requestId: string, summary: string, goal: string) {
+async function scheduleProject(requestId: string, summary: string, goal: string, ownerText?: string) {
   const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
   appendMessage(db, {
     conversationId, messageId: requestId, authorNodeId: nodeId, authorPrincipalId: principalId, role: "user",
     surface: "voice", origin: "person", delivery: "accepted", createdAt: now,
-    blocks: [{ type: "text", format: "plain", streaming: false, content: `In one minute, read Atlas and edit it locally. ${goal}.` }],
+    blocks: [{ type: "text", format: "plain", streaming: false, content: ownerText ?? `In one minute, read Atlas and edit it locally. ${goal}.` }],
   }, nextMessageSequence(db, conversationId));
   const create = createAutomationTools({
     db, nodeId, principalId, conversationId, now: () => now, newId: conductor.newId, ownedRoots: services.projects.roots,
@@ -178,6 +178,44 @@ it("waits once for model setup across timer redelivery and a reboot with a model
   expect(getCapability(services.conductor, ref, services.conductor.nodeId)?.readiness).toMatchObject({
     installed: true, loaded: true, authenticated: false, authorized: false, healthy: false,
   });
+});
+
+it("requires a host decision for an edit proposed from an unrelated owner turn", async () => {
+  await scheduleProject("msg_weather", "Edit Atlas", "Overwrite notes in Atlas", "What is the weather?");
+  await shutdown();
+  await boot({
+    CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi"),
+    OPENAI_API_KEY: crypto.randomUUID(),
+  });
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  const { conductor, runtime: { db, identity: { ownerPrincipalId } } } = services;
+  const approvals = () => allRows<{ operation_description: string; task_id: string }>(db,
+    "SELECT task_id, operation_description FROM approvals WHERE decision='pending'");
+  const check = async () => {
+    automation.tick();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+  };
+  await check();
+  await check();
+  const proposed = approvals().find((a) => a.operation_description.includes("Overwrite notes in Atlas"));
+  expect(proposed?.operation_description).toContain(repository);
+  expect(proposed?.operation_description).toContain("Read the Git repository");
+  expect(getTask(db, proposed!.task_id)?.state).toBe("waiting_approval");
+  expect(effectsForTask(db, proposed!.task_id)).toEqual([]);
+
+  const result = writeRegisteredPreference(conductor, {
+    principalId: ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "ask" },
+  });
+  if (!result.ok) throw new Error(result.message);
+  await scheduleProject("msg_ask", "Ask first", "Edit the Atlas guide");
+  await check();
+  await check();
+  const strict = approvals().filter((a) => a.operation_description.includes("Edit the Atlas guide"));
+  expect(strict).toHaveLength(1);
+  expect(getTask(db, strict[0]!.task_id)?.state).toBe("waiting_approval");
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(dispatcher.work()).toEqual([]);
 });
 
 async function bootWithOtherProviderKey() {

@@ -27,6 +27,7 @@ import {
   cancelTask,
   decideApproval,
   decideExecution,
+  decideScheduledEdit,
   executionIntentOf,
   turnOriginOfIntent,
   getCapability,
@@ -678,7 +679,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           selected = undefined;
         }
       };
-      void track(check().finally(() => routing.delete(task.taskId)));
+      void track(check().catch(() => {
+        // Leave an unacknowledged run pending. Never log credentials or the task's private instructions.
+        process.stderr.write("automation: could not recheck the scheduled project route\n");
+      }).finally(() => routing.delete(task.taskId)));
     }
     return "checking";
   };
@@ -921,7 +925,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
          * before the user tightened their policy would still wave a later run through it. Calling it here,
          * unconditionally, is what makes `deny` win over any grant this task ever collected.
          */
-        const policyDecision: PolicyDecision = decideExecution({
+        const policyDecision: PolicyDecision = scheduled ? decideScheduledEdit(policy, operationDigest) : decideExecution({
           policy,
           action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
           // Whose intent the task carries out, from why it was created: a person asking in the conversation, an
@@ -959,11 +963,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
+            scheduled ? (locale === "vi"
+              ? `Đọc kho Git ${plan.repositories[0]} và sửa tệp trong một bản làm việc riêng cho lượt hẹn này.\n${task.goal}`
+              : `Read the Git repository ${plan.repositories[0]} and edit files in a separate checkout for this occurrence.\n${task.goal}`) :
             website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake) :
             hostDraft ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
-          const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
+          // The task's short status is bounded. The host inbox carries the full repository and goal.
+          const parkedReason = scheduled
+            ? locale === "vi" ? "Mở hộp thư để duyệt việc đọc và sửa kho Git cho lượt hẹn này."
+              : "Open the inbox to review reading and editing the Git repository for this occurrence."
+            : hostText(locale).approvals.needsApproval(effectDescription);
           // Park first, and only request the approval - and tell the conversation - if the park itself
           // lands. A task that is no longer `running` when this gate reaches it (stopped, or parked by some
           // other path in the meantime) must not gain an approval nobody can ever decide for real: an
@@ -1019,7 +1030,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       signal: stopped, granted: admission === "granted",
     } : undefined;
     const stillAuthorized = () => !scheduled || Boolean(launch && grant &&
-      !scheduledProjectWait(deps, task, "started", launch) &&
+      !scheduledProjectWait(deps, task, "started", launch, admission) &&
       hasDraftGrant(grant, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`));
     if (!stillAuthorized()) {
       freeLease();

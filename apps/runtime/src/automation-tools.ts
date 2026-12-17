@@ -602,7 +602,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
                 ? "Files a run writes there stay there; set maxArtifactBytes to bring them back here."
                 : `Files a run writes there come back here, up to ${String(fileBytes.bytes)} bytes per run, once that ` +
                   "node's owner also lets its files come back here; until then they stay there, and each run says so.");
-        const scope = localProjectRequest ? " Local repository timers need one indexed Git repository and exactly read and local-write permissions. They edit files in a new checkout and cannot run shell commands." : "";
+        const scope = localProjectRequest ? " Local repository timers need one indexed Git repository and exactly read and local-write permissions. They edit files in a new checkout and cannot run shell commands. The owner may need to approve reading and editing when each run is due." : "";
         const setUp = `Set up. It reports in this conversation.${there}${scope}\n${describe(created.intent, [])}`;
         if (created.intent.when.topic.startsWith("github.")) return { text: `${setUp}\n${githubSetup(deps, created.intent)}` };
         const webhookSource = webhookSourceOfTopic(created.intent.when.topic);

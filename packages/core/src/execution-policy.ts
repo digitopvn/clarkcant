@@ -172,6 +172,26 @@ export interface ExecutionQuestion {
   hardBoundary?: HardBoundary;
 }
 
+/**
+ * A model-authored standing instruction is a proposal. Its permitted categories limit the
+ * worker, but are not the owner's grant. Allow one decision to cover the read and isolated
+ * write for this task only. An explicit policy rule can authorize unattended local writing.
+ */
+export function decideScheduledEdit(policy: ExecutionPolicyConfig, operationDigest: string): PolicyDecision {
+  const action = { kind: "effect", category: "local-write", operationDigest } as const;
+  const intent = { kind: "proposed", origin: "automation" } as const;
+  const read = decideExecution({ policy, action: { ...action, category: "read" }, intent });
+  const write = decideExecution({ policy, action, intent });
+  if (read.kind === "deny") return read;
+  if (write.kind === "deny") return write;
+  if (read.kind === "ask" || write.kind === "ask" ||
+      !policy.rules.some((rule) => rule.effectCategory === "local-write" && rule.decision === "execute")) {
+    return askFor(action, "read the repository and edit a separate checkout for this scheduled task",
+      "a model-proposed timer needs authority for both reading and local editing");
+  }
+  return write;
+}
+
 export interface ApprovalSpec {
   effectCategory: EffectCategory;
   operationDigest: string;

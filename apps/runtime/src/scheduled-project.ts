@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import type { TaskRecord } from "@clarkcant/contracts";
-import { decideExecution, executionIntentOf, getCapability, readExecutionPolicy } from "@clarkcant/core";
+import { decideScheduledEdit, getCapability, readExecutionPolicy } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, inspectionGit } from "@clarkcant/project-work";
 import { getPersistentIntent, getSignalDelivery, oneRow } from "@clarkcant/storage";
 
@@ -16,6 +16,7 @@ export type ScheduledWait = "scope" | "project" | "model" | "loading" | "busy" |
 /** Checks safe to repeat without a provider request or a write to the project. */
 export function scheduledProjectWait(
   deps: TaskDispatcherDeps, task: TaskRecord, phase: "pending" | "started", launch?: WorkerModelLaunch,
+  admission?: "policy" | "granted",
 ): ScheduledWait | undefined {
   const { conductor, scheduledProjects: projects, workerModel } = deps;
   const { db, nodeId } = conductor;
@@ -24,12 +25,9 @@ export function scheduledProjectWait(
     const path = owner && scheduledProjectScope(conductor, task, owner, phase);
     if (!owner || !path || !projects || !deps.worktreesDir || !deps.allowedDataClasses) return "scope";
     const policy = readExecutionPolicy(conductor, owner);
-    const intent = executionIntentOf(task.origin);
     const operationDigest = `sha256:task-effect:${task.taskId}:${CONTROLLED_CODE_TASK.ref}`;
-    if (decideExecution({ policy, action: { kind: "effect", category: "read", operationDigest }, intent }).kind !== "execute" ||
-        decideExecution({ policy, action: { kind: "effect", category: "local-write", operationDigest }, intent }).kind === "deny") {
-      return "policy";
-    }
+    const decision = decideScheduledEdit(policy, operationDigest);
+    if (decision.kind === "deny" || (admission === "policy" && decision.kind === "ask")) return "policy";
     const project = findProjectAtPath(projects, path);
     if (!project || project.path !== path || !ownsReadmeProject(projects, path) ||
         !lstatSync(join(path, ".git"), { throwIfNoEntry: false })?.isDirectory() ||
