@@ -1066,6 +1066,9 @@ export function useBlockActions({
           read: (taskId, binding, signal) => binding.conversationId === conversationId
             ? client.reviewReadme(taskId, binding, signal)
             : Promise.resolve({ status: "unavailable" }),
+          preview: (taskId, binding, signal) => binding.conversationId === conversationId
+            ? client.previewReadme(taskId, binding, signal)
+            : Promise.resolve(undefined),
           undo: (taskId, binding, signal) => binding.conversationId === conversationId
             ? client.undoReadme(taskId, binding, signal)
             : Promise.resolve({ status: "unavailable" }),

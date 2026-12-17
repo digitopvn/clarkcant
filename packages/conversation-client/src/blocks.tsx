@@ -51,6 +51,7 @@ import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
 import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
+import { ReadmePreview, type ReadmePreviewReader } from "./readme-preview.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "./i18n/messages.ts";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
 
@@ -678,7 +679,12 @@ export interface BlockActions extends ModelPickerPort {
   /** What the node said about each stop request, keyed by task id. */
   taskStop?: Readonly<Record<string, TaskStopState>>;
   /** Only available while the displayed timeline belongs to the active conversation. */
-  readmeReview?: { conversationId: string; read: GatewayClient["reviewReadme"]; undo: GatewayClient["undoReadme"] };
+  readmeReview?: {
+    conversationId: string;
+    read: GatewayClient["reviewReadme"];
+    preview?: GatewayClient["previewReadme"];
+    undo: GatewayClient["undoReadme"];
+  };
   /**
    * Open an artifact from the snapshot of it in the transcript.
    *
@@ -1748,14 +1754,24 @@ function ReadmeReview({
     }
   }
 
-  return <ReadmeReviewView review={review} onPress={press} t={t} locale={locale} />;
+  const preview = actions.preview;
+  return (
+    <ReadmeReviewView
+      review={review}
+      onPress={press}
+      onPreview={preview && ((signal) => preview(taskId, binding, signal))}
+      t={t}
+      locale={locale}
+    />
+  );
 }
 
 export function ReadmeReviewView({
-  review, onPress, t, locale,
+  review, onPress, onPreview, t, locale,
 }: {
   review: ReviewState;
   onPress: (action: "read" | "undo") => void;
+  onPreview?: ReadmePreviewReader | undefined;
   t: (key: MessageKey) => string;
   locale: string;
 }): ReactElement {
@@ -1788,6 +1804,9 @@ export function ReadmeReviewView({
           >
             {t("blocks.readmeReview.undo")}
           </button>
+        )}
+        {review.status === "current" && onPreview && !review.card.truncated && review.card.files.length > 1 && (
+          <ReadmePreview key={review.card.updatedAt} review={review} read={onPreview} t={t} />
         )}
         <LiveNote phase={phase}>
           {review.status === "current"

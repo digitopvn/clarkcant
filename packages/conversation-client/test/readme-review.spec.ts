@@ -2,10 +2,11 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { readmeReviewBindingSchema, readmeReviewResponseSchema } from "@clarkcant/contracts";
+import { digestSchema, readmeReviewBindingSchema, readmeReviewResponseSchema } from "@clarkcant/contracts";
 import { GatewayClient } from "../src/api.ts";
 import { type BlockActions, CodeDiffCardBlock, ReadmeReviewView, TaskSummaryCardBlock, renderBlock } from "../src/blocks.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
+import { reviewedImages } from "../src/readme-preview.tsx";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { findAll } from "./block-helpers.ts";
 
@@ -68,6 +69,7 @@ function session(answer: unknown = current) {
 function view(review: ComponentProps<typeof ReadmeReviewView>["review"], locale: "en" | "vi" = "en") {
   return renderToStaticMarkup(createElement(ReadmeReviewView, {
     review, locale, t: (key) => CATALOGS[locale][key], onPress: () => { throw new Error("render must not act"); },
+    onPreview: () => { throw new Error("render must not read images"); },
   }));
 }
 
@@ -77,7 +79,7 @@ describe("reviewing a recorded README draft", () => {
     const { html } = draw(summary);
     expect(html).toContain('data-readme-review="idle" aria-disabled="false">Review README changes</button>');
     expect(html).toContain('role="status" aria-live="polite"');
-    expect(html).not.toMatch(/data-readme-undo|code-diff|sha256:|run_draft|\/tasks\/|href=/u);
+    expect(html).not.toMatch(/data-readme-undo|data-readme-preview|code-diff|sha256:|run_draft|\/tasks\/|href=/u);
     expect(draw(summary, "conv_one", "conv_one", "vi").html).toContain("Xem thay đổi trong README");
     expect(requests).toHaveLength(0);
   });
@@ -95,6 +97,7 @@ describe("reviewing a recorded README draft", () => {
     const other = draw(summary, "conv_two");
     expect(other.html).not.toContain("data-readme-review");
     expect(await other.actions.readmeReview?.read(summary.taskId, binding)).toEqual({ status: "unavailable" });
+    expect(await other.actions.readmeReview?.preview?.(summary.taskId, binding, new AbortController().signal)).toBeUndefined();
     expect(await other.actions.readmeReview?.undo(summary.taskId, binding)).toEqual({ status: "unavailable" });
     expect(requests).toHaveLength(0);
   });
@@ -157,6 +160,65 @@ describe("reviewing a recorded README draft", () => {
     await expect(session({ ...current, status: "stale" }).client.reviewReadme(summary.taskId, binding)).rejects.toThrow();
   });
 
+  it("offers a closed preview only for the complete current review and keeps the diff and Undo available", () => {
+    const review = readmeReviewResponseSchema.parse({ ...current, undoAvailable: true });
+    const english = view(review);
+    expect(english).toContain('data-readme-preview="closed" aria-expanded="false">Preview README images</button>');
+    expect(english).toContain('data-readme-undo="true"');
+    expect(english).toContain('data-diff-keyboard="true"');
+    expect(english).not.toMatch(/<img|blob:|\/attachments\//u);
+    expect(view(review, "vi")).toContain('aria-expanded="false">Xem trước ảnh trong README</button>');
+    expect(view(readmeReviewResponseSchema.parse(current))).toContain('data-readme-preview="closed"');
+    for (const card of [
+      { ...current.card, truncated: true },
+      { ...current.card, files: current.card.files.slice(0, 1) },
+    ]) expect(view(readmeReviewResponseSchema.parse({ ...current, card }))).not.toContain("data-readme-preview");
+  });
+
+  it("sends a fresh cancelable request for each preview and stops before reading images when unavailable", async () => {
+    const { draw, requests } = session({ version: 1, status: "unavailable" });
+    const preview = draw(summary).actions.readmeReview!.preview!;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const controller = new AbortController();
+      const result = preview(summary.taskId, binding, controller.signal);
+      expect(requests).toHaveLength(attempt);
+      const request = requests.at(-1)!;
+      expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_draft/readme-preview");
+      expect(request.method).toBe("POST");
+      expect(request.cache).toBe("no-store");
+      expect(request.headers.get("authorization")).toBe("Bearer test");
+      expect(await request.json()).toEqual(binding);
+      expect(await result).toBeUndefined();
+      expect(request.signal.aborted).toBe(false);
+      controller.abort();
+      expect(request.signal.aborted).toBe(true);
+    }
+    expect(requests).toHaveLength(2);
+  });
+
+  it("accepts only the complete gallery in the order of the reviewed PNG paths and for the same diff", () => {
+    const review = readmeReviewResponseSchema.parse({
+      ...current,
+      card: { ...current.card, files: [...current.card.files, { path: "guide.png", additions: 0, deletions: 0, hunks: [] }] },
+    });
+    if (review.status !== "current") throw new Error("missing review snapshot");
+    const png = (data: string) => new Blob([Buffer.from(data, "base64")], { type: "image/png" });
+    const images = [
+      { path: "images/screen.png", alt: "Trang chủ",
+        blob: png("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=") },
+      { path: "guide.png", alt: "Getting started",
+        blob: png("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==") },
+    ];
+    const answer = { digest: binding.digest, images };
+    expect(reviewedImages(review, answer)).toEqual(images);
+    expect(reviewedImages({ ...review, card: { ...review.card, truncated: true } }, answer)).toBeUndefined();
+    expect(reviewedImages({ ...review, digest: digestSchema.parse(`sha256:${"b".repeat(64)}`) }, answer)).toBeUndefined();
+    expect(reviewedImages(review, undefined)).toBeUndefined();
+    for (const changed of [[], images.slice(1), [...images].reverse(), [images[0]!, images[0]!], [...images, ...images]]) {
+      expect(reviewedImages(review, { ...answer, images: changed })).toBeUndefined();
+    }
+  });
+
   it("offers Undo only for an explicitly reversible, current draft in both languages", () => {
     for (const draft of [current, { ...current, undoAvailable: false }]) {
       const html = view(readmeReviewResponseSchema.parse(draft));
@@ -176,7 +238,7 @@ describe("reviewing a recorded README draft", () => {
       { status: "undone", digest: binding.digest },
     ] as const) {
       const html = view(review);
-      expect(html).not.toMatch(/data-readme-undo|data-diff-keyboard|Previous line|No files were changed/u);
+      expect(html).not.toMatch(/data-readme-undo|data-readme-preview|data-diff-keyboard|Previous line|No files were changed/u);
       if (review.status !== "sending") expect(html).toContain('aria-disabled="false">Check README again</button>');
       expect(html.includes("Restored the README")).toBe(review.status === "undone");
       expect(view(review, "vi").includes("Đã khôi phục README")).toBe(review.status === "undone");
