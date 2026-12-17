@@ -162,6 +162,58 @@ describe("sending a website review request", () => {
     await sending;
   });
 
+  it("edits only the open review, preserving the draft's files and leaving the message stream alone", async () => {
+    const { render, draft, dispatched, notices, messages, streams } = harness([READY]);
+    const edits: string[] = [];
+    draft.value = "Bỏ ảnh chụp màn hình thứ hai.";
+    const sent = render().send(draft.value, { editWebsiteReview: (edit) => { edits.push(edit); return true; } });
+    streams[0]?.();
+    await sent;
+    expect(edits).toEqual(["omit-second"]);
+    expect(messages).toEqual([]);
+    expect(dispatched).toEqual([]);
+    expect(notices).toEqual(["blocks.website.omitted"]);
+    expect(draft.value).toBe("");
+  });
+
+  it.each(["Swap the screenshots.", "Remove screenshot 3.", "Undo screenshot edit."])("keeps a refused edit in the draft for %s", async (text) => {
+    const { render, draft, messages, streams, notices } = harness([]);
+    draft.value = text;
+    const edits: string[] = [];
+    const sent = render().send(text, { editWebsiteReview: (edit) => { edits.push(edit); return false; } });
+    streams[0]?.();
+    await sent;
+    expect(edits.length).toBe(text.includes("3") ? 0 : 1);
+    expect(messages).toEqual([]);
+    expect(draft.value).toBe(text);
+    expect(notices).toEqual(["blocks.website.editUnavailable"]);
+  });
+
+  it.each(["Remove screenshots from the README.", "Remove screenshot.png from the README."])(
+    "sends %s normally even with a screenshot preview", async (text) => {
+    const { render, streams, messages } = harness([]);
+    const edits: string[] = [];
+    const sending = render().send(text, {
+      editWebsiteReview: (edit) => { edits.push(edit); return true; },
+    });
+    streams[0]?.();
+    await sending;
+    expect(edits).toEqual([]);
+    expect(messages).toHaveLength(1);
+  });
+
+  it("does not let a surface edit a screenshot selection", async () => {
+    const { render, streams, messages } = harness([]);
+    const edits: string[] = [];
+    const sending = render().send("Swap the screenshots.", {
+      references: [], editWebsiteReview: (edit) => { edits.push(edit); return true; },
+    });
+    streams[0]?.();
+    await sending;
+    expect(edits).toEqual([]);
+    expect(messages).toHaveLength(1);
+  });
+
   it("keeps the draft and its attachments when the review button sends its own request", async () => {
     const { render, streams, messages, dispatched, draft } = harness([READY]);
     draft.value = "keep writing";

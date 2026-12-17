@@ -340,6 +340,7 @@ export function Conversation({
     setVoiceOpen,
     selectedFiles,
     websiteReview,
+    websiteEdit,
     openVoiceWithFiles,
     compactSurface,
     openVoice,
@@ -702,7 +703,10 @@ export function Conversation({
           setDraft={setDraft}
           placeholder={placeholder}
           busy={busy || actionRunning}
-          onSubmit={() => void send(draft, { readWebsiteReview: () => websiteReviews.capture()?.review })}
+          onSubmit={() => void send(draft, {
+            readWebsiteReview: () => websiteReviews.capture()?.review,
+            editWebsiteReview: (edit) => websiteReviews.captureEdit()?.apply(edit) ?? false,
+          })}
           onStop={() => {
             stopConversation();
             // Back to where the next message is written: the Stop button turns back into Send, which is disabled
@@ -854,6 +858,7 @@ export function Conversation({
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
           {...(websiteReview && { websiteReview })}
+          {...(websiteEdit && { websiteEdit })}
           {...(selectedFiles === undefined ? {} : {
             selectedFiles,
             onAttachmentsUsed: (attachmentIds: readonly string[]) =>

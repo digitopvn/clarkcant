@@ -42,12 +42,13 @@ interface Frame {
  * a stub never sends.
  */
 function harness(attachmentSelectionVersion?: number, {
-  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, sampleRate = 16000, autoEchoPicks = true,
+  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, sampleRate = 16000, autoEchoPicks = true,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
   attachmentPickVersion?: number | undefined;
   websiteReviewVersion?: number | undefined;
+  websiteEditVersion?: number | undefined;
   sampleRate?: number;
   autoEchoPicks?: boolean;
 } = {}): {
@@ -119,7 +120,8 @@ function harness(attachmentSelectionVersion?: number, {
         // made the first version of this harness hang.
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
-            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, websiteReviewVersion,
+            type: "ready", willRecord: false, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
+            websiteReviewVersion, websiteEditVersion,
           }) });
         });
       }
@@ -184,7 +186,7 @@ function harness(attachmentSelectionVersion?: number, {
 
 async function open(
   h: ReturnType<typeof harness>,
-  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "signal" | "mediaDevices"> = {},
+  options: Pick<StartVoiceSessionOptions, "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "websiteReview" | "websiteEdit" | "signal" | "mediaDevices"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -214,6 +216,148 @@ describe("the website review at voice open", () => {
   });
   const conversationId = review.conversationId;
   const freeze = JSON.stringify({ type: "freeze-website-review", requestId: "request_1" });
+  const requestId = "edit_1";
+  const revision = review.revision;
+  const freezeEdit = JSON.stringify({ type: "freeze-website-edit", requestId });
+  const request = { type: "apply-website-edit", requestId, revision, edit: "swap" };
+  const bothVersions = { websiteReviewVersion: 1, websiteEditVersion: 1 };
+
+  it.each(["swap", "omit-first", "omit-second", "undo"])("applies %s once, only after checking the opening view twice", async (edit) => {
+    const h = harness(undefined, bothVersions);
+    const current = vi.fn(() => true);
+    const apply = vi.fn(() => true);
+    const websiteReview = edit === "undo" ? undefined : { review, current };
+    const session = await open(h, {
+      conversationId, ...(websiteReview && { websiteReview }), websiteEdit: { revision, current, apply },
+    });
+    for (const final of [false, true]) h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "Swap screenshots", final }));
+    expect(h.sent).toEqual([{
+      type: "auth", token: "a-token", playbackVersion: 1, conversationId,
+      ...(websiteReview && { websiteReview: review }), websiteEdit: { version: 1, revision },
+    }]);
+    expect(current).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    h.deliver(freezeEdit);
+    expect(apply).not.toHaveBeenCalled();
+    h.deliver(JSON.stringify({ ...request, edit }));
+    h.deliver(JSON.stringify({ ...request, edit }));
+    expect(h.sent.slice(1)).toEqual([
+      { type: "website-edit-current", requestId, current: true },
+      { type: "website-edit-result", requestId, applied: true },
+      { type: "website-edit-result", requestId, applied: false },
+    ]);
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenCalledExactlyOnceWith(edit);
+    await session.end();
+  });
+
+  it("ignores unsolicited edit frames without preventing a review-only session from confirming a retake", async () => {
+    const h = harness(undefined, bothVersions);
+    const session = await open(h, { conversationId, websiteReview: { review, current: () => true } });
+    h.deliver(freezeEdit);
+    h.deliver(JSON.stringify(request));
+    h.deliver(freeze);
+    expect(h.sent.slice(1)).toEqual([{ type: "website-review-current", requestId: "request_1", current: true }]);
+    await session.end();
+  });
+
+  it.each(["edit", "retake"])("consumes both opening options on the first %s freeze", async (first) => {
+    const h = harness(undefined, bothVersions);
+    const current = () => true;
+    const apply = vi.fn(() => true);
+    const session = await open(h, { conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply } });
+    h.deliver(first === "edit" ? freezeEdit : freeze);
+    h.deliver(first === "edit" ? freeze : freezeEdit);
+    expect(h.sent.slice(1)).toMatchObject([{ current: true }, { current: false }]);
+    h.deliver(JSON.stringify(request));
+    expect(apply).not.toHaveBeenCalled();
+    await session.end();
+  });
+
+  it.each([
+    { requestId: "another" }, { revision: "new" }, { edit: "delete" }, { url: "https://example.com" }, { requestId: 42 },
+  ])("rejects a mismatched or malformed edit %j and a later replay", async (changes) => {
+    const h = harness(undefined, bothVersions);
+    const apply = vi.fn(() => true);
+    const session = await open(h, { conversationId, websiteEdit: { revision, current: () => true, apply } });
+    h.deliver(freezeEdit);
+    h.deliver(JSON.stringify({ ...request, ...changes }));
+    const id = "requestId" in changes ? changes.requestId : requestId;
+    expect(h.sent.slice(2)).toEqual(typeof id === "string" ? [{ type: "website-edit-result", requestId: id, applied: false }] : []);
+    h.deliver(JSON.stringify(request));
+    expect(apply).not.toHaveBeenCalled();
+    expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, applied: false });
+    await session.end();
+  });
+
+  it.each(["no freeze", "malformed freeze", "stale at freeze", "changed", "muted", "dismissed", "expired", "refused"])(
+    "does not confirm an unavailable edit (%s)", async (reason) => {
+      const h = harness(undefined, bothVersions);
+      const controller = new AbortController();
+      let current = reason !== "stale at freeze";
+      const apply = vi.fn(() => false);
+      const session = await open(h, { conversationId, signal: controller.signal, websiteEdit: { revision, current: () => current, apply } });
+      const now = vi.spyOn(performance, "now").mockReturnValue(100);
+      try {
+        if (reason === "malformed freeze") h.deliver(JSON.stringify({ type: "freeze-website-edit", requestId, edit: "swap" }));
+        if (reason !== "no freeze") h.deliver(freezeEdit);
+        if (reason === "stale at freeze" || reason === "malformed freeze") {
+          expect(h.sent.at(-1)).toEqual({ type: "website-edit-current", requestId, current: false });
+        }
+        current = reason !== "changed";
+        if (reason === "muted") { session.setMuted(true); session.setMuted(false); }
+        if (reason === "dismissed") controller.abort();
+        if (reason === "expired") now.mockReturnValue(2100);
+        h.deliver(JSON.stringify(request));
+      } finally {
+        now.mockRestore();
+      }
+      expect(apply).toHaveBeenCalledTimes(reason === "refused" ? 1 : 0);
+      expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, applied: false });
+      await session.end();
+    },
+  );
+
+  it("cannot apply an edit in flight when End has stopped capture", async () => {
+    const h = harness(undefined, { autoEnd: false, websiteEditVersion: 1 });
+    const apply = vi.fn(() => true);
+    const session = await open(h, { conversationId, websiteEdit: { revision, current: () => true, apply } });
+    h.deliver(freezeEdit);
+    const ending = session.end();
+    h.deliver(JSON.stringify(request));
+    expect(apply).not.toHaveBeenCalled();
+    expect(h.sent.at(-1)).toEqual({ type: "end" });
+    h.deliver(JSON.stringify({ type: "ended", recordedMessages: 0 }));
+    await ending;
+  });
+
+  it.each([undefined, 2])("keeps voice and retakes usable without negotiating edits (got %s)", async (websiteEditVersion) => {
+    const h = harness(undefined, { websiteReviewVersion: 1, websiteEditVersion });
+    const apply = vi.fn(() => true);
+    const current = () => true;
+    const unsupported = vi.fn();
+    const session = await open(h, {
+      conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply },
+    }, { onWebsiteEditUnavailable: unsupported });
+    expect(unsupported).toHaveBeenCalledOnce();
+    h.deliver(freezeEdit);
+    h.deliver(JSON.stringify(request));
+    expect(apply).not.toHaveBeenCalled();
+    h.deliver(freeze);
+    expect(h.sent.slice(1)).toEqual([{ type: "website-review-current", requestId: "request_1", current: true }]);
+    await session.end();
+  });
+
+  it("rejects an unbound edit, a different revision or simultaneous file selection before auth", async () => {
+    const h = harness(1, bothVersions);
+    const websiteEdit = { revision, current: () => true, apply: () => true };
+    await expect(open(h, { websiteEdit })).rejects.toThrow();
+    await expect(open(h, { conversationId, websiteEdit: { ...websiteEdit, revision: "" } })).rejects.toThrow();
+    await expect(open(h, { conversationId, websiteEdit, websiteReview: { review: { ...review, revision: "other" }, current: () => true } })).rejects.toThrow();
+    await expect(open(h, { conversationId, websiteEdit, attachmentIds: ["att_one"] })).rejects.toThrow();
+    await expect(open(h, { conversationId, websiteEdit, attachmentIds: ["att_one", "att_two"], pickWhileSpeaking: true })).rejects.toThrow();
+    expect(h.sent).toEqual([]);
+  });
 
   it("sends only the opening review, then confirms it once and only on a freeze request", async () => {
     const h = harness(undefined, { websiteReviewVersion: 1 });

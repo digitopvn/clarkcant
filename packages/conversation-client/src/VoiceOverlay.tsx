@@ -12,7 +12,7 @@ import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
-import type { WebsiteReviewSelection } from "./website-reviews.ts";
+import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * Voice, as its own screen.
@@ -99,6 +99,25 @@ export function foldTranscriptUpdate(
   return [...current, update];
 }
 
+/** Keep the live region mounted between replies. An interim or a new request clears the prior outcome. */
+export function VoiceReviewOutcome({ latest, problem, nativeCollapsed }: {
+  latest: VoiceTranscriptUpdate | undefined;
+  problem: string | undefined;
+  nativeCollapsed?: boolean;
+}): ReactElement {
+  const message = problem ?? (latest?.role === "assistant" && latest.final ? latest.text : undefined);
+  return (
+    <p
+      className={nativeCollapsed ? "cc-sr-only" : "cc-voice-review-outcome"}
+      role="status"
+      aria-atomic="true"
+      tabIndex={message && !nativeCollapsed ? 0 : undefined}
+    >
+      {message}
+    </p>
+  );
+}
+
 type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
 
 function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
@@ -164,6 +183,7 @@ export interface VoiceOverlayProps {
   /** The files chosen at open, independent of later changes in the composer. */
   selectedFiles?: VoiceFiles;
   websiteReview?: WebsiteReviewSelection;
+  websiteEdit?: WebsiteEditSelection;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
@@ -229,6 +249,7 @@ export function VoiceOverlay({
   conversationId,
   selectedFiles,
   websiteReview,
+  websiteEdit,
   onAttachmentsUsed,
   onClose,
   onAnswered,
@@ -257,7 +278,7 @@ export function VoiceOverlay({
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
   // A full-screen voice surface or a native Orb hides the review. Restoring it cannot revive a spoken reference.
-  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview);
+  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview || !!websiteEdit);
   const reviewCovered = useRef(false);
   const nativeCollapsed = onRestoreWindow !== undefined;
   const collapsed = minimized || nativeCollapsed;
@@ -277,6 +298,7 @@ export function VoiceOverlay({
    */
   const [needsKey, setNeedsKey] = useState<string | undefined>(undefined);
   const [keyDraft, setKeyDraft] = useState("");
+  const [editUnavailable, setEditUnavailable] = useState(false);
   const [keyStatus, setKeyStatus] = useState<string | undefined>(undefined);
   /**
    * A sentence the agent could not answer.
@@ -356,8 +378,12 @@ export function VoiceOverlay({
         ...(websiteReview && !selectedFiles && {
           websiteReview: { review: websiteReview.review, current: () => !reviewCovered.current && websiteReview.current() },
         }),
+        ...(websiteEdit && !selectedFiles && {
+          websiteEdit: { ...websiteEdit, current: () => !reviewCovered.current && websiteEdit.current() },
+        }),
         events: {
           onState: setState,
+          onWebsiteEditUnavailable: () => setEditUnavailable(true),
           onPicksFrozen: () => setPicksFrozen(true),
           onAttachmentsUsed: (attachmentIds) => {
             // The receipt only clears the original chip ids, even when the overlay has just closed.
@@ -475,6 +501,7 @@ export function VoiceOverlay({
     : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
+  const compactReview = collapsed && !!websiteEdit;
 
   if (client === undefined) {
     return (
@@ -622,6 +649,7 @@ export function VoiceOverlay({
               </button>
             </form>
           )}
+          {editUnavailable && !compactReview && <p role="status">{t("voice.editUnavailable")}</p>}
           {keyStatus !== undefined && (
             <p className="cc-freshness" data-voice-key-status="true">
               {keyStatus}
@@ -639,7 +667,7 @@ export function VoiceOverlay({
               “{latestUser.text === "" ? "…" : latestUser.text}”
             </p>
           )}
-          {problem === undefined && latestAgent !== undefined && (
+          {!compactReview && problem === undefined && latestAgent !== undefined && (
             <p className="cc-voice-transcript-agent" data-voice-transcript-agent="true">
               {latestAgent.text}
             </p>
@@ -664,6 +692,13 @@ export function VoiceOverlay({
           )}
         </div>
 
+        {compactReview && (
+          <VoiceReviewOutcome
+            latest={utterances.at(-1)}
+            problem={problem ?? answerProblem ?? (editUnavailable && !utterances.length ? t("voice.editUnavailable") : undefined)}
+            nativeCollapsed={nativeCollapsed}
+          />
+        )}
         <footer className="cc-voice-controls">
           <button
             type="button"
@@ -719,7 +754,7 @@ export function VoiceOverlay({
             }}
           >
             <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
-            {t("voice.typeInstead")}
+            <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
           </button>
         </footer>
       </section>

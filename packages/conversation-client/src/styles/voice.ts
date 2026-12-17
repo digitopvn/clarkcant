@@ -79,6 +79,20 @@ export const VOICE_CSS = `
   /* Icon buttons are narrower than labelled ones, and the row still has to hold three of them. */
   flex-wrap: nowrap;
 }
+/* Move the waveform next to the mic state to leave room for the final reply in the same bar. */
+.cc-voice:has(> .cc-voice-review-outcome:not(:empty)) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: var(--cc-space-xs);
+  & .cc-voice-head { gap: var(--cc-space-sm); padding-inline-end: 0; }
+  & .cc-voice-status { max-width: none; }
+  & .cc-voice-body { padding-block: var(--cc-space-sm) 0; }
+  & .cc-voice-controls { grid-column: 1 / -1; gap: var(--cc-space-sm); }
+  & .cc-voice-action-icon { width: 44px; height: 44px; }
+}
+.cc-voice-review-outcome {
+  grid-column: 1 / -1; margin: 0 var(--cc-space-md); text-align: center;
+  font-size: var(--cc-text-body-sm); line-height: 1.35; overflow-wrap: anywhere;
+  max-block-size: 3lh; overflow: auto; scrollbar-width: thin;
+}
 .cc-voice {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   background: var(--cc-canvas); color: var(--cc-text);

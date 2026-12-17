@@ -4,7 +4,7 @@ import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
 import { desktopBridge } from "./desktop-compact.ts";
 import type { MessageKey } from "./i18n/messages.ts";
-import type { WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
+import type { WebsiteEditSelection, WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /** How often the conversation is re-read while a spoken turn runs, at most. */
 const VOICE_REFRESH_INTERVAL_MS = 400;
@@ -22,6 +22,7 @@ export interface VoiceSessionState {
   setVoiceOpen: (open: boolean) => void;
   selectedFiles: VoiceAttachments | undefined;
   websiteReview: WebsiteReviewSelection | undefined;
+  websiteEdit: WebsiteEditSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
    * The browser-only voice bar preview. Desktop presentation never starts capture.
@@ -78,7 +79,11 @@ export function useVoiceSession({
 }: VoiceSessionDeps): VoiceSessionState {
   // The selection belongs to this opening only. Closing or leaving its conversation discards it.
   const [voice, setVoice] = useState<{
-    client: GatewayClient; conversationId: string; files?: VoiceAttachments; websiteReview?: WebsiteReviewSelection;
+    client: GatewayClient;
+    conversationId: string;
+    files?: VoiceAttachments;
+    websiteReview?: WebsiteReviewSelection;
+    websiteEdit?: WebsiteEditSelection;
   }>();
   // Home clears the visible conversation while ordinary voice finishes its read-back.
   // A file grant ends immediately on leaving the conversation that owns the files.
@@ -89,7 +94,10 @@ export function useVoiceSession({
     else if (conversationId !== undefined) {
       // Read at the opening gesture, before React mounts the overlay or microphone permission can delay capture.
       const websiteReview = websiteReviews?.capture();
-      setVoice((current) => current ?? { client, conversationId, ...(websiteReview && { websiteReview }) });
+      const websiteEdit = websiteReviews?.captureEdit();
+      setVoice((current) => current ?? {
+        client, conversationId, ...(websiteReview && { websiteReview }), ...(websiteEdit && { websiteEdit }),
+      });
     }
   }, [client, conversationId, websiteReviews]);
   const openVoiceWithFiles = (files: VoiceAttachments): void => {
@@ -162,7 +170,8 @@ export function useVoiceSession({
   }, [compactSurface, openVoice]);
 
   return {
-    voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files, websiteReview: voice?.websiteReview,
+    voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files,
+    websiteReview: voice?.websiteReview, websiteEdit: voice?.websiteEdit,
     openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
   };
 }

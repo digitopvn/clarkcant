@@ -52,6 +52,7 @@ const REVIEW = {
     { slot: "overview", digest: `sha256:${"b".repeat(64)}` },
   ],
 };
+const EDIT = { version: 1, revision: REVIEW.revision };
 
 let counter = 0;
 function buildDeps() {
@@ -633,6 +634,48 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   });
 
+  it("preserves a selected file when a screenshot edit is unavailable", async () => {
+    const ref = await upload("notes.txt");
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW, websiteEdit: EDIT,
+      attachmentSelection: { version: 1, attachmentIds: [ref.attachmentId] } });
+    expect(await client.control("ready")).not.toHaveProperty("control.websiteEditVersion");
+    await sayAndWait(client, "Swap the screenshots.");
+    expect(spokenTurns()).toEqual([]);
+    expect(receipts(client)).toHaveLength(0);
+    expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-edit")).toBe(false);
+    await sayAndWait(client, "Read my file");
+    expect(spokenTurns()).toEqual([{ text: "Read my file", refs: [ref] }]);
+  });
+
+  it("keeps voice available to answer an open question without accepting a screenshot edit", async () => {
+    const questions = interactionDepsFor(services, CONVERSATION);
+    const asked = createQuestion(questions, { kind: "text", question: "Which branch should I use?" });
+    if (!asked.ok) throw new Error(asked.message);
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW, websiteEdit: EDIT });
+    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 1, websiteReviewVersion: 1 } });
+    await sayAndWait(client, "Swap the screenshots.");
+    expect(pendingForConversation(questions)).toMatchObject([{ questionId: asked.interaction.questionId, status: "waiting" }]);
+    expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-edit")).toBe(false);
+    await sayAndWait(client, "Use the main branch.");
+    expect(pendingForConversation(questions)).toEqual([]);
+  });
+
+  it("negotiates the screenshot edit protocol while a pending approval prevents an edit", async () => {
+    waitForApproval();
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW, websiteEdit: EDIT });
+    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 1 } });
+    clock = instantSchema.parse("2026-09-17T03:16:00.000Z");
+    await sayAndWait(client, "Swap the screenshots.");
+    expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-edit")).toBe(false);
+    expect(boundReviews).toEqual([]);
+  });
+
   it("does not use a review if an approval opens while the page is checking it", async () => {
     const client = connect(url);
     await client.opened;
@@ -835,13 +878,16 @@ afterEach(async () => {
 
 describe("a spoken website review request", () => {
   const command = "Retake screenshot 1.";
-  async function openReview(websiteReview: unknown = REVIEW, machine = false) {
+  async function openReview(auth: Control = { websiteReview: REVIEW }, machine = false, locale: "en" | "vi" = "en") {
     const adapter = new FakeAdapter();
     const voiceLiveUtterance: VoiceGatewayOptions["voiceLiveUtterance"] = {};
     const requests: { text: string; websiteReview: WebsiteReview | undefined }[] = [];
+    const commands: string[] = [];
     context = await startGateway(() => "credential", adapter, {
       voiceLiveUtterance,
       utteranceSettleMs: 10,
+      speechLocale: () => locale,
+      resolveAppIntent: ({ text }) => { commands.push(text); return { kind: "none" }; },
       answer: async ({ text, websiteReview }) => {
         requests.push({ text, websiteReview });
         return { reply: `reply ${requests.length}`, recordedMessages: 0 };
@@ -849,7 +895,7 @@ describe("a spoken website review request", () => {
     });
     const client = connect(context.url, machine ? { "x-clarkcant-surface": "relay" } : undefined);
     await client.opened;
-    client.send({ type: "auth", token: TOKEN, conversationId: CONVERSATION, websiteReview });
+    client.send({ type: "auth", token: TOKEN, conversationId: CONVERSATION, ...auth });
     const ready = await client.control("ready");
     const freezes = () => client.received.filter((x) => !x.binary && x.control["type"] === "freeze-website-review");
     const freeze = async () => {
@@ -859,7 +905,7 @@ describe("a spoken website review request", () => {
       return { type: "website-review-current", requestId: frame.control["requestId"], current: true };
     };
     const answered = (n: number) => client.waitFor((x) => !x.binary && x.control["text"] === `reply ${n}`, "reply");
-    return { adapter, client, requests, ready, freezes, freeze, answered, deps: context.deps, voiceLiveUtterance };
+    return { adapter, client, requests, commands, ready, freezes, freeze, answered, deps: context.deps, voiceLiveUtterance };
   }
 
   it.each([
@@ -888,7 +934,7 @@ describe("a spoken website review request", () => {
   });
 
   it.each(["machine", "injected", "ambiguous"])("keeps a %s dashboard retry unbound", async (source) => {
-    const { adapter, requests, freezes, answered, voiceLiveUtterance } = await openReview(REVIEW, source === "machine");
+    const { adapter, requests, freezes, answered, voiceLiveUtterance } = await openReview({ websiteReview: REVIEW }, source === "machine");
     const text = source === "ambiguous" ? "Retry the dashboard screenshot and publish it." : "Retry the dashboard screenshot.";
     if (source === "injected") voiceLiveUtterance.sendUserText!(text);
     else sayFor(adapter, text);
@@ -923,7 +969,7 @@ describe("a spoken website review request", () => {
     "never offers a target for an ineligible opening (%s)", async (reason) => {
       const review = reason === "other conversation" ? { ...REVIEW, conversationId: "conv_elsewhere" }
         : reason === "malformed" ? { ...REVIEW, shots: [REVIEW.shots[0], REVIEW.shots[0]] } : REVIEW;
-      const { adapter, requests, freezes, answered } = await openReview(review, reason === "machine");
+      const { adapter, requests, freezes, answered } = await openReview({ websiteReview: review }, reason === "machine");
       sayFor(adapter, reason === "unrelated" ? "Hello" : reason === "ambiguous" ? "Retake screenshot 3." : command);
       await answered(1);
       sayFor(adapter, command);
@@ -964,6 +1010,148 @@ describe("a spoken website review request", () => {
     await client.closed;
     expect(requests).toEqual([]);
   });
+
+  const both = { websiteReview: REVIEW, websiteEdit: EDIT };
+  const swap = "Swap the screenshots.";
+  async function openEdit(auth: Control = both, machine = false, locale: "en" | "vi" = "en") {
+    const session = await openReview(auth, machine, locale);
+    const { client } = session;
+    const frames = (type: string) => client.received.filter((x) => !x.binary && x.control["type"] === type);
+    const editCheck = async () => {
+      const frame = await client.control("freeze-website-edit");
+      if (frame.binary) throw new Error("Expected an edit check");
+      expect(frame.control).toEqual({ type: "freeze-website-edit", requestId: expect.any(String) });
+      return { type: "website-edit-current", requestId: frame.control["requestId"], current: true };
+    };
+    const reply = async (start = 0) => {
+      const frame = await client.waitFor((x) => !x.binary && x.control["role"] === "assistant" && x.control["final"] === true &&
+        client.received.indexOf(x) >= start, "spoken edit feedback");
+      if (frame.binary) throw new Error("Expected a transcript");
+      return frame.control["text"];
+    };
+    return { ...session, frames, editCheck, reply };
+  }
+
+  it.each(["Remove screenshots from the README.", "Swap the screenshots, in the README."])(
+    "keeps %s outside the preview", async (text) => {
+    const { adapter, requests, answered, frames } = await openEdit();
+    sayFor(adapter, text);
+    await answered(1);
+    expect(requests).toEqual([{ text, websiteReview: undefined }]);
+    expect(frames("freeze-website-edit")).toHaveLength(0);
+  });
+
+  it.each([
+    [swap, "swap", "en", "Swapped"],
+    ["Omit the first screenshot.", "omit-first", "en", "Omitted"],
+    ["Bỏ ảnh chụp màn hình thứ hai.", "omit-second", "vi", "Đã bỏ"],
+    ["Hoàn tác chỉnh sửa ảnh chụp màn hình.", "undo", "vi", "Đã hoàn tác"],
+  ] as const)("applies the spoken edit “%s” once and reports only the page's receipt", async (text, edit, locale, confirmation) => {
+    const { adapter, client, commands, requests, ready, frames, editCheck, reply, answered } =
+      await openEdit(edit === "undo" ? { websiteEdit: EDIT } : both, false, locale);
+    expect(ready).toMatchObject({ control: { websiteEditVersion: 1 } });
+    adapter.emitTranscript(text, "user");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(frames("freeze-website-edit")).toHaveLength(0);
+    adapter.emitTranscript("", "user", true);
+    const check = await editCheck();
+    const receipt = { type: "website-edit-result", requestId: check.requestId, applied: true };
+    client.send(receipt);
+    client.send(check);
+    const action = await client.control("apply-website-edit");
+    expect(action).toEqual({ binary: false, control: {
+      type: "apply-website-edit", requestId: check.requestId, revision: EDIT.revision, edit,
+    } });
+    expect(adapter.spoken).toEqual([]);
+    client.send(check);
+    client.send(receipt);
+    client.send(receipt);
+    expect(await reply()).toContain(confirmation);
+    expect(adapter.spoken).toHaveLength(1);
+    expect(commands).toEqual([]);
+    expect(requests).toEqual([]);
+    sayFor(adapter, command);
+    await answered(1);
+    expect(requests).toEqual([{ text: command, websiteReview: undefined }]);
+    expect(frames("apply-website-edit")).toHaveLength(1);
+  });
+
+  it.each([
+    ["mismatch", { ...both, websiteEdit: { ...EDIT, revision: "other" } }],
+    ["extra fields", { ...both, websiteEdit: { ...EDIT, edit: "swap" } }],
+    ["unsupported version", { ...both, websiteEdit: { ...EDIT, version: 2 } }],
+    ["other conversation", { ...both, websiteReview: { ...REVIEW, conversationId: "conv_other" } }],
+    ["missing conversation", { websiteEdit: EDIT, conversationId: "conv_unknown" }],
+    ["missing offer", { websiteReview: REVIEW }],
+    ["machine", both],
+    ["standalone", { websiteEdit: EDIT }],
+    ["injected", both],
+    ["ambiguous", both],
+    ["retake", both],
+  ] as const)(
+    "keeps an ineligible spoken edit out of the page and the agent (%s)", async (reason, auth) => {
+      const { adapter, client, ready, requests, commands, frames, reply, voiceLiveUtterance, freeze, answered } =
+        await openEdit(auth, reason === "machine");
+      if (!["standalone", "injected", "ambiguous", "retake"].includes(reason)) {
+        expect(ready).not.toHaveProperty("control.websiteEditVersion");
+      }
+      if (reason === "retake") {
+        sayFor(adapter, command);
+        client.send(await freeze());
+        await answered(1);
+      }
+      const start = client.received.length;
+      if (reason === "injected") voiceLiveUtterance.sendUserText!(swap);
+      else sayFor(adapter, reason === "ambiguous" ? "Swap the screenshots and publish them." : swap);
+      expect(await reply(start)).toMatch(/preview/i);
+      expect(frames("freeze-website-edit")).toHaveLength(0);
+      expect(frames("apply-website-edit")).toHaveLength(0);
+      expect(requests).toEqual(reason === "retake" ? [{ text: command, websiteReview: REVIEW }] : []);
+      expect(commands).toEqual([]);
+    },
+  );
+
+  it.each(["wrong id", "changed", "extra fields", "mute", "another message", "later speech"])(
+    "rejects a stale spoken edit before applying it (%s)", async (reason) => {
+      const { adapter, client, deps, editCheck, reply, frames, requests } = await openEdit();
+      sayFor(adapter, swap);
+      const check = await editCheck();
+      if (reason === "wrong id") client.send({ ...check, requestId: "stale" });
+      if (reason === "changed") client.send({ ...check, current: false });
+      if (reason === "extra fields") client.send({ ...check, edit: "undo" });
+      if (reason === "mute") client.send({ type: "mute", muted: true });
+      if (reason === "another message") recordVoiceTranscript(deps, {
+        conversationId: CONVERSATION, userText: "Changed my mind", assistantText: "", at: AT,
+      });
+      if (reason === "later speech") adapter.activity({ kind: "start", sample: 1024 });
+      client.send(check);
+      expect(await reply()).toMatch(/preview/i);
+      expect(frames("apply-website-edit")).toHaveLength(0);
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it.each(["refusal", "wrong id", "extra fields", "timeout"])(
+    "never retries a spoken edit or claims success after a receipt %s", async (reason) => {
+      const { adapter, client, editCheck, reply, frames, requests } = await openEdit();
+      sayFor(adapter, swap);
+      const check = await editCheck();
+      client.send(check);
+      await client.control("apply-website-edit");
+      const receipt = { type: "website-edit-result", requestId: check.requestId, applied: true };
+      if (reason === "refusal") client.send({ ...receipt, applied: false });
+      if (reason === "wrong id") client.send({ ...receipt, requestId: "stale" });
+      if (reason === "extra fields") client.send({ ...receipt, revision: EDIT.revision });
+      expect(await reply()).toMatch(reason === "refusal" ? /didn’t change/i : /couldn’t confirm/i);
+      client.send(receipt);
+      const start = client.received.length;
+      sayFor(adapter, swap);
+      expect(await reply(start)).toMatch(/preview/i);
+      expect(frames("freeze-website-edit")).toHaveLength(1);
+      expect(frames("apply-website-edit")).toHaveLength(1);
+      expect(requests).toEqual([]);
+    },
+  );
 });
 
 describe("opening a voice session", () => {

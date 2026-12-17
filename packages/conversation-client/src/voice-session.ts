@@ -8,16 +8,19 @@ import {
   VOICE_PLAYBACK_VERSION,
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
+  conversationIdSchema,
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
+  websiteEditBindingSchema,
+  websiteEditRequestSchema,
   websiteReviewSchema,
 } from "@clarkcant/contracts";
 
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
-import type { WebsiteReviewSelection } from "./website-reviews.ts";
+import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * The browser's half of a live voice session.
@@ -42,6 +45,7 @@ import type { WebsiteReviewSelection } from "./website-reviews.ts";
 /** Provider-facing formats, mirrored from the adapter. The node re-checks them. */
 const INPUT_SAMPLE_RATE_HZ = 16000;
 const OUTPUT_SAMPLE_RATE_HZ = 24000;
+const WEBSITE_EDIT_TIMEOUT_MS = 2000;
 
 export interface VoiceTranscriptUpdate {
   role: "user" | "assistant" | "system";
@@ -51,6 +55,8 @@ export interface VoiceTranscriptUpdate {
 
 export interface VoiceSessionEvents {
   onState(state: VoiceState): void;
+  /** Older nodes can still carry ordinary speech and numbered retakes. */
+  onWebsiteEditUnavailable?(): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
   /** The first request's file order is fixed. Storage still needs a separate receipt. */
   onPicksFrozen?(): void;
@@ -136,6 +142,8 @@ export interface StartVoiceSessionOptions {
   pickWhileSpeaking?: boolean;
   /** The one visible pair at open, plus a local check run only when the node finalizes a retake. */
   websiteReview?: WebsiteReviewSelection;
+  /** Local edits can include Undo after an omission, when there is no pair to retake. */
+  websiteEdit?: WebsiteEditSelection;
   /** Cancel while the connection or microphone permission is pending. */
   signal?: AbortSignal;
   events: VoiceSessionEvents;
@@ -190,7 +198,19 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   if (options.websiteReview && (selection || !websiteReview || websiteReview.conversationId !== options.conversationId)) {
     throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
   }
-  let reviewCurrent = options.websiteReview?.current;
+  const edit = options.websiteEdit;
+  let websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 1, revision: edit.revision }).data;
+  if (edit && (selection || !conversationIdSchema.safeParse(options.conversationId).success || !websiteEdit
+    || (websiteReview && websiteReview.revision !== websiteEdit.revision))) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
+  }
+  const reviewCurrent = options.websiteReview?.current;
+  let reviewAvailable = true;
+  let frozenEdit: { requestId: string; deadline: number } | undefined;
+  const discardReview = (): void => {
+    reviewAvailable = false;
+    frozenEdit = undefined;
+  };
   let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
   let picks = options.pickWhileSpeaking ? {
     ids: new Set<string>(), sequence: 0, through: 0,
@@ -291,7 +311,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   const stopCapture = (): void => {
     capturing = false;
     picks = undefined;
-    reviewCurrent = undefined;
+    discardReview();
     capture?.disconnect();
     capture = undefined;
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -337,6 +357,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
           ...(websiteReview && { websiteReview }),
+          ...(websiteEdit && { websiteEdit }),
           ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
@@ -362,6 +383,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       switch (control?.["type"]) {
         case "ready": {
           if (ready) return;
+          if (websiteEdit && control["websiteEditVersion"] !== websiteEdit.version) {
+            websiteEdit = undefined;
+            events.onWebsiteEditUnavailable?.();
+          }
           if (websiteReview && control["websiteReviewVersion"] !== websiteReview.version) {
             fail(CATALOGS[readStoredLocale()]["voice.reviewUnsupported"]);
             return;
@@ -382,14 +407,32 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           });
           return;
         }
-        case "freeze-website-review": {
-          if (!websiteReview || !capturing || socket.readyState !== WebSocket.OPEN) return;
-          const requestId = control["requestId"];
-          const check = reviewCurrent;
-          reviewCurrent = undefined;
-          if (typeof requestId !== "string" || !requestId.length || requestId.length > 128 || Object.keys(control).length !== 2) return;
-          const current = !muted && !options.signal?.aborted && check?.() === true;
-          socket.send(JSON.stringify({ type: "website-review-current", requestId, current }));
+        case "freeze-website-review":
+        case "freeze-website-edit": {
+          const editing = control["type"] === "freeze-website-edit";
+          if (!(editing ? websiteEdit : websiteReview) || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          // Retaking and editing share one opening gesture. A second freeze cannot renew it.
+          const available = reviewAvailable;
+          discardReview();
+          const requestId = websiteEditRequestSchema.shape.requestId.safeParse(control["requestId"]).data;
+          if (!requestId || Object.keys(control).length !== 2) return;
+          const check = editing ? edit?.current : reviewCurrent;
+          const current = available && !muted && !options.signal?.aborted && check?.() === true;
+          if (editing && current) frozenEdit = { requestId, deadline: performance.now() + WEBSITE_EDIT_TIMEOUT_MS };
+          socket.send(JSON.stringify({ type: editing ? "website-edit-current" : "website-review-current", requestId, current }));
+          return;
+        }
+        case "apply-website-edit": {
+          if (!websiteEdit || !edit || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const pending = frozenEdit;
+          discardReview();
+          const requestId = websiteEditRequestSchema.shape.requestId.safeParse(control["requestId"]).data;
+          if (!requestId) return;
+          const request = websiteEditRequestSchema.safeParse(control).data;
+          const applied = !!request && pending?.requestId === requestId && request.revision === websiteEdit.revision
+            && performance.now() < pending.deadline && !muted && !options.signal?.aborted
+            && edit.current() && edit.apply(request.edit) === true;
+          socket.send(JSON.stringify({ type: "website-edit-result", requestId, applied }));
           return;
         }
         case "freeze-attachment-picks": {
@@ -629,7 +672,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
       if (muted) {
         picks = undefined;
-        reviewCurrent = undefined;
+        discardReview();
       }
       // Both layers: the track stops producing and the sender stops sending. A mute that depends
       // on one of them is a mute that fails when that one is the broken one.

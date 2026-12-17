@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
-import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase } from "@clarkcant/contracts";
+import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -58,6 +58,17 @@ const PHASE = {
 type State = keyof typeof PHASE;
 type ReadState = "ready" | "failed" | "unavailable";
 
+/** Weak file matches survive a send, removal or refusal. Only a live upload or draft still owns the choice. */
+export function websiteReviewState(
+  selected: readonly WebsiteShot[], reads: Partial<Record<WebsiteShot["slot"], ReadState>>,
+  receipt: ReturnType<typeof websiteShotReceipt> | undefined,
+) {
+  if (receipt === "attaching") return receipt;
+  if (selected.some(({ slot }) => !reads[slot])) return "loading";
+  if (selected.some(({ slot }) => reads[slot] !== "ready")) return "blocked";
+  return receipt && receipt !== "declined" ? receipt : "ready";
+}
+
 function failure(cause: unknown): "unavailable" | "failed" {
   return cause instanceof GatewayError && (cause.status === 403 || cause.status === 410) ? "unavailable" : "failed";
 }
@@ -114,15 +125,13 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     };
   }, [expires]);
 
-  const pending = selected.some(({ slot }) => !reads[slot]);
-  const ready = selected.every(({ slot }) => reads[slot] === "ready");
   const inDraft = receipt === "draft" || receipt === "partial";
-  const reviewState = pending ? "loading" : !ready ? "blocked" : inDraft ? receipt : "ready";
+  const reviewState = websiteReviewState(selected, reads, receipt);
   const closedState = receipt && receipt !== "declined" ? receipt : "closed";
   const state: State = stage === "open" ? reviewState : stage === "closed" ? closedState : stage;
   const open = stage === "open" || stage === "attaching" || stage === "declined" || stage === "full";
-  const busy = state === "attaching";
-  const canAttach = open && ready && !inDraft && !busy;
+  const busy = state === "attaching" || receipt === "attaching";
+  const canAttach = open && reviewState === "ready" && !busy;
   const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
   const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot)}`;
   const attachedIndex = submitted?.files.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
@@ -133,29 +142,33 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     const element = list.current ?? single.current;
     if (!open || !element || !reviews) return;
     // The history changes even when Undo restores the very same array of shots.
-    unregister.current = reviews.register(element, taskId, cardId, history.at(-1)!, state === "ready");
+    unregister.current = reviews.register(element, taskId, cardId, selected, state === "ready",
+      pair ? { original: history[0]!, apply: edit } : undefined);
     return () => {
       unregister.current?.();
       unregister.current = undefined;
     };
-  }, [reviews, open, taskId, cardId, history, state]);
+  }, [reviews, open, taskId, cardId, history, state, pair]);
 
-  function edit(change: Parameters<typeof editWebsiteShots>[1]): void {
-    if (busy || inDraft) return;
+  function edit(change: WebsiteShotEdit): boolean {
+    if (busy || inDraft || attaching.current || expires <= Date.now()) return false;
+    const next = editWebsiteShots(history, change);
+    if (next === history) return false;
     unregister.current?.();
-    if (change === "overview" || change === "section") {
+    const removed = selected.find((shot) => !next.at(-1)!.includes(shot));
+    if (removed) {
       // Undo mounts a fresh reader. A previously decoded image cannot make it ready.
       setReads((previous) => {
         const next = { ...previous };
-        delete next[change];
+        delete next[removed.slot];
         return next;
       });
-      undo.current?.focus();
+      if (list.current?.contains(document.activeElement)) undo.current?.focus();
     }
-    const next = editWebsiteShots(history, change);
     reviews?.save(taskId, cardId, next);
     setReview({ history: next, submitted: undefined });
     setStage("open");
+    return true;
   }
 
   function record(shot: WebsiteShot, result: ReadState): void {
@@ -273,7 +286,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
                     <button
                       type="button" className="cc-action" data-website-omit={shot.slot}
                       aria-label={`${t("blocks.website.omit")} ${label(shot, index)}`}
-                      aria-disabled={busy} onClick={() => edit(shot.slot)}
+                      aria-disabled={busy} onClick={() => edit(index === 0 ? "omit-first" : "omit-second")}
                     >
                       {t("blocks.website.omit")}
                     </button>
@@ -298,7 +311,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
             <button
               ref={undo} type="button" className="cc-action" data-website-undo=""
               aria-disabled={busy || history.length < 2}
-              onClick={() => { if (history.length > 1) edit("undo"); }}
+              onClick={() => edit("undo")}
             >
               {t("blocks.website.undo")}
             </button>
