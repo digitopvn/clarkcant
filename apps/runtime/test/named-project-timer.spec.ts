@@ -212,6 +212,10 @@ for (const field of ["goal", "match"]) {
 for (const alternative of [
   "In one minute, edit README.md locally in Atlas or Orion.",
   "Một phút nữa, sửa tệp README.md cục bộ trong dự án Atlas hoặc Orion.",
+  "In one minute, edit Atlas.md in Atlas or Orion.",
+  "In one minute, edit README.md in “Atlas” or “Orion”.",
+  "In one minute, edit README.md in (`Orion` or `Atlas`).",
+  "Một phút nữa, sửa README.md trong (Atlas) hoặc (Orion).",
 ]) {
   it(`refuses a choice even when only Atlas is indexed: ${alternative}`, async () => {
     await expectRefusal(turn(alternative));

@@ -48,19 +48,26 @@ export function namedTimerProject(
   const requested = normalize(name.trim());
   const text = normalize(personTextOf([message], projects.nodeId));
   if (!requested || requested.length > 128 || !text.includes(requested)) return;
-  // An unindexed alternative is still an alternative. Never pick the one name the index recognizes.
-  const start = text.indexOf(requested);
-  const prefix = text.slice(0, start);
-  const suffix = text.slice(start + requested.length);
-  if (/(?:^|\s)(?:or|either|hoặc|hoac|hay)\s+(?:(?:the|in|project|git|repository|repo|kho|dự án)\s+)*$/u.test(prefix) ||
-      /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
-  if (/(?:^|\s)(?:not|never|don['’]?t|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
   // Keep punctuation within identifiers significant. "atlas" alone cannot stand in for "atlas-ui".
+  const exactName = (word: string) => {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "gu");
+  };
+  const mentions = [...text.matchAll(exactName(requested))];
+  if (!mentions.length) return;
+  // Even an unindexed alternative makes a named edit ambiguous. Delimiters around
+  // a complete name don't change that, and a file sharing its prefix isn't a mention.
+  const ungroup = (s: string) => s.replace(/["'“”‘’`()\[\]{}]/gu, "");
+  for (const mention of mentions) {
+    const prefix = ungroup(text.slice(0, mention.index));
+    const suffix = ungroup(text.slice(mention.index + requested.length));
+    if (/(?:^|\s)(?:or|either|hoặc|hoac|hay)\s+(?:(?:the|in|project|git|repository|repo|kho|dự án)\s+)*$/u.test(prefix) ||
+        /^(?:\s+(?:project|repository|repo))?\s*,?\s+(?:or|hoặc|hoac|hay)(?=\s|$)/u.test(suffix)) return;
+    if (/(?:^|\s)(?:not|never|dont|đừng|không|khong|ngoại trừ|except)\s+[^,.;!?\n]*$/u.test(prefix)) return;
+  }
   const named = (value: string) => {
     const word = normalize(value);
-    if (!word || !text.includes(word)) return false;
-    const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    return new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "u").test(text);
+    return word && text.includes(word) && exactName(word).test(text);
   };
   const matches = listProjects(projects.db, projects.nodeId, -1).filter((project) =>
     [project.name, ...project.aliases].some(named));
