@@ -181,7 +181,7 @@ describe("show_view draws rows the model passes", () => {
     expect(built).toEqual([]);
   });
 
-  it("refuses rows for a composed layout, whose leaves draw the host's own rows, and keeps nothing", async () => {
+  it("refuses a layout on a standalone chart before keeping any rows", async () => {
     const kept: StatedDatasetInput[] = [];
     const { tool, built } = await chartTool((input) => {
       kept.push(input);

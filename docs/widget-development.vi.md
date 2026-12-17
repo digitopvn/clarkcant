@@ -1099,9 +1099,14 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   số viết dưới dạng chữ (`"12%"`) vẫn là chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
   view nào được dựng.
-- Các hàng truyền kèm một bố cục ghép (`props.layout`) bị từ chối và không được giữ lại: lá của bố cục vẽ dữ liệu của
-  chính host, nên các hàng đó sẽ không được vẽ. Mỗi biểu đồ hay bảng từ các hàng model nêu được hiển thị bằng một lời
-  gọi `show_view` riêng.
+- Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
+  đường hoặc vành khuyên cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
+  và biểu đồ cột đều có thể dùng `bench` ở ví dụ trên. Biểu đồ cột và đường dùng các trường số trong
+  `props.series`. Biểu đồ vành khuyên dùng trường số đầu tiên. Máy chủ từ chối tên lạ hoặc không được dùng,
+  đồng thời lưu các hàng cùng bố cục. Mẫu dựng sẵn dùng dữ liệu của máy chủ. Bỏ cả `data` lẫn các tham chiếu
+  để dùng số liệu hoạt động của máy chủ trong bố cục.
+- Cuộc trò chuyện giữ nguyên các hàng khi tạo giao diện. Bản tương tác cho phép lọc các hàng đã lưu. Nếu
+  nguồn biến mất, thay đổi hoặc không còn thuộc về người dùng, vùng tương ứng sẽ báo thiếu dữ liệu.
 - Model được dặn, bằng một guideline đi kèm tool, hiển thị câu trả lời có cấu trúc thành view ngay trong lượt đó mà không
   cần được yêu cầu (biểu đồ cho số liệu so sánh, bảng cho nhiều thuộc tính, sơ đồ cho một luồng), truyền số liệu nó đã
   thu thập thay vì bịa ra, nói rõ nguồn số liệu, và ưu tiên view hơn việc viết một package widget.

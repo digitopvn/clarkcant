@@ -54,13 +54,15 @@ import type { ObjectUrls } from "./use-object-urls.ts";
  */
 function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revision: number): CompositeSurfaceView {
   const materialised = new Map(captured.sections.map((section) => [section.sectionId, section]));
-  const availability: Record<string, "live" | "missing"> = {};
+  const availability: Record<string, "live" | "cached" | "missing"> = {};
   const sections = captured.sections.map((section) => {
     const rows = materialised.get(section.sectionId)?.rows;
     // A region that declares no data reference needs none — a period selector and a save button
     // are complete on their own. Marking those "missing" because they carry no rows drew an empty
     // card where a working control belongs.
-    availability[section.sectionId] = section.dataRefs.length === 0 || rows !== undefined ? "live" : "missing";
+    const needsRows = section.dataRefs.length > 0 && rows === undefined;
+    const saved = section.dataRefs.some((ref) => ref.startsWith("stated_"));
+    availability[section.sectionId] = needsRows ? "missing" : saved ? "cached" : "live";
     return {
       sectionId: section.sectionId,
       slot: section.slot as CompositeSurfaceView["sections"][number]["slot"],

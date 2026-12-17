@@ -3283,6 +3283,10 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
               bars: "Cột theo ngày",
             };
       const grouped = which === "bản đồ nhóm";
+      const expenses = [
+        { id: "train", title: "Vé tàu", subtitle: "350.000 ₫", meta: "hanoi" },
+        { id: "car", title: "Thuê xe", subtitle: "250.000 ₫", meta: "danang" },
+      ];
       const survey = {
         kind: "stack",
         children: [
@@ -3333,11 +3337,10 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           ])] : []),
           wired(leaf("canvas.list@1", {
             title: "Chi phí",
-            items: [
-              { id: "train", title: "Vé tàu", subtitle: "350.000 ₫", meta: "hanoi" },
-              { id: "car", title: "Thuê xe", subtitle: "250.000 ₫", meta: "danang" },
-            ],
+            items: expenses,
           }), undefined, [{ op: "filter-equals", field: "meta", key: "place" }]),
+          ...(which === "bản đồ ảnh" ? [wired(leaf("canvas.table@1", { datasetRef: "expenses" }),
+            undefined, [{ op: "filter-equals", field: "place", key: "place" }])] : []),
           leaf("canvas.list@1", {
             title: "Chưa có tọa độ",
             items: [{ id: "printing", title: "In tài liệu", subtitle: "70.000 ₫" }],
@@ -3438,6 +3441,10 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                       : { kind: "grid", children: [leaf("canvas.metrics@1"), leaf("canvas.sparkle@1")] };
       try {
         const block = await view.build({
+          ...(which === "bản đồ ảnh" ? { statedDatasets: [{
+            name: "expenses", columns: ["item", "cost", "place"],
+            rows: expenses.map(({ title, subtitle, meta }) => ({ item: title, cost: subtitle, place: meta })),
+          }] } : {}),
           props: {
             layout,
             title:

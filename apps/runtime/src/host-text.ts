@@ -34,6 +34,7 @@ export interface HostText {
     slotTitle: { trend: string; table: string; other: string };
     describeMetrics: (summary: string) => string;
     describeTrend: (total: number) => string;
+    describeSavedRows: (title: string, rows: number) => string;
     describeCalendar: (events: number) => string;
     describeImage: (alt: string) => string;
     templateTitle: { overview: string; focused: string; agenda: string };
@@ -432,6 +433,7 @@ const VI: HostText = {
     slotTitle: { trend: "Xu hướng theo ngày", table: "Bảng số liệu", other: "Dữ liệu" },
     describeMetrics: (summary) => `Chỉ số: ${summary}.`,
     describeTrend: (total) => `Xu hướng theo ngày, tổng ${total} task hoàn thành trong kỳ.`,
+    describeSavedRows: (title, rows) => `${title}. Dữ liệu đã lưu gồm ${rows} dòng.`,
     describeCalendar: (events) => `Lịch có ${events} sự kiện trong kỳ.`,
     describeImage: (alt) => `Hình ảnh đã nhập: ${alt}`,
     templateTitle: { overview: "Tổng quan", focused: "Xu hướng", agenda: "Lịch" },
@@ -769,6 +771,7 @@ const EN: HostText = {
     slotTitle: { trend: "Daily trend", table: "Figures", other: "Data" },
     describeMetrics: (summary) => `Metrics: ${summary}.`,
     describeTrend: (total) => `Daily trend, ${total} ${total === 1 ? "task" : "tasks"} completed in the period.`,
+    describeSavedRows: (title, rows) => `${title}. Saved data with ${rows} ${rows === 1 ? "row" : "rows"}.`,
     describeCalendar: (events) => `The calendar has ${events} ${events === 1 ? "event" : "events"} in the period.`,
     describeImage: (alt) => `Imported picture: ${alt}`,
     templateTitle: { overview: "Overview", focused: "Trend", agenda: "Calendar" },

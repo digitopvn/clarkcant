@@ -296,7 +296,10 @@ export function buildViewCatalog(
         `{"kind":"divider"}, and containers {"kind":"stack"|"row"|"grid"|"card"|"tabs"|"split"|"collapsible","label":"...","children":[...]} ` +
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
-        `the node supplies rows and imported pictures. Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
+        `the node supplies task rows and imported pictures. For your own rows use top-level data, e.g. {"photos":{"rows":[{"name":"Lake","bytes":120}]}}. ` +
+        `Give each table, bar, line or donut leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
+        `Name numeric fields in props.series on a bar or line. Never put datasets or rows in props. Templates only show host data. ` +
+        `Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
         `On a gallery or carousel leaf, put "pictureAlts":["exact import description",...] beside "props" to choose pictures in order. ` +
         `Use only known descriptions, each once and unique among the person's newest ${String(MAX_COMPOSED_PICTURES)} imports. ` +
         `Omit pictureAlts for newest first. Limits: ${String(pictureLimit(GALLERY))} per gallery, ${String(pictureLimit(CAROUSEL))} per carousel. Never supply imageRefs or alts in layout props. ` +
@@ -315,6 +318,14 @@ export function buildViewCatalog(
       build: async (request) => {
         const templateId = request.props.templateId;
         const period = request.props.period;
+        for (const key of ["datasets", "data", "rows", "datasetRef"]) {
+          if (Object.hasOwn(request.props, key)) {
+            throw new Error(`Use top-level data instead of props.${key}, then name it in each table or chart leaf's props.datasetRef`);
+          }
+        }
+        if (request.statedDatasets !== undefined && (request.props.layout === undefined || templateId !== undefined)) {
+          throw new Error("A template only shows host data. To draw your rows, use props.layout without props.templateId");
+        }
         const common: ComposeInput = {
           conversationId: request.conversationId,
           messageId: request.messageId,
@@ -332,6 +343,7 @@ export function buildViewCatalog(
             : composeLayout(compose, {
                 ...common,
                 layout: request.props.layout,
+                ...(request.statedDatasets === undefined ? {} : { statedDatasets: request.statedDatasets }),
                 ...(typeof request.props.title === "string" ? { title: request.props.title } : {}),
                 ...(request.props.state === undefined ? {} : { state: request.props.state }),
               });
