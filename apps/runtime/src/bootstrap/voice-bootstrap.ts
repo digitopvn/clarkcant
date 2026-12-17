@@ -46,6 +46,7 @@ import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
+import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
@@ -362,6 +363,7 @@ export async function answerSpokenSentence(
     text,
     at: spokenAt as never,
     ...(commandLimit ? { commandLimit } : {}),
+    ...(clarification ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview),
     ...(attachmentRefs === undefined ? {} : {
       attachmentRefs,

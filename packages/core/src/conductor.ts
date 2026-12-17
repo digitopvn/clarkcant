@@ -410,6 +410,13 @@ export interface ModelTurnFailure {
   model: string;
 }
 
+interface AcceptedReply {
+  text: string;
+  taskId?: string;
+  /** Begin a local handoff only once its instructions are in the transcript. */
+  afterReply?: () => void;
+}
+
 export interface UserMessageInput {
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
@@ -502,12 +509,7 @@ export interface UserMessageInput {
    */
   onAccepted?: (message: MessageRecord) => void;
   /** A host-bound turn can act only on the accepted message. Its reply replaces model resolution. */
-  resolveAccepted?: (message: MessageRecord) => {
-    text: string;
-    taskId?: string;
-    /** Begin a local handoff only once its instructions are in the transcript. */
-    afterReply?: () => void;
-  };
+  resolveAccepted?: (message: MessageRecord) => AcceptedReply | Promise<AcceptedReply>;
   /**
    * Files this message carries.
    *
@@ -777,7 +779,8 @@ export async function handleUserMessage(
   if (local?.timer && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
-  const resolved = input.resolveAccepted?.(userMessage) ?? (local && { text: local.text, taskId: undefined, afterReply: undefined });
+  const accepted = input.resolveAccepted?.(userMessage);
+  const resolved: AcceptedReply | undefined = accepted instanceof Promise ? await accepted : accepted ?? local;
   if (resolved) {
     const { text, taskId, afterReply } = resolved;
     const message = appendAssistant(deps, input.conversationId,
