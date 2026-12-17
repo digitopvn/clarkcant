@@ -116,7 +116,6 @@ describe("a turn the provider refused", () => {
 
 describe("falling back when the chosen model refuses", () => {
   it("keeps a command restriction from an accepted steer through a provider retry", async () => {
-    let restrict: () => Promise<boolean>;
     class SteeredRefusal extends RefusingAdapter {
       override async prompt(sessionId: string, text: string): Promise<void> {
         if (this.prompted.length === 0) expect(await restrict()).toBe(true);
@@ -135,7 +134,7 @@ describe("falling back when the chosen model refuses", () => {
         execute: async () => { throw new Error("The fallback must not execute commands"); },
       }],
     });
-    restrict = () => turn!.steer(CONVERSATION, "Do not run commands.");
+    const restrict = () => turn!.steer(CONVERSATION, "Do not run commands.");
     const result = await turn!.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, messageId: "m1", text: "Check my project" });
     expect(result.fallback?.from).toBe("anthropic/claude-opus-5-5");
     expect(adapter.activeToolNames("fake-session-2")).not.toContain("run_command");
