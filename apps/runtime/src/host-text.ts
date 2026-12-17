@@ -504,7 +504,7 @@ const VI: HostText = {
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
-      `Clark đã giữ bản sao của tác vụ ${taskId} ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
+      `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
