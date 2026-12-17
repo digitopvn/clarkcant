@@ -792,6 +792,37 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
     await expect(gallery).toBeFocused();
     expect(reads).toBe(beforeFailure + 2);
     expect(statuses).toHaveLength(8);
+
+    // The passive check succeeds while Escape waits. Its follow-up is still just checking pictures.
+    const start = reads;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    let finish!: () => void;
+    try {
+      await detached.clock.fastForward(15_000);
+      await expect.poll(() => reads).toBe(start + 1);
+      await viewport.press("Escape");
+      await expect(chosen).toHaveCount(0);
+      hold = new Promise<void>((resolve) => { finish = resolve; });
+    } finally {
+      release();
+    }
+    try {
+      await expect.poll(() => reads).toBe(start + 2);
+      expect(statuses).toHaveLength(9);
+      failRead = true;
+      await gallery.press("Enter");
+      await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    } finally {
+      finish();
+    }
+    await expect.poll(() => statuses.slice(8)).toEqual([200, 200]);
+    await expect(stale).toBeVisible();
+    failRead = false;
+    await detached.clock.fastForward(15_000);
+    await expect(stale).toHaveCount(0);
+    await expect(chosen).toHaveAccessibleName("Hà Nội xa");
+    expect((await read()).state.graph?.place).toBe("hanoi");
+    expect(statuses).toHaveLength(10);
     expect(pictures).toHaveLength(beforeRemoval);
     expect(direct).toEqual([]);
     expect(await detached.evaluate(() => [sessionStorage.getItem("cc_token"), localStorage.getItem("cc_token")])).toEqual([null, null]);

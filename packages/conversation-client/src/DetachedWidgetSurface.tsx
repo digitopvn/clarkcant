@@ -452,6 +452,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
 }
 
 const PICTURE_AVAILABILITY_MS = 15_000;
+type ReadReason = "required" | "availability";
 
 function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridge; initial: DetachedLive; title: string }): ReactElement {
   const t = useT();
@@ -469,7 +470,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
   );
   const imageUrl = useObjectUrls(readImage, refs);
   const [queue] = useState(() => ({
-    chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, needsRead: false, blocked: false, closed: false,
+    chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, pendingRead: undefined as ReadReason | undefined, blocked: false, closed: false,
   }));
   useEffect(() => {
     queue.closed = false;
@@ -478,7 +479,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   // A lost reply may mean a committed write. Read before sending the next intent, never retry the old one.
   // A newer local pick may already be on screen. In that case use the revision now and draw only the final read.
-  const refresh = useCallback(async (through: number, reason: "required" | "availability" = "required"): Promise<void> => {
+  const refresh = useCallback(async (through: number, reason: ReadReason = "required"): Promise<void> => {
     const answer = await relayAnswer(() => bridge.compositionRead?.());
     if (queue.closed) return;
     const fresh = answer?.ok ? answer.live : undefined;
@@ -488,7 +489,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     ) {
       // A missed poll leaves the last confirmed revision usable. The node still validates each queued press.
       // Only a failed reconciliation after a write must stop the queue until a manual read succeeds.
-      if (reason === "availability") {
+      if (reason === "availability" && queue.pendingRead !== "required") {
+        queue.pendingRead = undefined;
         setReadState("stale");
         return;
       }
@@ -499,8 +501,12 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     queue.blocked = false;
     queue.revision = fresh.revision;
     queue.latest = fresh;
-    queue.needsRead = through !== queue.submitted;
-    if (queue.needsRead) return;
+    if (through !== queue.submitted) {
+      // A poll interrupted by a confirmed press still only needs a poll. An uncertain write takes priority.
+      if (queue.pendingRead !== "required") queue.pendingRead = reason;
+      return;
+    }
+    queue.pendingRead = undefined;
     setLive(fresh);
     setGraphReadThrough(through);
     setReadState("current");
@@ -559,7 +565,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       if (answer?.ok && typeof revision === "number" && Number.isSafeInteger(revision) && revision >= queue.revision) {
         queue.revision = revision;
         onSettled?.("accepted");
-        if (queue.needsRead && submitted === queue.submitted) await refresh(submitted);
+        if (queue.pendingRead && submitted === queue.submitted) await refresh(submitted, queue.pendingRead);
         return;
       }
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
