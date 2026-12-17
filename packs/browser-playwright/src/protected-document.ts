@@ -1,35 +1,12 @@
 /// <reference lib="dom" />
 import { randomUUID } from "node:crypto";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { protectedInputsSafe, refuseCapture, type BrowserCaptureResult } from "./capture.ts";
+import { protectedInputsSafe, type BrowserCaptureResult } from "./capture.ts";
 import { BrowserDriver } from "./driver.ts";
 import { managedProfileDescriptor } from "./index.ts";
+import { approved, protectedPage, refused, type ProtectedDocumentInput } from "./protected-process.ts";
 
-export interface ProtectedDocumentInput {
-  nodeId: string;
-  signInUrl: string;
-  documentUrl: string;
-  accountSelector: string;
-  expectedAccount: string;
-  signedOutSelector: string;
-  signal: AbortSignal;
-  captureAllowed: boolean;
-  handback: () => Promise<boolean>;
-}
-
-// Pack-private binding. Never expose the operator's Page, session, or driver to a host callback.
-export const protectedPage = Symbol("protectedPage");
-const refused = () => refuseCapture("The protected view or account could not be verified. No image was returned.");
-
-function approved(input: ProtectedDocumentInput) {
-  const login = URL.parse(input.signInUrl);
-  const view = URL.parse(input.documentUrl);
-  return login && view && view.protocol === "http:" && view.hostname === "127.0.0.1" && view.port && view.port !== "0" &&
-    view.origin + view.pathname === input.documentUrl && login.origin === view.origin &&
-    login.origin + login.pathname + login.search === input.signInUrl && login.pathname !== view.pathname &&
-    input.nodeId.trim() && input.accountSelector.trim() && input.signedOutSelector.trim() && input.expectedAccount.trim()
-    ? { login, view } : undefined;
-}
+export type { ProtectedDocumentInput } from "./protected-process.ts";
 
 // A context route catches the very first request of a new tab. Chromium's Fetch domain also sees
 // redirect hops, and lets us discard responses to requests that were pending at handback.
@@ -134,7 +111,7 @@ type Operator = (page: Page) => Promise<void>;
 
 /** Only pack-internal integration tests supply an operator, using a disposable account on a local server. */
 export async function captureProtectedDocumentWithOperator(
-  request: ProtectedDocumentInput,
+  request: ProtectedDocumentInput & { sessionId?: string },
   operator?: Operator,
 ): Promise<BrowserCaptureResult> {
   const input = { ...request };
@@ -145,7 +122,7 @@ export async function captureProtectedDocumentWithOperator(
     if (!urls || input.captureAllowed !== true || input.signal.aborted || typeof input.handback !== "function") return refused();
     const { login, view } = urls;
     const target = managedProfileDescriptor({
-      profileName: `protected_${randomUUID()}`, nodeId: input.nodeId, allowedOrigins: [view.origin],
+      profileName: `protected_${request.sessionId ?? randomUUID()}`, nodeId: input.nodeId, allowedOrigins: [view.origin],
     });
     if ("refused" in target) return refused();
     browser = await chromium.launch({
@@ -155,6 +132,7 @@ export async function captureProtectedDocumentWithOperator(
     input.signal.throwIfAborted();
     const context = await browser.newContext({
       javaScriptEnabled: false, serviceWorkers: "block", acceptDownloads: false, reducedMotion: "reduce",
+      viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1,
     });
     const page = await context.newPage();
     const session = await context.newCDPSession(page);

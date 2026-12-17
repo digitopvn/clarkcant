@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import type { Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import * as pack from "../src/index.ts";
+import { captureInProcess, checkedFrame, launchProtectedWorker } from "../src/protected-process.ts";
 import {
   captureProtectedDocumentWithOperator as capture, type ProtectedDocumentInput,
 } from "../src/protected-document.ts";
@@ -38,6 +40,7 @@ const site = createServer(async (request, response) => {
   if (request.url === "/sign-in?lang=en") {
     return html(authenticated ? marker : form);
   }
+  if (request.url === "/sign-in?operator=test") return html(form + `<span id="challenge">${password}</span>`);
   if (request.url === "/setup") return html(marker + setup);
   if (request.url === "/sign-in" && request.method === "POST") {
     let body = "";
@@ -106,6 +109,8 @@ function expectRefused(result: pack.BrowserCaptureResult) {
 it("does not export the operator harness or begin without a grant and a canonical loopback pair", async () => {
   expect(pack).not.toHaveProperty("captureProtectedDocumentWithOperator");
   expect(pack).not.toHaveProperty("protectedPage");
+  expect(pack).not.toHaveProperty("captureInProcess");
+  expect(pack).not.toHaveProperty("launchProtectedWorker");
   for (const overrides of [
     { captureAllowed: false }, { signal: AbortSignal.abort() }, { expectedAccount: " " },
     { documentUrl: "https://example.org/view" }, { signInUrl: other + "/sign-in" },
@@ -133,6 +138,101 @@ it("uses a fresh isolated session and two uncached reads after explicit handback
   expect(JSON.stringify(result.artifact.provenance)).not.toContain(name);
   expectRefused(await capture(input(), async () => undefined));
   expect(reads).toBe(3);
+});
+
+const operatorEntry = new URL("./protected-operator.ts", import.meta.url);
+it("keeps the operator's form in a dedicated child and releases only an approved viewport", async () => {
+  let handbacks = 0;
+  const previous = process.env.CC_PROCESS_SENTINEL;
+  process.env.CC_PROCESS_SENTINEL = randomUUID();
+  try {
+    const result = await captureInProcess(input({
+      signInUrl: origin + "/sign-in?operator=test",
+      handback: async () => { handbacks++; return true; },
+    }), operatorEntry);
+    expect(handbacks).toBe(1);
+    expect(reads).toBe(3);
+    if (!result.ok) throw new Error(result.message);
+    expect(result.artifact.provenance).toMatchObject({ origin, source: "viewport", leaseEpoch: 3 });
+    expect(Buffer.from(result.artifact.bytes).toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
+  } finally {
+    if (previous === undefined) delete process.env.CC_PROCESS_SENTINEL;
+    else process.env.CC_PROCESS_SENTINEL = previous;
+  }
+});
+
+it("sends only a one-shot handback request and a bounded verified frame across the child channel", async () => {
+  const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
+  const start = { type: "start" as const, scope, session: randomUUID() };
+  const permit = randomUUID();
+  const since = Date.now();
+  const child = launchProtectedWorker(operatorEntry);
+  const messages: Record<string, unknown>[] = [];
+  const closed = once(child, "close", { signal });
+  child.on("message", (message: Record<string, unknown>) => {
+    messages.push(message);
+    if (messages.length === 1) child.send({ type: "allow", session: start.session, permit });
+  });
+  try {
+    child.send(start);
+    await closed;
+  } finally {
+    if (child.connected) child.disconnect();
+  }
+  expect(child.stdout).toBeNull();
+  expect(child.stderr).toBeNull();
+  expect(messages).toHaveLength(2);
+  expect(messages[0]).toEqual({ type: "handback", session: start.session });
+  const frame = messages[1]!;
+  expect(Object.keys(frame).sort()).toEqual([
+    "capturedAt", "digest", "layoutRevision", "observationId", "permit", "png", "session", "type",
+  ]);
+  for (const secret of [password, token, "Private title", name, "password=", "session=", origin]) {
+    expect(JSON.stringify(messages).includes(secret)).toBe(false);
+  }
+  expect(checkedFrame(frame, start, permit, since)?.width).toBe(1280);
+  for (const changed of [
+    { session: randomUUID() }, { permit: randomUUID() }, { capturedAt: new Date(since - 1000).toISOString() },
+    { digest: "sha256:" + "0".repeat(64) }, { png: String(frame.png).slice(4) }, { request: {} },
+  ]) expect(checkedFrame({ ...frame, ...changed }, start, permit, since)).toBeUndefined();
+});
+
+it("disconnects a signed-in child on refusal, callback failure or Stop during handback", async () => {
+  const stop = new AbortController();
+  for (const handback of [
+    async () => false, async () => { throw new Error(password); },
+    () => { stop.abort(); return new Promise<boolean>(() => undefined); },
+  ]) {
+    expectRefused(await captureInProcess(input({
+      signInUrl: origin + "/sign-in?operator=test", signal: stop.signal, handback,
+    }), operatorEntry));
+  }
+  expect(reads).toBe(3);
+});
+
+it("rejects premature, stale, extended and repeated authorizations without returning pixels", async () => {
+  for (const fault of ["premature", "stale", "extended", "repeated"]) {
+    const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
+    const session = randomUUID();
+    const allow = { type: "allow", session: fault === "stale" ? randomUUID() : session, permit: randomUUID() };
+    const child = launchProtectedWorker(operatorEntry);
+    const messages: unknown[] = [];
+    const closed = once(child, "close", { signal });
+    child.on("message", (message) => {
+      messages.push(message);
+      if (messages.length !== 1) return;
+      child.send(fault === "extended" ? { ...allow, extra: true } : allow);
+      if (fault === "repeated") child.send(allow);
+    });
+    try {
+      child.send({ type: "start", session, scope });
+      if (fault === "premature") child.send(allow);
+      await closed;
+    } finally {
+      if (child.connected) child.disconnect();
+    }
+    expect(messages).toEqual(fault === "premature" ? [] : [{ type: "handback", session }]);
+  }
 });
 
 for (const [reason, content] of [

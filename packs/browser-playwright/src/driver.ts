@@ -31,13 +31,13 @@ import {
   type CaptureObservation,
 } from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
-import { captureProtectedDocumentWithOperator, protectedPage, type ProtectedDocumentInput } from "./protected-document.ts";
+import { captureInProcess, protectedPage, type ProtectedDocumentInput } from "./protected-process.ts";
 
 export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
 
 /** Trusted host only. The operator owns sign-in. Handback never authorizes retention or transfer. */
 export function captureProtectedDocument(input: ProtectedDocumentInput): Promise<BrowserCaptureResult> {
-  return captureProtectedDocumentWithOperator(input);
+  return captureInProcess(input, new URL("./protected-child.ts", import.meta.url));
 }
 
 /**
