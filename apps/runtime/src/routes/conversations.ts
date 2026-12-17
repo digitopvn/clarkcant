@@ -1197,7 +1197,13 @@ async function readSentMessage(
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
   | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
-  | { kind: "message"; attachmentRefs: AttachmentRef[]; symbolEdit?: { selectionId?: string }; alias?: UserMessageInput["resolveAccepted"] }
+  | {
+      kind: "message";
+      attachmentRefs: AttachmentRef[];
+      symbolEdit?: { selectionId?: string };
+      alias?: UserMessageInput["resolveAccepted"];
+      checkCorrection?: () => string | undefined;
+    }
 > {
   const { conversationId, text, at } = input;
   const attachments = resolveAttachmentRefs({
@@ -1231,7 +1237,24 @@ async function readSentMessage(
     const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
     return { kind: "intent", asked, said, messageId: appended.messageId };
   }
-  return { kind: "message", attachmentRefs: attachments.refs };
+  // Capture the host reply before yielding to reference validation or a delayed stream.
+  // A later attempt on the same question is still a different correction.
+  const message = { kind: "message" as const, attachmentRefs: attachments.refs };
+  if (attachedFiles || input.origin !== "person" || !services.conductor.resolveProjectCorrection) return message;
+  const marker = () => projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+    principal, text, origin: input.origin, surface: "composer",
+  })?.messageId;
+  const original = marker();
+  if (!original) return message;
+  return {
+    ...message,
+    checkCorrection() {
+      if (services.conductor.resolveProjectCorrection && marker() === original) return;
+      return services.conductor.locale?.(principal.principalId) === "en"
+        ? "The conversation changed. I skipped that correction. Ask me to find the project again."
+        : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+    },
+  };
 }
 
 export async function handleConversationRoutes(deps: ConversationRouteDeps): Promise<GatewayResponse> {
@@ -1394,7 +1417,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
+    const checkCorrection = references.blocks.length ? undefined : sent.checkCorrection;
+    const answering = !checkCorrection && !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
       (control.answering?.() ?? control.running()).includes(conversationId) &&
       projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
         principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
@@ -1470,6 +1494,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     const at_ = at() as never;
+
+    const stale = checkCorrection?.();
+    if (stale) return fail(409, "TURN_FAILED", stale);
 
     // A `control_app` call this turn makes is otherwise silent on this route: there is no stream to carry
     // it, so it is collected here and reported in the response instead, for a caller of the plain HTTP
@@ -1581,8 +1608,10 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       body: null,
       stream: {
         contentType: "text/event-stream",
-        run: (send) =>
-          streamUserMessage(
+        run: async (send) => {
+          const stale = !references.blocks.length && sent.checkCorrection?.();
+          if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
+          return streamUserMessage(
             services,
             {
               conversationId,
@@ -1603,7 +1632,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               performsWidgets: performsWidgets(request),
             },
             send,
-          ),
+          );
+        },
       },
     };
   }

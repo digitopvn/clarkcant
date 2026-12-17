@@ -18,7 +18,7 @@ import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { bindProjectOption, indexDirectoryPath, resolveProject } from "../src/project-finder.ts";
-import { interactionDepsFor } from "../src/routes/conversations.ts";
+import { appendHostReply, handleConversationRoutes, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 const { it, settled } = trackedTests(30_000);
@@ -509,9 +509,7 @@ for (const change of ["revoked", "replaced", "moved", "ambiguous"]) it(`rejects 
 for (const surface of ["composer", "voice"] as const) {
   it("keeps corrections to a rejected folder local after restart on " + surface, async () => {
     indexCopy();
-    const asked = createQuestion(interactions(), question.params, "project-lookup");
-    if (!asked.ok) throw new Error(asked.message);
-    expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+    await pendingFolderCorrection();
     services.runtime.close();
     services = boot();
     const adapter = await model({ callTool: search, reply: "Searched." });
@@ -531,9 +529,7 @@ for (const surface of ["composer", "voice"] as const) {
   });
 
   it("permits a separate search immediately after a rejected folder on " + surface, async () => {
-    const asked = createQuestion(interactions(), question.params, "project-lookup");
-    if (!asked.ok) throw new Error(asked.message);
-    expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+    await pendingFolderCorrection();
     await model({ callTool: search, reply: "Searched." });
     await request("Search all drives for outside-marker.", surface);
     expect(scans).toBe(1);
@@ -541,10 +537,82 @@ for (const surface of ["composer", "voice"] as const) {
   });
 }
 
-it("keeps folder corrections out of a running turn and a newly available task runner", async () => {
+async function pendingFolderCorrection() {
   const asked = createQuestion(interactions(), question.params, "project-lookup");
   if (!asked.ok) throw new Error(asked.message);
   expect((await answer(asked.interaction.questionId, { text: other })).status).toBe(200);
+}
+
+function correctionRequest(text: string, stream: boolean) {
+  return {
+    method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "x-clarkcant-surface": "composer" },
+    body: JSON.stringify({ text, references: { version: 1, items: [] } }),
+  };
+}
+
+it("discards a plain correction when another reply arrives during message validation", async () => {
+  await pendingFolderCorrection();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const waiting = handleConversationRoutes({
+    services, request: correctionRequest("~/private-marker", false),
+    segments: ["conversations", conversationId, "messages"], at: services.conductor.now,
+  });
+  appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+  const before = transcript();
+  const response = await waiting;
+  expect(scans).toBe(0);
+  expect(adapter.allPrompts()).toEqual([]);
+  expect(response.status).toBe(409);
+  expect(response.body).toMatchObject({ code: "TURN_FAILED", message: expect.stringMatching(/tìm lại dự án|find the project again/u) });
+  expect(transcript()).toBe(before);
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+});
+
+for (const change of ["unrelated reply", "new retry of the same question"]) {
+  it("discards a streamed correction after another answer (" + change + ")", async () => {
+    await pendingFolderCorrection();
+    const adapter = await model({ callTool: search, reply: "Searched." });
+    const response = await handleRequest({ services }, correctionRequest("~/private-marker. Do not run commands.", true));
+    if (!response.stream) throw new Error("Expected a streamed reply");
+    if (change === "unrelated reply") {
+      appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+    } else {
+      await request("Thử lại.", "voice");
+    }
+    const before = transcript();
+    const chunks: string[] = [];
+    await response.stream.run((chunk) => chunks.push(chunk));
+    expect(scans).toBe(0);
+    expect(adapter.allPrompts()).toEqual([]);
+    expect(chunks).toEqual([expect.stringMatching(/^event: error\ndata: .*TURN_FAILED.*(?:tìm lại dự án|find the project again)/u)]);
+    expect(chunks.join("")).not.toContain("private-marker");
+    expect(transcript()).toBe(before);
+    expect(JSON.stringify(allRows(services.runtime.db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    if (change === "new retry of the same question") {
+      await request("~/Pine", "stream");
+      expect(latestReply()).toContain("“Pine”");
+    }
+  });
+}
+
+it("preserves an independent streamed search even if another answer arrives first", async () => {
+  await pendingFolderCorrection();
+  const adapter = await model({ callTool: search, reply: "Searched." });
+  const response = await handleRequest({ services }, correctionRequest("Search all drives for outside-marker. Do not run commands.", true));
+  if (!response.stream) throw new Error("Expected a streamed reply");
+  appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+  const chunks: string[] = [];
+  await response.stream.run((chunk) => chunks.push(chunk));
+  expect(chunks.at(-1)).toMatch(/^event: done/u);
+  expect(adapter.allPrompts()).toHaveLength(1);
+  expect(scans).toBe(1);
+  expect(transcript()).toContain("outside-marker.txt");
+});
+
+it("keeps folder corrections out of a running turn and a newly available task runner", async () => {
+  await pendingFolderCorrection();
   installTaskRunner();
   const unexpected = (): never => { throw new Error("A folder correction changed another turn"); };
   services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
