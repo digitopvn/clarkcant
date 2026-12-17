@@ -105,7 +105,7 @@ import {
   readmeGalleryResponseSchema,
   readmeUndoResponseSchema,
   websiteReviewSchema,
-  websiteRetakeIntent,
+  websiteReviewIntent,
   semverSchema,
   suggestionSchema,
   taskIdSchema,
@@ -1026,7 +1026,7 @@ export interface MessageOptions {
  */
 function messageBody(conversationId: string, text: string, options: MessageOptions): Record<string, unknown> {
   const websiteReview = options.websiteReview?.conversationId === conversationId && !options.attachmentIds?.length
-    && typeof websiteRetakeIntent(text) === "object" ? websiteReviewSchema.safeParse(options.websiteReview).data : undefined;
+    && typeof websiteReviewIntent(text) === "object" ? websiteReviewSchema.safeParse(options.websiteReview).data : undefined;
   return {
     text,
     ...(websiteReview && { websiteReview }),

@@ -833,12 +833,14 @@ afterEach(async () => {
   context = undefined;
 });
 
-describe("a spoken website screenshot retake", () => {
+describe("a spoken website review request", () => {
   const command = "Retake screenshot 1.";
   async function openReview(websiteReview: unknown = REVIEW, machine = false) {
     const adapter = new FakeAdapter();
+    const voiceLiveUtterance: VoiceGatewayOptions["voiceLiveUtterance"] = {};
     const requests: { text: string; websiteReview: WebsiteReview | undefined }[] = [];
     context = await startGateway(() => "credential", adapter, {
+      voiceLiveUtterance,
       utteranceSettleMs: 10,
       answer: async ({ text, websiteReview }) => {
         requests.push({ text, websiteReview });
@@ -857,16 +859,42 @@ describe("a spoken website screenshot retake", () => {
       return { type: "website-review-current", requestId: frame.control["requestId"], current: true };
     };
     const answered = (n: number) => client.waitFor((x) => !x.binary && x.control["text"] === `reply ${n}`, "reply");
-    return { adapter, client, requests, ready, freezes, freeze, answered, deps: context.deps };
+    return { adapter, client, requests, ready, freezes, freeze, answered, deps: context.deps, voiceLiveUtterance };
   }
 
-  it("binds a request for only the chart to the exact displayed pair", async () => {
+  it.each([
+    "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.",
+    "Thử lại ảnh dashboard.",
+  ])("binds %s to the exact displayed pair", async (text) => {
     const { adapter, client, requests, freeze, answered } = await openReview();
-    const text = "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.";
     sayFor(adapter, text);
     client.send(await freeze());
     await answered(1);
     expect(requests).toEqual([{ text, websiteReview: REVIEW }]);
+  });
+
+  it("does not bind a dashboard retry after a focus change or a second sentence", async () => {
+    const { adapter, client, requests, freeze, freezes, answered } = await openReview();
+    const text = "Retry the dashboard screenshot.";
+    sayFor(adapter, text);
+    const ack = await freeze();
+    client.send({ type: "focus", instanceId: "widget_elsewhere" });
+    client.send(ack);
+    await answered(1);
+    sayFor(adapter, text);
+    await answered(2);
+    expect(freezes()).toHaveLength(1);
+    expect(requests).toEqual([{ text, websiteReview: undefined }, { text, websiteReview: undefined }]);
+  });
+
+  it.each(["machine", "injected", "ambiguous"])("keeps a %s dashboard retry unbound", async (source) => {
+    const { adapter, requests, freezes, answered, voiceLiveUtterance } = await openReview(REVIEW, source === "machine");
+    const text = source === "ambiguous" ? "Retry the dashboard screenshot and publish it." : "Retry the dashboard screenshot.";
+    if (source === "injected") voiceLiveUtterance.sendUserText!(text);
+    else sayFor(adapter, text);
+    await answered(1);
+    expect(freezes()).toHaveLength(0);
+    expect(requests).toEqual([{ text, websiteReview: undefined }]);
   });
 
   it("waits through a pause, confirms the displayed order once and ignores a replay", async () => {

@@ -688,15 +688,15 @@ describe("a session with a dedicated recognizer", () => {
     await client.waitFor((control) => control["final"] === true, "Live final");
   });
 
-  it("never routes a screenshot retake from an interim, a session-end flush or a replay", async () => {
+  it.each(["Retake screenshot 1.", "Thử lại ảnh dashboard."])("never routes %s from an interim, a session-end flush or a replay", async (text) => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
     const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
 
-    recognizer.emit("voice-1:s0", "Retake screenshot 1.", false);
-    recognizer.emit("voice-1:s0", "Retake screenshot 1.", true, { settledBy: "session-end" });
-    recognizer.emit("voice-1:s0", "Retake screenshot 1.", true, { settledBy: "provider" });
+    recognizer.emit("voice-1:s0", text, false);
+    recognizer.emit("voice-1:s0", text, true, { settledBy: "session-end" });
+    recognizer.emit("voice-1:s0", text, true, { settledBy: "provider" });
     recognizer.emit("voice-1:s1", "Chụp lại hình thứ hai, bỏ sidebar.", true, { settledBy: "provider" });
     await client.waitFor((control) => control["role"] === "assistant", "the settled reply");
     expect(agent.asked).toEqual(["Chụp lại hình thứ hai, bỏ sidebar."]);
@@ -1145,16 +1145,19 @@ describe("a session with a dedicated recognizer", () => {
 });
 
 describe("a session on the live transcription", () => {
-  it("waits for a provider final before routing a retake even without a review", async () => {
+  it.each([
+    ["Retake screenshot 1", " without the sidebar."],
+    ["Retry the dashboard screenshot", " and publish it."],
+  ])("waits for a provider final after %s even without a review", async (partial, rest) => {
     const live = new FakeLive();
     const agent = recordingAgent();
     const client = await open({ answer: agent.answer, utteranceSettleMs: 10 }, live);
-    live.hearPartial("Retake screenshot 1");
+    live.hearPartial(partial);
     await settle(40);
     expect(agent.asked).toEqual([]);
-    live.hear(" without the sidebar.");
+    live.hear(rest);
     await client.waitFor((control) => control["role"] === "assistant", "the complete request");
-    expect(agent.asked).toEqual(["Retake screenshot 1 without the sidebar."]);
+    expect(agent.asked).toEqual([partial + rest]);
   });
 
   it("dispatches the live reading as heard when there is no vocabulary, as before", async () => {

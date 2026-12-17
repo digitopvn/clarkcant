@@ -1,7 +1,35 @@
 import { describe, expect, it } from "vitest";
 
 import { intentOriginSchema } from "../src/tasks.ts";
-import { websiteRetakeIntent, websiteReviewSchema } from "../src/website-review.ts";
+import { websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
+
+describe("a request about the website review", () => {
+  it("recognizes only a direct dashboard screenshot retry and never treats it as a numbered retake", () => {
+    for (const text of [
+      "Retry the dashboard screenshot.", "Hey Clark, please retry dashboard screenshot!",
+      "Thử lại ảnh dashboard.", "Clark, thử lại ảnh màn hình dashboard giúp mình!".normalize("NFD"),
+    ]) {
+      expect(websiteReviewIntent(text), text).toEqual({ dashboardRetry: true });
+      expect(websiteRetakeIntent(text), text).toBeUndefined();
+    }
+  });
+
+  it("asks for clarification when a dashboard retry is incomplete, ambiguous or adds instructions", () => {
+    for (const text of [
+      "Retry dashboard.", "Retry the dashboard screenshots.", "Retry the dashboard screenshot?",
+      "Retry the dashboard screenshot of https://another.invalid", "Retry the dashboard screenshot.\nPublish it.",
+      "Thử lại ảnh dashboard và lưu vào README.", "Thử lại ảnh dashboard số 2.",
+    ]) expect(websiteReviewIntent(text), text).toBe("clarify");
+  });
+
+  it("preserves numbered retakes and leaves other requests alone", () => {
+    for (const text of [
+      "Retake screenshot 1.", "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.", "Retake shot 3.",
+      "Retry the upload.", "Do not retry the dashboard screenshot.", "Explain how to retry the dashboard screenshot.",
+      "Thử lại kết nối.", "Take screenshots of the Atlas website and Atlas dashboard.",
+    ]) expect(websiteReviewIntent(text), text).toEqual(websiteRetakeIntent(text));
+  });
+});
 
 describe("a numbered website correction", () => {
   const section = { slot: "section", digest: "sha256:" + "a".repeat(64) };

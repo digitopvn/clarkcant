@@ -26,7 +26,7 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   voiceAttachmentSelectionSchema,
-  websiteRetakeIntent,
+  websiteReviewIntent,
   websiteReviewSchema,
   nowInstant,
 } from "@clarkcant/contracts";
@@ -939,7 +939,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       settle = setTimeout(() => {
         settle = undefined;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!picks && !review && !bareStop(liveText) && !websiteRetakeIntent(liveText)) askLive(now());
+        if (!picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
     };
 
@@ -1041,7 +1041,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               options.onRecognition?.(settled.provenance);
             }
           }
-          if (utterance.settledBy === "session-end" && websiteRetakeIntent(text)) return;
+          if (utterance.settledBy === "session-end" && websiteReviewIntent(text)) return;
           dispatchSentence(text, utterance.at, playbackOnly, onset.epoch);
         })
         .catch(dispatchFailed);
@@ -1232,8 +1232,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
       const pending = waiting ?? options.pendingFor?.(askIn);
-      const retake = websiteRetakeIntent(text);
-      if (!retake || retake === "clarify" || pending || waitingWidget || waitingIntent) forgetReview();
+      const reviewIntent = websiteReviewIntent(text);
+      if (!reviewIntent || reviewIntent === "clarify" || pending || waitingWidget || waitingIntent) forgetReview();
       // A delayed transcript or a page's playback report cannot decide a pending question.
       if ((pending || waitingWidget || waitingIntent) && bareStop(text)) return;
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
@@ -1392,10 +1392,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * is spoken and nothing happens, which is the issue's rule about not guessing at a command; `none` leaves the
        * sentence to the agent exactly as before.
        */
-      // Explicit file picks and numbered screenshots are different targets. Neither can become
+      // Explicit file picks and screenshot reviews are different targets. Neither can become
       // an app command or a focused widget action, even when the selected target is unavailable.
-      if (retake && pickContextCurrent) return discardPicks();
-      const resolveIntent = pickContextCurrent || retake ? undefined : options.resolveAppIntent;
+      if (reviewIntent && pickContextCurrent) return discardPicks();
+      const resolveIntent = pickContextCurrent || reviewIntent ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn });
         if (resolved.kind !== "none") {
@@ -1424,7 +1424,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: string | undefined;
-      if (!pickContextCurrent && !retake && options.widgetAction !== undefined) {
+      if (!pickContextCurrent && !reviewIntent && options.widgetAction !== undefined) {
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
         if (resolved.ok) {
           if (resolved.action.requiresApproval) {
@@ -1464,10 +1464,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Reserve before queuing. Two closely spaced finals must never send the same selection twice.
       const destination = !selection && previous ? correctionTarget(options.services, text, previous) : undefined;
       const correction = destination ? previous : undefined;
-      const reserved = retake ? undefined : selection ?? correction;
+      const reserved = reviewIntent ? undefined : selection ?? correction;
       const checkPicks = pickContextCurrent;
       pickContextCurrent = undefined;
-      if (!retake) selection = undefined;
+      if (!reviewIntent) selection = undefined;
       let accepted = false;
       let originalId: string | undefined;
       const rejectSelection = (): void => {
@@ -1483,10 +1483,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         forbidden,
         async (commandLimit) => {
           if (selectionFailed) return;
-          // A retake without a current pair goes to the host's clarification path. An echo
+          // A review request without a current pair goes to the host's clarification path. An echo
           // can invalidate the original binding, never supply a replacement.
           let websiteReview: WebsiteReview | undefined;
-          if (retake) {
+          if (reviewIntent) {
             const current = () => !closing && !muted && active?.sessionId === sessionId &&
               ws.readyState === ws.OPEN && sentence === 1 && review?.current();
             if (current() && await freezeReview() && current()) websiteReview = review?.binding;

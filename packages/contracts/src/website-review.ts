@@ -15,11 +15,27 @@ export const websiteReviewSchema = z.strictObject({
 });
 export type WebsiteReview = z.infer<typeof websiteReviewSchema>;
 
-/** Only a complete, single, numbered request can reuse the review. Never infer a URL or a different crop. */
-export function websiteRetakeIntent(text: string): { index: 0 | 1; withoutSidebar: boolean; chartOnly?: true } | "clarify" | undefined {
-  const command = text.normalize().toLowerCase().trim().replace(/[ \t]+/g, " ")
+function reviewCommand(text: string): string {
+  return text.normalize().toLowerCase().trim().replace(/[ \t]+/g, " ")
     .replace(/^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|làm ơn) )?/u, "")
     .replace(/(?: please| nhé| nha| giúp mình| giúp tôi)?[.!]?$/u, "");
+}
+
+/** A dashboard retry refers to the original pair. It never selects a public image or grants capture. */
+export function websiteReviewIntent(text: string): ReturnType<typeof websiteRetakeIntent> | { dashboardRetry: true } {
+  const command = reviewCommand(text);
+  const retry = /^(?:retry (?:the )?dashboard screen ?shot|thử lại (?:ảnh|hình)(?: màn hình)? dashboard)/u.exec(command);
+  if (retry) return retry[0] === command ? { dashboardRetry: true } : "clarify";
+  if (/^(?:retry (?:the )?|thử lại )dashboard\??$/u.test(command)) return "clarify";
+  return numberedRetake(command);
+}
+
+export function websiteRetakeIntent(text: string) {
+  return numberedRetake(reviewCommand(text));
+}
+
+/** Only a complete, single, numbered request can select an image. Never infer a URL or a different crop. */
+function numberedRetake(command: string): { index: 0 | 1; withoutSidebar: boolean; chartOnly?: true } | "clarify" | undefined {
   if (/^(?:retake(?: the)?|chụp lại)$/u.test(command)) return "clarify";
   if (!/^(?:retake (?:the )?(?:screen ?shot|shot|image|photo|picture|first|second|number|#?\d)|chụp lại (?:ảnh|hình|số|screen ?shot|thứ|#?\d))/u.test(command)) return;
   const sidebarSuffix = /,? (?:without (?:the )?side ?bar|omit (?:the )?side ?bar|bỏ (?:thanh bên|sidebar)|không lấy (?:thanh bên|sidebar))$/u;

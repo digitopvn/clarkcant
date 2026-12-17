@@ -15,7 +15,7 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followScrollBehavior, followsAfterScroll, reportScroll, scrollAsTranscript, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { type AppIntentDecision, type ComposerReference, type WebsiteReview, parseSlashCommand, websiteRetakeIntent } from "@clarkcant/contracts";
+import { type AppIntentDecision, type ComposerReference, type WebsiteReview, parseSlashCommand, websiteReviewIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
@@ -339,7 +339,7 @@ export function useTurnSend({
 
       // Capture before clearing the draft or following the new message moves the review off screen.
       const websiteReview = options.readWebsiteReview && conversationId && (standalone || !chips.length)
-        && typeof websiteRetakeIntent(trimmed) === "object" ? options.readWebsiteReview() : undefined;
+        && typeof websiteReviewIntent(trimmed) === "object" ? options.readWebsiteReview() : undefined;
       setBusy(true);
       setError(undefined);
       startMark.current += 1;
