@@ -905,7 +905,7 @@ export async function resolveProject(
 
   const aliases = aliasEvidence(result.matches, candidates, usableIntent);
   const recheckAliases = (): Exclude<ProjectResolution, { status: "resolved" }> | undefined => {
-    if (!aliases.length) return;
+    if (!aliases.length) return undefined;
     const current = currentProjectCandidates(deps, query);
     if (current.recovery) return current.recovery;
     for (const original of aliases) {
@@ -929,6 +929,7 @@ export async function resolveProject(
         }
       }
     }
+    return undefined;
   };
 
   const pick = (id: string, mode: ProjectResolutionMode): ProjectResolution => {

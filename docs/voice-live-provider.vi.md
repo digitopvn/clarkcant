@@ -68,7 +68,9 @@ Chọn lại dự án và gõ `xem tên gọi`. Tải lại trang rồi kiểm t
 và giữ nguyên tin nhắn trước đó. Không thể thêm tên mà dự án khác trong chỉ mục đã dùng.
 
 Nếu ổ lưu trữ ngắt kết nối trong lúc quét, máy vẫn giữ các tên đã lưu. Bạn có thể dùng lại các tên đó
-khi bản làm việc ban đầu trở lại trong thư mục được phép.
+khi bản làm việc ban đầu trở lại trong thư mục được phép. Nếu đã gỡ hẳn dự án, gõ riêng
+`quên tên gọi dự án Đám Mây` mà không chọn dự án bằng @. Hãy gõ đúng tên đã lưu. Clark chỉ bỏ tên
+nếu tên đó khớp duy nhất với một dự án không còn truy cập được. Sau đó bạn có thể dùng lại tên này.
 
 Hãy chọn bản làm việc chính có thư mục `.git`. Bạn không thể quản lý tên gọi từ worktree liên kết.
 Nếu bạn thay bản làm việc hoặc thư mục Git, Clark tạm ngưng các tên đã lưu. Chọn dự án theo tên thư mục,

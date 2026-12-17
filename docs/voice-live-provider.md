@@ -68,7 +68,9 @@ the project and type `remove project alias Blue Cloud` with the spelling shown. 
 and leaves earlier messages intact. A name already used by another indexed project cannot be added.
 
 If a drive is disconnected during a scan, saved names stay on this device. They become usable again
-when the original checkout returns under an approved root.
+when the original checkout returns under an approved root. If you retired the project, type
+`forget project alias Blue Cloud` alone without an @ mention. Use the exact spelling you saved.
+Clark only removes a unique saved name for an unavailable checkout. This frees the name for reuse.
 
 Choose the main checkout with a `.git` directory. A linked worktree cannot manage aliases. If you replace
 the checkout or its Git directory, Clark suspends the names you saved. Select the project by its folder name,

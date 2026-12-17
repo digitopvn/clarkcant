@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { composerReferencesSchema, redactSecrets, referenceToken, type ComposerReference } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
+import { listProjects } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { projectAliases } from "./project-aliases.ts";
@@ -33,6 +34,17 @@ function checkout(services: Host, project: Project) {
   }
 }
 
+/** An offline checkout cannot supply an @ chip. Only its exact saved name can be forgotten.
+ * This grants no access to the folder and never returns the folder's identity to the conversation. */
+function offlineName(services: Host, alias: string) {
+  const { db, nodeId } = services.projects;
+  const [one, two] = listProjects(db, nodeId, -1).filter((row) => row.aliases.includes(alias));
+  if (two || !one?.aliasRepositoryId) return;
+  const { name, projectId, path, aliasRepositoryId: repositoryId } = one;
+  if (checkout(services, { kind: "project", projectId, label: name })) return;
+  return { name, projectId, path, repositoryId };
+}
+
 /** Reserve even an incomplete alias command for a local reply. Only the accepted owner's exact selection can act. */
 export function projectAliasTurn(
   services: Host, principalId: string, text: string, references: unknown, composerOnly: boolean,
@@ -45,11 +57,14 @@ export function projectAliasTurn(
     const token = tokens.find((name) => words.toLowerCase().startsWith(name.toLowerCase() + " "));
     words = words.slice(token?.length ?? /^\S+/u.exec(words)![0].length).trimStart();
   }
-  if (!/^(?:(?:add|remove|list)\s+project\s+alias(?:es)?|(?:thêm|bỏ|xem)\s+tên\s+gọi)(?![\p{L}\p{M}\p{N}_])/iu.test(words)) return;
+  if (!/^(?:(?:add|remove|list|forget)\s+project\s+alias(?:es)?|(?:thêm|bỏ|xem)\s+tên\s+gọi|quên\s+tên\s+gọi\s+dự\s+án)(?![\p{L}\p{M}\p{N}_])/iu.test(words)) return;
   // Composer resolution normally folds duplicate chips. A command must have exactly one as submitted.
   const project = items?.length === 1 && items[0]?.kind === "project" ? items[0] : undefined;
   const action = project && command(text, project);
-  const pinned = composerOnly && principalId === services.runtime.identity.ownerPrincipalId && project && action
+  const owner = composerOnly && principalId === services.runtime.identity.ownerPrincipalId;
+  const forget = owner && !items?.length ? /^(?:forget project alias|quên tên gọi dự án) (.+)$/iu.exec(text)?.[1] : undefined;
+  const offline = forget && offlineName(services, forget);
+  const pinned = owner && project && action
     ? checkout(services, project) : undefined;
 
   return (message) => {
@@ -59,11 +74,22 @@ export function projectAliasTurn(
       ? "No aliases changed. Select one approved Git project with @, then type “list project aliases” without attachments."
       : "Chưa đổi tên gọi. Hãy chọn một dự án Git được phép bằng @ rồi gõ “xem tên gọi”, không đính kèm tệp." };
     const [first, second] = message.blocks;
-    if (!pinned || !project || !action || principalId !== runtime.identity.ownerPrincipalId ||
+    if (!owner || principalId !== runtime.identity.ownerPrincipalId ||
         message.origin !== "person" || message.surface !== "composer" || message.authorNodeId !== runtime.identity.nodeId ||
-        message.blocks.length !== 2 || first?.type !== "text" || first.content !== text ||
+        first?.type !== "text" || first.content !== text ||
+        !ownerProjectRequest(projects, message.conversationId, principalId, message.messageId)) return retry;
+    if (forget) {
+      if (!offline || message.blocks.length !== 1 || !isDeepStrictEqual(offline, offlineName(services, forget)) ||
+          !projectAliases(projects, offline, { kind: "remove", alias: forget }).ok) {
+        return { text: en
+          ? "No change. Use the exact saved alias of one unavailable project, or select an available project with @."
+          : "Chưa thay đổi gì. Hãy gõ đúng tên gọi đã lưu cho một dự án không còn truy cập được hoặc chọn dự án hiện có bằng @." };
+      }
+      return { text: en ? `Forgot the saved alias “${redactSecrets(forget)}” on this device.`
+        : `Đã quên tên gọi “${redactSecrets(forget)}” trên máy này.` };
+    }
+    if (!pinned || !project || !action || message.blocks.length !== 2 ||
         second?.type !== "reference" || !isDeepStrictEqual(second.reference, project) ||
-        !ownerProjectRequest(projects, message.conversationId, principalId, message.messageId) ||
         !isDeepStrictEqual(pinned, checkout(services, project))) return retry;
     const result = projectAliases(projects, pinned, action);
     const suspended = en

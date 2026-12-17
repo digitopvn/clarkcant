@@ -14,6 +14,7 @@ import { handleRequest } from "../src/gateway.ts";
 import { projectAliasTurn } from "../src/project-alias-turn.ts";
 import { findProjectCandidates, indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { captureTarget } from "../src/website-capture-tool.ts";
 import { voiceRecognitionContext } from "../src/voice-vocabulary.ts";
 import { storeSelectionFile } from "./fixtures/selected-images.ts";
 
@@ -151,6 +152,34 @@ it("does not accept a machine's edit, removal or list request, even if the body 
   expect(await reply(await request("@Atlas xem tên gọi", { surface: "relay", stream: true }))).not.toContain("Đám Mây");
   await reply(await request("@Atlas remove project alias Đám Mây", { surface: "mcp", stream: true }));
   expect(aliases()).toEqual(["Đám Mây"]);
+});
+
+it("lets the owner release a retired name without making a homonym the new target by accident", async () => {
+  const forget = "forget project alias Nimbus";
+  await reply(await request("@Atlas add project alias Nimbus"));
+  const forgetByText = (surface = "composer") => request(forget, { items: [], surface }).then(reply);
+  await forgetByText();
+  expect(aliases()).toEqual(["Nimbus"]);
+  renameSync(join(dir, "projects", atlas.label), join(dir, "retired"));
+  const nimbus = repository("Nimbus");
+  await refreshProjectIndex(services.projects, { full: true });
+  const site = () => captureTarget(services.projects, "Take a screenshot of the Nimbus website.");
+  const lookup = () => request("Find the local Git project Nimbus.", { items: [] }).then(reply);
+  expect(site()).toBeUndefined();
+  expect(await lookup()).not.toContain("Nimbus");
+  await forgetByText("mcp");
+  await reply(await request(forget, { items: [nimbus] }));
+  await reply(await request("quên tên gọi dự án nimbus", { items: [] }));
+  expect(aliases()).toEqual(["Nimbus"]);
+  const pending = await request(forget, { items: [], stream: true });
+  renameSync(join(dir, "retired"), join(dir, "projects", atlas.label));
+  await reply(pending);
+  expect(aliases()).toEqual(["Nimbus"]);
+  renameSync(join(dir, "projects", atlas.label), join(dir, "retired"));
+  expect(await request("quên tên gọi dự án Nimbus", { items: [], stream: true }).then(reply)).toContain("Nimbus");
+  expect(aliases()).toEqual([]);
+  expect(site()).toMatchObject({ projectId: nimbus.projectId });
+  expect(await lookup()).toContain("Nimbus");
 });
 
 it("keeps saved names through a complete scan while the checkout is offline", async () => {
