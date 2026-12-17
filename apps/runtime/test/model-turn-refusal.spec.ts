@@ -103,10 +103,10 @@ async function build(options: {
 }
 
 describe("a background turn the provider refused", () => {
-  it.each(["", "unfinished answer"])("records one failure and reports only the redacted error after streaming %j", async (partial) => {
-    const { adapter, turn } = await build({});
+  it.each(["", "unfinished answer"])("records one failure without storing provider text after streaming %j", async (partial) => {
+    const { adapter, turn } = await build({ language: "vi" });
     adapter.partialReply = partial;
-    adapter.refusing.set("anthropic/claude-opus-5-5", "quota exhausted for /opt/worker/keys.json with Bearer test-token-12345");
+    adapter.refusing.set("anthropic/claude-opus-5-5", "Invalid API key: exampleopaquevalue from /opt/worker/keys.json with Bearer test-token-12345");
     const dir = mkdtempSync(join(tmpdir(), "clark-background-refusal-"));
     const services = bootNodeServices({ dataDir: dir, label: "background refusal" });
     const { db, identity } = services.runtime;
@@ -125,10 +125,10 @@ describe("a background turn the provider refused", () => {
       const { notices } = readInbox(services, now());
       expect(notices).toMatchObject([{
         severity: "error", subject: { kind: "background-work", workId: started.sessionId },
-        body: expect.stringContaining("quota exhausted for <path> with [redacted]"),
+        body: expect.stringContaining("nhà cung cấp mô hình đã báo lỗi"),
       }]);
       expect(latestMessages(db, CONVERSATION, 10)).toMatchObject([{ blocks: [{ type: "text", content: notices[0]?.body }] }]);
-      expect(JSON.stringify(notices)).not.toMatch(/unfinished answer|keys\.json|test-token/);
+      expect(JSON.stringify(notices)).not.toMatch(/unfinished answer|keys\.json|test-token|exampleopaquevalue/);
       expect(await turn.stopBackgroundSessions()).toBe(0);
       expect(() => adapter.listenerCount("fake-session-1")).toThrow(/disposed session/);
     } finally {
@@ -146,7 +146,7 @@ describe("a background turn the provider refused", () => {
     const routes = [CHOSEN];
     const turn = await createModelTurn({ env: BOOT, cwd: process.cwd(), adapter, backgroundModel: async () => routes.shift() });
     const run = (workId: string) => turn!.runInBackground({ conversationId: CONVERSATION, principal: PRINCIPAL, text: workId, workId });
-    await Promise.all([expect(run("first")).rejects.toThrow(REFUSAL), expect(run("second")).resolves.toBe("ok")]);
+    await Promise.all([expect(run("first")).rejects.toThrow("the model provider reported an error"), expect(run("second")).resolves.toBe("ok")]);
     await expect(run("later")).resolves.toBe("later answer");
     await turn!.dispose();
   });
