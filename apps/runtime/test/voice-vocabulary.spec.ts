@@ -6,6 +6,7 @@ import { join, relative } from "node:path";
 import { type Instant, instantSchema, nodeIdSchema } from "@clarkcant/contracts";
 import { recordVoiceTranscript } from "@clarkcant/core";
 import { createConversation, migrate, openDatabase, upsertProject } from "@clarkcant/storage";
+import { normalizeTranscript, transcribeVocabulary } from "@clarkcant/voice-adapters";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { NodeServices } from "../src/services.ts";
@@ -121,6 +122,35 @@ function linkedProject(workspace: string) {
 }
 
 describe("the session vocabulary", () => {
+  it("leaves a spoken identifier ambiguous when conversation text names two case variants", async () => {
+    const services = servicesWith(projectDir(), {}, "src/auth.ts getUserId và src/auth-v2.ts getUserID. ");
+    const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi" });
+    const text = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
+    const result = normalizeTranscript(text, context);
+    expect(result.text).toBe(text);
+    expect(result.changes).toEqual([]);
+    expect(result.abstained).toEqual([{ start: 16, end: 27, text: "get user ID", candidates: ["getUserId", "getUserID"] }]);
+    expect(context.terms.map((term) => term.text)).toEqual(expect.arrayContaining(["src/auth.ts", "src/auth-v2.ts"]));
+    expect(transcribeVocabulary(context).join(" ")).not.toMatch(/getuserid|src\/auth/i);
+  });
+
+  it("does not reintroduce a split pair from the glossary when the conversation fills the symbol list", async () => {
+    const names = Array.from({ length: 30 }, (_, index) => `fieldName${index}`);
+    const services = servicesWith(projectDir(), {}, `useEffect ${names.join(" ")} useEFFECT. `);
+    const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi" });
+    expect(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
+    expect(context).not.toHaveProperty("incompleteSpellings");
+  });
+
+  it("withholds an independent package spelling when competing identifiers occur past the symbol limit", async () => {
+    const dir = projectDir();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "getUserId" }));
+    const names = Array.from({ length: 30 }, (_, index) => `fieldName${index}`);
+    const services = servicesWith(dir, {}, `trong voice-lab, ${names.join(" ")} getUserId getUserID. `);
+    const context = await voiceRecognitionContext(services, { conversationId: CONVERSATION, locale: "vi" });
+    expect(normalizeTranscript("sửa get user ID", context).text).toBe("sửa get user ID");
+  });
+
   it("draws on projects, the manifest, the branch, the conversation, skills and the model", async () => {
     const dir = projectDir();
     const context = await voiceRecognitionContext(servicesWith(dir), { conversationId: CONVERSATION, locale: "vi" });

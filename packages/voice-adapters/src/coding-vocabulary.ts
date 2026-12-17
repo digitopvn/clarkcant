@@ -32,6 +32,8 @@ export interface VocabularySources {
   tools?: readonly string[];
   models?: readonly string[];
   providers?: readonly string[];
+  /** Local-only lowercase keys whose case variants did not all fit in the extracted vocabulary. */
+  incompleteSpellings?: readonly string[];
   /** Recent conversation text, used to rank what this session is about. Read here, never sent anywhere. */
   recentText?: readonly string[];
 }
@@ -188,14 +190,36 @@ export function buildRecognitionContext(sources: VocabularySources, options: Bui
     for (const entry of CODING_GLOSSARY) offer(entry.text, entry.kind, 0, 1, entry.aliases, true);
   }
 
-  const terms = [...bySpelling.values()]
-    .sort((left, right) => right.weight - left.weight || left.text.localeCompare(right.text))
-    .slice(0, maxTerms);
+  // A source limit must not leave one spelling looking unique, even if another source or the glossary supplies it.
+  // Check only keys we could actually keep. Nothing beyond the limit gets a weight or a vocabulary slot.
+  const eligible = new Set([...bySpelling.keys()].map((term) => term.toLowerCase()));
+  for (const key of sources.incompleteSpellings ?? []) eligible.delete(key);
+  for (const [source] of SOURCE_KINDS) {
+    const values = sources[source] ?? [];
+    for (let index = MAX_PER_SOURCE; index < values.length; index++) {
+      const term = cleanTerm(values[index]!);
+      const key = term.toLowerCase();
+      if (!eligible.has(key)) continue;
+      const spellings = sessionSpellings.get(key);
+      if (spellings === undefined) sessionSpellings.set(key, new Set([term]));
+      else if (!spellings.has(term)) eligible.delete(key);
+    }
+  }
+  const ranked = [...bySpelling.values()]
+    .filter((term) => eligible.has(term.text.toLowerCase()))
+    .sort((left, right) => right.weight - left.weight || left.text.localeCompare(right.text));
+  // Ranking can separate variants. Drop a split group rather than choosing its highest-weight spelling.
+  for (const term of ranked.slice(maxTerms)) eligible.delete(term.text.toLowerCase());
+  const terms = ranked.slice(0, maxTerms).filter((term) => eligible.has(term.text.toLowerCase()));
   return recognitionContextSchema.parse({
     version: 1,
     languageHints: [...new Set(options.languageHints ?? [])].slice(0, 4),
     terms,
   });
+}
+
+function cleanTerm(raw: string): string {
+  return raw.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
 
 /**
@@ -206,7 +230,7 @@ export function buildRecognitionContext(sources: VocabularySources, options: Bui
  * redaction would touch.
  */
 export function vocabularyTerm(raw: string): string | undefined {
-  const text = raw.normalize("NFC").trim().replace(/\s+/gu, " ");
+  const text = cleanTerm(raw);
   if (text === "" || text.length > MAX_RECOGNITION_TERM_LENGTH) return undefined;
   if (text.split(" ").length > 4) return undefined;
   if (!/\p{L}/u.test(text) && !/^#\d{1,7}$/u.test(text)) return undefined;
@@ -220,35 +244,80 @@ export function vocabularyTerm(raw: string): string | undefined {
  * Read from text the node already holds. Bounded per kind, newest mention first, and only shapes that are clearly
  * code: a capitalised ordinary word is not a symbol.
  */
-export function vocabularyFromText(texts: readonly string[], limit = 30): Pick<VocabularySources, "paths" | "symbols" | "issues" | "branches"> {
-  const paths = new Set<string>();
-  const symbols = new Set<string>();
-  const issues = new Set<string>();
-  const branches = new Set<string>();
+export function vocabularyFromText(
+  texts: readonly string[],
+  limit = 30,
+  otherSources: VocabularySources = {},
+): Pick<VocabularySources, "paths" | "symbols" | "issues" | "branches" | "incompleteSpellings"> {
+  const incomplete = new Set<string>();
+  // Track only retained names and possible fallbacks, even when both variants occur past the cutoff.
+  const watched = new Map<string, Set<string>>();
+  for (const entry of CODING_GLOSSARY) watched.set(entry.text.toLowerCase(), new Set());
+  for (const [source] of SOURCE_KINDS) {
+    for (const raw of otherSources[source]?.slice(0, MAX_PER_SOURCE) ?? []) {
+      const term = vocabularyTerm(raw);
+      if (term !== undefined) watch(term);
+    }
+  }
+  const paths = collect();
+  const symbols = collect();
+  const issues = collect();
+  const branches = collect();
   // Newest last in the input; newest first in the output.
   for (const text of [...texts].reverse()) {
     for (const match of text.matchAll(/`([^`\n]{2,80})`/gu)) classify(match[1]!.trim());
-    for (const match of text.matchAll(/(?<![\w/.-])(?:[\w-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,6}\b/gu)) addBounded(paths, match[0]);
-    for (const match of text.matchAll(/(?<![\w/.-])[A-Za-z][\w-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|css|ya?ml|py|rs|go|sql|toml)\b/gu)) addBounded(paths, match[0]);
-    for (const match of text.matchAll(/(?<![\w#])#\d{1,7}\b/gu)) addBounded(issues, match[0]);
-    for (const match of text.matchAll(/\b(?:feat|fix|perf|docs|chore|refactor|test|release|hotfix)\/[\w.-]+/gu)) addBounded(branches, match[0]);
-    for (const match of text.matchAll(/\b(?:[a-z]+(?:[A-Z][a-z0-9]+)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+|[a-z0-9]+(?:_[a-z0-9]+)+)\b/gu)) addBounded(symbols, match[0]);
+    for (const match of text.matchAll(/(?<![\w/.-])(?:[\w-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,6}\b/gu)) paths.add(match[0]);
+    for (const match of text.matchAll(/(?<![\w/.-])[A-Za-z][\w-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|css|ya?ml|py|rs|go|sql|toml)\b/gu)) paths.add(match[0]);
+    for (const match of text.matchAll(/(?<![\w#])#\d{1,7}\b/gu)) issues.add(match[0]);
+    for (const match of text.matchAll(/\b(?:feat|fix|perf|docs|chore|refactor|test|release|hotfix)\/[\w.-]+/gu)) branches.add(match[0]);
+    // Match whole words across Unicode prose. A case transition or an acronym followed by a word is distinctive,
+    // unlike a capitalised word or an acronym on its own (including plurals like "APIs").
+    for (const match of text.matchAll(/[\p{L}\p{M}\p{N}_$]+/gu)) {
+      const word = match[0];
+      const mixedCase = /^[A-Za-z][A-Za-z0-9]*$/u.test(word) && /[a-z]\d*[A-Z]|[A-Z]{2}[a-z]{2}/u.test(word);
+      if (mixedCase || /^[a-z0-9]+(?:_[a-z0-9]+)+$/u.test(word)) symbols.add(word);
+    }
   }
   return {
-    paths: [...paths].slice(0, limit),
-    symbols: [...symbols].slice(0, limit),
-    issues: [...issues].slice(0, limit),
-    branches: [...branches].slice(0, limit),
+    paths: paths.complete(),
+    symbols: symbols.complete(),
+    issues: issues.complete(),
+    branches: branches.complete(),
+    ...(incomplete.size ? { incompleteSpellings: [...incomplete] } : {}),
   };
 
   function classify(code: string): void {
     if (/\s/u.test(code)) return;
-    if (/[/\\]|\.[A-Za-z0-9]{1,6}$/u.test(code)) addBounded(paths, code);
-    else if (/^[A-Za-z_$][\w$]*(?:\(\))?$/u.test(code)) addBounded(symbols, code.replace(/\(\)$/u, ""));
+    if (/[/\\]|\.[A-Za-z0-9]{1,6}$/u.test(code)) paths.add(code);
+    else if (/^[A-Za-z_$][\w$]*(?:\(\))?$/u.test(code)) symbols.add(code.replace(/\(\)$/u, ""));
   }
 
-  function addBounded(into: Set<string>, value: string): void {
-    if (into.size < limit * 2) into.add(value);
+  function watch(value: string): void {
+    const key = value.toLowerCase();
+    watched.set(key, (watched.get(key) ?? new Set<string>()).add(value));
+  }
+
+  function collect() {
+    const kept = new Set<string>();
+    return {
+      add(raw: string): void {
+        if (raw.length > MAX_RECOGNITION_TERM_LENGTH) return;
+        const value = raw.normalize("NFC");
+        if (kept.has(value)) return;
+        if (kept.size < Math.trunc(limit)) {
+          // Only safe terms can supply a key, even for a group that will ultimately be omitted.
+          if (vocabularyTerm(value) === undefined) return;
+          kept.add(value);
+          watch(value);
+        } else {
+          const key = value.toLowerCase();
+          const previous = watched.get(key);
+          if (previous?.size === 0) previous.add(value);
+          else if (previous && !previous.has(value)) incomplete.add(key);
+        }
+      },
+      complete: () => [...kept].filter((value) => !incomplete.has(value.toLowerCase())),
+    };
   }
 }
 

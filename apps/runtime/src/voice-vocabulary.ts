@@ -82,25 +82,26 @@ export async function voiceRecognitionContext(services: NodeServices, input: Voi
     services.extensions === undefined ? Promise.resolve(undefined) : bounded(services.extensions()),
   ]);
   const model = safely(() => services.currentModel?.(), undefined);
-  const mentioned = vocabularyFromText(recentText);
   // A preference can change while a different vocabulary source is still pending.
   const remaining = currentRoots(services);
   const projects = checked.flatMap((entry) => entry && remaining.includes(entry.configured) ? [entry.project] : []);
   const activeAllowed = active !== undefined && projects.includes(active);
 
-  const sources: VocabularySources = {
+  const sources = {
     repositories: projects.flatMap((project) => [project.name, ...project.aliases]),
     packages: activeAllowed ? manifest ?? [] : [],
-    paths: mentioned.paths ?? [],
-    branches: [...(activeAllowed && branch !== undefined ? [branch] : []), ...(mentioned.branches ?? [])],
-    symbols: mentioned.symbols ?? [],
-    issues: mentioned.issues ?? [],
+    branches: activeAllowed && branch !== undefined ? [branch] : [],
     tools: [...(skills ?? []).map((skill) => skill.name), ...(extensions ?? []).map((extension) => extension.name)],
     models: model === undefined ? [] : [model.id],
     providers: model === undefined ? [] : [model.provider],
     recentText,
-  };
-  return buildRecognitionContext(sources, { languageHints: languageHintsFor(input.locale) });
+  } satisfies VocabularySources;
+  const mentioned = vocabularyFromText(recentText, undefined, sources);
+  return buildRecognitionContext({
+    ...sources,
+    ...mentioned,
+    branches: [...sources.branches, ...(mentioned.branches ?? [])],
+  }, { languageHints: languageHintsFor(input.locale) });
 }
 
 /**

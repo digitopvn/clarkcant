@@ -29,6 +29,8 @@ describe("the session vocabulary", () => {
     expect(vocabularyTerm(githubShaped)).toBeUndefined();
     const context = buildRecognitionContext({ symbols: ["useEffect", anthropicShaped] });
     expect(JSON.stringify(context)).not.toContain("sk-ant");
+    const mentions = vocabularyFromText([`\`${githubShaped}\` \`${githubShaped.toUpperCase()}\``], 1);
+    expect(JSON.stringify(mentions).toLowerCase()).not.toContain("ghp_");
   });
 
   it("refuses sentences, overlong strings and bare numbers, but keeps an issue reference", () => {
@@ -93,6 +95,57 @@ describe("the session vocabulary", () => {
     expect(found.paths).toContain("apps/runtime/src/voice-session.ts");
     expect(found.branches).toContain("feat/468-x");
     expect(found.issues).toContain("#468");
+  });
+
+  it("finds acronym runs in mixed-case identifiers without treating prose or standalone acronyms as symbols", () => {
+    const found = vocabularyFromText([
+      "Ask Claude about the APIs. Dùng API lấy ID cho ViệtNam.",
+      "getUserID(), parseJSONData, HTTPClient, UserID, fetchURLWithID",
+    ]);
+    expect(found.symbols).toEqual(["getUserID", "parseJSONData", "HTTPClient", "UserID", "fetchURLWithID"]);
+    const context = buildRecognitionContext(found);
+    expect(normalizeTranscript("sửa hàm get user ID", context).text).toBe("sửa hàm getUserID");
+    expect(normalizeTranscript("test parse JSON data", context).text).toBe("test parseJSONData");
+  });
+});
+
+describe("case collisions at vocabulary limits", () => {
+  const input = "sửa hàm get user ID";
+  const fillers = Array.from({ length: 39 }, (_, i) => `otherName${i}`);
+
+  it("omits a split pair even when the other spelling occurs in a much older message", () => {
+    const found = vocabularyFromText(["`getUserID`", fillers.join(" "), "`getUserId`"], 1);
+    expect(found.symbols).toEqual([]);
+    expect(normalizeTranscript(input, buildRecognitionContext(found)).text).toBe(input);
+  });
+
+  it("retains both spellings when they fit, including repeated mentions beyond the limit", () => {
+    const found = vocabularyFromText(["getUserId getUserID extraName getUserId"], 2);
+    expect(found.symbols).toEqual(["getUserId", "getUserID"]);
+    expect(normalizeTranscript(input, buildRecognitionContext(found)).abstained[0]?.candidates)
+      .toEqual(["getUserId", "getUserID"]);
+  });
+
+  it.each(["`useEffect` `useEFFECT`", "otherSymbol useEffect useEFFECT"])("never restores a truncated spelling of %s from a second source or the glossary", (text) => {
+    const found = vocabularyFromText([text], 1);
+    const context = buildRecognitionContext({ ...found, tools: ["useEffect"] });
+    expect(normalizeTranscript("sửa use effect", context).text).toBe("sửa use effect");
+  });
+
+  it("checks the tail of a full source for a competing spelling without adding terms from it", () => {
+    const symbols = ["getUserId", ...fillers, "getUserID", "pastLimit"];
+    const context = buildRecognitionContext({ symbols }, { glossary: false });
+    expect(context.terms.map((term) => term.text)).toEqual(fillers);
+    expect(normalizeTranscript(input, context).text).toBe(input);
+    const duplicate = buildRecognitionContext({ symbols: ["getUserId", ...fillers, "getUserId"] }, { glossary: false });
+    expect(duplicate.terms).toHaveLength(40);
+    expect(normalizeTranscript(input, duplicate).text).toBe("sửa hàm getUserId");
+  });
+
+  it("drops an incomplete group after ranking, preserving unrelated higher-ranked names", () => {
+    const context = buildRecognitionContext({ symbols: ["unrelatedName", "getUserId", "getUserID"] }, { maxTerms: 2, glossary: false });
+    expect(context.terms.map((term) => term.text)).toEqual(["unrelatedName"]);
+    expect(normalizeTranscript(input, context).text).toBe(input);
   });
 });
 
