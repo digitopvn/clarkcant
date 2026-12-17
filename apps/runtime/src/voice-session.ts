@@ -1928,13 +1928,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       if (!currentSession()) return;
 
-      const input = recognizer ?? adapter;
-      if (picks && !input.onVoiceActivity) return discardPicks();
-      input.onVoiceActivity?.((event) => {
-        if (!currentSession()) return;
-        if (event.kind === "start") noteInput("activity");
-        if (picks && !picks.activity(event)) discardPicks();
-      });
+      if (picks && !(recognizer ?? adapter).onVoiceActivity) return discardPicks();
+      // Live takes over immediately if the dedicated recognizer fails. Count only
+      // activity from the current input, including before its first transcript.
+      const watchInput = (source: SpeechRecognitionAdapter | VoiceProviderAdapter) => {
+        source.onVoiceActivity?.((event) => {
+          if (!currentSession() || source !== (recognizer ?? adapter)) return;
+          if (event.kind === "start") noteInput("activity");
+          if (picks && !picks.activity(event)) discardPicks();
+        });
+      };
+      watchInput(adapter);
+      if (recognizer) watchInput(recognizer);
       gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,

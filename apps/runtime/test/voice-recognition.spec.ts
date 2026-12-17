@@ -344,18 +344,43 @@ function recordingAgent(): { asked: string[]; answer: NonNullable<VoiceGatewayOp
 const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("a microphone turn on the same socket as the spoken answer", () => {
+  function liveWithSocket() {
+    const socket = new TranscribeSocket();
+    const live = new GeminiLiveAdapter({
+      createSocket: () => {
+        queueMicrotask(() => {
+          socket.open();
+          socket.deliver({ setupComplete: {} });
+        });
+        return socket;
+      },
+    });
+    return { socket, live };
+  }
+
+  it("uses Live activity after the dedicated recognizer fails, before the first word arrives", async () => {
+    const { socket, live } = liveWithSocket();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    recognizer.emit("voice-1:s0", "first", true);
+    await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
+    expect(socket.sent.filter((frame) => frame.includes('"clientContent"'))).toHaveLength(1);
+    recognizer.fail();
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "1s" } });
+    socket.deliver({ serverContent: {
+      modelTurn: { parts: [{ inlineData: { data: "AQI=", mimeType: "audio/pcm;rate=24000" } }] },
+      turnComplete: true,
+    } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "next", finished: true }, turnComplete: true } });
+    await client.waitFor((control) => control["text"] === "ok 2", "the Live answer");
+    expect(agent.asked).toEqual(["first", "next"]);
+    expect(client.audio).toEqual([]);
+  });
+
   it.each(["audio", "silent", "waiting", "both"])(
     "keeps the first unsolicited frame out even when the agent answers before it (%s)", async (boundary) => {
-      const socket = new TranscribeSocket();
-      const live = new GeminiLiveAdapter({
-        createSocket: () => {
-          queueMicrotask(() => {
-            socket.open();
-            socket.deliver({ setupComplete: {} });
-          });
-          return socket;
-        },
-      });
+      const { socket, live } = liveWithSocket();
       const client = await open({ answer: recordingAgent().answer }, live);
       const turns = () => socket.sent.filter((frame) => frame.includes('"clientContent"'));
       const audio = (data: string) => socket.deliver({
