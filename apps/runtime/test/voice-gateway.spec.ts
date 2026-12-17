@@ -486,11 +486,34 @@ describe("one spoken turn with selected files", () => {
     }));
   }
 
+  it.each(["Live", "dedicated"] as const)("allows an independent %s request beginning with a folder path", async (source) => {
+    const transcript = transcriptSource(source);
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    try {
+      await rejectFolder(questions);
+      transcript("~/Pine", false);
+      const request = "~/Pine needs a README update.";
+      transcript(source === "Live" ? " needs a README update." : request, true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual([request]);
+      expect(adapter.spoken[0]).toContain("Done.");
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   it.each([
-    ["Live", "close"], ["dedicated", "close"], ["Live", "final"], ["dedicated", "final"],
-    ["Live", "pause"], ["dedicated", "revision"],
+    ["Live", "close", "~/private-marker"], ["dedicated", "close", "~/private-marker"],
+    ["Live", "final", "~/private-marker"], ["dedicated", "final", "~/private-marker"],
+    ["Live", "pause", "~/private-marker"], ["dedicated", "revision", "~/private-marker"],
+    ["Live", "close", '"~/private-marker Folder'], ["dedicated", "close", '"~/private-marker Folder'],
+    ["Live", "final", '"~/private-marker Folder'], ["dedicated", "final", '"~/private-marker Folder'],
+    ["dedicated", "revision", '"~/private-marker Folder'],
   ] as const)(
-    "keeps a %s interim folder path private when an unrelated reply lands before %s", async (source, boundary) => {
+    "keeps a %s interim folder path private when an unrelated reply lands before %s for %s", async (source, boundary, path) => {
       const transcript = transcriptSource(source);
       if (boundary === "pause") gatewayOptions.utteranceSettleMs = 10;
       const { client, questions } = await openLookup("initial");
@@ -499,7 +522,6 @@ describe("one spoken turn with selected files", () => {
         transcript("Explain recursion.", true);
         await expect.poll(() => requests).toEqual(["Explain recursion."]);
         await rejectFolder(questions);
-        const path = "~/private-marker";
         transcript(path, false);
         await client.waitFor((m) => !m.binary && m.control["text"] === path && m.control["final"] === false, "interim path");
         release();
@@ -511,7 +533,8 @@ describe("one spoken turn with selected files", () => {
           } else if (boundary === "revision") {
             transcript("private-marker", true);
           } else {
-            transcript(source === "dedicated" ? path : "", true);
+            const suffix = path.startsWith('"') ? '"' : "";
+            transcript(source === "dedicated" ? path + suffix : suffix, true);
           }
           transcript("Search for my files.", true);
           await expect.poll(() => requests.at(-1)).toBe("Search for my files.");

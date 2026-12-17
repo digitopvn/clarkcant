@@ -19,6 +19,14 @@ export function folderRetryId(projects: ProjectFinderDeps, questionId?: string) 
   return projects.newId(FOLDER_RETRY) + (questionId ? "_" + questionId : "");
 }
 
+/** Identify the host's prompt even before a spoken answer is complete enough to classify. */
+export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId: string) {
+  const [previous] = latestMessages(projects.db, conversationId, 1);
+  if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
+  const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
+  if (scope) return { scope, messageId: previous.messageId };
+}
+
 /** A short correction to a host lookup stays local. A new request is still a new turn. */
 export function projectCorrection(
   projects: ProjectFinderDeps, owner: string, conversationId: string,
@@ -29,10 +37,9 @@ export function projectCorrection(
       input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return;
   const raw = input.text.trim().normalize();
   if (!raw || raw.length > 512) return;
-  const [previous] = latestMessages(projects.db, conversationId, 1);
-  if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
-  const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
-  if (!scope) return;
+  const prompt = currentProjectPrompt(projects, conversationId);
+  if (!prompt) return;
+  const { scope, messageId } = prompt;
   const trimmed = correctionBesideCommandLimit(raw);
   // A folder path may itself contain words such as "find/project".
   const folderPath = scope === FOLDER_RETRY && /[\\/]/u.test(trimmed);
@@ -42,9 +49,9 @@ export function projectCorrection(
   if (!words) return;
   const name = correctionTarget(projects, words);
   if (name === undefined) return;
-  const start = previous.messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
-  const questionId = scope === FOLDER_RETRY && start >= 0 ? previous.messageId.slice(start + 1) : undefined;
-  return { scope, name, questionId, messageId: previous.messageId };
+  const start = messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
+  const questionId = scope === FOLDER_RETRY && start >= 0 ? messageId.slice(start + 1) : undefined;
+  return { scope, name, questionId, messageId };
 }
 
 function correctionTarget(projects: ProjectFinderDeps, words: string) {

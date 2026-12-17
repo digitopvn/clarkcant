@@ -71,7 +71,7 @@ import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
-import { projectCorrection } from "./local-project-turn.ts";
+import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -818,9 +818,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
-    const projectRetryId = (text: string) => {
+    const projectRetryId = (text?: string) => {
       const { conductor, projects, runtime } = options.services;
       if (!conversationId || projectMode || selection || !conductor.resolveProjectCorrection) return;
+      // Unfinished speech (including an open quote) only needs the original host prompt.
+      if (text === undefined) return currentProjectPrompt(projects, conversationId)?.messageId;
       const { ownerPrincipalId, nodeId } = runtime.identity;
       return projectCorrection(projects, ownerPrincipalId, conversationId, {
         principal: { kind: "user", principalId: ownerPrincipalId, nodeId }, text, origin: "person", surface: "voice",
@@ -829,7 +831,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // A single word can start an unrelated command. Pin only a path while the words are
     // provisional, before a late reply can replace the host's retry in the conversation.
     const containsPath = (text: string) => /[\\/]/u.test(text);
-    const pathRetryId = (text: string) => containsPath(text) ? projectRetryId(text) : undefined;
+    const pathRetryId = (text: string) => containsPath(text) ? projectRetryId() : undefined;
     const keepUnanswered = (text: string): void => {
       // An unfinished correction never passed the host's private folder receipt.
       if (projectRetryId(text)) return;
@@ -1192,7 +1194,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const inProgress = liveShadow.take();
       if (inProgress !== "") {
         liveText = inProgress;
-        livePathRetryId = containsPath(inProgress) ? pendingInterim?.pathRetryId ?? projectRetryId(inProgress) : undefined;
+        livePathRetryId = containsPath(inProgress) ? pendingInterim?.pathRetryId ?? projectRetryId() : undefined;
         livePlayback = pendingInterim?.onset ?? playbackAtOnset();
         armSettle();
       }
@@ -1364,8 +1366,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
+      // A path prefix can become an independent request. Check the original prompt
+      // before classifying the completed sentence.
+      if (retryId && retryId !== projectRetryId()) return staleCorrection();
       const correctionId = projectRetryId(text);
-      if (retryId && retryId !== correctionId) return staleCorrection();
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
@@ -2260,7 +2264,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
-          livePathRetryId ??= pathRetryId(liveText);
+          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText);
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });
