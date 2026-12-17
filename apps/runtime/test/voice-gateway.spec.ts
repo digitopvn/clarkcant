@@ -363,6 +363,38 @@ describe("one spoken turn with selected files", () => {
     });
   }
 
+  it("carries the same live limit through the voice bootstrap and conductor without storing it", async () => {
+    const client = connect(url);
+    await client.opened;
+    client.auth(token, CONVERSATION);
+    await client.control("ready");
+    const seen: { forbidden: boolean }[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    services.conductor.respondWithModel = async ({ commandLimit }) => {
+      if (commandLimit) seen.push(commandLimit);
+      await pending;
+      const text = "Understood.";
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    try {
+      sayFor(adapter, "Review the project.");
+      await expect.poll(() => seen[0]?.forbidden).toBe(false);
+      sayFor(adapter, "Do not run commands.");
+      await expect.poll(() => seen[0]?.forbidden).toBe(true);
+      expect(seen).toHaveLength(1);
+    } finally {
+      release();
+    }
+    // The host appends a provenance notice after the model's reply.
+    await expect.poll(() => adapter.spoken.map((reply) => reply.split("\n")[0])).toEqual(["Understood.", "Understood."]);
+    expect(seen[1]?.forbidden).toBe(true);
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("commandLimit");
+    expect(client.received.some((msg) => !msg.binary && "commandLimit" in msg.control)).toBe(false);
+    client.ws.close();
+    await client.closed;
+  });
+
   it("refuses to start picking while a task awaits approval in the conversation", async () => {
     const files = await Promise.all(["a.png", "b.png"].map((name, i) => upload(name, png(10 + i))));
     waitForApproval();
@@ -1754,6 +1786,62 @@ describe("a spoken sentence the agent answers", () => {
     expect(adapter.spoken).toEqual([REPLY]);
   });
 
+  it.each(["Do not run commands.", "Không chạy lệnh."])(
+    "limits active and queued answers as soon as the user finishes saying %s", async (restriction) => {
+      const adapter = new FakeAdapter();
+      type AnswerInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
+      const requests: { text: string; limit: AnswerInput["commandLimit"] }[] = [];
+      const forbiddenAtStart: (boolean | undefined)[] = [];
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      const client = await opened({
+        utteranceSettleMs: 60_000,
+        answer: async ({ text, commandLimit, onText }) => {
+          requests.push({ text, limit: commandLimit });
+          forbiddenAtStart.push(commandLimit?.forbidden);
+          if (requests.length === 1) {
+            onText?.("working");
+            await pending;
+          }
+          return { reply: `answer to ${text}`, recordedMessages: 1 };
+        },
+      }, adapter);
+      const first = "Review this project.";
+      const queued = ["Check the README.", "Summarize the changes."];
+      const next = "What time is it?";
+      try {
+        say(adapter, first);
+        await client.waitFor((m) => !m.binary && m.control["text"] === "working", "the first answer starting");
+        for (const sentence of queued) say(adapter, sentence);
+        adapter.emitTranscript(restriction, "user");
+        await client.waitFor(
+          (m) => !m.binary && m.control["final"] === false && m.control["text"] === restriction,
+          "the unfinished restriction",
+        );
+        expect(requests[0]?.limit?.forbidden).not.toBe(true);
+        adapter.emitTranscript("", "user", true);
+        await client.waitFor(
+          (m) => !m.binary && m.control["final"] === true && m.control["text"] === restriction,
+          "the accepted restriction",
+        );
+        // The first answer still holds the queue. Its host must already see the restriction.
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.limit?.forbidden).toBe(true);
+      } finally {
+        release();
+      }
+      await client.waitFor((m) => !m.binary && m.control["text"] === `answer to ${restriction}`, "the queued answers");
+      say(adapter, next);
+      await client.waitFor((m) => !m.binary && m.control["text"] === `answer to ${next}`, "an independent answer");
+      const sentences = [first, ...queued, restriction, next];
+      expect(requests.map((request) => request.text)).toEqual(sentences);
+      expect(adapter.spoken).toEqual(sentences.map((text) => `answer to ${text}`));
+      expect(forbiddenAtStart).toEqual([false, true, true, true, false]);
+      expect(new Set(requests.map((request) => request.limit)).size).toBe(sentences.length);
+      expect(requests[0]?.limit?.forbidden).toBe(true);
+    },
+  );
+
   it("answers in the order the sentences were said, even when the first one is slow", async () => {
     const adapter = new FakeAdapter();
     const asked: string[] = [];
@@ -1882,6 +1970,20 @@ describe("approving a command by voice", () => {
     // Exactly the binding the button sends: the same approval and the same digest that was displayed.
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
   });
+
+  it.each(["Do not run commands.", "Không chạy lệnh."])(
+    "keeps an approval pending until an explicit decision after %s", async (restriction) => {
+      const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "declined" }));
+      sayFor(adapter, "clone giúp tui một repo");
+      const prompt = await client.waitFor(asked, "the approval question");
+      sayFor(adapter, restriction);
+      await client.waitFor((m) => m !== prompt && asked(m), "a clarification");
+      expect(calls).toEqual([]);
+      sayFor(adapter, "không cho phép");
+      await client.waitFor(said("declined"), "the explicit refusal");
+      expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "denied", digest: PROPOSAL.digest }]);
+    },
+  );
 
   it("silences a spoken question without taking a bare stop as an approval decision", async () => {
     const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));

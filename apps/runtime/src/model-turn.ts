@@ -3161,7 +3161,8 @@ export async function createModelTurn(options: {
       const release = holdStopScope(input.conversationId);
       try {
         const tried: { model: string; reason: string }[] = [];
-        const commandLimit = { forbidden: forbidsCommands(input.text) };
+        const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
+        commandLimit.forbidden ||= forbidsCommands(input.text);
         for (;;) {
           let reply: ModelTurnReply;
           try {

@@ -55,6 +55,7 @@ import {
   type VoiceWidgetRun,
 } from "./widget-voice-action.ts";
 import type { NodeServices } from "./services.ts";
+import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
@@ -182,6 +183,7 @@ export interface VoiceGatewayOptions {
     conversationId: ConversationId;
     text: string;
     at: Instant;
+    commandLimit?: { forbidden: boolean };
     websiteReview?: WebsiteReview;
     attachmentRefs?: readonly AttachmentRef[];
     onAttachmentsUsed?: (ids: string[], messageId: string) => void;
@@ -808,6 +810,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * spoke. Chaining keeps the conversation in the order it happened.
      */
     let answerQueue: Promise<void> = Promise.resolve();
+    const outstandingAnswers = new Set<{ forbidden: boolean }>();
 
     /** Sends a frame to the page; `false` when the socket has closed and nothing went out. */
     const send = (payload: unknown): boolean => {
@@ -1211,6 +1214,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      // Recognition can split one request across finals. Tighten this session's running and
+      // queued answers immediately, even if the next answer must wait for the first to finish.
+      const forbidden = forbidsCommands(text);
+      if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
+
       // A sentence said while something is pending is an answer, not a new request for the agent. The question need
       // not have been asked here: what is pending belongs to the conversation, so a card a click asked is answerable
       // by a sentence and a card this session asked is answerable by a click.
@@ -1464,6 +1472,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: correction ? unavailable : selectionError() });
         ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
       };
+      const commandLimit = { forbidden };
+      outstandingAnswers.add(commandLimit);
       answerQueue = answerQueue
         .then(async () => {
           if (selectionFailed) return;
@@ -1507,6 +1517,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             conversationId: askIn,
             text,
             at,
+            commandLimit,
             ...(websiteReview ? { websiteReview } : {}),
             ...(reserved === undefined ? {} : {
               attachmentRefs: reserved.refs,
@@ -1574,7 +1585,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             code: "VOICE_ANSWER_FAILED",
             message: cause instanceof Error ? cause.message : "the agent could not answer",
           });
-        });
+        })
+        .finally(() => { outstandingAnswers.delete(commandLimit); });
     };
 
     let finishing = false;

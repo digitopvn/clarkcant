@@ -66,6 +66,42 @@ describe("what is running while a message arrives", () => {
     expect(calls).toEqual([]);
   });
 
+  it("applies a later voice restriction to a running prompt without stopping other work", async () => {
+    const adapter = new HangingAdapter({ script: ["OK", "OK"] });
+    const limit = { forbidden: false };
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: ({ commandsForbidden }) => ["run_command", "terminal_open", "terminal_run", "find_project"].map((name) => ({
+        name, label: name, description: name, parameters: { type: "object", properties: {} },
+        execute: async () => ({ text: commandsForbidden() ? "limited" : "ordinary" }),
+      })),
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, channel: "voice" as const, text: "Check this project" };
+    const answer = turn!.answer({ ...input, messageId: "msg_1", commandLimit: limit });
+    await adapter.promptsReached(1);
+    const invoke = (name: string) => adapter.callTool("fake-session-1", name, {});
+    try {
+      expect(await invoke("find_project")).toContain("ordinary");
+      limit.forbidden = true;
+      for (const name of ["run_command", "terminal_open", "terminal_run"]) {
+        expect(await invoke(name)).toContain("does not allow commands");
+      }
+      expect(await invoke("find_project")).toContain("limited");
+      expect(adapter.steered).toHaveLength(0);
+    } finally {
+      adapter.release?.();
+      await answer;
+    }
+    const later = turn!.answer({ ...input, messageId: "msg_2" });
+    await adapter.promptsReached(2);
+    try {
+      expect(await invoke("run_command")).toContain("ordinary");
+    } finally {
+      adapter.release?.();
+      await later;
+    }
+  });
+
   it("closes command dispatch on a steer even with the session's original tool list and keeps Stop working", async () => {
     const adapter = new HangingAdapter({ script: ["OK"] });
     const observed: boolean[] = [];
