@@ -112,10 +112,12 @@ function section(regions: BrowserCaptureRegion[], main: Bounds, view: Bounds, co
   if (!title || title.clipped || !contains(column, title.bounds)) return;
   // A guide may introduce a large illustration before its next heading comes into view.
   // End above the illustration, never including any of its clipped pixels.
-  const boundary = next ?? parts.find(({ role, bounds, clipped }) => role === "img" && clipped &&
+  const illustration = !next && parts.find(({ role, bounds, clipped }) => role === "img" && clipped &&
     bottom(bounds) === bottom(view) && bounds.width >= column.width / 2 && bounds.x <= midpoint(column.x, right(column)) &&
     right(bounds) > midpoint(column.x, right(column)));
-  if (!boundary || (next && next.clipped) || !contains(column, boundary.bounds) ||
+  const wrapper = illustration && parts.find(({ role, bounds }) => role === "figure" && contains(bounds, illustration.bounds));
+  const boundary = next ?? (wrapper || illustration);
+  if (!boundary || next?.clipped || !contains(column, boundary.bounds) ||
     bottom(title.bounds) > boundary.bounds.y) return;
 
   const body = parts.filter(({ bounds }) => bounds.y < boundary.bounds.y);

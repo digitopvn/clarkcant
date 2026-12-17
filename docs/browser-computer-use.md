@@ -192,7 +192,7 @@ Only a public HTTPS root with a pinned address is eligible. A fresh managed prof
 
 #### Verify a numbered retake
 
-For an approved checkout with a public guide and a homepage that supports a sidebar-free crop, run the [retake probe](../tools/probe-website-retake.mjs). The flag authorizes the public lookups and captures for this test. The probe uses an isolated temporary node and the typed composer route. It checks the exchanged order, the one fresh observation, the other image's bytes and the original expiration time. It also replays the request and advances the temporary node clock to the expiration boundary. It does not use a model, sign in to the website, or edit the checkout.
+For an approved checkout with a public guide and a homepage that supports a sidebar-free crop, run the [retake probe](../tools/probe-website-retake.mjs). The flag authorizes the public lookups and captures for this test. The probe uses an isolated temporary node and the typed composer route. It checks the exchanged order, the one fresh observation, the other image's bytes and the original expiration time. When the preview uses the alternate guide, the probe also checks that denied capture creates no task. It restores the disposable node’s policy and retakes that guide while preserving the homepage. It also replays a request and advances the temporary node clock to the expiration boundary. It does not use a model, sign in to the website, or edit the checkout.
 
 ```sh
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake

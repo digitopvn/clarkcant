@@ -25,6 +25,9 @@ const server = createServer((request, response) => {
   </div>`;
   const cards = `<article class="cards"><h2>More articles</h2></article>`;
   const pages: Record<string, string> = {
+    "/figure-guide": `<main><article><h1>Start here</h1><p>Read this first</p>
+      <figure style="padding:12px;margin-top:20px"><img style="display:block;width:100%;height:120vh" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></figure>
+    </article></main>`,
     "/illustrated-guide": `<main><article><h1>Start here</h1><p>Read this first</p>
       <img style="display:block;width:100%;height:120vh;margin-top:20px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
     </article></main>`,
@@ -220,6 +223,7 @@ it("ends a guide introduction before a large illustration continuing below the v
     approvalGranted: false, captureAllowed: true,
   });
   expect(shot.ok).toBe(true);
+  expect(contentFrame((await open("/figure-guide")).observed, "section")).toEqual(frame);
   const withoutImage = regions.filter((region) => region !== image);
   const changed = (part: BrowserCaptureRegion) => contentFrame({ ...observed, captureRegions: [...withoutImage, part] }, "section");
   expect(changed({ ...image, clipped: false })).toBeUndefined();

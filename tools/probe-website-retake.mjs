@@ -18,6 +18,7 @@ import { createTaskDispatcher } from "../apps/runtime/src/task-dispatch.ts";
 import { taskDispatchReports } from "../apps/runtime/src/task-reporting.ts";
 import { createWebsiteCaptureTool, websiteCaptureRequested } from "../apps/runtime/src/website-capture-tool.ts";
 import { COMPOSER_SURFACE_HEADER, websiteReviewSchema } from "../packages/contracts/src/index.ts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, readExecutionPolicy, writeRegisteredPreference } from "../packages/core/src/index.ts";
 import { appendMessage, createConversation, getTask, messageById, messagesSince, nextMessageSequence } from "../packages/storage/src/index.ts";
 
 const [folder, repository, optIn, ...extra] = process.argv.slice(2);
@@ -182,11 +183,39 @@ try {
 
   // A reopened review cannot replay the task. At expiry even the unused new review must be refused.
   assert.equal((await retake(initial.card, swapped)).body.resolution, "clarification");
+  let last = result;
+  if (path === site.alternateGuidePath) {
+    const originalOrder = [fresh, kept];
+    const originalPolicy = readExecutionPolicy(conductor, principalId);
+    const setPolicy = (value) => assert(writeRegisteredPreference(conductor, {
+      principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user", value,
+    }).ok);
+    setPolicy({ ...originalPolicy, rules: [{ effectCategory: "media-capture", decision: "deny" }] });
+    assert.equal((await retake(result.card, originalOrder)).body.resolution, "clarification");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM tasks").get().n, 2);
+    setPolicy(originalPolicy);
+    const retry = await retake(result.card, originalOrder);
+    assert.equal(retry.body.resolution, "task-dispatched");
+    last = await pair(retry.body.taskId);
+    const request = getTask(db, retry.body.taskId).origin.websiteCapture;
+    assert.equal(request.guidePath, path);
+    assert.equal(request.alternateGuidePath, undefined);
+    const [stable, changed] = last.card.websiteShots;
+    assert.deepEqual(stable, fresh);
+    assert(last.bytes[0].equals(result.bytes[1]), "Retaking the guide changed the reviewed homepage.");
+    assert.equal(changed.slot, "section");
+    assert.equal(changed.preview.expiresAt, guide.preview.expiresAt);
+    assert.deepEqual(last.evidence.map(({ ref, digest, verdict }) => ({ ref, digest, verdict })), [
+      { ref: site.origin + path, digest: changed.preview.digest, verdict: "verified" },
+    ]);
+    console.log("Alternate guide retake verified. Denied capture created no task. Homepage bytes and expiry preserved.");
+  }
   conductor.now = () => fresh.preview.expiresAt;
-  assert.equal((await post("/tasks/" + result.card.taskId + "/website-preview", kept.preview)).status, 410);
-  assert.equal((await retake(result.card, result.card.websiteShots)).body.resolution, "clarification");
-  assert.equal(db.prepare("SELECT count(*) AS n FROM tasks").get().n, 2);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM runs").get().n, 2);
+  assert.equal((await post("/tasks/" + last.card.taskId + "/website-preview", last.card.websiteShots[0].preview)).status, 410);
+  assert.equal((await retake(last.card, last.card.websiteShots)).body.resolution, "clarification");
+  const count = last === result ? 2 : 3;
+  assert.equal(db.prepare("SELECT count(*) AS n FROM tasks").get().n, count);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM runs").get().n, count);
   console.log(JSON.stringify({ repository, head: site.head, initial: initial.card.websiteShots, retake: result.card.websiteShots }));
 } finally {
   const dispatcher = services?.taskDispatch;

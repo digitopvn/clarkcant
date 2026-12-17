@@ -1299,10 +1299,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     try {
       if (hostDraft || website) {
         const tree = worktrees[0];
-        const signal = AbortSignal.any([stopped, AbortSignal.timeout(Math.min(maxWallClockMs ?? 60_000, 60_000))]);
+        const budget = Math.min(maxWallClockMs ?? 60_000, 60_000);
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(budget)]);
         const capture = website && deps.websiteProjects && admission && websiteOwner ? {
           deps: deps.conductor, projects: deps.websiteProjects, task, request: website, principalId: websiteOwner,
           runId, signal, leaseId, epoch: lease.lease.epoch, granted: admission === "granted",
+          // Leave time to recheck the pinned Git source and the public origin even if an optional guide stalls.
+          guideSignal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, budget - 15_000))]),
         } : undefined;
         const draft = gallery && galleryHost && tree && draftAdmission ? {
           ...draftAdmission, host: galleryHost, tree, runId, signal,

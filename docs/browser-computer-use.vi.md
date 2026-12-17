@@ -192,7 +192,7 @@ Clark chỉ mở trang gốc HTTPS công khai sau khi kiểm tra và cố địn
 
 #### Kiểm tra chụp lại theo số thứ tự
 
-Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với một kho đã cấp quyền có trang hướng dẫn công khai và trang chủ cho phép cắt ảnh bỏ thanh bên. Cờ trong lệnh cho phép tra cứu và chụp trang công khai trong lần thử này. Lệnh dùng một nút tạm riêng và gửi yêu cầu bằng chữ qua giao diện soạn tin. Lệnh kiểm tra thứ tự sau khi đổi chỗ, đúng một lần chụp mới, từng byte của ảnh còn lại và hạn xem ban đầu. Sau đó lệnh gửi lại yêu cầu và đưa đồng hồ của nút tạm đến thời điểm hết hạn. Lệnh không dùng mô hình, đăng nhập trang web hay sửa kho.
+Dùng [lệnh kiểm tra chụp lại](../tools/probe-website-retake.mjs) với một kho đã cấp quyền có trang hướng dẫn công khai và trang chủ cho phép cắt ảnh bỏ thanh bên. Cờ trong lệnh cho phép tra cứu và chụp trang công khai trong lần thử này. Lệnh dùng một nút tạm riêng và gửi yêu cầu bằng chữ qua giao diện soạn tin. Lệnh kiểm tra thứ tự sau khi đổi chỗ, đúng một lần chụp mới, từng byte của ảnh còn lại và hạn xem ban đầu. Nếu cặp ảnh dùng trang hướng dẫn dự phòng, lệnh kiểm tra thêm rằng khi quyền chụp bị từ chối thì không có tác vụ mới. Lệnh khôi phục chính sách của nút tạm rồi chụp lại trang dự phòng và giữ nguyên ảnh trang chủ. Sau đó lệnh gửi lại yêu cầu và đưa đồng hồ của nút tạm đến thời điểm hết hạn. Lệnh không dùng mô hình, đăng nhập trang web hay sửa kho.
 
 ```sh
 node tools/probe-website-retake.mjs <checkout> <owner/repo> --capture-and-retake

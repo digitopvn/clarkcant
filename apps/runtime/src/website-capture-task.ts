@@ -179,7 +179,7 @@ export function websiteCaptureSummary(
 
 export async function runWebsiteCapture(input: {
   deps: TaskServiceDeps; projects: ProjectFinderDeps; principalId: string; task: TaskRecord; request: CaptureRequest;
-  runId: string; leaseId: string; epoch: number; signal: AbortSignal; granted: boolean;
+  runId: string; leaseId: string; epoch: number; signal: AbortSignal; guideSignal: AbortSignal; granted: boolean;
 }) {
   const { deps, projects, principalId, task, request, runId, signal, granted } = input;
   const { taskId, conversationId } = task;
@@ -258,22 +258,24 @@ export async function runWebsiteCapture(input: {
     const guide = { ...expected, guidePath };
     if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
   } else if (request.guidePath) {
+    const { guideSignal } = input;
     for (const path of [request.guidePath, request.alternateGuidePath]) {
-      if (!path) break;
+      if (!path || guideSignal.aborted) break;
       if (!active()) return failed;
       const guide = { ...expected, guidePath: path };
-      const second = await captureProjectGuide(host(guide), request.name, signal, taskId, path);
+      const second = await captureProjectGuide(host(guide), request.name, guideSignal, taskId, path);
       if (!active()) return failed;
       // Only the two documents named before approval may be tried. A changed project or lost grant
       // invalidates the review, even when we already have pixels for the homepage.
       if (!second.ok) {
+        if (second.reason === "stopped" && guideSignal.aborted) break;
         if (second.reason !== "layout" && second.reason !== "unavailable") return failed;
         continue;
       }
       if (!isDeepStrictEqual(second.site, guide)) return failed;
       if (result.frame.bytes.length + second.frame.bytes.length > limit) continue;
       const { inspectCaptures } = await import("@clarkcant/browser-playwright");
-      const [first, next] = await inspectCaptures([result.frame, second.frame], signal);
+      const [first, next] = await inspectCaptures([result.frame, second.frame], guideSignal);
       if (!active()) return failed;
       if (first?.ok && next?.ok && first.sourceDigest === result.frame.digest && next.sourceDigest === second.frame.digest) {
         shots.push({ ref: origin + path, frame: second.frame, slot: "section" });

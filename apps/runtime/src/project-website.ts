@@ -24,6 +24,7 @@ export type Website = {
   origin: string;
   guidePath?: string;
 };
+type WebsitePlan = Readonly<Website & { alternateGuidePath?: string }>;
 type Refusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped";
 type Capture = { ok: false; reason: Refusal } | {
   ok: true;
@@ -168,7 +169,7 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
 /** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
 export async function resolveProjectHomepage(
   host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide = false,
-): Promise<Readonly<Website & { alternateGuidePath?: string }> | undefined> {
+): Promise<WebsitePlan | undefined> {
   try {
     const result = await discover(host, name, taskId, signal, includeGuide);
     if (!result.ok) return;
@@ -182,7 +183,7 @@ export async function resolveProjectHomepage(
 
 /** Revalidate a review after the optional document has settled, including a failed navigation. */
 export async function stillCurrentWebsite(
-  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, expected: Readonly<Website>,
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, expected: WebsitePlan,
 ): Promise<boolean> {
   if ("alternateGuidePath" in expected) {
     return isDeepStrictEqual(await resolveProjectHomepage(host, name, taskId, signal, true), expected);
