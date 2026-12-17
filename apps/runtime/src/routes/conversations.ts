@@ -124,7 +124,7 @@ import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
-import { projectCorrection } from "../local-project-turn.ts";
+import { folderRetryId, projectCorrection } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
@@ -758,14 +758,17 @@ export async function answerQuestionForNode(
    */
   const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
   const { folder } = answered;
+  const owner = lookup && (input.origin ?? "person") === "person" &&
+    input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
   const resolveFolder = () => {
-    const owner = (input.origin ?? "person") === "person" &&
-      input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
     const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
     const english = deps.language?.() === "en";
-    if (!location) return { text: english
-      ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
-      : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép." };
+    if (!location) return {
+      ...(owner ? { messageId: folderRetryId(services.projects, input.questionId) } : {}),
+      text: english
+        ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
+        : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
+    };
     return { text: english
       ? `Verified “${location}” in the approved folder. No work started.`
       : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };
@@ -776,7 +779,10 @@ export async function answerQuestionForNode(
     text: answered.note,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
     ...(folder ? { resolveAccepted: resolveFolder } : lookup
-      ? { projectLookupOnly: true as const }
+      ? {
+          projectLookupOnly: true as const,
+          ...(owner ? { projectLookupRetryId: folderRetryId(services.projects, input.questionId) } : {}),
+        }
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
@@ -1191,7 +1197,13 @@ async function readSentMessage(
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
   | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
-  | { kind: "message"; attachmentRefs: AttachmentRef[]; symbolEdit?: { selectionId?: string }; alias?: UserMessageInput["resolveAccepted"] }
+  | {
+      kind: "message";
+      attachmentRefs: AttachmentRef[];
+      symbolEdit?: { selectionId?: string };
+      alias?: UserMessageInput["resolveAccepted"];
+      checkCorrection?: () => string | undefined;
+    }
 > {
   const { conversationId, text, at } = input;
   const attachments = resolveAttachmentRefs({
@@ -1225,7 +1237,24 @@ async function readSentMessage(
     const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
     return { kind: "intent", asked, said, messageId: appended.messageId };
   }
-  return { kind: "message", attachmentRefs: attachments.refs };
+  // Capture the host reply before yielding to reference validation or a delayed stream.
+  // A later attempt on the same question is still a different correction.
+  const message = { kind: "message" as const, attachmentRefs: attachments.refs };
+  if (attachedFiles || input.origin !== "person" || !services.conductor.resolveProjectCorrection) return message;
+  const marker = () => projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+    principal, text, origin: input.origin, surface: "composer",
+  })?.messageId;
+  const original = marker();
+  if (!original) return message;
+  return {
+    ...message,
+    checkCorrection() {
+      if (services.conductor.resolveProjectCorrection && marker() === original) return;
+      return services.conductor.locale?.(principal.principalId) === "en"
+        ? "The conversation changed. I skipped that correction. Ask me to find the project again."
+        : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+    },
+  };
 }
 
 export async function handleConversationRoutes(deps: ConversationRouteDeps): Promise<GatewayResponse> {
@@ -1388,7 +1417,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
+    const checkCorrection = references.blocks.length ? undefined : sent.checkCorrection;
+    const answering = !checkCorrection && !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
       (control.answering?.() ?? control.running()).includes(conversationId) &&
       projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
         principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
@@ -1464,6 +1494,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     const at_ = at() as never;
+
+    const stale = checkCorrection?.();
+    if (stale) return fail(409, "TURN_FAILED", stale);
 
     // A `control_app` call this turn makes is otherwise silent on this route: there is no stream to carry
     // it, so it is collected here and reported in the response instead, for a caller of the plain HTTP
@@ -1575,8 +1608,10 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       body: null,
       stream: {
         contentType: "text/event-stream",
-        run: (send) =>
-          streamUserMessage(
+        run: async (send) => {
+          const stale = !references.blocks.length && sent.checkCorrection?.();
+          if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
+          return streamUserMessage(
             services,
             {
               conversationId,
@@ -1597,7 +1632,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               performsWidgets: performsWidgets(request),
             },
             send,
-          ),
+          );
+        },
       },
     };
   }

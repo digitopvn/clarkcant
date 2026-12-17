@@ -1,31 +1,64 @@
 import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
-import type { UserMessageInput } from "@clarkcant/core";
+import { FOLDER_RETRY, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
-import { indexedProjectIdAtLocation, matchesProjectName, relativePaths, type ProjectFinderDeps } from "./project-finder.ts";
+import { isFolderOption, PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
+import { questionBlocks } from "./notice-actions.ts";
+import {
+  findProjectById, indexedFolderOption, indexedProjectIdAtLocation, matchesProjectName, relativePaths, type ProjectFinderDeps,
+} from "./project-finder.ts";
 import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
+import { correctionBesideCommandLimit } from "./turn-command-limit.ts";
 
 const PROJECT_RETRY = "msg_project_retry";
+const RETRY_SCOPES = [PROJECT_RETRY, FOLDER_RETRY] as const;
+
+/** Retain the host question ID, never the supplied path or a provider's option ID. */
+export function folderRetryId(projects: ProjectFinderDeps, questionId?: string) {
+  return projects.newId(FOLDER_RETRY) + (questionId ? "_" + questionId : "");
+}
+
+/** Identify the host's prompt even before a spoken answer is complete enough to classify. */
+export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId: string) {
+  const [previous] = latestMessages(projects.db, conversationId, 1);
+  if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
+  const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
+  return scope ? { scope, messageId: previous.messageId } : undefined;
+}
 
 /** A short correction to a host lookup stays local. A new request is still a new turn. */
 export function projectCorrection(
   projects: ProjectFinderDeps, owner: string, conversationId: string,
   input: Pick<UserMessageInput, "text" | "principal" | "origin" | "surface" | "attachmentRefs" | "referenceBlocks" | "channelAuthority">,
-  acceptedId?: string,
 ) {
   if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
       (input.surface !== "composer" && input.surface !== "voice") || input.attachmentRefs?.length || input.referenceBlocks?.length ||
       input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return;
-  const words = input.text.trim().normalize().replace(/[.!?。]+$/u, "").trim();
-  if (!words || words.length > 512) return;
-  const recent = latestMessages(projects.db, conversationId, acceptedId ? 2 : 1);
-  if (acceptedId && recent[1]?.messageId !== acceptedId) return;
-  const previous = recent[0];
-  if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted" ||
-      !previous.messageId.startsWith(PROJECT_RETRY + "_")) return;
+  const raw = input.text.trim().normalize();
+  if (!raw || raw.length > 512) return;
+  const prompt = currentProjectPrompt(projects, conversationId);
+  if (!prompt) return;
+  const { scope, messageId } = prompt;
+  const trimmed = correctionBesideCommandLimit(raw);
+  // A folder path may itself contain words such as "find/project".
+  const folderPath = scope === FOLDER_RETRY && /[\\/]/u.test(trimmed);
+  if (!folderPath && localProjectRequest(input.text)) return;
+  const dot = scope === FOLDER_RETRY && (trimmed === "." || trimmed === "..");
+  const words = dot ? trimmed : trimmed.replace(/[.!?。]+$/u, "").trim();
+  if (!words) return;
+  const name = correctionTarget(projects, words);
+  if (name === undefined) return;
+  const start = messageId.indexOf("_" + PROJECT_LOOKUP_QUESTION);
+  const questionId = scope === FOLDER_RETRY && start >= 0 ? messageId.slice(start + 1) : undefined;
+  return { scope, name, questionId, messageId };
+}
+
+function correctionTarget(projects: ProjectFinderDeps, words: string) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
+  // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
+  if (/[\\/]/u.test(target) && /^(?:["“][^"”]*|'[^']*)$/u.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;
   // A correction prefix can also introduce an unrelated request. For unknown
   // multiword names require a project noun, a quoted name or a proper name.
@@ -41,19 +74,54 @@ function namedProjects(projects: ProjectFinderDeps, name: string) {
   return listProjects(projects.db, projects.nodeId, -1).filter((project) => matchesProjectName(project, name));
 }
 
-function localCorrectionLocation(projects: ProjectFinderDeps, words: string) {
+function localCorrectionLocation(projects: ProjectFinderDeps, words: string, scope: typeof RETRY_SCOPES[number]) {
   const name = words.replace(/^["“']|["”']$/gu, "");
   if (!name) return;
   try {
-    const path = /[\\/]/u.test(name);
+    const path = /[\\/]/u.test(name) || scope === FOLDER_RETRY && (name === "." || name === "..");
     const matches = path ? [] : namedProjects(projects, name);
     const id = path ? indexedProjectIdAtLocation(projects, name) : matches.length === 1 ? matches[0]?.projectId : undefined;
-    const project = id && verifiedLocalCheckout(projects, id);
+    const project = id && (scope === FOLDER_RETRY ? findProjectById(projects, id) : verifiedLocalCheckout(projects, id));
     return project && (path || matchesProjectName(project, name)) ? relativePaths(projects, project.path) : undefined;
   } catch {
     // A checkout can disappear between the directory and metadata checks.
     return;
   }
+}
+
+// Changing the approved roots can rename a choice without changing the directory.
+// A stale card can only verify an identity it actually offered, even under a new label.
+function currentChoice(projects: ProjectFinderDeps, conversationId: string, questionId: string, location: string) {
+  const card = questionBlocks(projects.db, conversationId, questionId)
+    .find((block) => block.type === "question-card" && block.questionId === questionId);
+  if (card?.type !== "question-card") return false;
+  const folders = card.options.filter(isFolderOption);
+  if (!folders.length) return true;
+  const current = indexedFolderOption(projects, location);
+  if (!current) return false;
+  if (folders.some(({ id }) => id === current.id)) return true;
+  // A new name is safe when every earlier option still resolves to its own directory.
+  return folders.every(({ id, label }) => indexedFolderOption(projects, label)?.id === id);
+}
+
+export function resolveProjectCorrection(
+  projects: ProjectFinderDeps, owner: string, input: UserMessageInput, locale: AppIntentLocale,
+) {
+  const correction = projectCorrection(projects, owner, input.conversationId, input);
+  if (!correction) return;
+  const { scope, name, questionId } = correction;
+  const location = localCorrectionLocation(projects, name, scope);
+  const receipt = (scope === FOLDER_RETRY || !name) && /[\\/]/u.test(input.text)
+    ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
+  if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location))) {
+    return { ...receipt, text: locale === "vi"
+      ? `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.`
+      : `Verified “${location}” in the approved folder. No work started.` };
+  }
+  const messageId = scope === FOLDER_RETRY ? folderRetryId(projects, questionId) : projects.newId(scope);
+  return { ...receipt, messageId, text: locale === "vi"
+    ? "Mình chưa xác minh được thư mục. Hãy nói tên dự án hoặc đường dẫn trong thư mục được phép. Chưa chạy tác vụ."
+    : "I couldn't verify that folder. Give the project name or a path in an approved folder. No work started." };
 }
 
 /** An exact local lookup never needs to inspect other directories or start general work. */
@@ -63,17 +131,7 @@ export function resolveLocalProject(
   if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
       (input.surface !== "composer" && input.surface !== "voice")) return;
   const kind = localProjectRequest(input.text);
-  if (!kind) {
-    const words = projectCorrection(projects, owner, message.conversationId, input, message.messageId);
-    if (words === undefined) return;
-    const location = localCorrectionLocation(projects, words);
-    if (location) return { text: locale === "vi"
-      ? `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.`
-      : `Verified “${location}” in the approved folder. No work started.` };
-    return { messageId: projects.newId(PROJECT_RETRY), text: locale === "vi"
-      ? "Mình chưa xác minh được thư mục. Hãy nói tên dự án hoặc đường dẫn trong thư mục được phép. Chưa chạy tác vụ."
-      : "I couldn't verify that folder. Give the project name or a path in an approved folder. No work started." };
-  }
+  if (!kind) return;
   const images = imageToolScope(input.text, input.channel ?? "chat", input.attachmentRefs ?? []);
   if (images === "website") return;
   // Count explicit time expressions, not words such as "again" in a file name or a task description.

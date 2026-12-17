@@ -237,7 +237,7 @@ const QUESTION_WINDOW_MESSAGES = 2000;
  * own field, a record in its arguments), so only those messages are parsed — an inbox read with several expired
  * questions does not parse a whole long transcript for each.
  */
-function questionBlocks(db: Database, conversationId: string, questionId: string): MessageBlock[] {
+export function questionBlocks(db: Database, conversationId: string, questionId: string): MessageBlock[] {
   const needle = `"questionId":${JSON.stringify(questionId)}`;
   return latestMessagesContaining(db, conversationId, needle, QUESTION_WINDOW_MESSAGES).flatMap((message) => message.blocks);
 }

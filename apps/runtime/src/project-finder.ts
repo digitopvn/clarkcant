@@ -1065,9 +1065,13 @@ export function indexedProjectIdAtLocation(deps: ProjectFinderDeps, location: st
   return indexedFolder(deps, location, true)?.projectId;
 }
 
+export function indexedFolderOption(deps: ProjectFinderDeps, location: string) {
+  return indexedFolder(deps, location, false)?.option;
+}
+
 /** Convert the finder's display spelling into a host choice before a card is stored. */
 export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOption): QuestionOption {
-  const folder = indexedFolder(deps, option.label, false)?.option;
+  const folder = indexedFolderOption(deps, option.label);
   return folder ? { ...option, ...folder } : option;
 }
 

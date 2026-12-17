@@ -264,13 +264,20 @@ export type AnswerQuestionResult =
   | { ok: true; note: string; blocks: MessageBlock[]; folder?: FolderAnswer }
   | { ok: false; code: "QUESTION_NOT_FOUND" | "QUESTION_CLOSED" | "INVALID_ANSWER"; message: string };
 
+function folderPath(value: string): boolean {
+  return /[\\/]/u.test(value) || value === ".";
+}
+
+export function isFolderOption(option: QuestionOption): boolean {
+  return /^folder[_-]/u.test(option.id) || folderPath(option.label);
+}
+
 /** Keep raw paths out of the receipt and any later model's conversation history. */
 function folderAnswer(interaction: QuestionInteraction, answer: QuestionAnswer): FolderAnswer | undefined {
   if (!interaction.questionId.startsWith(PROJECT_LOOKUP_QUESTION)) return;
-  const path = (value: string) => /[\\/]/u.test(value) || value === ".";
-  if (answer.text && path(answer.text)) return { location: answer.text };
+  if (answer.text && folderPath(answer.text)) return { location: answer.text };
   const choices = interaction.options.filter((option) => answer.optionIds?.includes(option.id));
-  if (!choices.some((option) => /^folder[_-]/u.test(option.id) || path(option.label))) return;
+  if (!choices.some(isFolderOption)) return;
   const choice = choices.length === 1 ? choices[0] : undefined;
   return choice ? { location: choice.label, optionId: choice.id } : { location: "" };
 }

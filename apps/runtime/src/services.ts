@@ -67,7 +67,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
-import { resolveLocalProject } from "./local-project-turn.ts";
+import { resolveLocalProject, resolveProjectCorrection } from "./local-project-turn.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -554,6 +554,8 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     ...base,
     sampleRecipes: QUICK_PLAY_RECIPES,
     locale: localeOf,
+    resolveProjectCorrection: (input, locale) =>
+      resolveProjectCorrection(projects, runtime.identity.ownerPrincipalId, input, locale),
     resolveLocalProject: (input, message, locale) =>
       resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),

@@ -71,6 +71,7 @@ import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
+import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -705,8 +706,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let cancelRecognizerStart: (() => void) | undefined;
     let recognitionQueue: Promise<void> = Promise.resolve();
     const settledUtterances = new Set<string>();
-    /** The newest interim hypothesis not yet final, kept so a session that closes mid-sentence does not lose it. */
-    let pendingInterim = "";
     /** Audio of the utterance being spoken, only while a retry can use it. */
     const utteranceAudio = options.utteranceRetry === undefined ? undefined : new UtteranceAudioBuffer();
     let muted = false;
@@ -812,10 +811,30 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       return true;
     };
     let livePlayback: Onset | undefined;
-    let interimPlayback: { id: string; onset: Onset } | undefined;
+    let livePathRetryId: string | undefined;
+    /** Keep the latest hypothesis and its own binding together through revisions, failover and close. */
+    let pendingInterim: { id: string; text: string; onset: Onset; pathRetryId: string | undefined } | undefined;
     let liveText = "";
     let userText = "";
+    // A correction belongs to the host reply visible when the provider heard it.
+    // Both recognition and the answer itself may wait behind an unrelated turn.
+    const projectRetryId = (text?: string) => {
+      const { conductor, projects, runtime } = options.services;
+      if (!conversationId || projectMode || selection || !conductor.resolveProjectCorrection) return;
+      // Unfinished speech (including an open quote) only needs the original host prompt.
+      if (text === undefined) return currentProjectPrompt(projects, conversationId)?.messageId;
+      const { ownerPrincipalId, nodeId } = runtime.identity;
+      return projectCorrection(projects, ownerPrincipalId, conversationId, {
+        principal: { kind: "user", principalId: ownerPrincipalId, nodeId }, text, origin: "person", surface: "voice",
+      })?.messageId;
+    };
+    // A single word can start an unrelated command. Pin only a path while the words are
+    // provisional, before a late reply can replace the host's retry in the conversation.
+    const containsPath = (text: string) => /[\\/]/u.test(text);
+    const pathRetryId = (text: string) => containsPath(text) ? projectRetryId() : undefined;
     const keepUnanswered = (text: string): void => {
+      // An unfinished correction never passed the host's private folder receipt.
+      if (projectRetryId(text)) return;
       userText = userText === "" ? text : `${userText} ${text}`;
     };
     /**
@@ -1039,6 +1058,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (settle !== undefined) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = undefined;
+        // A pause inside a private folder path must not dispatch the suffix as a new request.
+        if (livePathRetryId) return;
         // A pause can precede a task name after “stop” or a correction to the selected screenshot.
         if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now());
       }, options.utteranceSettleMs ?? 400);
@@ -1046,10 +1067,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, epoch: number, retryId?: string): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
-        if (!playbackOnly) keepUnanswered(text);
+        if (!playbackOnly && !retryId) keepUnanswered(text);
         return;
       }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
@@ -1058,7 +1079,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       dispatchedEpoch = epoch;
       if (sentence !== 1 || playbackOnly) forgetReview();
       if (playbackOnly) previousImages = undefined;
-      else ask(text, at, epoch);
+      else ask(text, at, epoch, retryId);
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -1080,10 +1101,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
       const playbackOnly = silencePlayback(heard, onset.reply);
+      const retryId = livePathRetryId ?? projectRetryId(heard);
+      livePathRetryId = undefined;
       livePlayback = undefined;
       freezePicks();
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset.epoch, retryId);
       }).catch(dispatchFailed);
     };
 
@@ -1106,18 +1129,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const onRecognized = (utterance: RecognizedUtterance): void => {
       if (closing || recognizer === undefined || settledUtterances.has(utterance.utteranceId)) return;
       if (utterance.text.trim()) hearReview(utterance.utteranceId);
+      const interim = pendingInterim?.id === utterance.utteranceId ? pendingInterim : undefined;
       if (!utterance.isFinal) {
-        if (utterance.text.trim() && interimPlayback?.id !== utterance.utteranceId) {
-          interimPlayback = { id: utterance.utteranceId, onset: playbackAtOnset() };
+        if (utterance.text.trim()) {
+          pendingInterim = {
+            id: utterance.utteranceId, text: utterance.text, onset: interim?.onset ?? playbackAtOnset(),
+            pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text),
+          };
+          send({ type: "transcript", role: "user", text: utterance.text, final: false });
+        } else if (interim) {
+          interim.text = "";
         }
-        pendingInterim = utterance.text;
-        if (utterance.text.trim() !== "") send({ type: "transcript", role: "user", text: utterance.text, final: false });
         return;
       }
       markSettled(utterance.utteranceId);
-      const interim = interimPlayback?.id === utterance.utteranceId ? interimPlayback.onset : undefined;
-      if (interimPlayback?.id === utterance.utteranceId) interimPlayback = undefined;
-      pendingInterim = "";
+      if (interim) pendingInterim = undefined;
       liveShadow.delivered(utterance.text);
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
@@ -1126,8 +1152,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (picks && utterance.settledBy === "session-end") return discardPicks();
       if (utterance.settledBy === "session-end") forgetReview();
       freezePicks();
-      const onset = interim ?? playbackAtOnset();
+      const onset = interim?.onset ?? playbackAtOnset();
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
+      // A revision can drop the path separator and still contain the private folder name.
+      const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -1144,7 +1172,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             }
           }
           if (utterance.settledBy === "session-end" && (websiteReviewIntent(text) || websiteShotEditIntent(text))) return;
-          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch);
+          dispatchSentence(text, utterance.at, playbackOnly, onset.epoch, retryId);
         })
         .catch(dispatchFailed);
     };
@@ -1164,13 +1192,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Losing the recognizer is not a finalization event. Its provisional words (even a bare
       // "yes") must never enter ask(). Only the independent Live reading can take over.
       const inProgress = liveShadow.take();
-      pendingInterim = "";
       if (inProgress !== "") {
         liveText = inProgress;
-        livePlayback = interimPlayback?.onset ?? playbackAtOnset();
+        livePathRetryId = containsPath(inProgress) ? pendingInterim?.pathRetryId ?? projectRetryId() : undefined;
+        livePlayback = pendingInterim?.onset ?? playbackAtOnset();
         armSettle();
       }
-      interimPlayback = undefined;
+      pendingInterim = undefined;
       void lost.stop().catch(() => undefined);
       process.stderr.write("voice: the dedicated recognizer stopped, so this session continues on the live session's transcription\n");
     };
@@ -1194,14 +1222,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Local project lookups already stored accepted turns. Never persist an unbound fragment.
       if (projectMode) return answeredMessages;
       if (conversationId === undefined || pickContextCurrent) return 0;
-      if (liveText.trim() !== "") keepUnanswered(liveText.trim());
+      if (!livePathRetryId && liveText.trim() !== "") keepUnanswered(liveText.trim());
       // A recognizer hypothesis that never became final is still something the person said, kept in its canonical
       // spelling like every other utterance.
-      if (pendingInterim.trim() !== "") {
-        const leftover = canonicalWithoutRetry(pendingInterim, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
+      if (pendingInterim?.text.trim() && !pendingInterim.pathRetryId) {
+        const leftover = canonicalWithoutRetry(pendingInterim.text, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
         keepUnanswered(leftover);
-        pendingInterim = "";
       }
+      pendingInterim = undefined;
       // With an agent in the path every answered utterance is already a message in the conversation,
       // written while it was being said. What the agent wrote is reported as it is, and whatever is
       // left over is what never became a message - a sentence the agent could not answer, or one that
@@ -1297,7 +1325,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (text: string, at: Instant, epoch: number): void => {
+    const ask = (text: string, at: Instant, epoch: number, retryId?: string): void => {
       const turn = sentence;
       const say = speakerFor(turn, epoch);
       const previous = previousImages;
@@ -1330,6 +1358,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // queued answers immediately, even if the next answer must wait for the first to finish.
       const forbidden = forbidsCommands(text);
       if (forbidden) for (const limit of outstandingAnswers) limit.forbidden = true;
+      const staleCorrection = () => {
+        if (!currentSession()) return;
+        const said = locale() === "en"
+          ? "The conversation changed. I skipped that correction. Ask me to find the project again."
+          : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+      };
+      // A path prefix can become an independent request. Check the original prompt
+      // before classifying the completed sentence.
+      if (retryId && retryId !== projectRetryId()) return staleCorrection();
+      const correctionId = projectRetryId(text);
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
         const english = locale() === "en";
@@ -1717,6 +1757,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               return;
             }
           }
+          // Recheck immediately before the host accepts the words. The same question can have
+          // several rejected attempts; a different retry must not inherit this answer.
+          if (correctionId && (!currentSession() || projectRetryId(text) !== correctionId)) return staleCorrection();
           // The answer so far, accumulated here so the surface showing it never has to decide whether two
           // updates overlap.
           let draft = "";
@@ -2221,6 +2264,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
+          if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText);
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is
           // sent when it is taken, so the provider's close - which carries no words - is not forwarded on its own.
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });

@@ -10,9 +10,9 @@ import {
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
 import {
-  createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
+  allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
-import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import { GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -261,6 +261,7 @@ describe("one spoken turn with selected files", () => {
   let clock: Instant;
   let url: string;
   let gateway: VoiceGateway;
+  let gatewayOptions: VoiceGatewayOptions;
   let boundReviews: WebsiteReview[];
   let server: Server;
   let token: string;
@@ -276,7 +277,7 @@ describe("one spoken turn with selected files", () => {
     boundReviews = [];
     adapter = new FakeAdapter();
     server = createServer();
-    gateway = attachVoiceGateway({
+    gatewayOptions = {
       server, services, now: () => clock, credential: () => "fixture", createAdapter: () => adapter,
       answer: (input) => {
         if (input.websiteReview) boundReviews.push(input.websiteReview);
@@ -287,7 +288,8 @@ describe("one spoken turn with selected files", () => {
         return question && { ...question, voicePrompt: voicePromptFor(question) };
       },
       answerQuestion: (input) => answerSpokenQuestion(services, input),
-    });
+    };
+    gateway = attachVoiceGateway(gatewayOptions);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
   });
@@ -415,6 +417,181 @@ describe("one spoken turn with selected files", () => {
     await client.control("ready");
     return { client, questions };
   }
+
+  async function rejectFolder(questions: ReturnType<typeof interactionDepsFor>) {
+    const asked = createQuestion(questions, { kind: "text", question: "Which folder?" }, "project-lookup");
+    if (!asked.ok) throw new Error(asked.message);
+    const rejected = await answerSpokenQuestion(services, {
+      conversationId: CONVERSATION, questionId: asked.interaction.questionId, text: "~/unindexed",
+      commandLimit: { forbidden: false },
+    });
+    expect(rejected.message).toMatch(/thư mục được phép|approved folder/u);
+  }
+
+  function delayReply() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const requests: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      requests.push(text);
+      await held;
+      const reply = "Done.";
+      return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    return { requests, release };
+  }
+
+  it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      await rejectFolder(questions);
+      sayFor(adapter, correction);
+      await client.waitFor((msg) => !msg.binary && msg.control["text"] === correction && msg.control["final"] === true, "queued correction");
+      release();
+      await expect.poll(() => adapter.spoken.length).toBe(2);
+      expect(adapter.spoken[1]).toContain("tìm lại dự án");
+      expect(requests).toEqual(["Explain recursion."]);
+      const db = services.runtime.db;
+      expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+      expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      expect(allRows(db, "SELECT task_id FROM tasks")).toEqual([]);
+      sayFor(adapter, "Search for my files.");
+      await expect.poll(() => requests).toEqual(["Explain recursion.", "Search for my files."]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  function transcriptSource(source: "Live" | "dedicated") {
+    gatewayOptions.utteranceSettleMs = 60_000;
+    if (source === "Live") return (text: string, final: boolean) => adapter.emitTranscript(text, "user", final);
+    let deliver!: (payload: string) => void;
+    gatewayOptions.createRecognizer = () => new GeminiTranscribeLiveAdapter({
+      createSocket: () => ({
+        onOpen: (listener) => queueMicrotask(listener),
+        onMessage: (listener) => {
+          deliver = listener;
+          queueMicrotask(() => listener(JSON.stringify({ setupComplete: {} })));
+        },
+        onClose() {}, onError() {}, close() {}, send() {},
+      }),
+    });
+    return (text: string, final: boolean) => deliver(JSON.stringify({
+      serverContent: { [final ? "inputTranscription" : "interimInputTranscription"]: { text } },
+    }));
+  }
+
+  it.each(["Live", "dedicated"] as const)("keeps a %s final with an unfinished quoted folder path local", async (source) => {
+    const transcript = transcriptSource(source);
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    try {
+      await rejectFolder(questions);
+      const path = '"~/private-marker Folder';
+      transcript(path, false);
+      transcript(source === "Live" ? "" : path, true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual([]);
+      expect(adapter.spoken[0]).toContain("thư mục được phép");
+      const db = services.runtime.db;
+      expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+      expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it.each(["Live", "dedicated"] as const)("allows an independent %s request beginning with a folder path", async (source) => {
+    const transcript = transcriptSource(source);
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    try {
+      await rejectFolder(questions);
+      transcript("~/Pine", false);
+      const request = "~/Pine needs a README update.";
+      transcript(source === "Live" ? " needs a README update." : request, true);
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      expect(requests).toEqual([request]);
+      expect(adapter.spoken[0]).toContain("Done.");
+    } finally {
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it.each([
+    ["Live", "close", "~/private-marker"], ["dedicated", "close", "~/private-marker"],
+    ["Live", "final", "~/private-marker"], ["dedicated", "final", "~/private-marker"],
+    ["Live", "pause", "~/private-marker"], ["dedicated", "revision", "~/private-marker"],
+    ["Live", "close", '"~/private-marker Folder'], ["dedicated", "close", '"~/private-marker Folder'],
+    ["Live", "final", '"~/private-marker Folder'], ["dedicated", "final", '"~/private-marker Folder'],
+    ["dedicated", "revision", '"~/private-marker Folder'],
+  ] as const)(
+    "keeps a %s interim folder path private when an unrelated reply lands before %s for %s", async (source, boundary, path) => {
+      const transcript = transcriptSource(source);
+      if (boundary === "pause") gatewayOptions.utteranceSettleMs = 10;
+      const { client, questions } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        transcript("Explain recursion.", true);
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        await rejectFolder(questions);
+        transcript(path, false);
+        await client.waitFor((m) => !m.binary && m.control["text"] === path && m.control["final"] === false, "interim path");
+        release();
+        await client.waitFor((m) => !m.binary && m.control["final"] === true && String(m.control["text"]).startsWith("Done."), "older answer");
+        if (boundary !== "close") {
+          if (boundary === "pause") {
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            transcript("/private-marker-tail", true);
+          } else if (boundary === "revision") {
+            transcript("private-marker", true);
+          } else {
+            const suffix = path.startsWith('"') ? '"' : "";
+            transcript(source === "dedicated" ? path + suffix : suffix, true);
+          }
+          transcript("Search for my files.", true);
+          await expect.poll(() => requests.at(-1)).toBe("Search for my files.");
+        }
+        client.send({ type: "end" });
+        await client.closed;
+        expect(requests).toEqual(boundary === "close" ? ["Explain recursion."] : ["Explain recursion.", "Search for my files."]);
+        const db = services.runtime.db;
+        expect(JSON.stringify(messagesSince(db, CONVERSATION, 0))).not.toContain("private-marker");
+        expect(JSON.stringify(allRows(db, "SELECT text FROM history_fts"))).not.toContain("private-marker");
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("does not apply a final to a different folder retry that arrived while recognition was queued", async () => {
+    const { client, questions } = await openLookup("initial");
+    await rejectFolder(questions);
+    sayFor(adapter, "~/private-marker");
+    // A second client answers another lookup before this final leaves the recognition queue.
+    await rejectFolder(questions);
+    await expect.poll(() => adapter.spoken[0]).toContain("tìm lại dự án");
+    expect(spokenTurns()).toHaveLength(2);
+    sayFor(adapter, "~/current-marker");
+    await expect.poll(() => adapter.spoken[1]).toMatch(/thư mục được phép|approved folder/u);
+    expect(spokenTurns()).toHaveLength(3);
+    adapter.emitTranscript("~/partial-marker", "user");
+    client.send({ type: "end" });
+    await client.closed;
+    expect(spokenTurns()).toHaveLength(3);
+    expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("-marker");
+  });
 
   it.each([["chat", false], ["stop", false], ["dừng lại", false], ["stop", true]] as const)(
     "stops a spoken project answer via %s even if another card opens (%s)", async (source, newer) => {

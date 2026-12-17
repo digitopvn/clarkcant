@@ -32,6 +32,21 @@ const NO_COMMANDS = new RegExp(
   "(?:commands?|shell|terminal|scripts?|run_command)\\b(?! (?:(?:was|were|is|has|have) )?(?:found|failed|worked|ran|available)\\b)", "u",
 );
 
+const STANDALONE_LIMIT = new RegExp(
+  "^(?:" + [VI_BAN, EN_BAN, NO_COMMANDS, TERMINAL_INPUT_BAN].map((pattern) => pattern.source).join("|") + ")$", "u",
+);
+
+/** Read an adjacent prohibition only when it is a whole clause. Never rewrite the actual turn. */
+export function correctionBesideCommandLimit(text: string): string {
+  const limit = (clause: string) => STANDALONE_LIMIT.test(clause.normalize("NFKD").toLowerCase()
+    .replace(/\p{M}/gu, "").replace(/đ/gu, "d").replace(/['’]/gu, "").replace(/\s+/gu, " ").trim());
+  const words = text.replace(/[.!?。]+$/u, "").trim();
+  const prefix = /^([^.,;!?。\n]+)[.,;!?。\n]+\s+(.+)$/su.exec(words);
+  if (prefix && limit(prefix[1]!)) return prefix[2]!;
+  const suffix = /^(.+)[.,;!?。\n]+\s+([^.,;!?。\n]+)$/su.exec(words);
+  return suffix && limit(suffix[2]!) ? suffix[1]! : text;
+}
+
 /**
  * Restrict disclosure and dispatch independently. An unclassified tool or a general
  * purpose worker could run a command on the model's behalf. Keep typed host actions
