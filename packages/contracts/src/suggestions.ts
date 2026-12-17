@@ -5,9 +5,8 @@ import { instantSchema, suggestionIdSchema } from "./primitives.ts";
 /**
  * What the app offers to do next, and where each offer came from.
  *
- * Two things make this safe to put in front of somebody: every suggestion carries a source and a label for it,
- * so nothing appears without saying why it is there; and `text` is the sentence pressing it will send, not a
- * title for something else. A chip whose text is not what gets sent is a chip that lies about what it does.
+ * Every suggestion carries a source and a label explaining why it is there. A conversation suggestion opens
+ * its exact `ref` in the host. Other suggestions send the sentence supplied in `text`.
  *
  * `ref` is opaque - a conversation or task id - and never a path. What the suggestion is drawn from is the
  * node's own records, which the client can already read with its token; a suggestion is a pointer into those,
@@ -21,7 +20,7 @@ export const suggestionSchema = z.strictObject({
   suggestionId: suggestionIdSchema,
   /** What the chip says. Short, because it is a chip. */
   label: z.string().min(1).max(60),
-  /** What pressing it sends. Not a paraphrase of the label: the sentence itself. */
+  /** The sentence to send for a prompt. Navigation never sends this text. */
   text: z.string().min(1).max(500),
   source: suggestionSourceSchema,
   /** Why it is being offered, in words - "từ phiên hôm qua", "việc còn dang dở". */

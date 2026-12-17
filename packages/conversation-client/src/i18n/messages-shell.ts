@@ -108,6 +108,7 @@ export const MESSAGES_SHELL_VI = {
   "shell.hero.suggestion4Label": "Chỉ trò chuyện",
   "shell.hero.sampleDataDetail": "chạy trên dữ liệu mẫu",
   "shell.hero.needsModelDetail": "cần model",
+  "shell.hero.conversationUnavailable": "Không xác định được phiên này. Chưa gửi gì cả. Dùng /sessions để tìm lại phiên.",
   "shell.hero.noModelTitle": "Clark chưa có model để trò chuyện",
   "shell.hero.noModelDesc":
     "Những việc đã cài sẵn vẫn làm được. Để hỏi gì cũng được, hãy chọn một model trong Cài đặt → AI & Định tuyến.",
@@ -495,6 +496,7 @@ export const MESSAGES_SHELL_EN = {
   "shell.hero.suggestion4Label": "Just chat",
   "shell.hero.sampleDataDetail": "runs on sample data",
   "shell.hero.needsModelDetail": "needs a model",
+  "shell.hero.conversationUnavailable": "Couldn’t verify this session. Nothing was sent. Use /sessions to find it.",
   "shell.hero.noModelTitle": "Clark has no model to talk with yet",
   "shell.hero.noModelDesc":
     "What is already installed still works. To ask anything, choose a model in Settings → AI & Routing.",

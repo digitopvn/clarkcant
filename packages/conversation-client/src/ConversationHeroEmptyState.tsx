@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactElement, RefObject } from "react";
 
-import type { Suggestion } from "@clarkcant/contracts";
+import type { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { HeroPhase } from "./use-hero-orb-layout.ts";
@@ -38,7 +38,7 @@ export interface ConversationHeroEmptyStateProps {
   heroOrb: RefObject<HTMLDivElement | null>;
   needsModel: boolean | undefined;
   onOpenSettings: () => void;
-  dynamicSuggestions: readonly Suggestion[];
+  dynamicSuggestions: ReturnType<typeof useDynamicSuggestions>;
   onSend: (text: string, options?: { demo?: boolean }) => void;
 }
 
@@ -55,7 +55,7 @@ export function ConversationHeroEmptyState({
   heroOrb,
   needsModel,
   onOpenSettings,
-  dynamicSuggestions,
+  dynamicSuggestions: { items: dynamicSuggestions, openConversation, checking, blocked, unavailable },
   onSend,
 }: ConversationHeroEmptyStateProps): ReactElement | null {
   const t = useT();
@@ -101,10 +101,15 @@ export function ConversationHeroEmptyState({
               data-suggestion-source-label={suggestion.sourceLabel}
               style={{ "--cc-chip-index": index } as CSSProperties}
               aria-label={`${suggestion.label} — ${suggestion.sourceLabel}`}
-              onClick={() => onSend(suggestion.text)}
+              disabled={suggestion.source === "conversation" && blocked}
+              aria-disabled={suggestion.source === "conversation" && (checking || blocked)}
+              aria-busy={suggestion.source === "conversation" && checking}
+              onClick={() => suggestion.source === "conversation" ? openConversation(suggestion) : onSend(suggestion.text)}
             >
               <span className="cc-chip-label">{suggestion.label}</span>
-              <span className="cc-chip-detail">{suggestion.sourceLabel}</span>
+              <span className="cc-chip-detail">
+                {suggestion.source === "conversation" && checking ? t("blocks.session.switching") : suggestion.sourceLabel}
+              </span>
             </button>
           ))}
         </div>
@@ -129,6 +134,11 @@ export function ConversationHeroEmptyState({
           ))}
         </div>
       )}
+      {dynamicSuggestions.some((item) => item.source === "conversation") && (blocked || unavailable) ? (
+        <p className="cc-freshness" role="status">
+          {t(blocked ? "inbox.openConversation.blocked" : "shell.hero.conversationUnavailable")}
+        </p>
+      ) : null}
       {/* Only beside the chip it explains, and only while nobody knows yet whether a model is there: under the node's
           own suggestions, or once a model answers, it described a mark nobody could see or a failure that could not
           happen; and with no model, the setup card above already says it, with the control that fixes it. */}

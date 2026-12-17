@@ -1315,8 +1315,8 @@ export class GatewayClient {
    */
   async suggestions(): Promise<Suggestion[]> {
     const body = await this.#call<unknown>("GET", "/suggestions");
-    // Tolerant of a newer node's fields on the answer and on each chip, which binds nothing: pressing one sends its
-    // `text`, which is read as strictly as before. What was left out is not said: a chip is a hint, not a record.
+    // Read known fields strictly and tolerate additions. Conversation navigation checks the offered identity
+    // again before opening it. Other chips send the node's text.
     const envelope = readNodeView(suggestionsResponseSchema, { ...(isRecord(body) ? body : {}), items: [] });
     const items = readNodeViewList(suggestionSchema, isRecord(body) ? body["items"] : undefined);
     if (!isRecord(body) || !envelope.success || !items.success) {

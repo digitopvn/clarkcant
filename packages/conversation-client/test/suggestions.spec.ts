@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { type Suggestion } from "@clarkcant/contracts";
 
 import { type GatewayClient } from "../src/api.ts";
-import { fetchSuggestions } from "../src/suggestions.ts";
+import { fetchSuggestions, suggestedConversationId } from "../src/suggestions.ts";
 
 /**
  * Asking the node what to offer, and what happens when it cannot say.
@@ -49,7 +49,38 @@ describe("a node that answers", () => {
   it("the source label travels with the suggestion, because a chip shows why it is there", async () => {
     const offered = await fetchSuggestions(clientWhose(async () => [SUGGESTION]));
     expect(offered[0]?.sourceLabel).toBe("phiên gần nhất");
-    // And the text is the sentence pressing it sends, not a title for something else.
+    // The node still supplies text for compatibility with other clients.
     expect(offered[0]?.text).toContain("phiên làm việc gần nhất");
+  });
+});
+
+describe("the recent conversation offered by the node", () => {
+  const offer = { ...SUGGESTION, ref: "conv_one" };
+
+  it("matches the exact identity even when the display text has been translated", () => {
+    expect(suggestedConversationId(offer, [{ ...offer, label: "Reopen the last session" }])).toBe("conv_one");
+  });
+
+  it("never infers an id from the words, the suggestion id or another kind of reference", () => {
+    expect(suggestedConversationId(SUGGESTION, [SUGGESTION])).toBeUndefined();
+    for (const ref of ["task_one", " one ", "conv_../other", "conv_"]) {
+      const invalid = { ...offer, ref };
+      expect(suggestedConversationId(invalid, [invalid])).toBeUndefined();
+    }
+    for (const source of ["task", "pin", "memory", "project"] as const) {
+      const other = { ...offer, source };
+      expect(suggestedConversationId(other, [other])).toBeUndefined();
+    }
+  });
+
+  it("rejects withdrawn, changed, duplicated and ambiguous offers", () => {
+    const changed = { ...offer, ref: "conv_two" };
+    const renamed = { ...offer, suggestionId: "sug_other" } as Suggestion;
+    expect(suggestedConversationId(offer, [])).toBeUndefined();
+    expect(suggestedConversationId(offer, [changed])).toBeUndefined();
+    expect(suggestedConversationId(offer, [renamed])).toBeUndefined();
+    expect(suggestedConversationId(offer, [offer, offer])).toBeUndefined();
+    expect(suggestedConversationId(offer, [offer, renamed])).toBeUndefined();
+    expect(suggestedConversationId(offer, [offer, { ...changed, source: "task" }])).toBeUndefined();
   });
 });

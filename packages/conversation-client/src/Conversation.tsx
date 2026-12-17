@@ -25,7 +25,7 @@ import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
 import { ConversationHeader } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
-import { reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
+import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
 import { useInboxNotifications } from "./inbox/use-inbox-notifications.ts";
 import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
@@ -124,7 +124,7 @@ export interface ConversationProps {
    */
   needsModel?: boolean;
   /**
-   * Opens another conversation, from the inbox.
+   * Opens another conversation from the inbox, a command card or the start screen.
    *
    * The host owns which conversation is on screen, the way it owns remembering it, so switching is its job. Absent,
    * the inbox does not offer to open other conversations rather than offering a button that does nothing.
@@ -159,7 +159,6 @@ export function Conversation({
   const localeState = useLocale();
   const { modelAlias, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
   const activeModel = useActiveModel(client);
-  const dynamicSuggestions = useDynamicSuggestions(client);
 
   const {
     conversationId,
@@ -355,6 +354,13 @@ export function Conversation({
   });
 
   const desktop = useDesktopWindow();
+  const switchGuard = { busy, voiceOpen, draftNonEmpty: draft.trim() !== "", hasAttachments: chips.length > 0 };
+  const dynamicSuggestions = useDynamicSuggestions(
+    client,
+    heroPhase === "shown",
+    canOpenOtherConversation(switchGuard),
+    onOpenConversation,
+  );
   const appIntents = useAppIntentSurfaces({
     requestMode: desktop.ask,
     t: localeState.t,
@@ -794,7 +800,7 @@ export function Conversation({
         onTimeline={applyTimeline}
         {...(onOpenConversation === undefined ? {} : { onOpenConversation })}
         onChanged={() => setInboxTick((tick) => tick + 1)}
-        switchGuard={{ busy, voiceOpen, draftNonEmpty: draft.trim() !== "", hasAttachments: chips.length > 0 }}
+        switchGuard={switchGuard}
         onAskClark={noticeActions.askClark}
         onAddToContext={noticeActions.addToContext}
         onReconcile={(effectId, outcome) => noticeActions.reconcile(effectId, outcome, "click")}
