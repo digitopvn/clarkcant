@@ -415,7 +415,8 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
-  it.each(["chat", "stop", "dừng lại"] as const)("stops a spoken project answer queued behind another turn via %s without consuming the card", async (source) => {
+  it.each([["chat", false], ["stop", false], ["dừng lại", false], ["stop", true]] as const)(
+    "stops a spoken project answer via %s even if another card opens (%s)", async (source, newer) => {
     const { client, questions } = await openLookup("initial");
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -433,6 +434,12 @@ describe("one spoken turn with selected files", () => {
       if (!asked.ok) throw new Error(asked.message);
       sayFor(adapter, "Pine");
       await client.waitFor((msg) => !msg.binary && msg.control["text"] === "Pine" && msg.control["final"] === true, "queued answer");
+      if (newer) {
+        const extra = createQuestion(questions, { kind: "text", question: "Which other project?" }, "project-lookup");
+        if (!extra.ok) throw new Error(extra.message);
+      }
+      const waiting = pendingForConversation(questions);
+      expect(waiting).toHaveLength(newer ? 2 : 1);
       if (source === "chat") {
         expect(stopTurnOnNode(services, { conversationId: CONVERSATION, source: "chat" }).stopped).toBe(true);
       } else {
@@ -443,11 +450,11 @@ describe("one spoken turn with selected files", () => {
       await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
       await expect.poll(() => conversationActionRunning(CONVERSATION)).toBe(false);
       expect(requests).toHaveLength(1);
-      expect(pendingForConversation(questions)).toHaveLength(1);
+      expect(pendingForConversation(questions)).toEqual(waiting);
       sayFor(adapter, "Maple");
       await expect.poll(() => requests.length).toBe(2);
       expect(requests[1]).toContain("Maple");
-      expect(pendingForConversation(questions)).toEqual([]);
+      expect(pendingForConversation(questions)).toEqual(waiting.slice(0, -1));
     } finally {
       release();
       client.ws.close();

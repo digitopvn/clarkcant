@@ -853,7 +853,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let answerQueue: Promise<void> = Promise.resolve();
     const outstandingAnswers = new Set<{ forbidden: boolean }>();
-    const queuedLookups = new Map<AbortSignal, string>();
+    const queuedLookups = new Set<AbortSignal>();
     const queueModelAnswer = (forbidden: boolean, run: (limit: { forbidden: boolean }) => Promise<void>) => {
       const limit = { forbidden };
       outstandingAnswers.add(limit);
@@ -1379,7 +1379,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A delayed transcript or a page's playback report cannot decide a pending question.
       if ((pending || waitingWidget || waitingIntent) && bareStop(text)) {
         // Playback interruptions were consumed at speech onset. An idle card must stay unanswered.
-        if (pending?.kind === "question" && [...queuedLookups].some(([signal, id]) => !signal.aborted && id === pending.questionId)) {
+        // A newer card may now be visible, but Stop applies to this conversation’s entire queue.
+        if ([...queuedLookups].some((signal) => !signal.aborted)) {
           stopTurnOnNode(options.services, { conversationId: askIn, source: "voice" });
         }
         return;
@@ -1521,7 +1522,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const queuedId = pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? "spoken-answer:" + randomUUID() : undefined;
         const queued = queuedId ? beginActionRun({ invocationId: queuedId, conversationId: askIn }) : undefined;
         if (queuedId && !queued) return;
-        if (queued) queuedLookups.set(queued.signal, pending.questionId);
+        if (queued) queuedLookups.add(queued.signal);
         const releaseQueue = () => {
           if (queuedId && queued && queuedLookups.delete(queued.signal)) endActionRun(queuedId);
         };
