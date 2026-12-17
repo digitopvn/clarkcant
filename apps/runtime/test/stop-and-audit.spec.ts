@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -18,6 +19,7 @@ import {
 import { createModelTurn } from "../src/model-turn.ts";
 import { createSecretBroker } from "../src/secret-broker.ts";
 import { describeCommandOutcome, runCommand, stopRunningCommands } from "../src/run-command.ts";
+import { WorkAbort } from "../src/work-supervisor.ts";
 
 /**
  * Stopping work, and writing down what happened.
@@ -30,19 +32,20 @@ const ENV = { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" } sa
 const AT = "2026-09-19T10:00:00.000Z" as Instant;
 const SECRET_VALUE = "value-that-must-not-be-audited";
 
-/** A turn that stays open until it is released, so "stop something running" has something running to stop. */
-class HangingAdapter extends FakePiAdapter {
+class WorkerAdapter extends FakePiAdapter {
   readonly aborted: { sessionId: string; reason: string }[] = [];
-
-  override async prompt(): Promise<void> {
-    await new Promise<void>(() => {
-      // Never resolves on its own: only an abort or a stop ends this.
-    });
-  }
+  readonly disposed: string[] = [];
+  holdAbort?: Promise<void>;
 
   override async abort(sessionId: string, reason: string): Promise<void> {
     this.aborted.push({ sessionId, reason });
     await super.abort(sessionId, reason);
+    await this.holdAbort;
+  }
+
+  override async dispose(sessionId: string): Promise<void> {
+    this.disposed.push(sessionId);
+    await super.dispose(sessionId);
   }
 }
 
@@ -73,27 +76,74 @@ describe("stopping a command that is running", () => {
 });
 
 describe("stopping a background worker", () => {
-  it("aborts and disposes the session nobody was awaiting", async () => {
-    const adapter = new HangingAdapter({ script: ["ok"] });
+  const sessionId = "fake-session-1";
+  const backstopReason = "người dùng đã dừng công việc đang chạy";
+
+  async function startWorker(signal?: AbortSignal) {
+    const adapter = new WorkerAdapter({ script: ["ok"] });
     const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter });
     if (turn === undefined) throw new Error("the model turn was not built");
-    const stop = (turn as { stopBackgroundSessions?: () => Promise<number> }).stopBackgroundSessions;
-    if (stop === undefined) throw new Error("the turn does not expose a background stop");
-
     const principal: Principal = {
       principalId: "p_owner" as Principal["principalId"],
       kind: "user",
       nodeId: "n1" as Principal["nodeId"],
     };
-    // Started and deliberately not awaited: a background request returns as soon as it is accepted, which is why the
-    // only reference to that session is the one the stop reaches through.
-    void turn.runInBackground({ conversationId: "c1" as ConversationId, principal, text: "việc dài" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const prompt = adapter.holdAfterLastCheck(sessionId);
+    const running = turn.runInBackground({
+      conversationId: "c1" as ConversationId, principal, text: "việc dài",
+      ...(signal === undefined ? {} : { signal }),
+    });
+    await prompt.reached;
+    return { turn, adapter, prompt, running };
+  }
 
-    expect(await stop.call(turn)).toBe(1);
-    expect(adapter.aborted).toHaveLength(1);
-    // A second stop finds nothing: the worker was removed as it was stopped.
-    expect(await stop.call(turn)).toBe(0);
+  it("stops an unsupervised worker once even if its prompt settles later", async () => {
+    const { turn, adapter, prompt, running } = await startWorker();
+    expect(await turn.stopBackgroundSessions()).toBe(1);
+    expect(adapter.disposed).toEqual([sessionId]);
+    expect(await turn.stopBackgroundSessions()).toBe(0);
+    prompt.release();
+    await running;
+    await turn.dispose();
+    expect(adapter.aborted).toEqual([{ sessionId, reason: backstopReason }]);
+    expect(adapter.disposed).toEqual([sessionId]);
+  });
+
+  it.each(["supervisor", "backstop"] as const)("drains one cancellation through shutdown with the %s first", async (first) => {
+    const supervisor = new AbortController();
+    const { turn, adapter, prompt, running } = await startWorker(supervisor.signal);
+    let finishAbort!: () => void;
+    adapter.holdAbort = new Promise<void>((resolve) => { finishAbort = resolve; });
+    const reason = new WorkAbort("stopped", "người dùng đã dừng việc này");
+    const stopped = expect(running).rejects.toBe(reason);
+
+    // Emergency stop signals the supervisor and immediately sweeps all sessions. A stop can also already be in flight.
+    if (first === "supervisor") supervisor.abort(reason);
+    const backstop = turn.stopBackgroundSessions();
+    if (first === "backstop") supervisor.abort(reason);
+    let shutdownFinished = false;
+    const shutdown = turn.dispose().then(() => { shutdownFinished = true; });
+    prompt.release();
+    // Let the prompt unwind while the provider still owns the cancellation.
+    await setImmediate();
+    const beforeDrain = { shutdownFinished, disposals: adapter.disposed.length };
+    finishAbort();
+    await Promise.all([stopped, backstop, shutdown]);
+
+    expect(adapter.aborted).toEqual([{ sessionId, reason: first === "supervisor" ? reason.message : backstopReason }]);
+    expect(beforeDrain).toEqual({ shutdownFinished: false, disposals: 0 });
+    expect(adapter.disposed).toEqual([sessionId]);
+    expect(await turn.stopBackgroundSessions()).toBe(0);
+  });
+
+  it("leaves a completed worker alone on stop and shutdown", async () => {
+    const { turn, adapter, prompt, running } = await startWorker();
+    prompt.release();
+    expect(await running).toBe("ok");
+    expect(await turn.stopBackgroundSessions()).toBe(0);
+    await turn.dispose();
+    expect(adapter.aborted).toEqual([]);
+    expect(adapter.disposed).toEqual([sessionId]);
   });
 });
 
