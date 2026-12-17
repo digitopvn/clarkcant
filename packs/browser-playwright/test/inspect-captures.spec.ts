@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { capturePng, MAX_CAPTURE_BYTES, readLayout, type BrowserCaptureArtifact } from "../src/capture.ts";
-import { inspectCaptures, type BrowserCaptureMask } from "../src/inspect-captures.ts";
+import { inspectCaptures, inspectReviewPng, type BrowserCaptureMask } from "../src/inspect-captures.ts";
 
 const { it, settled } = trackedTests(60_000);
 let browser: Browser;
@@ -179,6 +179,20 @@ it("returns only the masked pixels in a fresh PNG for a small crop at fractional
   expect(result.digest).toBe(withBytes(result.bytes).digest);
   expect(await canvasPng(result.bytes)).toBe(expected);
   expect(withBytes(crop.bytes).digest).toBe(crop.digest);
+});
+
+it("returns the reviewed mask as a PNG for a PNG-only attachment even if WebP would be smaller", async () => {
+  const mask: BrowserCaptureMask = {
+    sourceDigest: frame.digest, space: "image-px", rectangles: [{ x: 0, y: 0, width: 300, height: 24 }],
+  };
+  const original = browser.contexts();
+  const image = await inspectReviewPng(browser, { ...frame, mask }, AbortSignal.timeout(10_000));
+  expect(browser.contexts()).toEqual(original);
+  if (!image?.ok) throw new Error("expected a masked image");
+  expect(image.contentType).toBe("image/png");
+  expect(image.digest).not.toBe(frame.digest);
+  expect(image.digest).toBe(withBytes(image.bytes).digest);
+  expect(await canvasPng(image.bytes)).toBe(await canvasPng(frame.bytes, [[0, 0, 300, 24]]));
 });
 
 it("compares and optimizes the masked image and refuses uniform input or output", async () => {

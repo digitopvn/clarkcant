@@ -31,8 +31,14 @@ import {
   type CaptureObservation,
 } from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
+import { captureInProcess, protectedPage, type ProtectedDocumentInput } from "./protected-process.ts";
 
 export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
+
+/** Trusted host only. The operator owns sign-in. Handback never authorizes retention or transfer. */
+export function captureProtectedDocument(input: ProtectedDocumentInput): Promise<BrowserCaptureResult> {
+  return captureInProcess(input, new URL("./protected-child.ts", import.meta.url));
+}
 
 /**
  * Playwright-backed browser driver.
@@ -225,6 +231,7 @@ function watchClickRequests(
 export class BrowserDriver {
   readonly #profile: DriverProfile;
   readonly #profileDir: string;
+  readonly #protected: boolean;
   #context: BrowserContext | undefined;
   #page: Page | undefined;
   #session: CDPSession | undefined;
@@ -257,12 +264,21 @@ export class BrowserDriver {
   constructor(input: {
     profile: DriverProfile;
     profileDir: string;
+    [protectedPage]?: { page: Page; session: CDPSession };
     answerTimeoutMs?: number;
     /** Chromium `--host-resolver-rules` entries (`MAP host address`) that fix where a named site is found. */
     hostResolverRules?: readonly string[];
   }) {
     this.#profile = input.profile;
     this.#profileDir = input.profileDir;
+    const bound = input[protectedPage];
+    this.#protected = !!bound;
+    if (bound) {
+      this.#page = bound.page;
+      this.#context = bound.page.context();
+      this.#session = bound.session;
+      bound.page.on("framenavigated", () => this.#invalidateCapture());
+    }
     this.#answerTimeoutMs = input.answerTimeoutMs ?? DEFAULT_ANSWER_TIMEOUT_MS;
     this.#hostResolverRules = input.hostResolverRules ?? [];
   }
@@ -586,7 +602,8 @@ export class BrowserDriver {
     const measure = () => this.#session && readLayout(this.#session).catch(() => undefined);
     const before = await measure();
     check();
-    const elements = await page.evaluate((attribute: string) => {
+    // Protected captures need only viewport geometry. Never collect labels or stamp input references there.
+    const elements = this.#protected ? [] : await page.evaluate((attribute: string) => {
       const selector = 'a[href], button, input, select, textarea, [role], [data-testid]';
       const nodes = [...document.querySelectorAll(selector)].slice(0, 500);
       let index = 0;
@@ -646,7 +663,7 @@ export class BrowserDriver {
     check();
     const after = before && await measure();
     check();
-    const title = await page.title();
+    const title = this.#protected ? "" : await page.title();
     check();
     // Only a completed observation can clear the retry block for an unknown outcome.
     this.#unresolved.clear();
@@ -744,7 +761,8 @@ export class BrowserDriver {
     try {
       const result = await capturePng({
         page, session, observed, args: request.arguments, origin: new URL(url).origin, stillCurrent,
-        staticDocument: this.#profile.publicDocument !== undefined,
+        staticDocument: this.#profile.publicDocument !== undefined || this.#protected,
+        protectedViewport: this.#protected,
       });
       return stillCurrent() ? result : refuseCapture("capture was interrupted; observe again");
     } catch {

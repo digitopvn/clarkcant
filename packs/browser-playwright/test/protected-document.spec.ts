@@ -1,0 +1,408 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { observationIdSchema } from "@clarkcant/contracts";
+import type { Page } from "playwright";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import * as pack from "../src/index.ts";
+import { captureInProcess, checkedFrame, launchProtectedWorker } from "../src/protected-process.ts";
+import {
+  captureProtectedDocumentWithOperator as capture, type ProtectedDocumentInput,
+} from "../src/protected-document.ts";
+
+const { it, settled } = trackedTests(60_000);
+const password = randomUUID();
+const name = "Disposable reader";
+const marker = `<strong id="account">${name}</strong>`;
+const form = '<form method="post" action="/sign-in"><input type="password" name="password"><button>Sign in</button></form>';
+const setup = '<form action="/setup"><input type="password" style="position:absolute;top:1500px"></form>';
+let origin: string;
+let other: string;
+let token: string;
+let reads: number;
+let requests: string[];
+let dashboard: (read: number) => string;
+const foreign = createServer((_, response) => {
+  requests.push("foreign");
+  response.writeHead(204).end();
+});
+const site = createServer(async (request, response) => {
+  requests.push(`${request.method} ${request.url}`);
+  const authenticated = request.headers.cookie === "session=" + token;
+  function html(content: string, status = 200) {
+    response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "private, max-age=600" });
+    response.end(`<!doctype html><title>Private title</title>${content}`);
+  }
+  if (request.url === "/sign-in?lang=en") {
+    return html(authenticated ? marker : form);
+  }
+  if (request.url === "/sign-in?operator=test") return html(form + `<span id="challenge">${password}</span>`);
+  if (request.url === "/setup") return html(marker + setup);
+  if (request.url === "/sign-in" && request.method === "POST") {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    if (new URLSearchParams(body).get("password") !== password) return html(form, 403);
+    token = randomUUID();
+    return response.writeHead(303, { location: "/view", "set-cookie": `session=${token}; HttpOnly; Path=/` }).end();
+  }
+  if (request.url === "/view") {
+    if (!authenticated) return html(form);
+    const content = dashboard(++reads);
+    if (content === "pending") return; // Closed by the browser when handback cancels this load.
+    if (content === "redirect") return response.writeHead(302, { location: "/other" }).end();
+    if (content === "error") return html(marker, 503);
+    return html(content);
+  }
+  if (request.url === "/style.css") return response.writeHead(200, { "content-type": "text/css" }).end("strong { color: blue }");
+  response.writeHead(404).end();
+});
+
+async function listen(server: Server) {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no local port");
+  return `http://127.0.0.1:${address.port}`;
+}
+
+beforeAll(async () => {
+  origin = await listen(site);
+  other = await listen(foreign);
+});
+
+beforeEach(() => {
+  requests = [];
+  reads = 0;
+  token = randomUUID();
+  dashboard = () => marker;
+});
+
+afterAll(async () => {
+  await settled();
+  for (const server of [site, foreign]) await new Promise<void>((resolve) => server.close(() => resolve()));
+}, 60_000);
+
+function input(overrides: Partial<ProtectedDocumentInput> = {}): ProtectedDocumentInput {
+  return {
+    nodeId: "node_test", signInUrl: origin + "/sign-in?lang=en", documentUrl: origin + "/view",
+    accountSelector: "#account", expectedAccount: name, signedOutSelector: "#signed-out",
+    signal: AbortSignal.timeout(30_000), captureAllowed: true, handback: async () => true, ...overrides,
+  };
+}
+
+async function signIn(page: Page) {
+  await page.locator("input").fill(password);
+  await Promise.all([page.waitForURL(origin + "/view"), page.locator("button").click()]);
+}
+
+function expectRefused(result: pack.BrowserCaptureResult) {
+  expect(result).toMatchObject({ ok: false, status: "refused" });
+  expect(result).not.toHaveProperty("artifact");
+  for (const data of [password, token, origin, name, "Private title", "#account"]) {
+    expect(JSON.stringify(result)).not.toContain(data);
+  }
+}
+
+it("does not export the operator harness or begin without a grant and a canonical loopback pair", async () => {
+  expect(pack).not.toHaveProperty("captureProtectedDocumentWithOperator");
+  expect(pack).not.toHaveProperty("protectedPage");
+  expect(pack).not.toHaveProperty("captureInProcess");
+  expect(pack).not.toHaveProperty("launchProtectedWorker");
+  for (const overrides of [
+    { captureAllowed: false }, { signal: AbortSignal.abort() }, { expectedAccount: " " },
+    { documentUrl: "https://example.org/view" }, { signInUrl: other + "/sign-in" },
+    { signInUrl: origin + "/sign-in#login" }, { documentUrl: origin + "/view?state=X" },
+    { documentUrl: origin.replace("://", "://reader@") + "/view" },
+    { documentUrl: origin + "/other/../view" },
+  ]) expectRefused(await pack.captureProtectedDocument(input(overrides)));
+  expect(requests).toEqual([]);
+});
+
+it("uses a fresh isolated session and two uncached reads after explicit handback", async () => {
+  dashboard = () => `${marker}<link rel="stylesheet" href="/style.css"><script src="/active.js"></script>
+    <link rel="stylesheet" href="${other}/remote.css"><form method="post" action="/write"><button>Write</button></form>`;
+  let atHandback = 0;
+  const result = await capture(input({ handback: async () => { atHandback = reads; return true; } }), signIn);
+  expect(atHandback).toBe(1);
+  expect(reads).toBe(3);
+  expect(requests.filter((r) => r.startsWith("POST"))).toEqual(["POST /sign-in"]);
+  expect(requests).toContain("GET /style.css");
+  expect(requests).not.toContain("GET /active.js");
+  expect(requests).not.toContain("foreign");
+  if (!result.ok) throw new Error(result.message);
+  expect(result.artifact.provenance).toMatchObject({ origin, source: "viewport", leaseEpoch: 3 });
+  expect(Buffer.from(result.artifact.bytes).toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
+  expect(JSON.stringify(result.artifact.provenance)).not.toContain(name);
+  expectRefused(await capture(input(), async () => undefined));
+  expect(reads).toBe(3);
+});
+
+const operatorEntry = new URL("./protected-operator.ts", import.meta.url);
+it("keeps the operator's form in a dedicated child and releases only an approved viewport", async () => {
+  let handbacks = 0;
+  const previous = process.env.CC_PROCESS_SENTINEL;
+  process.env.CC_PROCESS_SENTINEL = randomUUID();
+  try {
+    const result = await captureInProcess(input({
+      signInUrl: origin + "/sign-in?operator=test",
+      handback: async () => { handbacks++; return true; },
+    }), operatorEntry);
+    expect(handbacks).toBe(1);
+    expect(reads).toBe(3);
+    if (!result.ok) throw new Error(result.message);
+    expect(result.artifact.provenance).toMatchObject({ origin, source: "viewport", leaseEpoch: 3 });
+    expect(Buffer.from(result.artifact.bytes).toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
+  } finally {
+    if (previous === undefined) delete process.env.CC_PROCESS_SENTINEL;
+    else process.env.CC_PROCESS_SENTINEL = previous;
+  }
+});
+
+it("sends only a one-shot handback request and a bounded verified frame across the child channel", async () => {
+  const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
+  const start = { type: "start" as const, scope, session: randomUUID() };
+  const permit = randomUUID();
+  const since = Date.now();
+  const child = launchProtectedWorker(operatorEntry);
+  const messages: Record<string, unknown>[] = [];
+  const closed = once(child, "close", { signal });
+  child.on("message", (message: Record<string, unknown>) => {
+    messages.push(message);
+    if (messages.length === 1) child.send({ type: "allow", session: start.session, permit });
+  });
+  try {
+    child.send(start);
+    await closed;
+  } finally {
+    if (child.connected) child.disconnect();
+  }
+  expect(child.stdout).toBeNull();
+  expect(child.stderr).toBeNull();
+  expect(messages).toHaveLength(2);
+  expect(messages[0]).toEqual({ type: "handback", session: start.session });
+  const frame = messages[1]!;
+  expect(Object.keys(frame).sort()).toEqual([
+    "capturedAt", "digest", "layoutRevision", "observationId", "permit", "png", "session", "type",
+  ]);
+  for (const secret of [password, token, "Private title", name, "password=", "session=", origin]) {
+    expect(JSON.stringify(messages).includes(secret)).toBe(false);
+  }
+  expect(checkedFrame(frame, start, permit, since)?.width).toBe(1280);
+  for (const changed of [
+    { session: randomUUID() }, { permit: randomUUID() }, { capturedAt: new Date(since - 1000).toISOString() },
+    { digest: "sha256:" + "0".repeat(64) }, { png: String(frame.png).slice(4) }, { request: {} },
+  ]) expect(checkedFrame({ ...frame, ...changed }, start, permit, since)).toBeUndefined();
+});
+
+it("disconnects a signed-in child on refusal, callback failure or Stop during handback", async () => {
+  const stop = new AbortController();
+  for (const handback of [
+    async () => false, async () => { throw new Error(password); },
+    () => { stop.abort(); return new Promise<boolean>(() => undefined); },
+  ]) {
+    expectRefused(await captureInProcess(input({
+      signInUrl: origin + "/sign-in?operator=test", signal: stop.signal, handback,
+    }), operatorEntry));
+  }
+  expect(reads).toBe(3);
+});
+
+for (const fault of ["premature", "stale", "extended", "repeated"]) {
+  it(`rejects ${fault} authorization without returning pixels`, async () => {
+    const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
+    const session = randomUUID();
+    const allow = { type: "allow", session: fault === "stale" ? randomUUID() : session, permit: randomUUID() };
+    const child = launchProtectedWorker(operatorEntry);
+    const messages: unknown[] = [];
+    const closed = once(child, "close", { signal });
+    child.on("message", (message) => {
+      messages.push(message);
+      if (messages.length !== 1) return;
+      child.send(fault === "extended" ? { ...allow, extra: true } : allow);
+      if (fault === "repeated") child.send(allow);
+    });
+    try {
+      child.send({ type: "start", session, scope });
+      if (fault === "premature") child.send(allow);
+      await closed;
+    } finally {
+      if (child.connected) child.disconnect();
+      if (signal.aborted && child.exitCode === null && child.signalCode === null) child.kill();
+    }
+    expect(messages).toEqual(fault === "premature" ? [] : [{ type: "handback", session }]);
+  });
+}
+
+for (const [reason, content] of [
+  ["missing marker", "<p>Signed in</p>"],
+  ["wrong account", marker.replace(name, name.toUpperCase())],
+  ["duplicate marker", marker + marker],
+  ["hidden marker", `<div style="opacity:0">${marker}</div>`],
+  ["covered marker", marker + '<div style="position:fixed;inset:0;background:white"></div>'],
+  ["signed-out marker", marker + '<p hidden id="signed-out">Sign in</p>'],
+  ["password prompt", marker + '<input type="password">'],
+  ["unmeasurable password", marker + '<input type="password" hidden>'],
+  ["partially visible password", marker + '<input type="password" style="position:absolute;top:719px">'],
+  ["offscreen login", marker + setup.replace("/setup", "/sign-in")],
+  ["offscreen challenge", marker + setup.replace("<input", '<input autocomplete="current-password"')],
+  ["verification challenge", marker + '<input autocomplete="one-time-code">'],
+  ["login form", marker + '<form action="/sign-in"></form>'],
+  ["open shadow login", marker + `<div><template shadowrootmode="open">
+    <form action="/sign-in"><button>Sign in</button></form></template></div>`],
+  ["closed shadow challenge", marker + `<div><template shadowrootmode="closed">
+    <input autocomplete="one-time-code"></template></div>`],
+  ["nested document", marker + '<iframe src="/embedded"></iframe>'],
+  ["automatic navigation", marker + '<meta http-equiv="refresh" content="0;url=/other">'],
+  ["server error", "error"],
+  ["redirect", "redirect"],
+] as const) {
+  it("refuses a fresh dashboard with " + reason, async () => {
+    dashboard = (read) => read === 1 ? marker : content;
+    expectRefused(await capture(input(), signIn));
+    expect(reads).toBe(2);
+    expect(requests).not.toContain("GET /embedded");
+    expect(requests).not.toContain("GET /other");
+  });
+}
+
+it("allows only a private viewport with measurable setup fields entirely outside the frame", async () => {
+  dashboard = () => marker + setup + `
+    <input type="date"><select><option>Today</option></select>
+    <svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>
+    <template><span>Inert template</span></template>
+    <style>* { box-sizing: border-box }</style><script>if (a < b) c = a * b</script>
+    <p>* :is(*) 2 &lt; 3</p>`;
+  const result = await capture(input(), signIn);
+  if (!result.ok) throw new Error(result.message);
+  expect(result.artifact.provenance.source).toBe("viewport");
+  expect(reads).toBe(3);
+});
+
+it("still blocks offscreen passwords in ordinary and public captures", async () => {
+  const profileDir = mkdtempSync(join(tmpdir(), "clarkcant-setup-fields-"));
+  const url = origin + "/setup";
+  try {
+    for (const mode of [{}, { publicDocument: url }]) {
+      const created = pack.createDriver({
+        profileName: "ordinary", nodeId: "node_test", profileDir, allowedOrigins: [origin], ...mode,
+      });
+      if (!created.ok) throw new Error(created.refused);
+      const { driver } = created;
+      try {
+        const base = { targetId: driver.target.targetId, leaseEpoch: driver.startLease(), consequential: false };
+        const loaded = await driver.act({
+          ...base, actionId: "navigate", expectedTargetVersion: driver.targetVersion, observationId: observationIdSchema.parse("obs_none"),
+          operation: "navigate", arguments: { url },
+        }, { approvalGranted: false });
+        expect(loaded.status).toBe("applied");
+        const { observation } = await driver.observe();
+        const result = await driver.captureArtifact({
+          ...base, actionId: "capture", expectedTargetVersion: driver.targetVersion, observationId: observation.observationId,
+          operation: "screenshot", arguments: { kind: "viewport" },
+        }, { approvalGranted: false, captureAllowed: true });
+        expect(result).toMatchObject({ ok: false, message: expect.stringContaining("sensitive input") });
+      } finally {
+        await driver.close();
+      }
+    }
+  } finally {
+    await removeTestDirectory(profileDir);
+  }
+});
+
+it("discards the frame if the server expires or changes the session during capture", async () => {
+  for (const stale of [form, marker.replace(name, "Other reader"), "error"]) {
+    reads = 0;
+    dashboard = (read) => read === 3 ? stale : marker;
+    expectRefused(await capture(input(), signIn));
+    expect(reads).toBe(3);
+  }
+});
+
+it("requires explicit release and discards sensitive errors from callbacks", async () => {
+  expectRefused(await capture(input({ handback: async () => false }), signIn));
+  expect(reads).toBe(1);
+  expectRefused(await capture(input({ handback: async () => { throw new Error(password); } }), signIn));
+  expect(reads).toBe(2);
+});
+
+it("refuses handback with a pending document even when the previous login succeeded", async () => {
+  const waiting = new Promise<void>((resolve) => {
+    dashboard = (read) => {
+      if (read !== 2) return marker;
+      resolve();
+      return "pending";
+    };
+  });
+  expectRefused(await capture(input(), async (page) => {
+    await signIn(page);
+    void page.reload().catch(() => undefined);
+    await waiting;
+  }));
+  expect(reads).toBe(2);
+});
+
+it("blocks a form submission racing the first read after handback", async () => {
+  dashboard = () => marker + '<form method="post" action="/write"><button>Write</button></form>';
+  let attempted = false;
+  const result = await capture(input(), async (page) => {
+    await signIn(page);
+    // Force a native submit from the test browser as the next document loads. The host never
+    // receives a Page or a submit action, and the server must see only the operator's sign-in.
+    page.once("load", () => {
+      void page.evaluate(() => document.forms[0]?.submit())
+        .then(() => { attempted = true; }).catch(() => undefined);
+    });
+  });
+  expectRefused(result);
+  expect(attempted).toBe(true);
+  expect(reads).toBe(2);
+  expect(requests.filter((request) => request.startsWith("POST"))).toEqual(["POST /sign-in"]);
+});
+
+it("discards a captured image when Stop arrives during the final server check", async () => {
+  const stop = new AbortController();
+  dashboard = (read) => {
+    if (read === 3) stop.abort();
+    return marker;
+  };
+  expectRefused(await capture(input({ signal: stop.signal }), signIn));
+  expect(reads).toBe(3);
+});
+
+it("ends a pending handback immediately on Stop or window close", async () => {
+  for (const close of [false, true]) {
+    const stop = new AbortController();
+    let controlled: Page | undefined;
+    const result = await capture(input({
+      signal: stop.signal,
+      handback: () => {
+        if (close) void controlled?.close();
+        else stop.abort();
+        return new Promise(() => undefined);
+      },
+    }), async (page) => {
+      controlled = page;
+      await signIn(page);
+    });
+    expectRefused(result);
+    expect(controlled?.isClosed()).toBe(true);
+  }
+  expect(reads).toBe(2);
+});
+
+it("prevents a foreign navigation or popup from reaching the network during sign-in", async () => {
+  for (const target of ["_self", "_blank"]) {
+    const before = reads;
+    dashboard = () => marker + `<a href="${other}/new" target="${target}">Continue</a>`;
+    expectRefused(await capture(input(), async (page) => {
+      await signIn(page);
+      await page.locator("a").click();
+    }));
+    expect(reads).toBe(before + 1);
+    expect(requests).not.toContain("foreign");
+  }
+});

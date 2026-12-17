@@ -7,4 +7,6 @@
 
 Điều kiện cho bước chụp lại trong #800 là [danh sách có thứ tự](https://github.com/digitopvn/clarkcant/pull/833). Đảo thứ tự trước khi mở mic, nói “Chụp lại hình thứ hai, bỏ sidebar.” rồi so sánh nguồn, mã băm, thời hạn và số lần chụp. Thử thay đổi lựa chọn khi đang nói, thu hồi quyền, phát lại và hết hạn. [Lệnh kiểm tra](../../tools/probe-website-retake.mjs) dùng Chromium và kho Git thật. Khi thử bàn giao đăng nhập, cần qua [kiểm tra quyền điều khiển](https://github.com/digitopvn/clarkcant/issues/835) trước khi thử với tài khoản đã được phép dùng.
 
+Sau [#837](https://github.com/digitopvn/clarkcant/pull/837), thử [duyệt ảnh cục bộ](../../docs/browser-computer-use.vi.md) với tài khoản dùng một lần. Kiểm tra nội dung trả về từ tiến trình trình duyệt, bàn giao sai phiên, nhãn sai, phiên hết hạn sau khi chụp, thư mục bị thay trong lúc đăng nhập, hủy, bỏ che và chỉ lưu ảnh đã duyệt. Đối chiếu pixel trong và ngoài vùng che. Sau đó chủ động thêm PNG vào danh sách hai ảnh công khai, kiểm tra ba mã băm trong bản nháp và hoàn tác. Bước riêng này chưa chứng minh tác nhân tự tìm và chụp dashboard từ yêu cầu ban đầu.
+
 Khi phải dừng, giữ bản nháp và trạng thái từng ảnh. Khôi phục theo ID và hàm băm trước khi ghi tiếp. Tách kiểm chứng máy thật #3 và hai máy #5.

@@ -110,6 +110,20 @@ Các kiểm tra này áp dụng ở trình điều khiển. Tính năng chụp �
 
 Browser preview không reuse main conversation WebContents. Link/redirect đi qua URL policy; raw CDP endpoint không đưa cho widget hoặc peer không có session grant. Embedded mini-app và browser automation target là hai security contexts khác nhau.
 
+### Duyệt một trang riêng tư trên máy này
+
+Dùng [công cụ thử cục bộ](../tools/probe-protected-view.mjs) với tài khoản dùng một lần trên dịch vụ đáng tin cậy tại `http://127.0.0.1` có ghi rõ cổng. Từ thư mục mã nguồn đã cài Chromium có sandbox, thay bốn đối số dưới đây. Hai trang phải cùng nguồn, chạy được khi tắt JavaScript và có đường dẫn khác nhau. Trang đích phải chỉ đọc, không có chuỗi truy vấn, phần sau dấu thăng hay phần tử trong Shadow DOM do trang tạo. Không đưa liên kết riêng tư hoặc thông tin đăng nhập vào lệnh.
+
+```sh
+node tools/probe-protected-view.mjs "SIGN_IN_URL" "READ_ONLY_URL" "ACCOUNT_SELECTOR" "SIGNED_OUT_SELECTOR" --observe --capture --vi
+```
+
+1. Dùng một bộ chọn CSS cho nhãn tài khoản duy nhất đang hiển thị và một bộ chọn cho dấu hiệu chưa đăng nhập. Nhập tên tài khoản cần đối chiếu khi cửa sổ dòng lệnh hỏi. Chỉ đăng nhập trong cửa sổ trình duyệt mới. Thông điệp giao thức trình duyệt có thể chứa dữ liệu biểu mẫu trong [tiến trình điều khiển trình duyệt](../packs/browser-playwright/src/protected-process.ts) riêng. Kênh trả kết quả về Clark chỉ chuyển yêu cầu trả quyền, thông báo từ chối hoặc một ảnh đã kiểm tra kèm thông tin lần chụp. Hai tiến trình vẫn chạy bằng cùng tài khoản hệ điều hành.
+2. Kiểm tra tài khoản, rồi gõ `XONG` trong cửa sổ dòng lệnh để trả quyền. Trình điều khiển tải lại trang trước và sau khi chụp vùng hiển thị 1280 × 720. Nếu tên không khớp, trang yêu cầu đăng nhập hoặc kiểm tra thất bại, Clark không nhận ảnh. Việc đối chiếu dựa vào nhãn mà dịch vụ hiển thị nên không xác minh độc lập được chủ tài khoản.
+3. Duyệt ảnh ngoại tuyến. Kéo một hình chữ nhật hoặc nhập tọa độ pixel để che dữ liệu. Hoàn tác bỏ vùng che gần nhất. Escape hủy ảnh. Mặc định chỉ cho xem. Muốn cho phép lưu, thêm `--save-in "THƯ_MỤC_CÓ_SẴN"` từ đầu trên hệ thống tệp cục bộ hỗ trợ liên kết cứng. Dùng thư mục riêng do bạn kiểm soát. Giữ nguyên vị trí thư mục và tránh để ứng dụng khác ghi vào đó. Nếu chưa xác nhận được kết quả lưu, kiểm tra tệp mới hoặc tệp ẩn ghi dở trong thư mục ban đầu trước khi thử lại. Sau khi che ít nhất một vùng, kiểm tra toàn ảnh rồi chọn **Lưu ảnh** để tạo tệp PNG mới. Hoàn tác không thu hồi tệp đã lưu. Công cụ không tự đính kèm tệp vào hội thoại. Nếu sau đó gửi tệp, bạn có thể chia sẻ nội dung với mô hình.
+
+Bỏ `--vi` để dùng tiếng Anh và gõ `READY` khi trả quyền. Nhấn Ctrl+C để dừng. Phiên thử kéo dài tối đa năm phút. Công cụ chưa hỗ trợ đăng nhập từ xa, ứng dụng cần JavaScript hoặc tự động che dữ liệu.
+
 ### Kiểm tra trang chủ công khai của dự án
 
 Trong bản dựng từ mã nguồn có tính năng thử nghiệm này, hãy nói hoặc gõ “Chụp ảnh trang chủ của Atlas.” Dùng đúng tên của một dự án đã lập chỉ mục trong thư mục được phép. Nếu Clark nghe sai tên, hãy nói lại cả câu hoặc gõ yêu cầu. [Công cụ của Clark](../apps/runtime/src/website-capture-tool.ts) cần tệp `README.md` ở thư mục gốc được Git theo dõi và chưa sửa, địa chỉ kho từ xa khớp với kho GitHub công khai có trang chủ HTTPS tại đường dẫn gốc, GitHub CLI đã lưu đăng nhập và Chromium chạy được trong môi trường cách ly. Yêu cầu trực tiếp kèm URL vẫn dùng trình duyệt dành cho địa chỉ được chỉ định.
