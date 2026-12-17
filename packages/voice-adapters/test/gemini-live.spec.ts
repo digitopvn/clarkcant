@@ -240,17 +240,17 @@ describe("state", () => {
     socket.open();
     socket.deliver({ setupComplete: {} });
     await connected;
-    const pending: boolean[] = [];
-    adapter.onVoiceActivity(() => pending.push(adapter.outputPending));
-    adapter.onTranscript(() => pending.push(adapter.outputPending));
+    const pending: (typeof adapter.pendingOutput)[] = [];
+    adapter.onVoiceActivity(() => pending.push(adapter.pendingOutput));
+    adapter.onTranscript(() => pending.push(adapter.pendingOutput));
     adapter.sendAudio(new Uint8Array([0, 0]));
-    expect(adapter.outputPending).toBe(false);
+    expect(adapter.pendingOutput).toBeUndefined();
     if (source === "activity") socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
     else socket.deliver({ serverContent: { inputTranscription: { text: "first", finished: true } } });
-    expect(pending).toEqual([true]);
+    expect(pending).toEqual(["microphone"]);
     expect(adapter.state).toBe("listening");
     socket.deliver({ serverContent: { turnComplete: true } });
-    expect(adapter.outputPending).toBe(false);
+    expect(adapter.pendingOutput).toBeUndefined();
   });
 
   it("keeps microphone output pending across the interrupted reply's completion", async () => {
@@ -259,11 +259,12 @@ describe("state", () => {
     socket.deliver({ setupComplete: {} });
     await connected;
     adapter.speak("previous reply");
+    expect(adapter.pendingOutput).toBe("speech");
     socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "2s" } });
     socket.deliver({ serverContent: { interrupted: true, waitingForInput: true, turnComplete: true } });
-    expect(adapter.outputPending).toBe(true);
+    expect(adapter.pendingOutput).toBe("microphone");
     socket.deliver({ serverContent: { turnComplete: true } });
-    expect(adapter.outputPending).toBe(false);
+    expect(adapter.pendingOutput).toBeUndefined();
   });
 
   it("signals interrupted playback even when already listening, but lets completed audio drain", async () => {

@@ -358,6 +358,41 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     return { socket, live };
   }
 
+  it.each(["activity", "words", "bundled", "interrupted"])(
+    "keeps late Live microphone PCM out after a fast dedicated answer (%s)", async (source) => {
+      const { socket, live } = liveWithSocket();
+      const recognizer = new FakeRecognizer();
+      const agent = recordingAgent();
+      const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+      recognizer.emit("voice-1:s0", "first", true);
+      await client.waitFor((control) => control["text"] === "ok 1", "the fast dedicated answer");
+      const turns = () => socket.sent.filter((frame) => frame.includes('"clientContent"'));
+      expect(turns()).toHaveLength(1);
+
+      const inputTranscription = { text: "first", finished: true };
+      if (source === "activity") socket.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" } });
+      if (source === "words") socket.deliver({ serverContent: { inputTranscription } });
+      socket.deliver({ serverContent: {
+        ...(source === "bundled" ? { inputTranscription } : {}),
+        ...(source === "interrupted" ? { interrupted: true } : {}),
+        modelTurn: { parts: [{ inlineData: { data: "AQI=", mimeType: "audio/pcm;rate=24000" } }] },
+        turnComplete: true,
+      } });
+      expect(turns()).toHaveLength(1);
+      recognizer.emit("voice-1:s1", "second", true);
+      await client.waitFor((control) => control["text"] === "ok 2", "the next dedicated answer");
+      expect(turns()).toHaveLength(2);
+      socket.deliver({ serverContent: {
+        modelTurn: { parts: [{ inlineData: { data: "AwQ=", mimeType: "audio/pcm;rate=24000" } }] },
+        turnComplete: true,
+      } });
+      client.send({ type: "end" });
+      await client.waitFor((control) => control["type"] === "ended", "the end");
+      expect(agent.asked).toEqual(["first", "second"]);
+      expect(client.audio).toEqual([[3, 4]]);
+    },
+  );
+
   it("uses Live activity after the dedicated recognizer fails, before the first word arrives", async () => {
     const { socket, live } = liveWithSocket();
     const recognizer = new FakeRecognizer();

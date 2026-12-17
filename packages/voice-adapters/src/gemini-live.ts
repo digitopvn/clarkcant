@@ -194,8 +194,9 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     return this.#state;
   }
 
-  get outputPending(): boolean {
-    return this.#microphoneTurn || this.#speechRequested;
+  get pendingOutput(): "microphone" | "speech" | undefined {
+    if (this.#microphoneTurn) return "microphone";
+    return this.#speechRequested ? "speech" : undefined;
   }
 
   /**
@@ -373,7 +374,15 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      for (const event of parseServerMessage(payload)) {
+      if (this.#socket !== socket) return;
+      const events = parseServerMessage(payload);
+      // The parser emits PCM before transcripts. Even when another socket owns
+      // recognition, classify the whole Live frame before forwarding any PCM.
+      if (events.some((event) => (event.kind === "voiceActivity" && event.activity.kind === "start") ||
+          (event.kind === "transcript" && event.role === "user" && event.text.trim()))) this.#microphoneTurn = true;
+      const interrupted = events.some((event) => event.kind === "interrupted");
+      for (const event of events) {
+        if (interrupted && event.kind === "audio") continue;
         if (this.#socket !== socket) return;
         this.#apply(event);
       }
@@ -421,7 +430,6 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "voiceActivity": {
-        if (event.activity.kind === "start") this.#microphoneTurn = true;
         for (const listener of this.#activityListeners) listener(event.activity);
         return;
       }
@@ -436,7 +444,6 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         return;
       }
       case "transcript": {
-        if (event.role === "user" && event.text.trim()) this.#microphoneTurn = true;
         // The provider's own end-of-utterance flag is passed through: it is what closes a sentence when
         // the model says nothing, which is the normal case here.
         this.#emitFragment(event.role, event.text, event.final);
@@ -490,7 +497,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #finishOutput(): void {
     // A silent microphone turn releases a deferred reply. A silent requested
     // turn closes playback so the next turn cannot inherit it.
-    const pending = this.outputPending;
+    const pending = this.pendingOutput !== undefined;
     this.#microphoneTurn = false;
     this.#speechRequested = false;
     this.#setState("listening", pending);

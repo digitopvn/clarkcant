@@ -692,7 +692,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
     const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
-      const busy = providerState === "speaking" || adapter?.outputPending;
+      const busy = providerState === "speaking" || adapter?.pendingOutput !== undefined;
       // Completed requests can still be read in order on an idle provider. Never borrow
       // permission from an utterance still being recognised or from a fresh voice onset.
       const ordered = !busy && turn < sentence && dispatchedEpoch === inputEpoch && epoch >= lastActivity;
@@ -1788,7 +1788,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
         providerState = state;
         send({ type: "state", state });
-        if (state === "speaking" || (state === "listening" && adapter?.outputPending)) return;
+        if (state === "speaking" || (state === "listening" && adapter?.pendingOutput !== undefined)) return;
         const pending = activeSpeech();
         speech = undefined;
         if (state === "listening" && typeof pending === "object") requestSpeech(pending.deferred);
@@ -1804,7 +1804,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       adapter.onAudio((pcm16) => {
         // Not ours to play: the agent did not ask for this to be said, so it is not said.
-        if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
+        if (!currentSession() || adapter?.pendingOutput === "microphone" || (speech !== "requested" && speech !== "playing")) return;
         speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.

@@ -25,11 +25,12 @@ export interface VoiceProviderAdapter {
    */
   readonly capabilities: VoiceCapabilities;
   /**
-   * A previous input may still produce audio, even before the first frame.
+   * Which turn can still produce audio, even before the first frame.
+   * Microphone input wins if it overlaps a requested reading.
    * Providers that report this notify listeners of "listening" when the turn
    * clears, including when it produced no audio and the state did not change.
    */
-  readonly outputPending?: boolean;
+  readonly pendingOutput?: "microphone" | "speech" | undefined;
   connect(input: { sessionId: string; tokenProvider: () => Promise<string> }): Promise<void>;
   disconnect(): Promise<void>;
   sendAudio(frame: Uint8Array): void;

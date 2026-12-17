@@ -55,6 +55,8 @@ A final text answer can arrive while Gemini is still producing audio that Clark 
 
 On a shared microphone and playback connection, the [adapter](../packages/voice-adapters/src/provider.ts) can report pending output even before the first audio frame. The [gateway](../apps/runtime/src/voice-session.ts) holds at most one reading during that wait. If the provider gives no clear boundary within 30 seconds, Clark skips the reading and keeps the text. A fresh voice onset, interruption or session end can discard it earlier.
 
+With dedicated recognition, the same microphone reaches two connections. If Live reports input late, even alongside the first audio, Clark discards ambiguous audio. You may see the answer without hearing it. Check that the next answer still plays.
+
 A returned audio frame alone cannot establish which words reached the speaker. When reproducing a delay, record both the final text time and the first returned audio time. Include any wait for the preceding turn.
 
 ## Interrupt a spoken question

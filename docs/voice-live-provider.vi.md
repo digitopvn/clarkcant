@@ -55,6 +55,8 @@ Có lúc câu trả lời bằng chữ đã hiện ra trong khi Gemini vẫn đa
 
 Khi micro và loa dùng chung kết nối, [bộ điều hợp](../packages/voice-adapters/src/provider.ts) có thể báo còn âm thanh của lượt trước ngay cả khi chưa nhận được khung đầu tiên. [Cổng giọng nói](../apps/runtime/src/voice-session.ts) chỉ giữ tối đa một câu chờ đọc. Nếu hết 30 giây mà vẫn chưa xác định được lượt trước đã kết thúc, Clark bỏ qua phần đọc và giữ lại nội dung bằng chữ. Việc bạn cất tiếng, ngắt lời hoặc kết thúc phiên có thể khiến Clark bỏ phần đọc đó sớm hơn.
 
+Khi dùng bộ nhận dạng riêng, âm thanh micro đi qua hai kết nối. Nếu Live báo có người nói muộn, kể cả khi thông báo đến cùng khung âm thanh đầu tiên, Clark bỏ phần âm thanh chưa rõ nguồn. Bạn có thể thấy câu trả lời mà không nghe được. Hãy kiểm tra xem câu trả lời tiếp theo vẫn phát được.
+
 Chỉ nhận được một khung âm thanh chưa đủ để xác nhận loa đã phát đúng lời. Khi đo độ trễ, hãy ghi cả thời điểm có câu trả lời hoàn chỉnh bằng chữ và thời điểm nhận khung âm thanh đầu tiên. Tính cả thời gian chờ lượt trước kết thúc.
 
 ## Ngắt tiếng khi Clark đang đọc câu hỏi
