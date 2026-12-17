@@ -10,6 +10,7 @@ import {
   openDatabase, putPersistentIntent, setIntentRunState, settleSignalDelivery, upsertTask,
 } from "@clarkcant/storage";
 
+import { createAutomationTools } from "../src/automation-tools.ts";
 import { ownerProjectRequest, scheduledProjectScope } from "../src/scheduled-project-scope.ts";
 
 const owner = "prin_owner";
@@ -72,7 +73,67 @@ function pending(task: TaskRecord) {
   return scheduledProjectScope(deps, task, owner, "pending");
 }
 
+function editTimer(intentId: string, fields: Record<string, unknown>) {
+  const { messageId } = request();
+  const update = createAutomationTools({
+    ...deps, principalId: owner, ownerPrincipalId: owner, conversationId, ownedRoots: () => [repository.path],
+    origin: () => "person", userMessageId: () => messageId,
+  }).find((tool) => tool.name === "update_automation")!;
+  return update.execute({ intentId, ...fields });
+}
+
 describe("the local scope of a scheduled coding task", () => {
+  it("keeps a fired one-shot bound to the original owner request through a rename and starts it once", async () => {
+    const { intent, task, run } = fire();
+    now = instantSchema.parse("2026-12-17T08:03:00.000Z");
+    await editTimer(intent.intentId, { summary: "Review Atlas" });
+    const renamed = getPersistentIntent(deps.db, intent.intentId)!;
+    expect(renamed).toMatchObject({ summary: "Review Atlas", updatedAt: now, revision: 1 });
+    expect(renamed.nextFireAt).toBeUndefined();
+    expect(renamed.localProjectRequest).toEqual(intent.localProjectRequest);
+    expect(pending(task)).toBe(repository.path);
+    const localTimerAttempt = (candidate: TaskRecord) => pending(candidate) === repository.path;
+    expect(prepareIntentRun(deps, run, { localTimerAttempt })).toMatchObject({ kind: "dispatch", taskId: task.taskId });
+    expect(prepareIntentRun(deps, run, { localTimerAttempt }).kind).toBe("already-started");
+    expect(fireDueTimers(deps).fired).toEqual([]);
+  });
+
+  it("retires an unstarted one-shot when the owner changes its goal, even in the same millisecond", async () => {
+    const { intent, task, run } = fire();
+    expect((await editTimer(intent.intentId, { goal: "Write release notes" })).text).toContain("Set a new timer");
+    const changed = getPersistentIntent(deps.db, intent.intentId)!;
+    expect(changed.localProjectRequest).toBeDefined();
+    expect(changed.localProjectRequest?.messageId).not.toBe(intent.localProjectRequest?.messageId);
+    expect(changed.nextFireAt).toBeUndefined();
+    expect(prepareIntentRun(deps, run)).toMatchObject({ kind: "skipped", reason: expect.stringContaining("changed") });
+    expect(getTask(deps.db, task.taskId)).toMatchObject({ state: "cancelled", goal: action.goal });
+    expect(fireDueTimers(deps).fired).toEqual([]);
+  });
+
+  it("retires a dispatched task still awaiting acknowledgement across a pause and resume", async () => {
+    const { intent, run } = fire({}, { everyMinutes: 1 });
+    expect(prepareIntentRun(deps, run, {
+      localTimerAttempt: (candidate) => candidate.state !== "dispatched" && pending(candidate) === repository.path,
+    }).kind).toBe("parked");
+    expect(getTask(deps.db, run.taskId)?.state).toBe("dispatched");
+    await editTimer(intent.intentId, { change: "pause" });
+    await editTimer(intent.intentId, { change: "resume" });
+    expect(getPersistentIntent(deps.db, intent.intentId)?.state).toBe("active");
+    expect(prepareIntentRun(deps, run).kind).toBe("skipped");
+    expect(getTask(deps.db, run.taskId)?.state).toBe("cancelled");
+  });
+
+  it("never cancels or replays acknowledged work when an owner changes the timer", async () => {
+    const { intent, task, run } = fire();
+    const localTimerAttempt = (candidate: TaskRecord) => pending(candidate) === repository.path;
+    expect(prepareIntentRun(deps, run, { localTimerAttempt }).kind).toBe("dispatch");
+    const started = getTask(deps.db, task.taskId)!;
+    await editTimer(intent.intentId, { goal: "Write release notes" });
+    expect(scheduledProjectScope(deps, started, owner, "started")).toBeUndefined();
+    expect(prepareIntentRun(deps, run, { localTimerAttempt }).kind).toBe("already-started");
+    expect(getTask(deps.db, task.taskId)).toEqual(started);
+  });
+
   it("binds only accepted local person turns, and reads the exact message again for every attempt", () => {
     const invalid: Partial<MessageRecord>[] = [
       { origin: "mcp" }, { origin: "relay" }, { origin: "cli-api" }, { origin: "channel" }, { origin: "peer" },

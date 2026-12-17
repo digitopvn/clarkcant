@@ -1,0 +1,310 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect } from "vitest";
+
+import { DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, type Instant } from "@clarkcant/contracts";
+import {
+  acquireLease, canRunHere, chooseCapability, EXECUTION_POLICY_PREFERENCE_KEY, getCapability, pendingRuns,
+  releaseLease, setPreference, updateAutomation, writeRegisteredPreference,
+} from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
+import {
+  allRows, appendMessage, createConversation, effectsForTask, getPersistentIntent, getSignalDelivery, getTask,
+  messagesSince, nextMessageSequence, readCredential, recordSignalDelivery,
+} from "@clarkcant/storage";
+
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
+import { createAutomationTools } from "../src/automation-tools.ts";
+import { nodeAllowedDataClasses, workerModelCandidates } from "../src/bootstrap/model-bootstrap.ts";
+import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
+import { writeModelPool } from "../src/model-registry.ts";
+import { createModelTurn, type ModelTurn } from "../src/model-turn.ts";
+import { indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
+import { nodeWorkerModel } from "../src/worker-model.ts";
+
+const { it, settled } = trackedTests(120_000);
+const conversationId = "conv_scheduled";
+const messageId = "msg_schedule";
+const ref = CONTROLLED_CODE_TASK.ref;
+let dir: string;
+let repository: string;
+let services: NodeServices;
+let modelTurn: ModelTurn | undefined;
+let dispatcher: TaskDispatcher;
+let automation: AutomationService;
+let now: Instant;
+
+async function boot(env: NodeJS.ProcessEnv = {}) {
+  const dataDir = join(dir, "node");
+  services = bootNodeServices({ dataDir, label: "Scheduled project" });
+  const { conductor, projects, runtime } = services;
+  const { db, identity: { ownerPrincipalId } } = runtime;
+  modelTurn = await createModelTurn({ env, cwd: dataDir });
+  const workerModel = nodeWorkerModel({
+    env, modelTurn, candidates: () => workerModelCandidates(services, modelTurn?.configuredModel()),
+    storedCredential: (name) => readCredential(db, ownerPrincipalId, name),
+  });
+  dispatcher = createTaskDispatcher({
+    conductor, workerModel, scheduledProjects: projects, ...taskDispatchReports(services),
+    projectRoots: projects.roots, ownedRoots: projects.roots, ownerPrincipalId: () => ownerPrincipalId,
+    worktreesDir: () => join(dataDir, "worktrees"), allowedDataClasses: (model) => nodeAllowedDataClasses(services, model),
+  });
+  services.taskDispatch = dispatcher;
+  conductor.runTask = (input) => dispatcher.dispatch(input);
+  automation = startAutomationService(services, { intervalMs: 3_600_000, now: () => now });
+  services.automation = automation;
+}
+
+async function shutdown() {
+  automation.stop();
+  dispatcher.close();
+  dispatcher.stopAll();
+  try {
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    await modelTurn?.dispose();
+  } finally {
+    services.runtime.close();
+  }
+}
+
+function approveRoot(root: string) {
+  setPreference(services.conductor, {
+    principalId: services.runtime.identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [root], source: "user",
+  });
+}
+
+beforeEach(async () => {
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-scheduled-")));
+  repository = join(dir, "projects", "Atlas");
+  mkdirSync(repository, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: repository, windowsHide: true,
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  });
+  git("init", "--initial-branch=main");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
+  await boot();
+  approveRoot(join(dir, "projects"));
+  const indexed = indexDirectoryPath(services.projects, repository);
+  if (!indexed.ok) throw new Error(indexed.message);
+  const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+  setPreference(conductor, { principalId, key: "experience.language", scope: "global", value: "en", source: "user" });
+  now = conductor.now();
+  createConversation(db, { conversationId, homeNodeId: nodeId, at: now });
+  await scheduleProject(messageId, "Document Atlas", "Add a README to Atlas");
+});
+
+async function scheduleProject(requestId: string, summary: string, goal: string) {
+  const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+  appendMessage(db, {
+    conversationId, messageId: requestId, authorNodeId: nodeId, authorPrincipalId: principalId, role: "user",
+    surface: "voice", origin: "person", delivery: "accepted", createdAt: now,
+    blocks: [{ type: "text", format: "plain", streaming: false, content: `In one minute, read Atlas and edit it locally. ${goal}.` }],
+  }, nextMessageSequence(db, conversationId));
+  const create = createAutomationTools({
+    db, nodeId, principalId, conversationId, now: () => now, newId: conductor.newId, ownedRoots: services.projects.roots,
+    ownerPrincipalId: principalId, origin: () => "person", userMessageId: () => requestId,
+  }).find((tool) => tool.name === "create_automation")!;
+  const at = instantSchema.parse(new Date(Date.parse(now) + 60_000).toISOString());
+  const setup = await create.execute({
+    summary, schedule: { at }, action: "task", goal,
+    repositories: [repository], allowedEffects: ["read", "local-write"],
+  });
+  expect(setup.text).toContain("Set up.");
+  now = at;
+}
+
+afterEach(async () => {
+  await settled();
+  try {
+    await shutdown();
+  } finally {
+    await removeTestDirectory(dir);
+  }
+}, 45_000);
+
+function expectWaiting(reason: RegExp) {
+  const { conductor, runtime: { db } } = services;
+  automation.tick();
+  automation.tick();
+  const runs = pendingRuns(conductor);
+  expect(runs).toMatchObject([{ state: "pending", reason: expect.stringMatching(reason) }]);
+  const run = runs[0]!;
+  const task = getTask(db, run.taskId)!;
+  expect(task).toMatchObject({ state: "waiting_capability", waitingCapabilityRef: ref, resources: [{ kind: "repository", path: repository }] });
+  expect(allRows(db, "SELECT task_id FROM tasks")).toEqual([{ task_id: run.taskId }]);
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(effectsForTask(db, run.taskId)).toEqual([]);
+  expect(dispatcher.work()).toEqual([]);
+  const notices = allRows<{ body: string; dedup_key: string }>(db,
+    "SELECT body, dedup_key FROM notifications WHERE source_kind = 'automation'");
+  expect(notices).toEqual([{ body: expect.stringMatching(reason), dedup_key: `automation:${run.runId}:waiting` }]);
+  expect(messagesSince(db, conversationId, 0).filter((message) => message.role === "assistant"))
+    .toMatchObject([{ blocks: [{ type: "text", content: notices[0]!.body }] }]);
+  // These are the same registry decisions used for ordinary tasks and peer hand-overs.
+  expect(chooseCapability(conductor, ref)).toBeUndefined();
+  expect(canRunHere(conductor, ref)).toBe(false);
+  return { task, run, notices };
+}
+
+it("waits once for model setup across timer redelivery and a reboot with a model but no key", async () => {
+  expect(dispatcher.workersRunAModel()).toBe(false);
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  const missingKey = /choose a model and configure its provider key/;
+  const waiting = expectWaiting(missingKey);
+  expect(getPersistentIntent(services.runtime.db, waiting.run.intentId)?.localProjectRequest).toEqual({ version: 1, messageId });
+  expect(dispatcher.scheduledProjectWait?.(waiting.task)).toBe("model");
+  const delivery = getSignalDelivery(services.runtime.db, waiting.run.signalId)!;
+  expect(delivery.state).toBe("processed");
+  approveRoot(repository);
+  await shutdown();
+  await boot({ CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi") });
+  recoverNodeTasks(services, services.conductor.newId("boot"));
+  await refreshProjectIndex(services.projects);
+  expect(dispatcher.workersRunAModel()).toBe(true);
+  expect(recordSignalDelivery(services.runtime.db, delivery.signal)).toEqual({ created: false, signalId: waiting.run.signalId });
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  expect(expectWaiting(missingKey)).toEqual(waiting);
+  expect(dispatcher.scheduledProjectWait?.(waiting.task)).toBe("model");
+  expect(getCapability(services.conductor, ref, services.conductor.nodeId)?.readiness).toMatchObject({
+    installed: true, loaded: true, authenticated: false, authorized: false, healthy: false,
+  });
+});
+
+async function bootWithOtherProviderKey() {
+  await shutdown();
+  await boot({
+    CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi"),
+    ANTHROPIC_API_KEY: crypto.randomUUID(),
+  });
+  const { db, identity: { ownerPrincipalId } } = services.runtime;
+  writeModelPool(db, ownerPrincipalId, { profiles: [{
+    modelProfileId: "profile_other", alias: "other", provider: "anthropic", modelId: "claude-sonnet-4-5",
+    enabled: true, roles: ["background"], priority: 1,
+  }] }, now);
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+}
+
+it("does not consume a pending timer for a credential that belongs to a different model", async () => {
+  await bootWithOtherProviderKey();
+  const { db } = services.runtime;
+  automation.tick();
+  automation.tick();
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  const [run] = pendingRuns(services.conductor);
+  expect(run).toMatchObject({ state: "pending", reason: expect.stringContaining("configure its provider key") });
+  expect(getTask(db, run!.taskId)?.state).toBe("waiting_capability");
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(messagesSince(db, conversationId, 0).filter((m) => m.role === "assistant")).toHaveLength(1);
+});
+
+it("keeps both due timers pending while the coding capability is leased and their model routes resolve", async () => {
+  await scheduleProject("msg_notes", "Release notes", "Add release notes to Atlas");
+  await bootWithOtherProviderKey();
+  const { conductor, runtime: { db, identity: { nodeId } } } = services;
+  const held = acquireLease(conductor, { resourceNodeId: nodeId, resourceKind: "capability", resourceId: ref, ttlMs: 60_000 });
+  if (!held.ok) throw new Error(held.code);
+  automation.tick();
+  automation.tick();
+  const waiting = pendingRuns(conductor);
+  expect(waiting).toHaveLength(2);
+  expect(new Set(waiting.map((run) => run.intentId)).size).toBe(2);
+  for (const run of waiting) {
+    expect(run.reason).toContain("another task is using the repository or coding tools");
+    expect(getTask(db, run.taskId)).toMatchObject({ state: "waiting_capability", waitingCapabilityRef: ref });
+  }
+  expect(releaseLease(conductor, held.lease.leaseId)).toBe(true);
+
+  // Neither tick yields to the model routes. Only a different provider has a key.
+  automation.tick();
+  automation.tick();
+  expect(pendingRuns(conductor)).toEqual(waiting);
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(pendingRuns(conductor)).toEqual(waiting.map((run) => ({
+    ...run, reason: expect.stringContaining("configure its provider key"),
+  })));
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(dispatcher.work()).toEqual([]);
+  expect(messagesSince(db, conversationId, 0).filter((m) => m.role === "assistant")).toHaveLength(2);
+  const notices = allRows<{ dedup_key: string }>(db, "SELECT dedup_key FROM notifications WHERE source_kind = 'automation'");
+  expect(notices.map((row) => row.dedup_key).sort()).toEqual(waiting.map((run) => `automation:${run.runId}:waiting`).sort());
+});
+
+it("never borrows a previous owner's message for a machine turn or a replacement goal", async () => {
+  const { run } = expectWaiting(/choose a model/);
+  const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+  const current = getPersistentIntent(db, run.intentId)!;
+  const machine = createAutomationTools({
+    db, nodeId, principalId, conversationId, now: () => now, newId: conductor.newId, ownedRoots: services.projects.roots,
+    ownerPrincipalId: principalId, origin: () => "relay", userMessageId: () => messageId,
+  });
+  const update = machine.find((tool) => tool.name === "update_automation")!;
+  const reply = await update.execute({ intentId: run.intentId, goal: "Replace the task" });
+  expect(reply.text).toContain("original conversation");
+  expect(getPersistentIntent(db, run.intentId)).toEqual(current);
+
+  const create = machine.find((tool) => tool.name === "create_automation")!;
+  const at = instantSchema.parse(new Date(Date.parse(now) + 60_000).toISOString());
+  await create.execute({
+    summary: "Update Atlas", schedule: { at }, action: "task", goal: "Replace the task",
+    repositories: [repository], allowedEffects: ["read", "local-write"], localProjectRequest: current.localProjectRequest,
+  });
+  now = at;
+  automation.tick();
+  const other = pendingRuns(conductor).find((entry) => entry.intentId !== run.intentId)!;
+  expect(other.reason).toContain("check the schedule");
+  expect(getPersistentIntent(db, other.intentId)?.localProjectRequest).toBeUndefined();
+  expect(dispatcher.work()).toEqual([]);
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+});
+
+it("honors a local write prohibition added after the owner scheduled the work", () => {
+  const result = writeRegisteredPreference(services.conductor, {
+    principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+    value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision: "deny" }] },
+  });
+  if (!result.ok) throw new Error(result.message);
+  expectWaiting(/policy does not allow/);
+});
+
+it("rechecks workspace access after the repository was indexed and scheduled", () => {
+  approveRoot(services.runtime.dataDir);
+  expectWaiting(/Git repository is indexed and its folder is accessible/);
+});
+
+it("rechecks a writer's lease and rejects a change of scope while the task waits", async () => {
+  const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+  const held = acquireLease(conductor, { resourceNodeId: nodeId, resourceKind: "workspace", resourceId: repository, ttlMs: 60_000 });
+  if (!held.ok) throw new Error(held.code);
+  const { task, run } = expectWaiting(/another task is using the repository/);
+  expect(releaseLease(conductor, held.lease.leaseId)).toBe(true);
+  expect(dispatcher.scheduledProjectWait?.(task)).toBe("model");
+  automation.tick();
+  const list = createAutomationTools({
+    db, nodeId, principalId, conversationId, now: () => now, newId: conductor.newId, ownedRoots: services.projects.roots,
+  }).find((tool) => tool.name === "list_automations")!;
+  expect((await list.execute({})).text).toContain("choose a model and configure its provider key");
+  const intent = getPersistentIntent(db, run.intentId)!;
+  if (intent.do.kind !== "task") throw new Error("Expected a scheduled task");
+  const updated = updateAutomation({ ...conductor, now: () => now }, {
+    intentId: run.intentId, principalId, change: { do: { ...intent.do, allowedCategories: ["read"] } },
+  });
+  if (!updated.ok) throw new Error(updated.message);
+  automation.tick();
+  expect(dispatcher.scheduledProjectWait?.(getTask(db, task.taskId)!)).toBe("scope");
+  expect(getTask(db, task.taskId)?.state).toBe("cancelled");
+  expect(pendingRuns(conductor)).toEqual([]);
+  expect((await list.execute({})).text).toContain("changed before this run started");
+  expect(messagesSince(db, conversationId, 0).filter((m) => m.role === "assistant")).toHaveLength(1);
+  expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(dispatcher.work()).toEqual([]);
+});

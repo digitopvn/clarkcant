@@ -53,12 +53,16 @@ export function scheduledProjectWait(
 
 export function isScheduledProject(deps: TaskDispatcherDeps, task: TaskRecord): boolean {
   if (!deps.scheduledProjects || task.origin?.kind !== "persistent") return false;
-  const intent = getPersistentIntent(deps.conductor.db, task.origin.intentId);
-  if (intent?.localProjectRequest) return true;
-  if (!task.resources?.some((resource) => resource.kind === "repository")) return false;
-  const signal = getSignalDelivery(deps.conductor.db, task.origin.triggerSignalId)?.signal;
-  // A task with a missing trigger cannot fall back to less restrictive dispatch.
-  return Boolean(intent?.schedule) || !signal || signal.source.kind === "timer";
+  try {
+    const intent = getPersistentIntent(deps.conductor.db, task.origin.intentId);
+    if (intent?.localProjectRequest) return true;
+    if (!task.resources?.some((resource) => resource.kind === "repository")) return false;
+    const signal = getSignalDelivery(deps.conductor.db, task.origin.triggerSignalId)?.signal;
+    return Boolean(intent?.schedule) || !signal || signal.source.kind === "timer";
+  } catch {
+    // An unreadable trigger cannot fall back to less restrictive dispatch.
+    return true;
+  }
 }
 
 /** Require an isolated checkout of the recorded repository root. Never reuse a previous attempt. */

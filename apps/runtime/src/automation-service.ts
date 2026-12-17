@@ -10,7 +10,7 @@ import {
   type TaskServiceDeps,
 } from "@clarkcant/core";
 import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository } from "@clarkcant/signal-sources";
-import { getPersistentIntent, getSignalDelivery, getTask, setIntentRunState } from "@clarkcant/storage";
+import { getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, setIntentRunState } from "@clarkcant/storage";
 
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText } from "./host-text.ts";
@@ -209,7 +209,7 @@ export function startAutomationService(
     }
 
     const localWait = services.taskDispatch?.scheduledProjectWait;
-    let wait: ScheduledWait | undefined;
+    let wait: ScheduledWait | "checking" | undefined;
     let prepared: ReturnType<typeof prepareIntentRun>;
     try {
       const trigger = triggerBrief(signal);
@@ -218,7 +218,11 @@ export function startAutomationService(
         ...(localWait && signal?.source.kind === "timer" && !action?.executor &&
             action?.resources.some((resource) => resource.kind === "repository") ? {
           localTimerAttempt: (task) => {
-            wait = localWait(task);
+            wait = localWait(task, () => {
+              if (stopped) return;
+              const current = getIntentRunByTask(deps.db, run.taskId);
+              if (current?.state === "pending" && current.runId === run.runId) start(current);
+            });
             return !wait && services.conductor.runTask !== undefined;
           },
         } : {}),
@@ -280,11 +284,13 @@ export function startAutomationService(
         return;
       }
       case "parked": {
-        // Left pending, so every tick looks again and the task goes on once something can run it. Said once.
-        if (!prepared.newlyParked) return;
-        // Only a run parked just now is told, and that is always one waiting for a capability: worded here, in the owner's
-        // language, rather than the task's own record of it.
+        if (wait === "checking") return;
         const why = wait ? words.scheduledWait[wait] : words.waitingForCapability(prepared.capabilityRef);
+        // Keep the current reason available through list_automations without repeating the initial notice.
+        if (!prepared.newlyParked && (!wait || run.reason)) {
+          if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
+          return;
+        }
         const text = words.parked(prepared.intent.summary, because, why, prepared.taskId);
         say(prepared.intent.conversationId, text);
         tryRecordNodeNotice(services, {

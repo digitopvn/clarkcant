@@ -339,7 +339,7 @@ type RootPlan =
 
 export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
-  scheduledProjectWait?: (task: TaskRecord) => ScheduledWait | undefined;
+  scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -650,6 +650,39 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     return tracked;
   };
 
+  // Route with the same data ceiling as dispatch. Keep credentials only for the synchronous
+  // recheck and handoff, never in a saved run or a queue waiting for another worker.
+  const routing = new Set<string>();
+  let selected: { taskId: string; launch?: WorkerModelLaunch; wait?: ScheduledWait } | undefined;
+  const localWait = (task: TaskRecord, resume?: () => void): ScheduledWait | "checking" | undefined => {
+    const route = selected?.taskId === task.taskId ? selected : undefined;
+    const wait = scheduledProjectWait(deps, task, "pending", route?.launch);
+    if (wait) return wait;
+    if (closing || running >= maxConcurrent) return "busy";
+    if (route) return route.wait;
+    if (resume && !routing.has(task.taskId)) {
+      routing.add(task.taskId);
+      const check = async () => {
+        let launch: WorkerModelLaunch | undefined;
+        let wait: ScheduledWait = "model";
+        try {
+          launch = await deps.workerModel?.launch({ dataClass: dataClassOfText(task.goal) });
+        } catch (cause) {
+          if (isDataClassUnavailable(cause)) wait = "policy";
+        }
+        if (closing || !deps.conductor.db.isOpen) return;
+        selected = { taskId: task.taskId, ...(launch ? { launch } : { wait }) };
+        try {
+          resume();
+        } finally {
+          selected = undefined;
+        }
+      };
+      void track(check().finally(() => routing.delete(task.taskId)));
+    }
+    return "checking";
+  };
+
   const journal = (write: (journal: NonNullable<TaskDispatcherDeps["journal"]>) => void): void => {
     if (deps.journal === undefined) return;
     try {
@@ -822,7 +855,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     if (!hostDraft && !website && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
-        launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
+        launch = scheduled && selected?.taskId === job.taskId
+          ? selected.launch
+          : await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
       } catch (cause) {
         // No model the worker could start on may receive the task: refused with what to change, and nothing is sent.
         if (isDataClassUnavailable(cause)) {
@@ -1271,6 +1306,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       liveChildren.delete(runId);
 
+      let verifiedCheckout = false;
       // Pin what the host actually saw, separately from the worker's claims and the single observation
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
       if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
@@ -1287,12 +1323,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
         const current = getTask(deps.conductor.db, job.taskId);
         if (current !== undefined) {
+          const currentRun = matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
+            && current.state === "running" && current.executionNodeId === job.executionNodeId;
+          verifiedCheckout = currentRun && observations.length === 1 && observations[0]?.verdict === "verified";
           recordRun(deps.conductor.db, {
             runId, taskId: job.taskId, taskRevision: task.revision, executionNodeId: job.executionNodeId,
             leaseEpoch: lease.lease.epoch, startedAt, endedAt: at(),
-            evidence: matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
-              && current.state === "running" && current.executionNodeId === job.executionNodeId
-              ? observations
+            evidence: currentRun ? observations
               : [{ kind: "file-diff", verdict: "not-verified", observedAt: at(), summary: "The host could not verify the diff for this run." }],
           });
         }
@@ -1323,6 +1360,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const outcome = await runDispatchedTask(deps.conductor, {
         taskId: job.taskId,
         collectEvidence: async () => {
+          if (scheduled && !verifiedCheckout) {
+            return { kind: "exit-status", summary: "The host could not verify the scheduled task's checkout.", verified: false };
+          }
           const settling = settlingEvidence(result.record.evidence);
           if (settling === undefined) return undefined;
           return { kind: narrowEvidenceKind(settling.kind), summary: settling.summary, verified: settling.verdict === "verified" };
@@ -1501,7 +1541,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
   return {
     ...(deps.scheduledProjects ? {
-      scheduledProjectWait: (task: TaskRecord) => scheduledProjectWait(deps, task, "pending"),
+      scheduledProjectWait: localWait,
     } : {}),
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.

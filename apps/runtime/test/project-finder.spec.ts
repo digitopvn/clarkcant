@@ -99,6 +99,52 @@ afterEach(() => {
 });
 
 describe("the scan", () => {
+  it("keeps a registered Git root and its identity without offering its packages", async () => {
+    buildTree();
+    const repo = join(home, "agentkit");
+    deps = { ...deps, roots: () => [repo] };
+    const indexed = indexDirectoryPath(deps, repo);
+    if (!indexed.ok) throw new Error(indexed.message);
+    db.prepare("UPDATE project_index SET aliases = ?, last_used_at = ? WHERE project_id = ?")
+      .run(JSON.stringify(["toolkit"]), AT, indexed.projectId);
+
+    for (const full of [false, true]) {
+      const result = await refreshProjectIndex(deps, { full });
+      expect(result).toMatchObject({ kept: 1, removed: 0 });
+      expect(listProjects(db, deps.nodeId)).toMatchObject([{
+        projectId: indexed.projectId, path: repo, aliases: ["toolkit"], lastUsedAt: AT,
+        gitRemote: "git@github.com:duy/agentkit.git",
+      }]);
+      expect(findProjectCandidates(deps, { query: "toolkit" }).candidates)
+        .toMatchObject([{ id: indexed.projectId, relPath: ".", how: "alias" }]);
+    }
+
+    deps = { ...deps, roots: () => [join(home, "photos")] };
+    expect((await refreshProjectIndex(deps)).removed).toBe(1);
+    expect(listProjects(db, deps.nodeId)).toEqual([]);
+  });
+
+  it("treats an unregistered Git root as a search location and keeps looking inside", async () => {
+    mkdirSync(join(home, ".git"));
+    mkdirSync(join(home, "child", ".git"), { recursive: true });
+    await refreshProjectIndex(deps);
+    expect(listProjects(db, deps.nodeId).map((project) => project.path)).toEqual([join(home, "child")]);
+  });
+
+  it("keeps a Git root registered while the scan is yielding, until its Git directory goes away", async () => {
+    mkdirSync(join(home, ".git"));
+    const refresh = refreshProjectIndex(deps);
+    const indexed = indexDirectoryPath(deps, home);
+    if (!indexed.ok) throw new Error(indexed.message);
+    await refresh;
+    expect(listProjects(db, deps.nodeId)).toMatchObject([{ projectId: indexed.projectId, path: home }]);
+
+    rmSync(join(home, ".git"), { recursive: true });
+    writeFileSync(join(home, ".git"), "gitdir: elsewhere");
+    expect((await refreshProjectIndex(deps)).removed).toBe(1);
+    expect(listProjects(db, deps.nodeId)).toEqual([]);
+  });
+
   it("builds the index when one root lies inside another", async () => {
     // The node's roots are the home folder and the drive it runs from, and on macOS or Linux the home folder is
     // inside that drive. Both walks reached the same repositories, the second got a fresh id for a path the first

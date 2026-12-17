@@ -4,7 +4,7 @@ import {
   intentRunSchema, messageRecordSchema, persistentIntentSchema, signalSchema, taskRecordSchema,
   type PersistentIntent, type Signal, type TaskRecord,
 } from "@clarkcant/contracts";
-import { automationCapabilityFor, matchIntent, nextTimerSlot, TIMER_TOPIC, type TaskServiceDeps } from "@clarkcant/core";
+import { automationCapabilityFor, matchIntent, nextTimerSlot, timerProvenance, TIMER_TOPIC, type TaskServiceDeps } from "@clarkcant/core";
 import { getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, messageById, oneRow } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
@@ -40,12 +40,12 @@ function consumedSlot(intent: PersistentIntent, signal: Signal): boolean {
   if (!schedule || !matchIntent(intent, signal) || signal.topic !== TIMER_TOPIC ||
     !isDeepStrictEqual(signal.source, { kind: "timer", sourceId: `timer:${intentId}` }) ||
     !isDeepStrictEqual(signal.subject, { type: "automation", id: intentId }) ||
-    !isDeepStrictEqual(signal.provenance, { via: "node timer" }) ||
+    !isDeepStrictEqual(signal.provenance, timerProvenance(intent)) ||
     !isDeepStrictEqual(signal.payload, { scheduledAt: occurredAt }) ||
     signal.dedupeKey !== `timer:${intentId}:${occurredAt}`) return false;
 
-  // Firing advances only nextFireAt. An edit (including pause and resume) updates updatedAt instead.
-  if (Date.parse(intent.updatedAt) >= Date.parse(receivedAt) || Date.parse(intent.createdAt) >= Date.parse(occurredAt) ||
+  // matchIntent checks the instruction revision. A rename may have updated the label after this slot fired.
+  if (Date.parse(intent.createdAt) >= Date.parse(occurredAt) ||
     Date.parse(occurredAt) > Date.parse(receivedAt)) return false;
   if ("at" in schedule) return schedule.at === occurredAt && nextFireAt === undefined;
 

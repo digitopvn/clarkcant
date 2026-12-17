@@ -23,7 +23,9 @@ import {
   deferSignalDelivery,
   dueSignalDeliveries,
   dueTimerIntents,
+  getIntentRunByTask,
   getPersistentIntent,
+  getSignalDelivery,
   getTask,
   listPersistentIntents,
   pendingIntentRuns,
@@ -38,7 +40,7 @@ import {
 } from "@clarkcant/storage";
 
 import { listCapabilitySummaries } from "./capability-registry.ts";
-import { advanceResolving, applyTaskEvent, createTask, type TaskServiceDeps } from "./task-service.ts";
+import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
 /**
  * Persistent intents: "from now on, when X happens, do Y".
@@ -122,6 +124,8 @@ export function matchIntent(intent: PersistentIntent, signal: Signal): boolean {
   if (signal.provenance.selfGenerated === true && !intent.allowSelfTriggered) return false;
   if (intent.schedule !== undefined) {
     if (signal.source.kind !== "timer" || signal.subject?.id !== intent.intentId) return false;
+    // A slot delivered before an edit can still be waiting to be matched after a restart.
+    if (signal.provenance.localProjectRevision !== intent.localProjectRevision) return false;
   } else if (signal.source.kind === "timer") {
     // A timer belongs to the intent that set it; another intent on the same topic never answers it.
     return false;
@@ -236,6 +240,11 @@ export function matchDueSignals(
  * Timers
  * ------------------------------------------------------------------ */
 
+/** The instruction revision at firing stays with the delivery even if matching has to wait. */
+export function timerProvenance({ localProjectRevision }: PersistentIntent): Signal["provenance"] {
+  return { via: "node timer", ...(localProjectRevision === undefined ? {} : { localProjectRevision }) };
+}
+
 /**
  * The slot after `scheduledAt` that is still ahead of `now`.
  *
@@ -270,7 +279,7 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
       payload: { scheduledAt },
       occurredAt: scheduledAt,
       dedupeKey: `timer:${intent.intentId}:${scheduledAt}`,
-      provenance: { via: "node timer" },
+      provenance: timerProvenance(intent),
       signalId: deps.newId("sig"),
       receivedAt: now,
     });
@@ -401,6 +410,21 @@ export function prepareIntentRun(
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
   if (intent === undefined) return { kind: "skipped", run, reason: "the automation no longer exists" };
+  if (intent.localProjectRevision !== undefined &&
+      getSignalDelivery(deps.db, run.signalId)?.signal.provenance.localProjectRevision !== intent.localProjectRevision) {
+    // Only an unacknowledged run can be retired. An edit never stops or retries a worker that may have acted.
+    const recorded = getIntentRunByTask(deps.db, run.taskId);
+    if (recorded?.state === "started") return { kind: "already-started", run, intent, taskId: run.taskId };
+    const task = getTask(deps.db, run.taskId);
+    if (recorded?.runId === run.runId && recorded.state === "pending" && task?.origin?.kind === "persistent" &&
+        task.origin.intentId === intent.intentId && task.origin.triggerSignalId === run.signalId &&
+        task.activeRunId === undefined) {
+      if (task.state === "cancel_requested") applyTaskEvent(deps, task.taskId, "cancel.confirmed");
+      else if (["queued", "resolving", "waiting_capability", "dispatched"].includes(task.state)) cancelTask(deps, task.taskId);
+    }
+    const action = intent.state === "active" ? "changed" : intent.state;
+    return { kind: "skipped", run, reason: `the automation was ${action} before this run started` };
+  }
   if (intent.state !== "active") {
     return {
       kind: "skipped",
@@ -663,11 +687,15 @@ export function updateAutomation(
       nextFireAt = first.at;
     }
   }
-  // A changed instruction cannot inherit the previous turn's authority.
-  const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: _request, ...rest } = existing;
+  // The summary is only a label. Other edits revoke previously fired slots, even within the same clock tick.
+  const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: previousRequest, ...rest } = existing;
+  const rename = Object.keys(change).every((key) => key === "summary");
+  const request = rename ? previousRequest : change.localProjectRequest;
+  const editedProject = schedule !== undefined && !rename && (previousRequest || request || existing.localProjectRevision !== undefined);
   const candidate: PersistentIntent = {
     ...rest,
-    ...(change.localProjectRequest ? { localProjectRequest: change.localProjectRequest } : {}),
+    ...(request ? { localProjectRequest: request } : {}),
+    ...(editedProject ? { localProjectRevision: existing.revision + 1 } : {}),
     ...(change.summary === undefined ? {} : { summary: change.summary }),
     when: { topic: schedule !== undefined ? TIMER_TOPIC : (change.topic ?? existing.when.topic) },
     ...(change.match === undefined ? {} : { match: change.match }),

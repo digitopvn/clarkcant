@@ -125,11 +125,14 @@ function describeDo(action: IntentAction): string {
   return `task: ${action.goal} · in ${places.join(", ")} · may ${action.allowedCategories.join(", ") || "only read"}${where}`;
 }
 
-function describe(intent: PersistentIntent, runs: readonly { state: string; createdAt: string }[]): string {
+function describe(intent: PersistentIntent, runs: readonly { state: string; createdAt: string; reason?: string | undefined }[]): string {
   const last = runs[0];
   const lately = last === undefined ? "not run yet" : `last ${last.state} at ${last.createdAt}`;
+  const reason = intent.schedule && intent.do.kind === "task" && !intent.do.executor &&
+    (last?.state === "pending" || (intent.localProjectRevision !== undefined && last?.state === "failed")) &&
+    last.reason ? ` · ${last.reason}` : "";
   const next = intent.nextFireAt === undefined ? "" : ` · next ${intent.nextFireAt}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do)} · ${lately}${next}`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do)} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -599,7 +602,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
                 ? "Files a run writes there stay there; set maxArtifactBytes to bring them back here."
                 : `Files a run writes there come back here, up to ${String(fileBytes.bytes)} bytes per run, once that ` +
                   "node's owner also lets its files come back here; until then they stay there, and each run says so.");
-        const setUp = `Set up. It reports in this conversation.${there}\n${describe(created.intent, [])}`;
+        const scope = localProjectRequest ? " Local repository timers need one indexed Git repository and exactly read and local-write permissions. They edit files in a new checkout and cannot run shell commands." : "";
+        const setUp = `Set up. It reports in this conversation.${there}${scope}\n${describe(created.intent, [])}`;
         if (created.intent.when.topic.startsWith("github.")) return { text: `${setUp}\n${githubSetup(deps, created.intent)}` };
         const webhookSource = webhookSourceOfTopic(created.intent.when.topic);
         return { text: webhookSource === undefined ? setUp : `${setUp}\n${webhookSetup(deps, webhookSource)}` };
@@ -655,7 +659,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         }
         const newGoal = typeof params.goal === "string" ? params.goal.trim() : "";
         const newMessage = typeof params.message === "string" ? params.message.trim() : "";
-        const current = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId)?.intent;
+        const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
+        const current = listed?.intent;
         if (newGoal !== "" || newMessage !== "") {
           if (current === undefined) return { text: `There is no automation ${intentId}.` };
           const action = current.do;
@@ -669,7 +674,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           const request = current.conversationId === deps.conversationId &&
             projectRequest(deps, current.schedule, change.do ?? current.do);
           if (!request) return { text: "Change this scheduled project from its original conversation as the local owner." };
-          change.localProjectRequest = request;
+          if (change.do || change.match || change.state) change.localProjectRequest = request;
         }
         if (current?.localProjectRequest && change.state === "paused" && !change.do && !change.match) {
           change.localProjectRequest = current.localProjectRequest;
@@ -701,11 +706,15 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           if (withdrawGrant(delegationDeps(), handedTask.grantId, reason)) deps.kickDelivery?.();
         }
         deps.kick?.();
+        if (updated.intent.state === "active" && current?.localProjectRequest && current.schedule && "at" in current.schedule &&
+            !current.nextFireAt && updated.intent.localProjectRevision !== current.localProjectRevision) {
+          return { text: "Changed. This one-time timer already fired. Any waiting run will be cancelled. Set a new timer to run the edited task." };
+        }
         return {
           text:
             updated.intent.state === "removed"
               ? `Removed ${intentId}; it will not run again.`
-              : `Changed.\n${describe(updated.intent, [])}`,
+              : `Changed.\n${describe(updated.intent, current?.localProjectRequest && listed ? listed.recentRuns : [])}`,
         };
       },
     },

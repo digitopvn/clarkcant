@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ import {
   allWorkerTools,
   CAPABILITY_PROJECT_CODE_CHANGE,
   createBrowserTools,
+  createCodeChangeTools,
   createCommandTools,
   createContextTool,
   READ_CONTEXT_TOOL,
@@ -451,6 +453,36 @@ describe("the run record is a record, not a task update", () => {
 });
 
 describe("file tools stay inside the approved roots", () => {
+  it("protects the Git worktree marker and metadata while allowing project dotfiles", async () => {
+    const repo = mkdtempSync(join(root, "repository-"));
+    const checkout = join(root, "checkout");
+    const git = (...args: string[]) => execFileSync("git", args, {
+      cwd: repo, windowsHide: true,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+    });
+    git("init", "--initial-branch=main");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
+    // Make the marker writable even on Windows, where Git normally gives it the hidden attribute.
+    git("-c", "core.hideDotFiles=false", "worktree", "add", "--quiet", "--detach", checkout);
+    const marker = join(checkout, ".git");
+    const original = readFileSync(marker, "utf8");
+    const write = createCodeChangeTools([checkout, repo])[0]!;
+    await expect(write.execute({ path: ".git", contents: "" })).rejects.toThrow(/refused: .*Git/);
+    await expect(write.execute({ path: join(repo, ".git", "config"), contents: "" })).rejects.toThrow(/refused: .*Git/);
+    await expect(write.execute({ path: join("sub", ".GIT", "config"), contents: "" })).rejects.toThrow(/refused: .*Git/);
+    await symlink(join(repo, ".git"), join(checkout, "metadata"), "junction");
+    await expect(write.execute({ path: join("metadata", "config"), contents: "" })).rejects.toThrow(/refused: .*Git/);
+    if (process.platform === "win32") {
+      await expect(write.execute({ path: ".git::$DATA", contents: "" })).rejects.toThrow(/refused/);
+    }
+    expect(readFileSync(marker, "utf8")).toBe(original);
+    await write.execute({ path: ".gitignore", contents: "dist/\n" });
+    expect(readFileSync(join(checkout, ".gitignore"), "utf8")).toBe("dist/\n");
+  });
+
   it("reads a file inside a root", async () => {
     const adapter = new FakePiAdapter();
     const result = await runWorker(
