@@ -166,7 +166,8 @@ export interface ToolDefinition {
    * No session this adapter creates turns codemode on, so today the value is carried and guarded but not read.
    */
   outputSchema?: Record<string, unknown>;
-  execute: (params: Record<string, unknown>) => Promise<{
+  /** Opaque caller-supplied identity, separate from the arguments. Treat SDK IDs as untrusted provider input. */
+  execute: (params: Record<string, unknown>, callId?: string) => Promise<{
     text: string;
     /**
      * The result as data, for a program that calls the tool, matching `outputSchema`.

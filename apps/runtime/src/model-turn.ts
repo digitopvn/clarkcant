@@ -16,7 +16,7 @@
  */
 
 import { type ProviderAuthPort, providerAuthPort } from "./application/provider-sign-in.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   type AttachmentRef,
@@ -365,7 +365,9 @@ interface Turn {
    * reverse: a session is rebuilt at the turn boundary when the audience changes.
    */
   sessionAudience: SessionAudience;
-  /** Numbers the tool calls this turn made, so a start and an end can name the same widget. */
+  /** A fallback can start its own call sequence after the previous provider already persisted a view. */
+  providerAttempt: number;
+  /** Position within this attempt, for adapters that supply no call ID. */
   toolSequence: number;
   unsubscribe: () => void;
   /** Aborted when the turn is stopped, so an in-flight build knows not to commit. */
@@ -813,6 +815,14 @@ type TurnTool = Omit<ToolDefinition, "execute"> & {
   execute: (params: Record<string, unknown>, toolCallId: string) => ReturnType<ToolDefinition["execute"]>;
 };
 
+/** Keep provider input out of the 128-character receipt. A string ID and a numeric position never alias. */
+function toolReceipt(turn: Turn, name: string, sdkCallId?: string): string {
+  turn.toolSequence += 1;
+  const { provider, id } = turn.withheld.runs;
+  const key = JSON.stringify([provider, id, turn.providerAttempt, name, sdkCallId || turn.toolSequence]);
+  return `${name.slice(0, 63)}-${createHash("sha256").update(key).digest("hex")}`;
+}
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -841,7 +851,7 @@ function withActivity(
 ): ToolDefinition {
   return {
     ...tool,
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+    execute: async (params: Record<string, unknown>, sdkCallId?: string): Promise<{ text: string }> => {
       // The adapter can propose a tool synchronously as the prompt starts. Steers
       // already waiting for that prompt must narrow the turn before its first call.
       if (turn.preparing) await turn.preparing;
@@ -876,8 +886,7 @@ function withActivity(
       if (tool.name === "draft_readme_images") turn.imageScope = "readme";
       if (tool.name === "capture_project_homepage") turn.imageScope = "website";
       turn.toolsUsed.add(tool.name);
-      turn.toolSequence += 1;
-      const toolCallId = `${tool.name}-${turn.toolSequence}`;
+      const toolCallId = toolReceipt(turn, tool.name, sdkCallId);
       const startedAt = new Date().toISOString() as Instant;
       // Text written before the call belongs above it, and the call belongs above whatever the model
       // says next: flushing here is what keeps the transcript in the order the turn actually ran.
@@ -1934,6 +1943,7 @@ export async function createModelTurn(options: {
       origin: undefined,
       channelAuthority: undefined,
       sessionAudience: "owner",
+      providerAttempt: 0,
       toolSequence: 0,
       unsubscribe: () => {},
       abort: new AbortController(),
@@ -2479,6 +2489,7 @@ export async function createModelTurn(options: {
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
   const answerHeld = async (
     received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
+    providerAttempt: number,
   ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
@@ -2577,6 +2588,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.channelAuthority = input.channelAuthority;
+      turn.providerAttempt = providerAttempt;
       turn.toolSequence = 0;
       turn.abort = new AbortController();
       turn.stopped = false;
@@ -3275,7 +3287,7 @@ export async function createModelTurn(options: {
         for (;;) {
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input, commandLimit, projectLookups, stop);
+            reply = await answerHeld(input, commandLimit, projectLookups, stop, tried.length);
           } catch (cause) {
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a

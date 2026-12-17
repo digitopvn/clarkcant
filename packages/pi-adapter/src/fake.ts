@@ -75,6 +75,7 @@ export const DEFAULT_FAKE_SKILLS: readonly FakeSkill[] = [
 export interface ScriptedToolCall {
   name: string;
   params: Record<string, unknown>;
+  toolCallId?: string;
 }
 
 /**
@@ -462,7 +463,7 @@ export class FakePiAdapter implements PiAdapter {
 
     if (hadToolCalls) {
       for (const call of "callTools" in turn ? turn.callTools : [turn.callTool]) {
-        await this.callToolResult(sessionId, call.name, call.params);
+        await this.callToolResult(sessionId, call.name, call.params, call.toolCallId);
       }
     }
     const scripted = typeof turn === "string" ? turn : (turn?.reply ?? `scripted reply to: ${prompt}`);
@@ -499,6 +500,7 @@ export class FakePiAdapter implements PiAdapter {
     sessionId: string,
     toolName: string,
     params: Record<string, unknown>,
+    sdkCallId?: string,
   ): Promise<Awaited<ReturnType<ToolDefinition["execute"]>>> {
     const session = this.#require(sessionId);
     if (!session.activeTools.includes(toolName)) {
@@ -506,13 +508,14 @@ export class FakePiAdapter implements PiAdapter {
     }
     const tool = session.tools.get(toolName);
     if (!tool) throw new Error(`tool ${toolName} is not registered on ${sessionId}`);
-    this.#emit(sessionId, { type: "tool-start", sessionId, toolName, toolCallId: `call-${toolName}` });
-    const result = await tool.execute(params);
+    const toolCallId = sdkCallId ?? `call-${toolName}`;
+    this.#emit(sessionId, { type: "tool-start", sessionId, toolName, toolCallId });
+    const result = await tool.execute(params, sdkCallId);
     this.#emit(sessionId, {
       type: "tool-end",
       sessionId,
       toolName,
-      toolCallId: `call-${toolName}`,
+      toolCallId,
       isError: false,
     });
     return result;

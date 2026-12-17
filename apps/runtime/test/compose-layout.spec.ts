@@ -14,7 +14,8 @@ import {
   MAX_MAP_VERTICES,
   SECTION_TEXT_LIMIT,
 } from "@clarkcant/contracts";
-import { FakePiAdapter } from "@clarkcant/pi-adapter";
+import type { ModelTurnEvent } from "@clarkcant/core";
+import { FakePiAdapter, type WorkerEvent } from "@clarkcant/pi-adapter";
 import {
   type Database,
   appendMessage,
@@ -395,23 +396,95 @@ describe("storing a proposed layout", () => {
 });
 
 describe("a model proposing a layout through show_view", () => {
-  async function showViews(messageId: string, calls: Record<string, unknown>[]) {
+  async function runViews(messageId: string, adapter: FakePiAdapter, events: ModelTurnEvent[] = []) {
     const { nodeId, ownerPrincipalId } = services.runtime.identity;
     const principal = { kind: "user", principalId: ownerPrincipalId, nodeId } as Principal;
     const turn = await createModelTurn({
       env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
       cwd: dir,
-      adapter: new FakePiAdapter({ script: [{ callTools: calls.map((params) => ({ name: "show_view", params })) }] }),
+      adapter,
+      fallbackModels: async () => [{ provider: "other-provider", id: "other-model" }],
       views: () => buildViewCatalog(services.conductor, compose),
     });
     if (turn === undefined) throw new Error("no model turn");
     try {
-      const reply = await turn.answer({ conversationId: CONVERSATION as ConversationId, messageId, principal, text: "Show the views" });
+      const reply = await turn.answer({
+        conversationId: CONVERSATION as ConversationId, messageId, principal, text: "Show the views",
+        onEvent: (event) => events.push(event),
+      });
       return reply.segments.flatMap((segment) => segment.kind === "block" ? [segment.block] : []);
     } finally {
       await turn.dispose();
     }
   }
+
+  function showViews(messageId: string, calls: Record<string, unknown>[]) {
+    return runViews(messageId, new FakePiAdapter({ script: [{ callTools: calls.map((params) => ({ name: "show_view", params })) }] }));
+  }
+
+  const table = leaf("canvas.table@1");
+  const map = leaf(MAP_ID, {
+    features: [{ id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } }],
+  });
+  const showLayout = (layout: Record<string, unknown>, toolCallId?: string) => ({
+    name: "show_view", params: { view: "canvas.overview@1", props: { layout } },
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+  });
+
+  it.each([undefined, "call-1"])("isolates a fallback's map from a refused provider's table (SDK call ID %s)", async (sdkId) => {
+    class RefuseAfterView extends FakePiAdapter {
+      listener?: (event: WorkerEvent) => void;
+      refused = false;
+
+      override subscribe(sessionId: string, listener: (event: WorkerEvent) => void) {
+        this.listener = listener;
+        return super.subscribe(sessionId, listener);
+      }
+
+      override async prompt(sessionId: string, text: string) {
+        if (this.refused) return super.prompt(sessionId, text);
+        this.refused = true;
+        await this.callToolResult(sessionId, "show_view", showLayout(table).params, sdkId);
+        const message = "provider unavailable after displaying the table";
+        this.listener?.({ type: "error", sessionId, message });
+        throw new Error(message);
+      }
+    }
+    const adapter = new RefuseAfterView({ script: [{ callTool: showLayout(map, sdkId) }] });
+    const events: ModelTurnEvent[] = [];
+    const blocks = await runViews("msg_fallback", adapter, events);
+    const surface = blocks.find((block) => block.type === "surface");
+    const { ownerPrincipalId } = services.runtime.identity;
+    const spec = findCompositionByInstance(db(), surface!.snapshot.instanceId!, ownerPrincipalId);
+    expect(spec?.sections[0]?.definitionRef.id).toBe(MAP_ID);
+    const starts = events.filter((event) => event.type === "tool-start").map((event) => event.toolCallId);
+    const ends = events.filter((event) => event.type === "tool-end");
+    expect(new Set(starts).size).toBe(2);
+    expect(ends[0]?.result).toContain("Shown: canvas.overview@1");
+    expect(ends.map((event) => event.toolCallId)).toEqual(starts);
+    expect(blocks.find((block) => block.type === "tool-activity")?.toolCallId).toBe(starts[1]);
+  });
+
+  it("replays SDK calls by identity even when they arrive in reverse order", async () => {
+    const calls = [showLayout(table, "private".repeat(50) + "1"), showLayout(map, "private".repeat(50) + "2")];
+    const run = (callTools: typeof calls) => runViews("msg_reordered", new FakePiAdapter({ script: [{ callTools }] }));
+    const first = await run(calls);
+    const replay = await run([...calls].reverse());
+    const surfaces = first.filter((block) => block.type === "surface");
+    expect(surfaces).toHaveLength(2);
+    expect(replay.filter((block) => block.type === "surface")).toEqual([...surfaces].reverse());
+    const ids = first.filter((block) => block.type === "tool-activity").map((block) => block.toolCallId);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) {
+      expect(id).not.toContain("private");
+      expect(id.length).toBeLessThanOrEqual(128);
+    }
+    expect(replay.filter((block) => block.type === "tool-activity").map((block) => block.toolCallId)).toEqual([...ids].reverse());
+    expect(tombstonePresentationBundle(db(), surfaces[1]!.snapshot.bundleRef!, "source removed", AT)).toBe(true);
+    const removed = await run([calls[1]!]);
+    expect(removed.find((block) => block.type === "surface")).toBeUndefined();
+    expect(removed.find((block) => block.type === "tool-activity")?.result).toContain("no longer available");
+  });
 
   it("reuses each composition when a fresh session repeats a turn's calls in order", async () => {
     const calls = [
@@ -428,10 +501,6 @@ describe("a model proposing a layout through show_view", () => {
   it("keeps a list and two layouts distinct across a failed call, a restart and replay", async () => {
     const messageId = "msg_mixed";
     const { nodeId, ownerPrincipalId } = services.runtime.identity;
-    const table = leaf("canvas.table@1");
-    const map = leaf(MAP_ID, {
-      features: [{ id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } }],
-    });
     const blocks = await showViews(messageId, [
       { view: "canvas.list@1", props: { items: [{ id: "a", title: "Hà Nội" }] } },
       { view: "canvas.overview@1", props: { layout: table } },
