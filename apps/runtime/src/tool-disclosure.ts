@@ -187,10 +187,15 @@ export function hintedFamilies(text: string): Set<string> {
 
 const projectEdit = / (?:fix|edit|change|update|replace|write|modify|patch|sua|chinh sua|cap nhat|thay|ghi) /u;
 
+// Keep an identifier such as Tools-for-Teams together for routing only. The index
+// still checks the original spelling, including every separator, against approved roots.
+function foldProjectWords(text: string): string {
+  return fold(text.replace(/(?<=[\p{L}\p{N}])[._-]+(?=[\p{L}\p{N}])/gu, ""));
+}
+
 /** Detect a possible target before checking the index. An unknown name needs the same boundary. */
 function postfixEditTarget(text: string): boolean {
-  // Keep separators within an identifier from turning Tools-for-Teams into three words.
-  const line = fold(text.replace(/(?<=[\p{L}\p{N}])[._-]+(?=[\p{L}\p{N}])/gu, ""));
+  const line = foldProjectWords(text);
   const suffix = / (?:project|repo|repository) /u.exec(line);
   if (!suffix || !projectEdit.test(line.slice(0, suffix.index + 1))) return false;
   const after = line.slice(suffix.index + suffix[0].length).trim();
@@ -239,7 +244,8 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   if (!edit && separateSearch(line)) return;
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
-  const namedFirst = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u.test(line);
+  const namedLookup = / (?:find|locate|look for|search for) (?:(?!(?:in|of|from|inside|within|under|for) )[\p{L}\p{N}]+ ){1,5}(?:project|repository|repo) /u;
+  const namedFirst = namedLookup.test(line) || namedLookup.test(foldProjectWords(text));
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
   if (lookup || namedFirst || location || edit && targeted || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
   return undefined;

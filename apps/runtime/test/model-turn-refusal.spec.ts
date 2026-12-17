@@ -259,25 +259,31 @@ describe("a named local project request that reaches the model", () => {
     expect(adapter.allPrompts()[0]).toContain("Use find_project");
   });
 
-  it.each(["voice", "chat"] as const)("blocks a first scan and a scan after a match, even on a %s provider retry", async (channel) => {
+  it.each([
+    ["voice", "Tìm dự án Atlas trên máy", "Atlas"],
+    ["chat", "Locate the Atlas project", "Atlas"],
+    ["voice", "Find the Tools-for-Teams project.", "Tools-for-Teams"],
+    ["chat", "Locate the North-East-Regional-Analytics-SDK-v2 project.", "North-East-Regional-Analytics-SDK-v2"],
+  ] as const)("blocks a first scan and a scan after a match on a %s provider retry for %s", async (channel, text, project) => {
     const root = mkdtempSync(join(tmpdir(), "clark-dispatch-"));
     const services = bootNodeServices({ dataDir: join(root, "node"), label: "named lookup" });
     try {
       const approved = join(root, "approved");
       const other = join(root, "other");
-      mkdirSync(join(approved, "Atlas"), { recursive: true });
+      mkdirSync(join(approved, project), { recursive: true });
       mkdirSync(other);
-      writeFileSync(join(approved, "Atlas", "package.json"), "{}");
+      writeFileSync(join(approved, project, "package.json"), "{}");
       writeFileSync(join(other, "outside-canary.txt"), "outside");
       const projects = { ...services.projects, roots: () => [approved] };
-      expect(indexDirectoryPath(projects, join(approved, "Atlas")).ok).toBe(true);
+      expect(indexDirectoryPath(projects, join(approved, project)).ok).toBe(true);
       const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
       class WideAdapter extends RefusingAdapter {
         override async setActiveTools(): Promise<void> { throw new Error("the SDK refused"); }
       }
       const adapter = new WideAdapter({ script: [
-        { callTools: [search, { name: "find_project", params: { query: "Atlas" } }, search,
-          ...[...otherTools, ...recovery].map((name) => ({ name, params: {} }))], reply: "Found Atlas" },
+        { callTools: [search, ...otherTools.map((name) => ({ name, params: {} })),
+          { name: "find_project", params: { query: project } }, search,
+          ...[...otherTools, ...recovery].map((name) => ({ name, params: {} }))], reply: `Found ${project}` },
         { callTool: search },
       ] });
       adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
@@ -296,11 +302,10 @@ describe("a named local project request that reaches the model", () => {
           ...[...otherTools, ...recovery].map(tool),
         ],
       });
-      const text = channel === "voice" ? "Tìm dự án Atlas trên máy" : "Locate the Atlas project";
       const reply = await turn!.answer({ ...message, channel, text, messageId: "m1", onEvent });
       expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
-      expect(adapter.allPrompts()[0]).toContain("Use find_project");
       expect(scans).toBe(0);
+      expect(adapter.allPrompts()[0]).toContain("Use find_project");
       expect(started).toEqual(["find_project", ...recovery]);
       expect(results[0]).toContain("1 match(es)");
       expect(results.join(" ")).not.toContain("outside-canary.txt");
