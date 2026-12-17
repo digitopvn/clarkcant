@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,8 +10,11 @@ import { listProjects, migrate, openDatabase, type Database } from "@clarkcant/s
 import {
   type ProjectFinderDeps,
   createFindProjectTool,
+  findProjectAtPath,
+  findProjectById,
   findProjectCandidates,
   indexDirectoryPath,
+  markProjectUsed,
   pathFromIntent,
   projectContext,
   refreshProjectIndex,
@@ -315,6 +318,60 @@ describe("the scan", () => {
 });
 
 describe("ranking and candidates", () => {
+  it("keeps revoked names and paths out of both search and recent suggestions without pruning the cache", async () => {
+    const allowed = join(home, "allowed");
+    const revoked = join(home, "revoked");
+    const scoped = { ...deps, roots: () => [allowed] };
+    for (const path of [join(allowed, "atlas"), join(revoked, "atlas-canary")]) {
+      mkdirSync(path, { recursive: true });
+      const indexed = indexDirectoryPath({ ...deps, roots: () => [allowed, revoked] }, path);
+      if (!indexed.ok) throw new Error(indexed.message);
+      markProjectUsed(deps, indexed.projectId);
+    }
+
+    const tool = createFindProjectTool(scoped);
+    for (const [query, how] of [["atlas", "alias"], ["unmatched", "recent"]] as const) {
+      expect.soft(findProjectCandidates(scoped, { query }).candidates).toMatchObject([{ name: "atlas", relPath: "atlas", how }]);
+      const { text } = await tool.execute({ query });
+      expect(text).toContain("~/atlas");
+      expect.soft(text).not.toMatch(/canary|revoked/);
+    }
+    const miss = await createFindProjectTool({ ...deps, roots: () => [] }).execute({ query: "atlas-canary" });
+    expect(miss.text).not.toMatch(/canary|revoked|2 directories/);
+    expect(listProjects(db, deps.nodeId)).toHaveLength(2);
+  });
+
+  it("does not replace a missing exact project with a fuzzy match or refresh away the stale row", async () => {
+    buildTree();
+    await refreshProjectIndex(deps);
+    rmSync(join(home, "agentkit"), { recursive: true });
+    expect(await resolveProject(deps, { intent: "agentkit" })).toMatchObject({ status: "rejected", code: "PATH_MISSING" });
+    expect(listProjects(db, deps.nodeId).some((project) => project.name === "agentkit")).toBe(true);
+  });
+
+  it("rejects both indexed and newly named directories after an intermediate junction leaves the root", () => {
+    const allowed = join(home, "allowed");
+    const outside = join(home, "outside");
+    const parent = join(allowed, "parent");
+    const path = join(parent, "atlas-canary");
+    const scoped = { ...deps, roots: () => [allowed] };
+    mkdirSync(path, { recursive: true });
+    const indexed = indexDirectoryPath(scoped, path);
+    if (!indexed.ok) throw new Error(indexed.message);
+    renameSync(parent, outside);
+    mkdirSync(join(outside, "another"));
+    symlinkSync(outside, parent, process.platform === "win32" ? "junction" : "dir");
+
+    expect.soft(findProjectCandidates(scoped, { query: "atlas" }).candidates).toEqual([]);
+    expect.soft(findProjectById(scoped, indexed.projectId)).toBeUndefined();
+    expect.soft(findProjectAtPath(scoped, path)).toBeUndefined();
+    const rejected = { ok: false, code: "OUTSIDE_APPROVED_ROOTS" };
+    expect.soft(verifyProject(scoped, indexed.projectId)).toMatchObject(rejected);
+    expect.soft(indexDirectoryPath(scoped, path)).toMatchObject(rejected);
+    expect.soft(indexDirectoryPath(scoped, join(parent, "another"))).toMatchObject(rejected);
+    expect(listProjects(db, deps.nodeId)).toHaveLength(1);
+  });
+
   it("prefers an exact alias, then recent use, and filters by kind", async () => {
     buildTree();
     await refreshProjectIndex(deps, { full: true });
@@ -495,11 +552,15 @@ describe("the selector's view", () => {
   }
 
   it("offers names and relative paths, never an absolute home path", async () => {
-    buildTree();
+    const allowed = join(home, "allowed");
+    mkdirSync(join(allowed, "agentkit", ".git"), { recursive: true });
+    mkdirSync(join(allowed, "agentkit-docs", "docs"), { recursive: true });
+    mkdirSync(join(home, "agentkit-canary", ".git"), { recursive: true });
     await refreshProjectIndex(deps, { full: true });
     const recorded = responder("none", {});
     const withDecider: ProjectFinderDeps = {
       ...deps,
+      roots: () => [allowed],
       decider: {
         jev: {
           config: {
@@ -528,8 +589,14 @@ describe("the selector's view", () => {
     const payload = recorded.seen.join(" ");
     expect(payload).not.toContain(home);
     expect(payload).toContain("agentkit");
+    expect(payload).not.toContain("canary");
+    expect(JSON.stringify(outcome)).not.toContain("canary");
     // Declining every candidate becomes a clarifying question rather than a guess.
     expect(["clarify", "resolved"]).toContain(outcome.status);
+
+    const pending = resolveProject(withDecider, { intent: "dự án agentkit" });
+    withDecider.roots = () => [];
+    expect(await pending).toMatchObject({ status: "rejected", code: "OUTSIDE_APPROVED_ROOTS" });
   });
 
   it("uses a decisive choice, and records the use so the next question is easier", async () => {
