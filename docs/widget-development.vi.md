@@ -2323,6 +2323,11 @@ nhận dạng, phần lời đã lưu tạm có thể thuộc nhiều yêu cầu
 đó và đề nghị nói lại cả câu. Khi báo widget đang được chọn, ứng dụng vẫn chỉ gửi `instanceId`. Thẻ phê duyệt
 có quy trình riêng.
 
+Khi người dùng nói với widget đang được chọn, host giới hạn `perform_widget_action` trong widget đó.
+Host kiểm tra đích ban đầu cả khi liệt kê lẫn thực hiện thao tác, kể cả khi mô hình nhớ một mã hành động
+đã biến mất khỏi ngữ cảnh. Nếu widget hoặc vùng chọn đã thay đổi, host không gửi yêu cầu thực hiện
+và không tạo thẻ phê duyệt mới. Yêu cầu gõ vào sau đó dùng ngữ cảnh riêng, kể cả khi dùng lại phiên mô hình.
+
 Bộ phân giải giọng nói chỉ khớp theo nhãn. Một câu không nói nhãn nào của widget đang mở, như `định dạng chỗ này thành
 phần trăm`, được chuyển cho lượt giọng nói của Clark như mọi câu khác, dù widget cho phép gì. Khi widget đó có hành
 động Clark thực hiện được và trang của phiên đã gửi `widgetPerform: 1`, dữ liệu của lượt còn liệt kê widget và từng

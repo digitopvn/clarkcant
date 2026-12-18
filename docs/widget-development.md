@@ -2322,6 +2322,11 @@ When recognition switches providers, buffered words can span several requests. I
 may skip those words and ask for the whole request again. The client still sends only the instance id for focus.
 Approval cards follow their own decision path.
 
+For a spoken turn addressed to a focused widget, the host limits `perform_widget_action` to that widget.
+It checks the original target for both listing and performing, including when the model remembers a binding
+that no longer appears in the prompt. A different widget or a stale selection cannot receive the press or
+start a new approval. A later typed request uses its own context, even on a reused model session.
+
 The voice resolver matches labels only. A sentence that names none of the focused widget's labels, such as `format this
 as a percentage`, goes to Clark's voice turn like any other sentence, whatever the widget offers. When that widget
 offers actions Clark can perform and the session's page sent `widgetPerform: 1`, the turn's data also lists the widget
