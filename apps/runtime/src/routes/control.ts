@@ -205,7 +205,11 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         const result = await services.reviewSelectedPatch?.(taskId, target.data);
         return { status: 200, cache: "no-store", body: result ?? { status: "unavailable" } };
       }
-      const preview = await previewSelectedPatch(services, taskId, target.data);
+      const since = request.query.includeReview === "1" ? request.query.sinceReview : undefined;
+      if (since !== undefined && (!since.length || since.length > 128)) {
+        return fail(400, "INVALID_SCHEMA", "Use the work ID on the selected review.");
+      }
+      const preview = await previewSelectedPatch(services, taskId, target.data, { sinceReview: since });
       const offer = request.query.includeReview === "1" && services.reviewSelectedPatch && preview.status === "available";
       return { status: 200, cache: "no-store", body: offer ? { ...preview, canReview: true } : preview };
     }

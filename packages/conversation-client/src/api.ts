@@ -2186,17 +2186,19 @@ export class GatewayClient {
 
   /** Read the compared revision only. The saved binding may describe an earlier edit. */
   async previewSelectedPatch(
-    taskId: string, request: SelectedPatchRequest, signal: AbortSignal, options?: { includeReview: true },
+    taskId: string, request: SelectedPatchRequest, signal: AbortSignal, options?: { includeReview: true; sinceReview?: string },
   ): Promise<SelectedPatchResponse> {
     if (!this.hasToken) return { status: "unavailable" };
     const selected = selectedPatchRequestSchema.parse(request);
-    const query = options?.includeReview ? "?includeReview=1" : "";
+    let query = options?.includeReview ? "?includeReview=1" : "";
+    if (options?.sinceReview) query += `&sinceReview=${encodeURIComponent(options.sinceReview)}`;
     const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/selected-patch${query}`;
     const answer = selectedPatchResponseSchema.parse(await this.#call("POST", path, selected, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     }));
     if (answer.status === "available") {
       if (answer.canReview && !options?.includeReview) throw new Error("Unexpected review capability");
+      if (answer.sinceReview && !options?.sinceReview) throw new Error("Unexpected review comparison");
       if (answer.headSha !== selected.headSha || answer.digest !== selected.digest) return { status: "unavailable" };
     }
     return answer;

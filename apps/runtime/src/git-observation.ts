@@ -3,16 +3,17 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
   gitObservationBindingSchema, gitObservationResponseSchema, runRecordSchema, taskSummaryCardSchema,
-  selectedPatchResponseSchema, type SelectedPatchRequest, type SelectedPatchResponse,
+  selectedPatchResponseSchema, type ChangesSinceReview, type SelectedPatchRequest, type SelectedPatchResponse,
   type GitObservationBinding, type GitObservationResponse, type RunRecord, type TaskRecord,
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
-import { checkSelectedFileDiff, managedRepositoryId } from "@clarkcant/project-work";
+import { checkSelectedFileDiff, compareReviewedPatches, managedRepositoryId } from "@clarkcant/project-work";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
 import { ownerHostText } from "./host-text.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { readableDraftRepository } from "./readme-review.ts";
+import { reviewedPatch } from "./reviewed-patches.ts";
 import type { NodeServices } from "./services.ts";
 import { validSymbolEdit } from "./symbol-edit-scope.ts";
 import { readTaskDiff } from "./task-dispatch.ts";
@@ -143,24 +144,49 @@ export async function checkGitObservation(
 
 /** Open only the revision the person just compared. No patch in history, logs or model context. */
 export async function previewSelectedPatch(
-  services: Services, taskId: string, request: SelectedPatchRequest, signal?: AbortSignal,
+  services: Services, taskId: string, request: SelectedPatchRequest,
+  { signal, sinceReview }: { signal?: AbortSignal; sinceReview?: string | undefined } = {},
 ): Promise<SelectedPatchResponse> {
   const unavailable = { status: "unavailable" } as const;
   const { binding, headSha, digest } = request;
   try {
     const repo = authorizedRepository(services, taskId, binding);
     if (!repo?.selected) return unavailable;
-    const result = await checkSelectedFileDiff(repo.selected.run, {
+    const { run, file } = repo.selected;
+    const read = () => checkSelectedFileDiff(run, {
       taskId, runId: binding.runId, taskRevision: binding.taskRevision,
       repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"),
-      selectedFile: repo.selected.file, headSha, digest,
+      selectedFile: file, headSha, digest,
     }, services.conductor.now, signal);
-    if (!isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return unavailable;
+    const authorized = () => isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
+    let result = await read();
+    if (!authorized()) return unavailable;
     if (result.status !== "available") return { status: result.status };
+
+    let comparison: ChangesSinceReview | undefined;
+    if (sinceReview !== undefined) {
+      const find = () => reviewedPatch(services.runtime.db, services.conductor.nodeId, taskId, binding, sinceReview);
+      const draft = find();
+      comparison = unavailable;
+      if (draft) {
+        const timeout = AbortSignal.timeout(5_000);
+        const delta = await compareReviewedPatches(repo.repoPath, draft.patch, result.patch,
+          signal ? AbortSignal.any([signal, timeout]) : timeout);
+        // A Git read can outlive either the permission or the revision it was meant to describe.
+        if (!authorized()) return unavailable;
+        result = await read();
+        if (!authorized()) return unavailable;
+        if (result.status !== "available") return { status: result.status };
+        if (delta.status !== "unavailable" && find() === draft) {
+          comparison = { ...delta, workId: sinceReview, headSha: draft.request.headSha, digest: draft.request.digest };
+        }
+      }
+    }
     if (result.recorded.digest !== binding.digest || result.live.digest !== digest ||
         result.live.ref !== `git-diff:v1:${binding.repositoryId}:${binding.baseSha}:${headSha}`) return unavailable;
     return selectedPatchResponseSchema.parse({
       status: "available", headSha, digest, observedAt: result.live.observedAt, patch: result.patch,
+      ...(comparison && { sinceReview: comparison }),
     });
   } catch {
     // Git errors, including paths and file fragments, stay inside the host.

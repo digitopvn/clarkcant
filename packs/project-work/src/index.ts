@@ -155,6 +155,7 @@ export {
 } from "./managed-worktree.ts";
 export { captureProjectRevision, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
+export { compareReviewedPatches } from "./reviewed-changes.ts";
 export * from "./readme-gallery.ts";
 export { planReadmeImages } from "./readme-placement.ts";
 export { discoverSymbolLocations, inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";

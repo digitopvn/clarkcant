@@ -18,7 +18,7 @@ Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#979](https://git
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
 [Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
 [Lựa chọn tên trong mã](phase-04-spoken-symbols.md) tách gợi ý nhận dạng khỏi quyền giao việc.
-[Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Xem bản vá trên máy](phase-06-selected-patch.md) và [yêu cầu Pi rà soát](phase-07-review-selected-patch.md) đã vào `main`. [UX-15](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7831467143) còn thiếu so sánh trực tiếp nội dung hai bản, phối hợp Claude Code với Codex và điều khiển phiên. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
+[Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Xem bản vá trên máy](phase-06-selected-patch.md) và [yêu cầu Pi rà soát](phase-07-review-selected-patch.md) đã vào `main`. [UX-15](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7831467143) đang [bổ sung phần so sánh trực tiếp hai bản](phase-08-changes-since-review.md). Phối hợp Claude Code với Codex và điều khiển phiên vẫn còn mở. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
 [Chi phí một lần chạy Pi](reports/worker-usage.md) ghi số token, thời gian và những khoản chưa đo.
 [Thử trong năm phút](reports/voice-photos.md) hướng dẫn đặt tên dự án, chỉnh ảnh và đối chiếu các phép đo.
 [Ngắt tiếng và kiểm tra README](reports/public-capture-and-voice.md) ghi riêng thời điểm người dùng bấm dừng, khi âm thanh kết thúc và khi tiến trình thoát.

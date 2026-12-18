@@ -26,7 +26,8 @@ import { nodeAllowedDataClasses } from "../src/bootstrap/model-bootstrap.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
-import { answerQuestionForNode, interactionDepsFor } from "../src/routes/conversations.ts";
+import { retainReviewedPatch, reviewedPatch } from "../src/reviewed-patches.ts";
+import { answerQuestionForNode, appendHostReply, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
@@ -566,7 +567,7 @@ async function completedSelectedEdit() {
   const card = messagesSince(db, conversationId, 0).flatMap((message) => message.blocks)
     .find((block) => block.type === "task-summary-card");
   const binding = card?.gitObservations?.[0];
-  if (!binding) throw new Error("Missing selected-file observation");
+  if (!card || !binding) throw new Error("Missing selected-file observation");
   const journal = () => ({
     task: getTask(db, taskId), runs: allRows(db, "SELECT document FROM runs WHERE task_id = ?", taskId),
     work: allRows(db, "SELECT * FROM work_runs"), taskIds: allRows(db, "SELECT task_id FROM tasks"),
@@ -576,7 +577,7 @@ async function completedSelectedEdit() {
     method: "POST", path: `/tasks/${taskId}/${route}`, query, body: JSON.stringify(body),
     headers: { authorization: `Bearer ${runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
   });
-  return { tree, file, binding, journal, post };
+  return { card, tree, file, binding, journal, post };
 }
 
 it("opens only the selected patch just compared by the owner and preserves the recorded edit", async () => {
@@ -622,6 +623,67 @@ it("opens only the selected patch just compared by the owner and preserves the r
   expect(git("branch", "--show-current")).toBe("main");
   expect(git("status", "--porcelain")).toBe("");
   expect(git("rev-parse", "dev")).toBe(binding.baseSha);
+});
+
+it("compares a published review with a same-HEAD edit only while both versions are authorized", async () => {
+  const { card, file, binding, journal, post } = await completedSelectedEdit();
+  const { db } = services.runtime;
+  const { newId, now, nodeId } = services.conductor;
+  const { taskId } = card;
+  const a = { version: 1 as const, binding, headSha: binding.headSha, digest: binding.digest };
+  const preview = selectedPatchResponseSchema.parse((await post("selected-patch", a)).body);
+  if (preview.status !== "available") throw new Error("Missing initial patch");
+  const publish = (workId: string) => {
+    const { messageId } = appendHostReply(services, { conversationId, at: now(), blocks: [{
+      ...card, evidence: "not-verified", patchReview: {
+        version: 1, workId, headSha: a.headSha, digest: a.digest, observedAt: preview.observedAt,
+        findings: "The function returns the constant 3.", model: "test/local", tokens: 8,
+      },
+    }] });
+    retainReviewedPatch(db, taskId, messageId, workId, a, preview.patch);
+    return messageId;
+  };
+  const workId = newId("work");
+  const messageId = publish(workId);
+  const recorded = journal();
+  const query = { includeReview: "1", sinceReview: workId };
+  writeFileSync(file, "export const getUserID = () => 4;\n");
+  const checked = gitObservationResponseSchema.parse((await post("diff-status", binding)).body);
+  if (checked.status !== "stale") throw new Error("Expected the follow-up edit");
+  const b = { ...a, digest: checked.digest };
+  const result = await post("selected-patch", b, query);
+  expect(result).toMatchObject({ status: 200, cache: "no-store" });
+  const answer = selectedPatchResponseSchema.parse(result.body);
+  expect(answer).toMatchObject({
+    status: "available", headSha: b.headSha, digest: b.digest,
+    sinceReview: { status: "available", workId, headSha: a.headSha, digest: a.digest,
+      patch: expect.stringContaining("-export const getUserID = () => 3;\n+export const getUserID = () => 4;\n") },
+  });
+  expect((await post("selected-patch", b, { includeReview: "1" })).body).not.toHaveProperty("sinceReview");
+  expect((await post("selected-patch", b, { ...query, sinceReview: newId("work") })).body)
+    .toMatchObject({ status: "available", sinceReview: { status: "unavailable" } });
+  expect((await post("selected-patch", a, query)).body).toEqual({ status: "changed" });
+  expect((await post("selected-patch", b, { ...query, sinceReview: "x".repeat(129) })).status).toBe(400);
+  for (const surface of ["mcp", "cli-api", "relay"]) {
+    expect((await post("selected-patch", b, query, surface)).status).toBe(403);
+  }
+  expect(journal()).toEqual(recorded);
+  expect(JSON.stringify(recorded)).not.toContain("diff --git");
+  services.projects.roots = () => [];
+  expect((await post("selected-patch", b, query)).body).toEqual({ status: "unavailable" });
+
+  const find = (id: string, at = Date.now()) => reviewedPatch(db, nodeId, taskId, binding, id, at);
+  expect(find(workId)?.patch).toBe(preview.patch);
+  expect(find(workId, Date.now() + 600_000)).toBeUndefined();
+  expect(reviewedPatch(db, nodeId, newId("task"), binding, workId)).toBeUndefined();
+  expect(reviewedPatch(db, nodeId, taskId, { ...binding, runId: newId("run") }, workId)).toBeUndefined();
+  const unrelated = newId("work");
+  retainReviewedPatch(db, taskId, messageId, unrelated, a, preview.patch);
+  expect(find(unrelated)).toBeUndefined();
+  for (let i = 0; i < 6; i++) publish(newId("work"));
+  expect(find(workId)?.patch).toBe(preview.patch);
+  publish(newId("work"));
+  expect(find(workId)).toBeUndefined();
 });
 
 it("refuses selected patch reviews without a model and rechecks the compared worktree before dispatch", async () => {

@@ -11,6 +11,7 @@ import { appendEvent, getConversation } from "@clarkcant/storage";
 import { previewSelectedPatch } from "./git-observation.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
+import { retainReviewedPatch } from "./reviewed-patches.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import { enforceSendBoundary, modelName } from "./send-boundary.ts";
 import type { NodeServices } from "./services.ts";
@@ -56,7 +57,7 @@ export function createPatchReviewer(services: NodeServices, models: WorkerModelS
       };
       const check = async (signal: AbortSignal): Promise<Patch> => {
         signal.throwIfAborted();
-        const latest = await previewSelectedPatch(services, taskId, request, signal);
+        const latest = await previewSelectedPatch(services, taskId, request, { signal });
         signal.throwIfAborted();
         if (!exists() || latest.status !== "available" || latest.patch !== first.patch) throw new Error("Patch unavailable");
         return latest;
@@ -88,7 +89,8 @@ export function createPatchReviewer(services: NodeServices, models: WorkerModelS
               outcome: "succeeded", evidence: "not-verified", durationMs: Math.max(0, Date.parse(at) - Date.parse(started)),
               patchReview: { version: 1, workId, ...result },
             });
-            appendHostReply(services, { conversationId, blocks: [card], at });
+            const { messageId } = appendHostReply(services, { conversationId, blocks: [card], at });
+            retainReviewedPatch(runtime.db, taskId, messageId, workId, request, first.patch);
             notify(workId, "success");
           } catch {
             const reason = signal.reason instanceof WorkAbort ? signal.reason.cause_ : undefined;

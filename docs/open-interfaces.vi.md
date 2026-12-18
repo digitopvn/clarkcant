@@ -413,6 +413,16 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). Đối chiếu cả `headSha` và `digest` từ lần
   kiểm tra Git mới với hai giá trị của bản đã rà soát. Trạng thái từ `diff-status` đối chiếu với bản sửa
   gốc, có thể cũ hơn bản đã rà soát.
+- Để so sánh với lần rà soát đó, gọi `selected-patch?includeReview=1&sinceReview=<workId>` với
+  nội dung yêu cầu như khi xem bản vá hiện tại. Mã hóa giá trị `workId` từ thẻ nhận xét (1–128 ký tự)
+  cho URL. Trường tùy chọn `sinceReview` trong kết quả xem trước thành công mô tả phiên bản cũ.
+  Cả `available` và `same` đều trả `workId`, `headSha` và `digest` của bản đó. Đối chiếu ba giá trị
+  này với thẻ và các mã bên ngoài với lần kiểm tra hiện tại. Chỉ `available` bên trong có `patch`
+  dạng văn bản thuần (tối đa 32 KiB) ghi những dòng đã đổi trong Git kể từ lần rà soát, không kèm
+  dòng xung quanh. `same` nghĩa là văn bản trong Git giống nhau. Nhận xét cũ vẫn chỉ áp dụng cho
+  phiên bản cũ. Nếu thiếu trường này hoặc bên trong trả `unavailable`, bạn vẫn xem được bản vá
+  bên ngoài nhưng không có so sánh. Nếu bản làm việc thay đổi hoặc mất quyền khi đang đọc, máy
+  chủ không trả bản vá nào.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
