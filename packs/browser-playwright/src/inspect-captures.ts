@@ -93,9 +93,9 @@ async function offlineDecoder(context: BrowserContext) {
 }
 
 // Runs only in the disposable decoder. The source site never sees the image or the comparison.
-async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, pngOnly, verifyMask }: {
+async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, pngOnly, label }: {
   png: string; width: number; height: number; rectangles: Rectangle[]; maxBytes: number; seen: Set<string>; pngOnly: boolean;
-  verifyMask: boolean;
+  label: Rectangle | undefined;
 }) {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -120,6 +120,16 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
   if (!pixels) return { reason: "invalid" } as const;
   const uniform = (data: Uint32Array) => data.every((pixel) => pixel === data[0]);
   if (uniform(pixels)) return { reason: "blank" } as const;
+  if (label) {
+    // A valid DOM label can be painted in its background color. Check inside its text
+    // rectangle before adding any mask, excluding fractional edges and adjacent pixels.
+    const x = Math.ceil(label.x), y = Math.ceil(label.y);
+    const right = Math.floor(label.x + label.width), bottom = Math.floor(label.y + label.height);
+    if (!(x >= 0 && y >= 0 && right > x && bottom > y && right <= width && bottom <= height) ||
+      uniform(new Uint32Array(context.getImageData(x, y, right - x, bottom - y).data.buffer))) {
+      return { reason: "invalid" } as const;
+    }
+  }
   if (rectangles.length) {
     const before = pixels;
     context.globalCompositeOperation = "source-over";
@@ -127,7 +137,7 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
     for (const box of rectangles) context.fillRect(box.x, box.y, box.width, box.height);
     pixels = snapshot();
     if (uniform(pixels)) return { reason: "blank" } as const;
-    if (verifyMask && pixels.every((pixel, index) => pixel === before[index])) return { reason: "invalid" } as const;
+    if (label && pixels.every((pixel, index) => pixel === before[index])) return { reason: "invalid" } as const;
   }
   const hash = await crypto.subtle.digest("SHA-256", pixels);
   const fingerprint = `${width}x${height}:${new Uint8Array(hash).join(",")}`;
@@ -135,7 +145,7 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
 
   // Save the masked PNG before testing WebP. Decoding a candidate overwrites the canvas.
   const fallback = rectangles.length ? await canvas.convertToBlob({ type: "image/png" }) : source;
-  if (verifyMask) {
+  if (label) {
     const decoded = await read(fallback);
     if (!decoded || !pixels.every((pixel, index) => pixel === decoded[index])) return { reason: "invalid" } as const;
   }
@@ -175,15 +185,18 @@ export async function inspectCaptures(
 // A mask edit gets a fresh offline context inside the separate review browser. Never reuse the
 // signed-in browser, decoder state or the previous edit's duplicate set. Attachments require PNG.
 export async function inspectReviewPng(browser: Browser, artifact: InspectionInput, signal: AbortSignal) {
-  const [image] = await inspectBatch([artifact], signal, browser);
+  const [image] = await inspectBatch([artifact], signal, { browser });
   return image;
 }
 
-// The signed-in driver supplies only a rectangle and an in-memory frame. Start an independent
+// The signed-in driver supplies only bounds and an in-memory frame. Start an independent
 // offline decoder and replace only the pixels and digest in the driver's original receipt.
-export async function maskProtectedPng(artifact: BrowserCaptureArtifact, rectangle: Rectangle, signal: AbortSignal) {
-  const mask: BrowserCaptureMask = { sourceDigest: artifact.digest, space: "image-px", rectangles: [rectangle] };
-  const [image] = await inspectBatch([{ ...artifact, mask }], signal, "protected");
+export async function maskProtectedPng(artifact: BrowserCaptureArtifact, region: { line: Rectangle; mask: Rectangle }, signal: AbortSignal) {
+  const { line, mask: bounds } = region;
+  if (!line || !bounds || !(line.x >= bounds.x && line.y >= bounds.y &&
+    line.x + line.width <= bounds.x + bounds.width && line.y + line.height <= bounds.y + bounds.height)) return;
+  const mask: BrowserCaptureMask = { sourceDigest: artifact.digest, space: "image-px", rectangles: [bounds] };
+  const [image] = await inspectBatch([{ ...artifact, mask }], signal, { label: line });
   if (signal.aborted || !image?.ok || image.sourceDigest !== artifact.digest || image.digest === artifact.digest ||
     image.contentType !== "image/png" || image.width !== artifact.width || image.height !== artifact.height ||
     !completePng(Buffer.from(image.bytes), image.width, image.height)) return;
@@ -191,9 +204,10 @@ export async function maskProtectedPng(artifact: BrowserCaptureArtifact, rectang
 }
 
 async function inspectBatch(
-  artifacts: readonly InspectionInput[], signal?: AbortSignal, review?: Browser | "protected",
+  artifacts: readonly InspectionInput[], signal?: AbortSignal, review?: { browser: Browser } | { label: Rectangle },
 ): Promise<BrowserCaptureInspection[]> {
-  const reviewBrowser = review === "protected" ? undefined : review;
+  const reviewBrowser = review && "browser" in review ? review.browser : undefined;
+  const label = review && "label" in review ? review.label : undefined;
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -230,7 +244,7 @@ async function inspectBatch(
       signal?.throwIfAborted();
       const result = await decoder.page.evaluate(inspectPixels, {
         png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
-        pngOnly: !!review, verifyMask: review === "protected",
+        pngOnly: !!review, label,
       });
       signal?.throwIfAborted();
       if ("reason" in result) {

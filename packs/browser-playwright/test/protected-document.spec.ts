@@ -168,9 +168,10 @@ it("keeps the operator's form in a dedicated child and releases only an approved
 it("masks the account before the child releases pixels and keeps it covered after owner Undo", async () => {
   dashboard = () => `<style>
     body { background: #369 }
-    strong { position: absolute; left: 100.25px; top: 80.5px; width: 200px; height: 48px;
-      line-height: 48px; text-align: center; background: red; color: white }
-  </style>${marker}`;
+    strong { position: absolute; left: 0; right: 0; top: 80.5px; line-height: 48px;
+      text-indent: 100.25px; background: red; color: white }
+    aside { position: absolute; left: 340px; top: 80px; width: 32px; height: 48px; background: #369 }
+  </style>${marker}<aside></aside>`;
   const result = await captureInProcess(input({ signInUrl: origin + "/sign-in?operator=test" }), operatorEntry);
   if (!result.ok) throw new Error(result.message);
   const { artifact } = result;
@@ -179,9 +180,17 @@ it("masks the account before the child releases pixels and keeps it covered afte
   try {
     const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
     page.setDefaultTimeout(8_000);
-    // Independently decode the child frame before opening review. Check the whole
-    // fractional marker box and a nearby area that the owner can choose to cover.
-    const pixels = (png?: string) => page.evaluate(async (png) => {
+    // Measure the fixture independently. Every pixel touched by the fractional label must be
+    // covered, without erasing a sibling drawn over the same full-width header.
+    await page.setContent(`<!doctype html>${dashboard(0)}`);
+    const label = await page.locator("strong").evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rect = range.getBoundingClientRect();
+      const x = Math.floor(rect.left), y = Math.floor(rect.top);
+      return { x, y, width: Math.ceil(rect.right) - x, height: Math.ceil(rect.bottom) - y };
+    });
+    const pixels = (png?: string) => page.evaluate(async ({ png, label }) => {
       const canvas = png ? document.createElement("canvas") : document.querySelector("canvas")!;
       const ctx = canvas.getContext("2d")!;
       if (png) {
@@ -195,11 +204,11 @@ it("masks the account before the child releases pixels and keeps it covered afte
       const solid = (data: Uint8ClampedArray, color: number[]) => data.every((v, i) => v === color[i % 4]);
       const neighbor = ctx.getImageData(340, 80, 32, 48).data;
       return {
-        covered: solid(ctx.getImageData(100, 80, 201, 49).data, [0, 0, 0, 255]),
+        covered: solid(ctx.getImageData(label.x, label.y, label.width, label.height).data, [0, 0, 0, 255]),
         unchanged: solid(neighbor, [51, 102, 153, 255]),
         edited: solid(neighbor, [0, 0, 0, 255]),
       };
-    }, png);
+    }, { png, label });
     const expected = { covered: true, unchanged: true, edited: false };
     expect(await pixels(Buffer.from(artifact.bytes).toString("base64"))).toEqual(expected);
     const review = reviewDashboardCapture(page, artifact, {
@@ -305,6 +314,11 @@ for (const [reason, content] of [
   ["duplicate marker", marker + marker],
   ["hidden marker", `<div style="opacity:0">${marker}</div>`],
   ["covered marker", marker + '<div style="position:fixed;inset:0;background:white"></div>'],
+  ["noninteractive overlay", marker + '<div style="position:fixed;inset:0;background:linear-gradient(red,blue);pointer-events:none"></div>'],
+  ["matching text and background", marker + '<style>strong { color:white; background:white }</style><p>Overview</p>'],
+  ["blank text pixels", marker + '<style>strong { color:white; background:linear-gradient(white,white) }</style><p>Overview</p>'],
+  ["backdrop filter", marker + '<div style="position:fixed;inset:0 0 0 220px;backdrop-filter:blur(150px)"></div>'],
+  ["generated overlay", marker + `<style>body::after { content:""; position:fixed; inset:0; pointer-events:none; background:red }</style>`],
   ["partially covered marker", marker + '<div style="position:fixed;inset:0 auto 0 0;width:16px;background:white"></div>'],
   ["transparent text", marker + "<style>strong { color: transparent }</style>"],
   ["fragmented marker", marker + "<style>strong { display:block; width:6em; overflow-wrap:anywhere }</style>"],
@@ -395,8 +409,12 @@ it("refuses a mask that changes the PNG encoding but would change no pixels", as
   expect(reads).toBe(2);
 });
 
-it("discards the frame if the server expires the session, changes the account or moves the label", async () => {
-  for (const stale of [form, marker.replace(name, "Other reader"), "error", marker + "<style>strong { position:relative; left:0.25px }</style>"]) {
+it("discards the frame if the server expires the session or changes, moves or hides the label", async () => {
+  for (const stale of [
+    form, marker.replace(name, "Other reader"), "error",
+    marker + "<style>strong { position:relative; left:0.25px }</style>",
+    marker + "<style>strong { color:white; background:white }</style>",
+  ]) {
     reads = 0;
     dashboard = (read) => read === 3 ? stale : marker;
     expectRefused(await capture(input(), signIn));

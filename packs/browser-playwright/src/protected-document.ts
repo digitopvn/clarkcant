@@ -102,7 +102,7 @@ type LabelRegion = { box: Bounds; line: Bounds; mask: Bounds };
 function monitorLabel(input: Pick<ProtectedDocumentInput,
   "accountSelector" | "expectedAccount" | "signedOutSelector" | "documentUrl"> & { signInPath: string }) {
   const { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath } = input;
-  function measure(): LabelRegion | undefined {
+  function measure(overlay?: Element): LabelRegion | undefined {
     if (location.href !== documentUrl || document.querySelector(signedOutSelector) ||
       document.querySelector('iframe, frame, object, embed, [data-sitekey], input[name*="captcha" i], [autocomplete~="username" i]') ||
       Array.from(document.forms).some((form) => new URL(form.action).pathname === signInPath)) return;
@@ -117,11 +117,13 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
     // copies, reflections or the arbitrary glyph outlines of downloaded fonts.
     if (document.fonts.size || document.fonts.status !== "loaded" || scrollX || scrollY ||
       innerWidth !== 1280 || innerHeight !== 720 || devicePixelRatio !== 1 || visualViewport?.scale !== 1) return;
+    const ink = getComputedStyle(marker).webkitTextFillColor;
+    let background: string | undefined;
     for (let node: Element | null = marker; node; node = node.parentElement) {
       if (!(node instanceof HTMLElement)) return;
       const style = getComputedStyle(node);
-      if (style.filter !== "none" || style.getPropertyValue("-webkit-box-reflect") !== "none" || style.transform !== "none" ||
-        style.scale !== "none" || style.translate !== "none" || style.rotate !== "none" ||
+      if (!background && style.backgroundColor !== "rgba(0, 0, 0, 0)") background = style.backgroundColor;
+      if (style.transform !== "none" || style.scale !== "none" || style.translate !== "none" || style.rotate !== "none" ||
         style.clipPath !== "none" || style.clip !== "auto" || style.maskImage !== "none" || style.opacity !== "1") return;
       for (const paint of [style, getComputedStyle(node, "::first-letter"), getComputedStyle(node, "::first-line")]) {
         if (paint.textShadow !== "none" || paint.webkitTextStrokeWidth !== "0px" ||
@@ -129,8 +131,7 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
           paint.textEmphasisStyle !== "none" || paint.fontSize !== style.fontSize) return;
       }
     }
-    if (!getComputedStyle(marker).webkitTextFillColor.startsWith("rgb(") ||
-      ["::before", "::after"].some((pseudo) => !["none", "normal"].includes(getComputedStyle(marker, pseudo).content))) return;
+    if (!ink.startsWith("rgb(") || ink === background) return;
     const range = document.createRange();
     range.selectNodeContents(marker);
     const boxes = marker.getClientRects(), lines = range.getClientRects();
@@ -144,19 +145,50 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
         if (document.elementFromPoint(x, y) !== marker) return;
       }
     }
-    // Allow for glyph overhang. Keep the exact, unrounded positions for stability checks even
-    // at a viewport edge where two different boxes could produce the same clipped mask.
+
+    // Hit testing skips pointer-events:none. Check the actual text strip against other
+    // fragments, including bare text. Generated boxes and backdrop sampling have no reliable
+    // bounds. Only the driver's temporary overlay for offscreen password fields is exempt.
+    const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let budget = 16384;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (--budget < 0) return;
+      if (node === overlay || node === marker.firstChild) continue;
+      let rects: DOMRectList;
+      if (node instanceof Element) {
+        const style = getComputedStyle(node);
+        if (style.backdropFilter !== "none" || style.mixBlendMode !== "normal" ||
+          style.filter !== "none" || style.getPropertyValue("-webkit-box-reflect") !== "none") return;
+        for (const pseudo of ["::before", "::after"]) {
+          if (!["none", "normal"].includes(getComputedStyle(node, pseudo).content)) return;
+        }
+        if (node.contains(marker)) continue;
+        rects = node.getClientRects();
+      } else {
+        range.selectNodeContents(node);
+        rects = range.getClientRects();
+      }
+      budget -= rects.length;
+      if (budget < 0) return;
+      for (const rect of rects) {
+        if (rect.width > 0 && rect.height > 0 && rect.right > line.left && rect.left < line.right &&
+          rect.bottom > line.top && rect.top < line.bottom) return;
+      }
+    }
+
+    // Allow for glyph overhang without blacking out the rest of a full-width header.
+    // Keep unrounded positions for stability checks even if two masks would round alike.
     const pad = Math.max(line.height, parseFloat(getComputedStyle(marker).fontSize));
-    const x = Math.max(0, box.left - pad), y = Math.max(0, box.top - pad);
+    const x = Math.max(0, line.left - pad), y = Math.max(0, line.top - pad);
     const bounds = ({ x, y, width, height }: DOMRect) => ({ x, y, width, height });
     return {
       box: bounds(box), line: bounds(line),
-      mask: { x, y, width: Math.min(innerWidth, box.right + pad) - x, height: Math.min(innerHeight, box.bottom + pad) - y },
+      mask: { x, y, width: Math.min(innerWidth, line.right + pad) - x, height: Math.min(innerHeight, line.bottom + pad) - y },
     };
   }
 
   const region = measure();
-  const matches = () => !!region && JSON.stringify(region) === JSON.stringify(measure());
+  const matches = (overlay?: Element) => !!region && JSON.stringify(region) === JSON.stringify(measure(overlay));
   // The password overlay is a temporary sibling of <body>. Selectors such as :last-child
   // can displace the label only while it is mounted, between the driver's two layout reads.
   let overlayChecked = !document.querySelector('input[type="password"]');
@@ -165,7 +197,7 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
       observer.disconnect();
       const overlay = record?.addedNodes[0];
       overlayChecked = overlay instanceof Element && overlay.isConnected &&
-        overlay.matches('x-pw-glass[popover="manual"]') && matches() && !document.getAnimations().length;
+        overlay.matches('x-pw-glass[popover="manual"]') && matches(overlay) && !document.getAnimations().length;
     });
     observer.observe(document.documentElement, { childList: true });
   }
@@ -270,7 +302,7 @@ export async function captureProtectedDocumentWithOperator(
         operation: "screenshot", arguments: { kind: "viewport" }, consequential: false,
       }, { approvalGranted: false, captureAllowed: request.captureAllowed });
       if (!capture.ok || !allowed() || !await account.current(true)) return refused();
-      const artifact = await maskProtectedPng(capture.artifact, account.region.mask, signal);
+      const artifact = await maskProtectedPng(capture.artifact, account.region, signal);
       // A stable DOM cannot prove the server still accepts the session. Refresh after the offline
       // work and release only the verified masked frame, never the original or the mask coordinates.
       if (!artifact || !allowed() || !await gate.refresh()) return refused();
