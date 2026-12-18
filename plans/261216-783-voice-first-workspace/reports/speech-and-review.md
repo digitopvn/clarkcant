@@ -60,7 +60,7 @@ Dùng bốn ảnh khác nhau theo thứ tự C, B, D, A. Chọn A, chọn D, b�
 
 ## M4 · Từ ảnh công khai đến README
 
-Chạy `corepack pnpm build`, rồi `node tools/probe-public-readme.mjs mrgoonie/multix-cli --capture-and-undo`. Thử lại với `vitest-dev/vitest`. [Hướng dẫn ba câu nói](voice-capture-and-stop.md) nêu điều kiện và bước kiểm tra ảnh, sắp xếp, đính kèm, tải lại và hoàn tác. Không cần cấp cho tác nhân URL hay tọa độ từng ảnh.
+Kiểm tra `gh auth status` và quyền đọc kho công khai. Nếu máy thiếu Chromium cho Playwright, chạy `corepack pnpm exec playwright install chromium`. Chạy `corepack pnpm build`, rồi `node tools/probe-public-readme.mjs mrgoonie/multix-cli --capture-and-undo`. Thử lại với `vitest-dev/vitest`. [Hướng dẫn ba câu nói](voice-capture-and-stop.md) nêu điều kiện và bước kiểm tra ảnh, sắp xếp, đính kèm, tải lại và hoàn tác. Không cần cấp cho tác nhân URL hay tọa độ từng ảnh.
 
 | Bản | Quan sát |
 | --- | --- |
