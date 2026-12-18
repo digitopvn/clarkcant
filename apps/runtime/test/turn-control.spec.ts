@@ -290,6 +290,43 @@ describe("what is running while a message arrives", () => {
     expect(turn!.running()).toEqual([]);
   });
 
+  it("keeps a stale voice target when its prompt data is withheld and scopes it to one turn of a reused session", async () => {
+    const check = { callTool: { name: "perform_widget_action", params: {} }, reply: "OK" };
+    const adapter = new FakePiAdapter({ script: [check, check, check] });
+    const observed: ({ instanceId: string; current: boolean } | undefined)[] = [];
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: ({ widgetTarget }) => [{
+        name: check.callTool.name, label: "Perform widget action", description: "Perform widget action",
+        parameters: { type: "object", properties: {} },
+        execute: async () => {
+          const target = widgetTarget();
+          observed.push(target && { instanceId: target.instanceId, current: target.current() });
+          return { text: "Checked" };
+        },
+      }],
+    });
+    const input = { conversationId: CONVERSATION, principal: PRINCIPAL, text: "Format this as a percentage" };
+    await turn!.answer({
+      ...input, messageId: "msg_1", channel: "voice", dataAtStart: () => undefined,
+      widgetTarget: { instanceId: "sheet-a", current: () => false },
+    });
+    await turn!.answer({ ...input, messageId: "msg_2" });
+    await turn!.answer({
+      ...input, messageId: "msg_3", channel: "voice",
+      widgetTarget: { instanceId: "sheet-b", current: () => true },
+    });
+
+    const prompts = adapter.promptsFor("fake-session-1");
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).not.toContain("sheet-a");
+    expect(observed).toEqual([
+      { instanceId: "sheet-a", current: false },
+      undefined,
+      { instanceId: "sheet-b", current: true },
+    ]);
+  });
+
   it("sends nothing for start-time data that no longer holds when the turn starts", async () => {
     const adapter = new HangingAdapter({ script: ["Câu trả lời."] });
     const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter });

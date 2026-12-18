@@ -393,7 +393,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
@@ -438,6 +438,7 @@ export async function answerSpokenSentence(
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
     // when the turn starts, after any turn it waited behind, and left out if that widget is no longer focused by then.
     ...(widgetContext === undefined ? {} : { dataAtStart: widgetContext }),
+    ...(widgetTarget && { widgetTarget }),
     // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
     // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.
     channel: "voice",

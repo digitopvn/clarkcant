@@ -38,7 +38,7 @@ import {
   websiteShotEditIntent,
   nowInstant,
 } from "@clarkcant/contracts";
-import { matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
+import { type ModelTurnInput, matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
@@ -248,6 +248,7 @@ export interface VoiceGatewayOptions {
      * no longer focused, or offers nothing Clark can perform, by then. Data about the widget, never guidance.
      */
     widgetContext?: () => string | undefined;
+    widgetTarget?: ModelTurnInput["widgetTarget"];
   }) => Promise<VoiceAnswerResult | undefined>;
   /**
    * Record the user's spoken decision on an operation.
@@ -1856,13 +1857,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const focusedWidgetContext = options.focusedWidgetContext;
       // The focused widget's offered actions, read when the turn starts: only while the same widget is still focused,
       // on a session that is still open, and only for a page that can hand a perform to its frame.
-      const widgetContext =
-        focusedAtSentence === undefined || focusedWidgetContext === undefined
-          ? undefined
-          : (): string | undefined =>
-              performsWidgets && currentSession() && stillFocused(focusedAtSentence)
-                ? focusedWidgetContext({ conversationId: askIn, instanceId: focusedAtSentence.view.instanceId })
-                : undefined;
+      const widgetTarget = focusedAtSentence && {
+        instanceId: focusedAtSentence.view.instanceId,
+        current: () => performsWidgets && currentSession() && stillFocused(focusedAtSentence),
+      };
+      const widgetContext = widgetTarget && focusedWidgetContext
+        ? () => widgetTarget.current()
+          ? focusedWidgetContext({ conversationId: askIn, instanceId: widgetTarget.instanceId })
+          : undefined
+        : undefined;
 
       // The agent path needs an agent. This is the only branch that does, so the check lives here.
       if (answer === undefined) return;
@@ -1983,6 +1986,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             // the node learns at once that nobody can ask a frame rather than waiting on a report that cannot come.
             ...frameSink(),
             ...(widgetContext === undefined ? {} : { widgetContext }),
+            ...(widgetTarget && { widgetTarget }),
           });
           if (reserved !== undefined && !accepted) {
             rejectSelection();

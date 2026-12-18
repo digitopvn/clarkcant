@@ -168,6 +168,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     data?: string;
     /** See `UserMessageInput.dataAtStart`, carried through unchanged: a fixture reads it when it starts answering. */
     dataAtStart?: () => string | undefined;
+    widgetTarget?: ModelTurnInput["widgetTarget"];
     /** The turn's interface language (`ConductorDeps.locale`), for the words a composed surface shows the person. */
     locale: AppIntentLocale;
   }) => Promise<{ block: MessageBlock; text: string } | undefined>;
@@ -255,6 +256,8 @@ export interface ModelTurnInput {
   projectLookupOnly?: true;
   /** Host-only binding for a file-only timer. Recheck on dispatch, even after a queued turn or retry. */
   projectTimer?: { name: string; current: () => boolean };
+  /** Host-only constraint on a focused voice turn. An empty prompt does not release it. */
+  widgetTarget?: { instanceId: string; current: () => boolean };
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
   conversationId: ConversationId;
@@ -474,6 +477,7 @@ export interface UserMessageInput {
    * (`undefined`). Placed and made inert exactly like `data`; a message carrying it is never steered into a running turn.
    */
   dataAtStart?: () => string | undefined;
+  widgetTarget?: ModelTurnInput["widgetTarget"];
   /**
    * Which surface this message came in on: the composer, or a spoken sentence the deterministic
    * matcher and the widget resolver both passed on.
@@ -838,6 +842,7 @@ export async function handleUserMessage(
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
+      ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
       locale,
     });
     if (composed !== undefined) {
@@ -1059,6 +1064,7 @@ async function runModelTurn(
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
+      ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.channelAuthority === undefined ? {} : { channelAuthority: input.channelAuthority }),
