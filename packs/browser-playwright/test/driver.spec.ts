@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
@@ -12,6 +11,7 @@ import { observationIdSchema, type AutomationAction, type Observation } from "@c
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { createDriver } from "../src/driver.ts";
 import type { BrowserCaptureArtifact, BrowserDriver } from "../src/driver.ts";
+import { captureFontScript, captureFontStyle } from "./capture-fixture-font.ts";
 
 /**
  * Browser driver integration tests.
@@ -31,21 +31,11 @@ const PAGE = `<!doctype html>
   <input id="pw" name="password" type="password" aria-label="Password" />
 </body></html>`;
 
-// Use the web app's pinned font at a 9px glyph advance. A flex gap replaces inline whitespace in the
-// platform font, whose fractional text ranges can change when Chromium lays out a full-page screenshot.
-const webAssets = createRequire(new URL("../../../apps/web/package.json", import.meta.url));
-const fixtureFont = readFileSync(
-  webAssets.resolve("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"),
-).toString("base64");
-
 const CAPTURE_PAGE = `<!doctype html>
 <html><head><title>Private page title</title>
-<script>
-  const bytes = Uint8Array.from(atob("${fixtureFont}"), c => c.charCodeAt(0));
-  document.fonts.add(new FontFace("Fixture", bytes.buffer));
-</script>
+${captureFontScript}
 <style>
-  body, button { font: 15px/20px Fixture, monospace; font-kerning: none; font-variant-ligatures: none; text-rendering: geometricPrecision }
+  body, button { ${captureFontStyle} }
   body { margin: 0; height: 1400px; background: #123456 }
   #chart, #end { position: absolute; left: 24px; width: 100px; background: #fb6816 }
   #chart { top: 512px; height: 60px }

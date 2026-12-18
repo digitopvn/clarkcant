@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, vi } from "vitest";
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { capturePng, MAX_CAPTURE_BYTES, readLayout, type BrowserCaptureArtifact } from "../src/capture.ts";
 import { inspectCaptures, inspectReviewPng, type BrowserCaptureMask } from "../src/inspect-captures.ts";
+import { captureFontScript, captureFontStyle } from "./capture-fixture-font.ts";
 
 const { it, settled } = trackedTests(60_000);
 let browser: Browser;
@@ -21,12 +22,17 @@ beforeAll(async () => {
   browser = await chromium.launch();
   decoder = await browser.newPage({ offline: true });
   const page = await browser.newPage({ offline: true, viewport: { width: 600, height: 240 } });
-  await page.setContent(`<!doctype html><style>
+  await page.setContent(`<!doctype html>${captureFontScript}<style>
     body { margin: 0; color: white; background: black }
-    main { height: 200px; background: linear-gradient(35deg, navy, darkred); font: 13px/16px sans-serif }
+    main { height: 200px; background: linear-gradient(35deg, navy, darkred); ${captureFontStyle} }
     footer { height: 40px; width: 300px; background: white }
   </style><main>Text with thin edges · 123456789</main><footer></footer>`);
-  await page.evaluate(async () => { await document.fonts.ready; });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    if (![...document.fonts].some((font) => font.family === "Fixture" && font.status === "loaded")) {
+      throw new Error("The screenshot fixture font did not load");
+    }
+  });
   frame = await capture(page, { kind: "viewport" });
   blank = await capture(page, { kind: "rectangle", space: "viewport-css", x: 0, y: 200, width: 300, height: 40 });
   tiny = await capture(page, { kind: "rectangle", space: "viewport-css", x: 299, y: 200, width: 2, height: 1 });

@@ -54,12 +54,13 @@ async function badgeMark(badge: Locator): Promise<{ content: string; animation: 
   });
 }
 
-/** The node keeps the language choice, and the suite shares one node: put it back for the specs after this one. */
+/** A failed press can leave High selected, with no button for the next attempt. Restore both shared choices. */
 test.afterEach(async ({ request }) => {
-  await request.put(`${GATEWAY}/preferences/experience.language`, {
-    headers: { authorization: `Bearer ${token()}` },
-    data: { value: "vi" },
-  });
+  const headers = { authorization: `Bearer ${token()}` };
+  const thinking = await request.put(`${GATEWAY}/preferences/ai.thinkingLevel`, { headers, data: { value: null } });
+  const language = await request.put(`${GATEWAY}/preferences/experience.language`, { headers, data: { value: "vi" } });
+  await expect(thinking).toBeOK();
+  await expect(language).toBeOK();
 });
 
 test("a stopped task is said once, politely, on a phone with reduced motion, and not again after a reload", async ({
@@ -120,6 +121,18 @@ async function sendCommand(page: Page, text: string): Promise<void> {
   await composer.press("Enter");
 }
 
+async function restoreDefaultThinking(page: Page, confirmation: string): Promise<void> {
+  await sendCommand(page, "/thinking");
+  const again = commandCard(page, "thinking");
+  await expect(again.locator('[data-row-id="high"]')).toHaveAttribute("data-current", "true", { timeout: 20_000 });
+  // Activate the real button without aiming at a card that can still be moving into view.
+  const row = again.locator('[data-row-id="default"]');
+  await row.getByRole("button").press("Enter");
+  await expect(row.locator("[role='status'] .cc-command-status[data-surface-phase='success']")).toContainText(confirmation, {
+    timeout: 10_000,
+  });
+}
+
 test("a command card press is said once from a region that was already there, and a cancelled sign-in is not a failure", async ({
   page,
 }) => {
@@ -143,12 +156,7 @@ test("a command card press is said once from a region that was already there, an
   const overflow = await thinking.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 
-  // Back to the model's default, so the rest of the suite runs as it always has.
-  await sendCommand(page, "/thinking");
-  const again = commandCard(page, "thinking");
-  await expect(again.locator('[data-row-id="high"]')).toHaveAttribute("data-current", "true", { timeout: 20_000 });
-  await again.locator('[data-row-id="default"]').getByRole("button").click();
-  await expect(again.locator('[data-row-id="default"] .cc-command-status')).toContainText("Đã đặt", { timeout: 10_000 });
+  await restoreDefaultThinking(page, "Đã đặt");
 
   await sendCommand(page, "/login");
   const login = commandCard(page, "login");
@@ -191,11 +199,7 @@ test("a command card press in English is said in English", async ({ page }) => {
     timeout: 10_000,
   });
 
-  await sendCommand(page, "/thinking");
-  const again = commandCard(page, "thinking");
-  await expect(again.locator('[data-row-id="high"]')).toHaveAttribute("data-current", "true", { timeout: 20_000 });
-  await again.locator('[data-row-id="default"]').getByRole("button").click();
-  await expect(again.locator('[data-row-id="default"] .cc-command-status')).toContainText("Set.", { timeout: 10_000 });
+  await restoreDefaultThinking(page, "Set.");
 });
 
 test("a press that did not reach the node offers Try again, which presses it again; a refusal offers nothing to repeat", async ({
@@ -239,12 +243,7 @@ test("a press that did not reach the node offers Try again, which presses it aga
   await expect(high.locator("[data-command-retry]")).toHaveCount(0);
   await expect(high.locator(".cc-command-actions .cc-action")).toBeFocused();
 
-  // Back to the model's default, so the rest of the suite runs as it always has.
-  await sendCommand(page, "/thinking");
-  const again = commandCard(page, "thinking");
-  await expect(again.locator('[data-row-id="high"]')).toHaveAttribute("data-current", "true", { timeout: 20_000 });
-  await again.locator('[data-row-id="default"]').getByRole("button").click();
-  await expect(again.locator('[data-row-id="default"] .cc-command-status')).toContainText("Đã đặt", { timeout: 10_000 });
+  await restoreDefaultThinking(page, "Đã đặt");
 });
 
 test("an approval answered in English is said once, and a reload draws the decision without announcing it", async ({
