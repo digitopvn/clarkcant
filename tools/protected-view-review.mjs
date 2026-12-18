@@ -101,9 +101,9 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
   document.title = vi ? "Xem trước ảnh riêng tư" : "Private screenshot preview";
   const labels = {
     title: document.title,
-    instructions: vi ? "Kéo để che thông tin riêng tư hoặc nhập tọa độ theo pixel từ góc trên bên trái."
-      : "Drag to hide private details or enter pixel coordinates from the top left.",
-    size: width + " × " + height + " px  ·  " + maskCount + (vi ? " vùng đã che" : maskCount === 1 ? " mask" : " masks"),
+    instructions: vi ? "Clark đã che nhãn tài khoản. Kiểm tra toàn ảnh. Kéo hoặc nhập tọa độ từ góc trên bên trái để che thêm."
+      : "The account label is covered. Check the whole image. Drag or enter pixel coordinates from the top left to cover more.",
+    size: width + " × " + height + " px  ·  " + maskCount + (vi ? " vùng bạn đã che" : maskCount === 1 ? " mask added by you" : " masks added by you"),
     left: vi ? "Trái (x)" : "Left (x)", top: vi ? "Trên (y)" : "Top (y)",
     wide: vi ? "Chiều rộng" : "Width", tall: vi ? "Chiều cao" : "Height",
     clear: vi ? "Xóa tọa độ" : "Clear", apply: vi ? "Che vùng" : "Add mask",

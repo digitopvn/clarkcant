@@ -1,9 +1,11 @@
 /// <reference lib="dom" />
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { protectedInputsSafe, type BrowserCaptureResult } from "./capture.ts";
+import { protectedInputsSafe, type BrowserCaptureArtifact, type BrowserCaptureResult } from "./capture.ts";
 import { BrowserDriver } from "./driver.ts";
 import { managedProfileDescriptor } from "./index.ts";
+import { maskProtectedPng } from "./inspect-captures.ts";
 import { approved, protectedPage, refused, type ProtectedDocumentInput } from "./protected-process.ts";
 
 export type { ProtectedDocumentInput } from "./protected-process.ts";
@@ -93,26 +95,144 @@ async function load(page: Page, address: string, signal: AbortSignal) {
     response.url() === address && page.url() === address && /^text\/html(?:;|$)/i.test(response.headers()["content-type"] ?? "");
 }
 
-// The marker attests only to what this trusted server rendered. Return a boolean, never account text.
-async function matches(page: Page, input: ProtectedDocumentInput, login: URL) {
-  const { accountSelector, expectedAccount, signedOutSelector, documentUrl } = input;
-  if (page.frames().length !== 1 || page.url() !== documentUrl || !await protectedInputsSafe(page)) return false;
-  return page.evaluate(({ accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath }) => {
+type Bounds = BrowserCaptureArtifact["provenance"]["bounds"];
+type LabelRegion = { box: Bounds; line: Bounds; mask: Bounds };
+
+// The marker attests only to what this trusted server rendered. Its geometry stays in the driver.
+function monitorLabel(input: Pick<ProtectedDocumentInput,
+  "accountSelector" | "expectedAccount" | "signedOutSelector" | "documentUrl"> & { signInPath: string }) {
+  const { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath } = input;
+  function measure(overlay?: Element): LabelRegion | undefined {
     if (location.href !== documentUrl || document.querySelector(signedOutSelector) ||
       document.querySelector('iframe, frame, object, embed, [data-sitekey], input[name*="captcha" i], [autocomplete~="username" i]') ||
-      Array.from(document.forms).some((form) => new URL(form.action).pathname === signInPath)) return false;
+      Array.from(document.forms).some((form) => new URL(form.action).pathname === signInPath)) return;
     const markers = document.querySelectorAll(accountSelector);
     const marker = markers[0];
     if (markers.length !== 1 || !(marker instanceof HTMLElement) ||
       !marker.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
-      marker.innerText.trim() !== expectedAccount || marker.textContent?.trim() !== expectedAccount) return false;
+      marker.innerText.trim() !== expectedAccount || marker.textContent?.trim() !== expectedAccount ||
+      marker.childNodes.length !== 1 || !(marker.firstChild instanceof Text)) return;
+
+    // Require a single plain label. Client rects describe layout, not displaced ink, generated
+    // copies, reflections or the arbitrary glyph outlines of downloaded fonts.
+    if (document.fonts.size || document.fonts.status !== "loaded" || scrollX || scrollY ||
+      innerWidth !== 1280 || innerHeight !== 720 || devicePixelRatio !== 1 || visualViewport?.scale !== 1) return;
+    const ink = getComputedStyle(marker).webkitTextFillColor;
+    let background: string | undefined;
+    for (let node: Element | null = marker; node; node = node.parentElement) {
+      if (!(node instanceof HTMLElement)) return;
+      const style = getComputedStyle(node);
+      if (!background && style.backgroundColor !== "rgba(0, 0, 0, 0)") background = style.backgroundColor;
+      if (style.transform !== "none" || style.scale !== "none" || style.translate !== "none" || style.rotate !== "none" ||
+        style.clipPath !== "none" || style.clip !== "auto" || style.maskImage !== "none" || style.opacity !== "1") return;
+      for (const paint of [style, getComputedStyle(node, "::first-letter"), getComputedStyle(node, "::first-line")]) {
+        if (paint.webkitTextFillColor !== style.webkitTextFillColor ||
+          (paint !== style && paint.backgroundColor !== "rgba(0, 0, 0, 0)" && paint.backgroundColor !== style.backgroundColor) ||
+          paint.textShadow !== "none" || paint.webkitTextStrokeWidth !== "0px" ||
+          parseFloat(paint.letterSpacing) < 0 || parseFloat(paint.wordSpacing) < 0 ||
+          paint.textEmphasisStyle !== "none" || paint.fontSize !== style.fontSize) return;
+      }
+    }
+    if (!ink.startsWith("rgb(") || ink === background) return;
     const range = document.createRange();
     range.selectNodeContents(marker);
-    const box = range.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 &&
-      box.right <= innerWidth && box.bottom <= innerHeight &&
-      marker.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  }, { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath: login.pathname });
+    const boxes = marker.getClientRects(), lines = range.getClientRects();
+    const box = boxes[0], line = lines[0];
+    if (boxes.length !== 1 || lines.length !== 1 || !box || !line ||
+      !(box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+        line.width >= 1 && line.height >= 1 && line.left >= box.left && line.top >= box.top &&
+        line.right <= box.right && line.bottom <= box.bottom)) return;
+    for (const x of [line.left + 0.5, line.left + line.width / 2, line.right - 0.5]) {
+      for (const y of [line.top + 0.5, line.top + line.height / 2, line.bottom - 0.5]) {
+        if (document.elementFromPoint(x, y) !== marker) return;
+      }
+    }
+
+    // Hit testing skips pointer-events:none. Check the actual text strip against other
+    // fragments, including bare text. Generated boxes and backdrop sampling have no reliable
+    // bounds. Only the driver's temporary overlay for offscreen password fields is exempt.
+    const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let budget = 16384;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (--budget < 0) return;
+      if (node === overlay || node === marker.firstChild) continue;
+      let rects: DOMRectList;
+      if (node instanceof Element) {
+        const style = getComputedStyle(node);
+        if (style.backdropFilter !== "none" || style.mixBlendMode !== "normal" ||
+          style.filter !== "none" || style.getPropertyValue("-webkit-box-reflect") !== "none") return;
+        for (const pseudo of ["::before", "::after"]) {
+          if (!["none", "normal"].includes(getComputedStyle(node, pseudo).content)) return;
+        }
+        if (node.contains(marker)) continue;
+        rects = node.getClientRects();
+      } else {
+        range.selectNodeContents(node);
+        rects = range.getClientRects();
+      }
+      budget -= rects.length;
+      if (budget < 0) return;
+      for (const rect of rects) {
+        if (rect.width > 0 && rect.height > 0 && rect.right > line.left && rect.left < line.right &&
+          rect.bottom > line.top && rect.top < line.bottom) return;
+      }
+    }
+
+    // Allow for glyph overhang without blacking out the rest of a full-width header.
+    // Keep unrounded positions for stability checks even if two masks would round alike.
+    const pad = Math.max(line.height, parseFloat(getComputedStyle(marker).fontSize));
+    const x = Math.max(0, line.left - pad), y = Math.max(0, line.top - pad);
+    const bounds = ({ x, y, width, height }: DOMRect) => ({ x, y, width, height });
+    return {
+      box: bounds(box), line: bounds(line),
+      mask: { x, y, width: Math.min(innerWidth, line.right + pad) - x, height: Math.min(innerHeight, line.bottom + pad) - y },
+    };
+  }
+
+  const region = measure();
+  const matches = (overlay?: Element) => !!region && JSON.stringify(region) === JSON.stringify(measure(overlay));
+  // The password overlay is a temporary sibling of <body>. Selectors such as :last-child
+  // can displace the label only while it is mounted, between the driver's two layout reads.
+  let overlayChecked = !document.querySelector('input[type="password"]');
+  if (region && !overlayChecked) {
+    const observer = new MutationObserver(([record]) => {
+      observer.disconnect();
+      const overlay = record?.addedNodes[0];
+      overlayChecked = overlay instanceof Element && overlay.isConnected &&
+        overlay.matches('x-pw-glass[popover="manual"]') && matches(overlay) && !document.getAnimations().length;
+    });
+    observer.observe(document.documentElement, { childList: true });
+  }
+  return (captured: boolean) => (!captured || overlayChecked) && matches() ? region : undefined;
+}
+
+// The main world has scripts disabled, including MutationObserver callbacks. Run the monitor
+// in a private world like the layout observer. Refresh destroys its handle and its measurements.
+async function watchAccount(page: Page, session: CDPSession, input: ProtectedDocumentInput, login: URL) {
+  const { accountSelector, expectedAccount, signedOutSelector, documentUrl } = input;
+  const safe = async () => page.frames().length === 1 && page.url() === documentUrl && await protectedInputsSafe(page);
+  if (!await safe()) return;
+  const { frameTree } = await session.send("Page.getFrameTree");
+  const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id, worldName: "clarkcant-account",
+  });
+  const { result: monitor } = await session.send("Runtime.callFunctionOn", {
+    executionContextId, functionDeclaration: monitorLabel.toString(),
+    arguments: [{ value: { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath: login.pathname } }],
+  });
+  const { objectId } = monitor;
+  if (monitor.type !== "function" || !objectId) return;
+  const read = async (captured: boolean) => {
+    const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
+      objectId, functionDeclaration: "function (captured) { return this(captured); }",
+      arguments: [{ value: captured }], returnByValue: true,
+    });
+    if (exceptionDetails) return;
+    return result.value as LabelRegion | undefined;
+  };
+  const region = await read(false);
+  if (!region) return;
+  return { region, current: async (captured: boolean) => await safe() && isDeepStrictEqual(region, await read(captured)) };
 }
 
 type Operator = (page: Page) => Promise<void>;
@@ -172,17 +292,24 @@ export async function captureProtectedDocumentWithOperator(
       await gate.handback();
       signal.throwIfAborted();
       driver.setHumanTakeover(false);
-      if (!await gate.refresh() || !await matches(page, input, login)) return refused();
+      if (!await gate.refresh()) return refused();
+      const account = await watchAccount(page, session, input, login);
+      if (!account) return refused();
+      const allowed = () => !signal.aborted && request.captureAllowed === true;
       const { observation } = await driver.observe();
-      if (!await matches(page, input, login)) return refused();
+      if (!allowed() || !await account.current(false)) return refused();
       const capture = await driver.captureArtifact({
         targetId: target.targetId, observationId: observation.observationId, leaseEpoch: observation.leaseEpoch,
         actionId: `act_${randomUUID()}`, expectedTargetVersion: driver.targetVersion,
         operation: "screenshot", arguments: { kind: "viewport" }, consequential: false,
       }, { approvalGranted: false, captureAllowed: request.captureAllowed });
-      // A stable DOM cannot prove the server still accepts the session. Recheck before releasing pixels.
-      if (capture.ok && await matches(page, input, login) && await gate.refresh() &&
-        await matches(page, input, login) && !signal.aborted) result = capture;
+      if (!capture.ok || !allowed() || !await account.current(true)) return refused();
+      const artifact = await maskProtectedPng(capture.artifact, account.region, signal);
+      // A stable DOM cannot prove the server still accepts the session. Refresh after the offline
+      // work and release only the verified masked frame, never the original or the mask coordinates.
+      if (!artifact || !allowed() || !await gate.refresh()) return refused();
+      const fresh = await watchAccount(page, session, input, login);
+      if (allowed() && isDeepStrictEqual(account.region, fresh?.region)) result = { ok: true, artifact };
     } finally {
       await driver.close();
     }

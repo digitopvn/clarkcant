@@ -141,7 +141,8 @@ it("releases only the final masked PNG after a trusted share for the displayed c
     await addMask(page);
     expect(await page.locator("#save").count()).toBe(0);
     await page.locator("#undo").press("Enter");
-    await page.getByText("1280 × 720 px  ·  0 masks").waitFor();
+    await page.getByText("1280 × 720 px  ·  0 masks added by you", { exact: true }).waitFor();
+    expect(await page.locator("#instructions").textContent()).toContain("The account label is covered.");
     expect(await share.count()).toBe(0);
 
     await addMask(page);
