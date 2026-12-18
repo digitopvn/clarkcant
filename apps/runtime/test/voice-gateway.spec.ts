@@ -149,12 +149,15 @@ class FakeAdapter implements VoiceProviderAdapter {
     this.spoken.push(text);
   }
 
+  #userUtterance = 0;
+  #userIndex = 0;
+
   /** A transcript fragment the provider would have produced, for either side. */
   emitTranscript(text: string, role: "user" | "assistant" = "assistant", final = false, extra: Partial<VoiceTranscriptFragment> = {}): void {
     this.#onTranscript?.({
       voiceSessionId: "session",
-      utteranceId: role === "user" ? "session:u0" : "session:a0",
-      fragmentIndex: 0,
+      utteranceId: role === "user" ? "session:u" + this.#userUtterance : "session:a0",
+      fragmentIndex: role === "user" ? this.#userIndex++ : 0,
       isFinal: final,
       text,
       role,
@@ -162,6 +165,10 @@ class FakeAdapter implements VoiceProviderAdapter {
       sequence: 0,
       ...extra,
     });
+    if (role === "user" && final) {
+      this.#userUtterance++;
+      this.#userIndex = 0;
+    }
   }
 
   /** Audio the provider would send back, so the socket's forwarding can be asserted. */
@@ -487,19 +494,19 @@ describe("one spoken turn with selected files", () => {
     );
 
     it("never treats a negated suffix as a fresh cancellation after a pause", async () => {
-      gatewayOptions.utteranceSettleMs = 5;
       const { client } = await openLookup("initial");
       const { requests, release } = delayReply();
       try {
         adapter.emitTranscript("Do not", "user");
-        await expect.poll(() => requests).toEqual(["Do not"]);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(requests).toEqual([]);
         adapter.emitTranscript(" cancel Private report.", "user", true);
         release();
         await expect.poll(() => adapter.spoken.length).toBeGreaterThan(0);
-        expect(requests).toEqual(["Do not"]);
+        expect(requests).toEqual(["Do not cancel Private report."]);
         expect(nodeWork().list()).toHaveLength(2);
         sayFor(adapter, "Cancel Private report.");
-        await expect.poll(() => requests).toEqual(["Do not", "Cancel Private report."]);
+        await expect.poll(() => requests).toEqual(["Do not cancel Private report.", "Cancel Private report."]);
       } finally {
         release();
         client.ws.close();
@@ -508,7 +515,6 @@ describe("one spoken turn with selected files", () => {
     });
 
     it("waits for a late negation before dispatching a spoken job name", async () => {
-      gatewayOptions.utteranceSettleMs = 5;
       const { client } = await openLookup("initial");
       const { requests, release } = delayReply();
       try {
@@ -553,7 +559,6 @@ describe("one spoken turn with selected files", () => {
     });
 
     it("waits for a final number, keeps titles private and says the actual outcome once", async () => {
-      gatewayOptions.utteranceSettleMs = 5;
       const { client, questions } = await openLookup("initial");
       sayFor(adapter, "Hủy việc đó đi.");
       await expect.poll(() => adapter.spoken.length).toBe(1);
@@ -740,7 +745,6 @@ describe("one spoken turn with selected files", () => {
   });
 
   function transcriptSource(source: "Live" | "dedicated") {
-    gatewayOptions.utteranceSettleMs = 60_000;
     if (source === "Live") return {
       start: () => adapter.activity({ kind: "start", sample: 0 }),
       transcript: (text: string, final: boolean) => adapter.emitTranscript(text, "user", final),
@@ -932,7 +936,6 @@ describe("one spoken turn with selected files", () => {
   ] as const)(
     "keeps a %s interim folder path private when an unrelated reply lands before %s for %s", async (source, boundary, path) => {
       const { transcript } = transcriptSource(source);
-      if (boundary === "pause") gatewayOptions.utteranceSettleMs = 10;
       const { client, questions } = await openLookup("initial");
       const { requests, release } = delayReply();
       try {
@@ -1608,7 +1611,6 @@ describe("one spoken adjustment for a local photo preview", () => {
     const voiceLiveUtterance: VoiceGatewayOptions["voiceLiveUtterance"] = {};
     context = await startGateway(() => "credential", adapter, {
       now: () => clock,
-      utteranceSettleMs: 5,
       voiceLiveUtterance,
       recognitionContext: async () => { conversationCalls.push("vocabulary"); throw new Error("unexpected project read"); },
       pendingFor: () => { conversationCalls.push("question"); return undefined; },
@@ -1701,7 +1703,6 @@ describe("a spoken website review request", () => {
     const commands: string[] = [];
     context = await startGateway(() => "credential", adapter, {
       voiceLiveUtterance,
-      utteranceSettleMs: 10,
       speechLocale: () => locale,
       resolveAppIntent: ({ text }) => { commands.push(text); return { kind: "none" }; },
       answer: async ({ text, websiteReview }) => {
@@ -2349,7 +2350,6 @@ describe("a live session", () => {
     const adapter = new FakeAdapter();
     const requests: string[] = [];
     context = await startGateway(() => "credential", adapter, {
-      utteranceSettleMs: 10,
       answer: async ({ text }) => {
         requests.push(text);
         return { reply: `answer to ${text}`, recordedMessages: 1 };
@@ -2665,14 +2665,10 @@ describe("a spoken sentence the agent answers", () => {
     expect(adapter.spoken).toEqual([REPLY]);
   });
 
-  it("takes the sentence when the transcription goes quiet, without waiting for the model's turn", async () => {
-    // Measured against a real session: the provider sends the user's sentence once, whole, with no closing
-    // marker, and its marker arrives only when the model's own turn ends - six point eight seconds later in the
-    // probe, with the agent's answer queued behind it.
+  it("keeps a quiet transcript provisional until the provider ends the sentence", async () => {
     const adapter = new FakeAdapter();
     const asked: string[] = [];
     context = await startGateway(() => "credential", adapter, {
-      utteranceSettleMs: 20,
       answer: async ({ text }) => {
         asked.push(text);
         return { reply: REPLY, recordedMessages: 1 };
@@ -2684,6 +2680,10 @@ describe("a spoken sentence the agent answers", () => {
     await client.control("ready");
 
     adapter.emitTranscript("chuyển ba tệp giúp tôi", "user", false);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(asked).toEqual([]);
+    adapter.emitTranscript("", "user", true);
+    adapter.emitTranscript("chuyển ba tệp giúp tôi", "user", true, { utteranceId: "session:u0" });
 
     await client.waitFor(
       (message) => !message.binary && message.control["type"] === "transcript" && message.control["role"] === "assistant",
@@ -2860,7 +2860,6 @@ describe("a spoken sentence the agent answers", () => {
       let release!: () => void;
       const pending = new Promise<void>((resolve) => { release = resolve; });
       const client = await opened({
-        utteranceSettleMs: 60_000,
         answer: async ({ text, commandLimit, onText }) => {
           requests.push({ text, limit: commandLimit });
           forbiddenAtStart.push(commandLimit?.forbidden);
@@ -3020,6 +3019,34 @@ describe("approving a command by voice", () => {
 
   const said = (text: string) => (message: Received): boolean =>
     !message.binary && message.control["type"] === "transcript" && message.control["text"] === text;
+
+  it("skips a missing prefix and an overlong sentence instead of granting approval from their tails", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "decision recorded" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    adapter.emitTranscript("yes", "user", true, { fragmentIndex: 1 });
+    adapter.emitTranscript(" ".repeat(7999), "user");
+    adapter.emitTranscript("yes", "user", true);
+    sayFor(adapter, "không cho phép");
+    await client.waitFor(said("decision recorded"), "the refusal");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "denied", digest: PROPOSAL.digest }]);
+  });
+
+  it("never grants approval from a paused yes before a correction", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "decision recorded" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    adapter.emitTranscript("đồng ý", "user");
+    await client.waitFor(said("đồng ý"), "the provisional reading");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(calls).toEqual([]);
+    adapter.emitTranscript(", à không, đừng chạy.", "user", true);
+    await client.waitFor((message) => asked(message) && !message.binary && String(message.control["text"]).includes("chưa rõ"), "a clarification");
+    expect(calls).toEqual([]);
+    sayFor(adapter, "không cho phép");
+    await client.waitFor(said("decision recorded"), "the refusal");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "denied", digest: PROPOSAL.digest }]);
+  });
 
   it("asks about the operation, and takes a spoken yes as the decision", async () => {
     const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "đã chạy" }));
