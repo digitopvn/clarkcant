@@ -655,12 +655,31 @@ export const selectedPatchRequestSchema = z.strictObject({
 });
 export type SelectedPatchRequest = z.infer<typeof selectedPatchRequestSchema>;
 
+const selectedPatchText = z.string().min(1).max(32 * 1024).refine((text) => new TextEncoder().encode(text).length <= 32 * 1024);
+const reviewedRevision = z.strictObject({
+  workId: z.string().min(1).max(128), headSha: gitObjectIdSchema, digest: digestSchema,
+});
+
+/** The inner identifiers describe the review. The outer preview identifies the current revision. */
+const availableChanges = reviewedRevision.extend({ status: z.literal("available"), patch: selectedPatchText });
+export const changesSinceReviewSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  reviewedRevision.extend({ status: z.literal("same") }),
+  availableChanges,
+]);
+export type ChangesSinceReview = z.infer<typeof changesSinceReviewSchema>;
+
 export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("restored"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
+    sinceReview: availableChanges,
+  }),
   z.strictObject({ status: z.literal("unavailable") }),
   z.strictObject({ status: z.literal("changed") }),
   z.strictObject({
     status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
-    patch: z.string().min(1).max(32 * 1024).refine((text) => new TextEncoder().encode(text).length <= 32 * 1024),
+    patch: selectedPatchText,
+    sinceReview: changesSinceReviewSchema.optional(),
     canReview: z.literal(true).optional(),
   }),
 ]);

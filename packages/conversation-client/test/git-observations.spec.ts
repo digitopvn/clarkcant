@@ -4,12 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   gitObservationBindingSchema, gitObservationResponseSchema, selectedPatchRequestSchema, selectedPatchResponseSchema, selectedPatchReviewSchema,
+  type SelectedPatchResponse,
 } from "@clarkcant/contracts";
 import { GatewayClient, type TimelineMessage } from "../src/api.ts";
 import { renderBlock, type BlockActions } from "../src/blocks.tsx";
 import { GitObservations, GitObservationView } from "../src/git-observations.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
-import { reviewForPreview, usePatchReview, watchPatchReview } from "../src/selected-patch-review.tsx";
+import { reviewForPreview, usePatchReview, watchPatchReview, type PatchReviewActions } from "../src/selected-patch-review.tsx";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { findAll } from "./block-helpers.ts";
 
@@ -73,6 +74,16 @@ function view(
     ...review,
     ...(patch && { patch: { state: patch, toggle: () => { throw new Error("render must not act"); }, compare: null } }),
   }));
+}
+
+function reviewControls(review: PatchReviewActions, patch: SelectedPatchResponse) {
+  let requestReview!: ReturnType<typeof usePatchReview>;
+  function Probe() {
+    requestReview = usePatchReview(summary.taskId, binding, review, patch.status === "available" ? patch : undefined);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  return requestReview;
 }
 
 describe("checking a task’s recorded Git changes", () => {
@@ -319,12 +330,7 @@ describe("inspecting the selected file against its admitted base", () => {
 
     const { draw, requests } = session({ status: "queued", workId: "work_review" });
     const review = draw(completed).action!.review!;
-    let requestReview!: ReturnType<typeof usePatchReview>;
-    function Probe() {
-      requestReview = usePatchReview(summary.taskId, binding, review, patch.status === "available" ? patch : undefined);
-      return null;
-    }
-    renderToStaticMarkup(createElement(Probe));
+    const requestReview = reviewControls(review, patch);
     const controls = { requestReview };
     for (const state of [{ status: "closed" } as const, { status: "pending" } as const, selectedPatchResponseSchema.parse(available)]) {
       expect(view(observed, "en", state, controls)).not.toContain("data-patch-review-request");
@@ -476,6 +482,141 @@ describe("inspecting the selected file against its admitted base", () => {
     tokens: 1234, estimatedCostUsd: 0.0045,
   });
   const reviewed = { ...completed, evidence: "not-verified", patchReview };
+  const earlier = { workId: patchReview.workId, headSha: patchReview.headSha, digest: patchReview.digest };
+  const latest = { ...selected, digest: binding.digest };
+  const checked = gitObservationResponseSchema.parse({ ...committed, canPreviewPatch: true });
+  const preview = { ...available, digest: latest.digest, canReview: true };
+  const changes = { ...earlier, status: "available", patch: "@@ -3 +3 @@\n-Reviewed\n+<script>alert(1)</script>\n" };
+  const original = selectedPatchRequestSchema.parse({ ...latest, headSha: binding.baseSha, digest: `sha256:${"0".repeat(64)}` });
+  const restored = {
+    status: "restored", headSha: original.headSha, digest: original.digest, observedAt: available.observedAt,
+    sinceReview: { ...changes, patch: "@@ -1 +1 @@\n-Reviewed\n+<p>Original</p>\n" },
+  };
+  const checkedOriginal = gitObservationResponseSchema.parse({
+    ...committed, headSha: original.headSha, digest: original.digest, canPreviewPatch: true,
+  });
+
+  it("requests the comparison by encoded review ID without adding anything to the current patch body", async () => {
+    const workId = "work/1?&sinceReview=other";
+    const answer = { ...preview, sinceReview: { ...changes, workId } };
+    const { draw, requests } = session(answer);
+    const open = draw({ ...reviewed, patchReview: { ...patchReview, workId } }).action!.preview!;
+    expect(requests).toHaveLength(0);
+    const signal = new AbortController().signal;
+    expect(await open(summary.taskId, latest, signal, { includeReview: true, sinceReview: workId })).toEqual(answer);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("http://127.0.0.1:8765/tasks/task_code/selected-patch?includeReview=1&sinceReview=work%2F1%3F%26sinceReview%3Dother");
+    expect(await requests[0]!.json()).toEqual(latest);
+    expect(requests[0]!.cache).toBe("no-store");
+    await expect(open(summary.taskId, latest, signal, { includeReview: true })).rejects.toThrow();
+    expect(await open(summary.taskId, latest, signal, { includeReview: true, sinceReview: "another" }))
+      .toEqual({ ...preview, sinceReview: { status: "unavailable" } });
+    for (const wrong of [{ headSha: binding.headSha }, { digest: selected.digest }]) {
+      const client = session({ ...answer, ...wrong }).client;
+      expect(await client.previewSelectedPatch(summary.taskId, latest, signal, { includeReview: true, sinceReview: workId }))
+        .toEqual({ status: "unavailable" });
+    }
+  });
+
+  it("shows a verified reversal with a hide control and no current patch or new review", async () => {
+    const { draw, requests } = session(restored);
+    const actions = draw(reviewed).action!;
+    const patch = await actions.preview!(summary.taskId, original, new AbortController().signal,
+      { includeReview: true, sinceReview: earlier.workId });
+    expect(patch).toEqual(restored);
+    const requestReview = reviewControls(actions.review!, patch);
+    const html = view(checkedOriginal, "en", patch, { patchReview, requestReview });
+    expect(html).toContain('data-patch-review-comparison="stale"');
+    expect(html).toContain('data-selected-patch-close="true" aria-expanded="true">Hide patch</button>');
+    expect(html).toContain('data-selected-patch-status="restored" data-since-review-status="available"');
+    expect(html).toContain('tabindex="0" data-since-review-patch="true" aria-label="Changes since this review"');
+    expect(html).toContain("-Reviewed\n+&lt;p&gt;Original&lt;/p&gt;");
+    expect(html).toContain("The file matched the original commit aaaaaaaaaaaa");
+    expect(html).toContain("There’s no current patch to review.");
+    expect(html).not.toMatch(/data-selected-patch="true"|data-patch-review-request|configured background model/u);
+    expect(view(checkedOriginal, "vi", patch, { patchReview })).toContain("tệp khớp với commit gốc aaaaaaaaaaaa");
+    await requestReview.start();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("never claims a restored file without a requested comparison matching both revisions and the review ID", async () => {
+    const signal = new AbortController().signal;
+    const options = { includeReview: true, sinceReview: earlier.workId } as const;
+    const client = session(restored).client;
+    await expect(client.previewSelectedPatch(summary.taskId, original, signal, { includeReview: true })).rejects.toThrow();
+    for (const wrong of [{ headSha: binding.headSha }, { digest: binding.digest },
+      { sinceReview: { ...restored.sinceReview, workId: "other" } }]) {
+      expect(await session({ ...restored, ...wrong }).client.previewSelectedPatch(summary.taskId, original, signal, options))
+        .toEqual({ status: "unavailable" });
+    }
+    const patch = selectedPatchResponseSchema.parse(restored);
+    for (const html of [
+      view(checkedOriginal, "en", patch), view(checked, "en", patch, { patchReview }),
+      ...[{ workId: "other" }, { headSha: binding.headSha }, { digest: binding.digest },
+        { headSha: original.headSha, digest: original.digest }].map((wrong) =>
+        view(checkedOriginal, "en", patch, { patchReview: { ...patchReview, ...wrong } })),
+    ]) {
+      expect(html).toContain('data-selected-patch-status="unavailable"');
+      expect(html).not.toMatch(/data-since-review|matched the original commit|-Reviewed|data-patch-review-request/u);
+    }
+  });
+
+  it("keeps the literal, scrollable changes since review separate from the full patch and its review action", async () => {
+    const patch = selectedPatchResponseSchema.parse({ ...preview, sinceReview: changes });
+    const { draw, requests } = session({ status: "queued", workId: "work_next" });
+    const requestReview = reviewControls(draw(reviewed).action!.review!, patch);
+    const html = view(checked, "en", patch, { patchReview, requestReview });
+    expect(html).toContain('data-patch-review-comparison="stale"');
+    expect(html).toContain('data-since-review-status="available">Changes since this review');
+    expect(html).toContain('tabindex="0" data-since-review-patch="true" aria-label="Changes since this review"');
+    expect(html).toContain("-Reviewed\n+&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toMatch(/<script|work_review/u);
+    expect(html.indexOf("data-since-review-patch")).toBeLessThan(html.indexOf("Selected file against base"));
+    expect(html).toContain('data-selected-patch="true"');
+    expect(html).toContain("only the current patch against the base commit");
+    expect(html).toContain('aria-disabled="false">Review this patch</button>');
+    expect(view(checked, "vi", patch, { patchReview })).toContain("Thay đổi kể từ lần rà soát này");
+    for (const hidden of [
+      view(checked, "en", patch), view(observed, "en", patch, { patchReview }),
+      view(checked, "en", { status: "closed" }, { patchReview }), view(checked, "en", { status: "pending" }, { patchReview }),
+      view(checked, "en", { status: "changed" }, { patchReview }), view({ status: "idle" }, "en", patch, { patchReview }),
+    ]) expect(hidden).not.toMatch(/data-since-review|-Reviewed/u);
+    expect(requests).toHaveLength(0);
+    await requestReview.start();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("http://127.0.0.1:8765/tasks/task_code/review-selected-patch");
+    expect(await requests[0]!.json()).toEqual(latest);
+  });
+
+  it("keeps the current patch when the old version is missing, expired or belongs to another review or revision", () => {
+    for (const sinceReview of [undefined, { status: "unavailable" }, { ...changes, workId: "other" },
+      { ...changes, digest: binding.digest }, { ...changes, headSha: binding.headSha },
+      { ...earlier, status: "same", workId: "other" }]) {
+      const patch = selectedPatchResponseSchema.parse({ ...preview, sinceReview });
+      const html = view(checked, "en", patch, { patchReview });
+      expect(html).toContain('data-since-review-status="unavailable"');
+      expect(html).toContain('data-selected-patch="true"');
+      expect(html).toContain("Selected file against base");
+      expect(html).not.toMatch(/data-since-review-patch|-Reviewed|still match/u);
+      expect(view(checked, "vi", patch, { patchReview })).toContain("Không thể so sánh với bản đã rà soát");
+    }
+    for (const wrong of [{ headSha: binding.headSha }, { digest: selected.digest }]) {
+      const patch = selectedPatchResponseSchema.parse({ ...preview, ...wrong, sinceReview: changes });
+      expect(view(checked, "en", patch, { patchReview })).not.toMatch(/data-since-review-patch|-Reviewed/u);
+    }
+  });
+
+  it("keeps the findings stale after a HEAD change even when the file contents match", () => {
+    const compared = gitObservationResponseSchema.parse({ ...edited, canPreviewPatch: true });
+    const patch = selectedPatchResponseSchema.parse({ ...available, headSha: binding.headSha, sinceReview: { ...earlier, status: "same" } });
+    const html = view(compared, "en", patch, { patchReview });
+    expect(html).toContain('data-patch-review-comparison="stale"');
+    expect(html).toContain('data-since-review-status="same"');
+    expect(html).toContain("Git shows the same text. The review still applies only to the earlier revision.");
+    expect(html).not.toContain("data-since-review-patch");
+    expect(html).toContain('data-selected-patch="true"');
+    expect(view(compared, "vi", patch, { patchReview })).toContain("Văn bản trong Git vẫn giống nhau. Nhận xét chỉ áp dụng cho phiên bản cũ.");
+  });
 
   it("restores literal, dated findings and reported usage only on the matching host card, without acting", () => {
     const { draw, requests } = session();

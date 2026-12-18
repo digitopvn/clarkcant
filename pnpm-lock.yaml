@@ -707,6 +707,9 @@ importers:
       '@clarkcant/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
 
 packages:
 
