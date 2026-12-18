@@ -5,6 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 
+import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
 /**
  * Attaching files, in a real browser.
  *
@@ -319,44 +321,6 @@ test("speaking about four screenshots stores the corrected order once and preser
       .toEqual([560, 200 + 8 * files.findIndex((file) => file.name === name)]);
   }
 });
-
-type CaptureWindow = Window & { heldVoiceCapture?: Promise<AudioContext> };
-
-async function holdVoiceAudio(page: Page): Promise<(choose: () => Promise<void>) => Promise<void>> {
-  // The provider answers after one second of audio. Pause the real capture clock after the first PCM chunk
-  // so a slow test runner cannot finish the utterance before the last gesture. Leave the socket untouched.
-  await page.addInitScript(() => {
-    const createSource = AudioContext.prototype.createMediaStreamSource;
-    AudioContext.prototype.createMediaStreamSource = function (stream) {
-      const source = createSource.call(this, stream);
-      const overlay = document.querySelector("[data-voice-capture-frames]");
-      if (!overlay) return source;
-      const observer = new MutationObserver(() => {
-        if (Number(overlay.getAttribute("data-voice-capture-frames")) < 1) return;
-        observer.disconnect();
-        (window as CaptureWindow).heldVoiceCapture = this.suspend().then(() => this);
-      });
-      observer.observe(overlay, { attributes: true, attributeFilter: ["data-voice-capture-frames"] });
-      return source;
-    };
-  });
-  return async (choose) => {
-    await expect.poll(() => page.evaluate(async () => (await (window as CaptureWindow).heldVoiceCapture)?.state))
-      .toBe("suspended");
-    try {
-      await choose();
-    } finally {
-      const resumed = await page.evaluate(async () => {
-        const context = await (window as CaptureWindow).heldVoiceCapture;
-        delete (window as CaptureWindow).heldVoiceCapture;
-        if (!context) throw new Error("Voice capture was not suspended");
-        await context.resume();
-        return context.state;
-      });
-      expect(resumed).toBe("running");
-    }
-  };
-}
 
 test("choosing files while speaking keeps only the corrected picks when the pointer finishes elsewhere", async ({ page }) => {
   const whilePaused = await holdVoiceAudio(page);

@@ -2315,11 +2315,19 @@ trực tiếp hay sau một lời “đồng ý”, được đọc lên như l�
 người dùng, với dấu ngoặc kép được vô hiệu hóa và các ký tự điều khiển hướng chữ hay ký tự độ rộng bằng không bị loại
 bỏ. Một lần bấm thất bại trên node được báo là thất bại, bằng ngôn ngữ của người dùng, và phiên vẫn tiếp tục.
 
+Host ghi nhận widget đang được chọn khi nhà cung cấp báo bắt đầu nói. Nếu không có tín hiệu này, host dùng
+thời điểm nhận những từ đầu tiên. Trước khi khớp hành động và khi đến lượt thực hiện, host kiểm tra lại mã
+widget, phiên bản, vùng chọn và các liên kết hành động. Thao tác trực tiếp cần xác nhận bằng lời vẫn giữ đích
+ban đầu. Nếu đích thay đổi, Clark bỏ qua thao tác và đề nghị người dùng chọn lại rồi nói lại yêu cầu. Khi chuyển bộ
+nhận dạng, phần lời đã lưu tạm có thể thuộc nhiều yêu cầu. Nếu có widget được chọn, Clark có thể bỏ qua phần
+đó và đề nghị nói lại cả câu. Khi báo widget đang được chọn, ứng dụng vẫn chỉ gửi `instanceId`. Thẻ phê duyệt
+có quy trình riêng.
+
 Bộ phân giải giọng nói chỉ khớp theo nhãn. Một câu không nói nhãn nào của widget đang mở, như `định dạng chỗ này thành
 phần trăm`, được chuyển cho lượt giọng nói của Clark như mọi câu khác, dù widget cho phép gì. Khi widget đó có hành
 động Clark thực hiện được và trang của phiên đã gửi `widgetPerform: 1`, dữ liệu của lượt còn liệt kê widget và từng
 hành động được cho phép: binding id, nhãn, mô tả và schema input. Danh sách được đọc khi lượt bắt đầu, nên một lượt
-phải chờ sau lượt khác sẽ không nhận được gì nếu trong lúc đó widget đã đóng hoặc một widget khác được chọn. Mô tả chỉ
+phải chờ sau lượt khác sẽ không nhận danh sách này nếu trong lúc đó widget đã đóng, mất tiêu điểm hoặc thay đổi. Mô tả chỉ
 được liệt kê từ đúng thế hệ gói (package generation) mà binding của nó được đặt từ đó, khi thế hệ ấy còn đang chạy:
 `place_widget` ghi thế hệ này vào binding của từng hành động được cho phép (`packageGeneration`), và định nghĩa vẫn
 phải cùng phiên bản và digest của instance, khai báo hành động với đúng nhãn và schema input mà binding đã ghi lại. Một

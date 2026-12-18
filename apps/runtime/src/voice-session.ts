@@ -79,7 +79,7 @@ import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
-import { focusedSemanticView } from "./widget-semantic.ts";
+import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
  * The voice socket.
@@ -726,13 +726,25 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let lastActivity = 0;
     let dispatchedEpoch = 0;
     type ProjectPrompt = ReturnType<typeof currentProjectPrompt>;
+    // A round trip through another widget invalidates a request even if the original is focused again.
+    let focusEpoch = 0;
+    const focusedTarget = () => {
+      if (!options.widgetAction || focusedInstanceId === undefined) return undefined;
+      const target = voiceWidgetTarget(options.services.conductor, focusedInstanceId);
+      return target && { ...target, focusEpoch };
+    };
+    type WidgetTarget = NonNullable<ReturnType<typeof focusedTarget>>;
+    type WidgetPress = { action: VoiceWidgetAction; target: WidgetTarget };
+    const stillFocused = (target: WidgetTarget | undefined) => isDeepStrictEqual(target, focusedTarget());
     type Onset = {
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
       approval: string | undefined;
       questionId: string | undefined;
       intent: string | undefined;
-      widget: VoiceWidgetAction | undefined;
+      widget: WidgetPress | undefined;
+      focus: WidgetTarget | undefined;
+      ambiguousFocus: boolean;
       ambiguousStart: boolean;
       fromShadow?: true;
     };
@@ -757,6 +769,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         questionId: !localApproval && options.answerQuestion && card?.kind === "question" ? card.questionId : undefined,
         intent: waitingIntent,
         widget: waitingWidget,
+        focus: focusedTarget(),
       };
     };
     let promptsAtActivity: ReturnType<typeof promptsNow> | undefined;
@@ -764,6 +777,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // Don't assign them to individual transcripts or use a later prompt to fill the gap.
     let startsWithoutWords = 0;
     let conflictingStarts = 0;
+    let conflictingFocus = 0;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
@@ -817,6 +831,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           prior.intent !== prompts.intent || prior.widget !== prompts.widget || prior.approval !== prompts.approval)) {
           conflictingStarts = startsWithoutWords + 1;
         }
+        if (startsWithoutWords && prior && !isDeepStrictEqual(prior.focus, prompts.focus)) {
+          conflictingFocus = startsWithoutWords + 1;
+        }
         promptsAtActivity = prompts;
         startsWithoutWords++;
         projectAtActivity = lookupPrompt();
@@ -849,6 +866,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const prompts = startsWithoutWords && promptsAtActivity ? promptsAtActivity : promptsNow();
       const ambiguousStart = conflictingStarts > 0;
+      const ambiguousFocus = conflictingFocus > 0;
+      if (conflictingFocus) conflictingFocus--;
       if (conflictingStarts) conflictingStarts--;
       if (startsWithoutWords) startsWithoutWords--;
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
@@ -856,7 +875,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -921,7 +940,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let focusedInstanceId: string | undefined;
     let focusReported = false;
     /** A widget action that is waiting for a spoken yes, when the widget says it needs one. */
-    let waitingWidget: VoiceWidgetAction | undefined;
+    let waitingWidget: WidgetPress | undefined;
     /**
      * Utterances are answered one at a time, in the order they were said.
      *
@@ -1098,6 +1117,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let liveUtterances = 0;
     /** The live reading the recognizer has not delivered yet: what takes over if the recognizer fails mid-sentence. */
     const liveShadow = new LiveShadow();
+    let shadowHeardWithFocus = false;
 
     const unfinished = (): void => {
       forgetReview();
@@ -1121,7 +1141,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       // A buffered Live reading can predate the current card and even the latest dedicated
       // interim. It cannot choose a job, answer a newly opened prompt or approve an action.
+      // The shadow can combine readings from different utterances. It cannot prove which widget was addressed.
       if (onset.fromShadow && !playbackOnly && (waiting || waitingIntent || waitingWidget ||
+        (options.widgetAction && (shadowHeardWithFocus || focusedInstanceId !== undefined || onset.focus)) ||
         (conversationId && options.pendingFor?.(conversationId)) || onset.workQuestionId || isWorkStopRequest(text))) {
         return unfinished();
       }
@@ -1353,18 +1375,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * The utterance is taken from the accumulated fragments, because the adapter closes an utterance
      * with an empty final fragment rather than repeating the text in it.
      */
-    /**
-     * The focused instance's semantic view, built from what this node holds.
-     *
-     * Built on demand rather than kept, so what decides a sentence is the node's current reading of the instance
-     * instead of a description a page sent earlier and may have outgrown. `semanticViewOf` is the same function the
-     * agent's semantic view comes from, so a spoken action and an agent action see one account of the widget; and its
-     * state is read from the same document a typed turn's UI note is (#195), so voice and text describe one screen.
-     */
-    const focusedViewNow = (): SemanticView | undefined =>
-      focusedInstanceId === undefined
-        ? undefined
-        : focusedSemanticView(options.services.conductor, focusedInstanceId);
+    const staleWidget = (say: (text: string) => void): void => {
+      const message = locale() === "en"
+        ? "The widget or selection changed. I didn't run the action. Select it again and repeat your request."
+        : "Tiện ích hoặc vùng chọn đã thay đổi. Mình chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
+      send({ type: "transcript", role: "assistant", text: message, final: true });
+      say(message);
+    };
 
     /**
      * Run a widget action and report what came of it.
@@ -1372,16 +1389,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * One place, shared by the sentence that needs no confirmation and the one that does, so a confirmed action cannot
      * end up on a different route than an unconfirmed one.
      */
-    const runWidgetAction = (action: VoiceWidgetAction, say: (text: string) => void): void => {
+    const runWidgetAction = ({ action, target }: WidgetPress, say: (text: string) => void): void => {
       const run = options.widgetAction;
       const runIn = conversationId;
       if (run === undefined || runIn === undefined) return;
       answerQueue = answerQueue
         .then(async () => {
+          if (!currentSession()) return;
+          if (!stillFocused(target)) return staleWidget(say);
           const outcome = await run({
             conversationId: runIn,
             action,
-            focused: focusedViewNow(),
+            focused: target.view,
             ...frameSink(),
           });
           // The page is told what changed rather than that something changed: it updates the same state a click
@@ -1664,6 +1683,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(said);
           return;
         }
+        if (onset.ambiguousFocus || !isDeepStrictEqual(pendingWidget.target, onset.focus)) return staleWidget(say);
         runWidgetAction(pendingWidget, say);
         return;
       }
@@ -1802,20 +1822,27 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * through the typed tool path. Only with no agent wired is the sentence refused: by naming what the widget offers,
        * or by saying that none is open.
        */
-      let focusedAtSentence: string | undefined;
+      let focusedAtSentence: WidgetTarget | undefined;
+      const stopWork = isWorkStopRequest(text);
       if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
-        const resolved = resolveVoiceWidgetAction({ utterance: text, focused: focusedViewNow(), locale: locale() });
+        const target = onset.focus;
+        const resolved = resolveVoiceWidgetAction({ utterance: text, focused: target?.view, locale: locale() });
+        // “Please stop timer” can name an offered action. Only an unmatched job stop
+        // uses the job's own target checks independently of changes to the widget.
+        if ((resolved.ok || !stopWork) && (onset.ambiguousFocus || !stillFocused(target))) return staleWidget(say);
         if (resolved.ok) {
+          if (!target) return staleWidget(say);
+          const press = { action: resolved.action, target };
           if (resolved.action.requiresApproval) {
             // Asked before anything runs. A widget says which of its actions need a person, and a spoken sentence is
             // not a person deciding.
-            waitingWidget = resolved.action;
+            waitingWidget = press;
             const question = describeVoiceWidgetAction(resolved.action);
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
             return;
           }
-          runWidgetAction(resolved.action, say);
+          runWidgetAction(press, say);
           return;
         }
         // With no agent to answer, the refusal is the answer, whether or not a widget is focused.
@@ -1824,7 +1851,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(resolved.say);
           return;
         }
-        if (resolved.focused) focusedAtSentence = focusedInstanceId;
+        if (resolved.focused && !stopWork) focusedAtSentence = target;
       }
       const focusedWidgetContext = options.focusedWidgetContext;
       // The focused widget's offered actions, read when the turn starts: only while the same widget is still focused,
@@ -1833,8 +1860,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         focusedAtSentence === undefined || focusedWidgetContext === undefined
           ? undefined
           : (): string | undefined =>
-              performsWidgets && !closing && ws.readyState === ws.OPEN && focusedInstanceId === focusedAtSentence
-                ? focusedWidgetContext({ conversationId: askIn, instanceId: focusedAtSentence })
+              performsWidgets && currentSession() && stillFocused(focusedAtSentence)
+                ? focusedWidgetContext({ conversationId: askIn, instanceId: focusedAtSentence.view.instanceId })
                 : undefined;
 
       // The agent path needs an agent. This is the only branch that does, so the check lives here.
@@ -1864,7 +1891,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         : opening || (symbolCollisions.length && !reserved) ? new AbortController() : undefined;
       if (editRun && !check) return;
       checkingSymbol = check ? { controller: check, kind: editRun ? "edit" : "lookup" } : undefined;
-      const workRun = isWorkStopRequest(text) ? "spoken-work:" + randomUUID() : undefined;
+      const workRun = stopWork ? "spoken-work:" + randomUUID() : undefined;
       const stopRequest = workRun ? beginActionRun({ invocationId: workRun, conversationId: askIn }) : undefined;
       if (workRun && !stopRequest) return;
       answerQueue = queueModelAnswer(
@@ -2210,6 +2237,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const named = control["instanceId"];
         const next = typeof named === "string" && named.trim() !== "" ? named : undefined;
         if ((focusReported || review?.utteranceId) && next !== focusedInstanceId) forgetReview();
+        if (next !== focusedInstanceId) focusEpoch++;
         focusReported = true;
         focusedInstanceId = next;
         return;
@@ -2458,6 +2486,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           }
           if (recognizer) {
             // Keep the independent reading for failover without dispatching it as well.
+            if (focusedInstanceId !== undefined && fragment.text.trim()) shadowHeardWithFocus = true;
             liveShadow.hear(fragment);
             return;
           }

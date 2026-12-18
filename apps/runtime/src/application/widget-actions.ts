@@ -121,10 +121,8 @@ function agentActionText(instance: WidgetInstance, label: string, input: Record<
 /**
  * The revision and binding digest a spoken action is checked against, read from the node's own state.
  *
- * A click brings a cursor: the revision it saw, and the digest of the binding it was shown. A spoken sentence brings
- * nothing at all, so there is nothing to trust and nothing to be stale relative to - the node reads what it holds.
- * That is also why this refuses an action the instance no longer announces: the sentence was matched against a view
- * the page sent, and the page's view may be older than the instance.
+ * The voice gateway checks its speech-start snapshot just before a direct press. Read the current cursor
+ * synchronously for the shared invocation path and refuse actions the instance no longer offers.
  */
 export function widgetActionTarget(
   services: Pick<NodeServices, "conductor">,
