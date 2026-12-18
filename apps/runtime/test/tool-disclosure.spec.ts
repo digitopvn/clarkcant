@@ -882,7 +882,17 @@ describe("the model turn applies the plan through the adapter", () => {
     },
   );
 
-  it.each(["Find the project Atlas.", "Tìm thư mục Atlas."])("keeps an explicit local lookup separate from running a command (%s)", async (text) => {
+  it.each(["Find the project Atlas.", "Locate the Atlas project.", "Edit README.md in the Atlas project."])(
+    "a selected image cannot widen a named local project request (%s)", async (text) => {
+      const adapter = new CountingAdapter({ script: ["OK"] });
+      const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
+      await turn!.answer({ ...request, text });
+      expect(adapter.activeToolNames("fake-session-1")).toEqual(["ask_user", "read_attachment", "find_project"]);
+    },
+  );
+
+  it("keeps a separate folder search available with an image", async () => {
+    const text = "Tìm thư mục Atlas.";
     const adapter = new CountingAdapter({ script: ["OK"] });
     const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, attachments, extraTools: imageTools });
     await turn!.answer({ ...request, text });

@@ -72,6 +72,7 @@ import { fitHead } from "./card-text.ts";
 import { workStopTarget } from "./work-stop-target.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
+import { readmePlacement } from "./readme-images-tool.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
@@ -443,7 +444,7 @@ interface Turn {
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
-  projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps };
+  projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps; attachmentIds?: ReadonlySet<string> };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -772,8 +773,12 @@ function flushReasoning(turn: Turn): void {
 }
 
 const PROJECT_LOOKUP_TOOLS = new Set(["find_project", "ask_user", "ask_user_question", "stop_work"]);
+function offeredForLookup(scope: Turn["projectLookups"], name: string): boolean {
+  return PROJECT_LOOKUP_TOOLS.has(name) || (name === "read_attachment" && scope.attachmentIds !== undefined);
+}
+
 const PROJECT_LOOKUP_NOTE =
-  "Use find_project to locate the named project in approved folders. Ask for clarification if needed. " +
+  "Use find_project for a local folder lookup in approved roots. Ask for clarification if needed. " +
   "Even after a match, do not search files, run commands or delegate.";
 
 function bindLookupQuestion(block: Record<string, unknown>): Record<string, unknown> {
@@ -878,7 +883,11 @@ function withActivity(
         if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
           return { text: "Use ask_user_question to clarify the approved folder. Do not request a form." };
         }
-        if (!PROJECT_LOOKUP_TOOLS.has(tool.name)) {
+        if (tool.name === "read_attachment" && (typeof params.attachmentId !== "string" ||
+          !turn.projectLookups.attachmentIds?.has(params.attachmentId))) {
+          return { text: "Only files attached to this project request can be read." };
+        }
+        if (!offeredForLookup(turn.projectLookups, tool.name)) {
           return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
             "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
         }
@@ -1503,7 +1512,7 @@ export async function createModelTurn(options: {
       baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
         (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
     }
-    if (turn.projectLookups.lookupOnly) baseline = turn.registeredTools.filter((name) => PROJECT_LOOKUP_TOOLS.has(name));
+    if (turn.projectLookups.lookupOnly) baseline = turn.registeredTools.filter((name) => offeredForLookup(turn.projectLookups, name));
     if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation");
     const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
@@ -2674,10 +2683,16 @@ export async function createModelTurn(options: {
         // its id, never the newest one: a turn that waited may start after a later message was stored.
         const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
         turn.imageScope = imageToolScope(input.text, turn.channel, refs);
-        // Some surfaces bypass the composer's direct lookup. An exact match authorizes no other
-        // work on this message, even when a provider retries it in a new session.
-        projectLookups.lookupOnly ||= !turn.projectTimer && !turn.imageScope && !input.attached &&
-          refs.length === 0 && localProjectRequest(input.text) === "lookup";
+        // A file or @ reference adds context to a lookup, never permission to search the machine.
+        // Pin the accepted message's file ids before the first provider call, including on fallback.
+        if (!projectLookups.lookupOnly && !turn.projectTimer && turn.imageScope !== "website" &&
+          !(turn.imageScope === "readme" && readmePlacement(input.text)) && localProjectRequest(input.text) === "lookup") {
+          projectLookups.lookupOnly = true;
+          if (input.attached || refs.length) projectLookups.attachmentIds = new Set(refs.map((ref) => ref.attachmentId));
+        }
+        // A recognized lookup can use the selected image as context. Keep an earlier
+        // clarification's restrictions when this message only answers its question.
+        if (projectLookups.attachmentIds) turn.imageScope = undefined;
         attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
         [recap, memoryPart, referencePart] = await Promise.all([
@@ -2754,6 +2769,7 @@ export async function createModelTurn(options: {
       const note = withRecap(
         [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
           projectLookups.lookupOnly ? PROJECT_LOOKUP_NOTE : "",
+          projectLookups.attachmentIds?.size ? "Use only the files attached to this request. For a question about their contents, read those files directly." : "",
           turn.projectTimer ? "The host verified the named local project. Use create_automation with the exact project name from the request and only read and local-write effects. Do not use a path, search, or delegate." : "",
           commandLimit.forbidden ? commandLimitNote() : ""].filter((part) => part !== "").join("\n\n"),
         input.note,

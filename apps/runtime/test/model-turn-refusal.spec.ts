@@ -260,11 +260,13 @@ describe("a named local project request that reaches the model", () => {
   });
 
   it.each([
-    ["voice", "Tìm dự án Atlas trên máy", "Atlas"],
-    ["chat", "Locate the Atlas project", "Atlas"],
-    ["voice", "Find the Tools-for-Teams project.", "Tools-for-Teams"],
-    ["chat", "Locate the North-East-Regional-Analytics-SDK-v2 project.", "North-East-Regional-Analytics-SDK-v2"],
-  ] as const)("blocks a first scan and a scan after a match on a %s provider retry for %s", async (channel, text, project) => {
+    ["chat", "Locate the Atlas project", "Atlas", true],
+    ["voice", "Tìm dự án Atlas trên máy", "Atlas", true],
+    ["voice", "Tìm dự án Atlas trên máy", "Atlas", false],
+    ["chat", "Locate the Atlas project", "Atlas", false],
+    ["voice", "Find the Tools-for-Teams project.", "Tools-for-Teams", false],
+    ["chat", "Locate the North-East-Regional-Analytics-SDK-v2 project.", "North-East-Regional-Analytics-SDK-v2", false],
+  ] as const)("blocks a first scan and a scan after a match on a %s provider retry for %s (%s, attached %s)", async (channel, text, project, attached) => {
     const root = mkdtempSync(join(tmpdir(), "clark-dispatch-"));
     const services = bootNodeServices({ dataDir: join(root, "node"), label: "named lookup" });
     try {
@@ -302,7 +304,7 @@ describe("a named local project request that reaches the model", () => {
           ...[...otherTools, ...recovery].map(tool),
         ],
       });
-      const reply = await turn!.answer({ ...message, channel, text, messageId: "m1", onEvent });
+      const reply = await turn!.answer({ ...message, channel, text, ...(attached && { attached }), messageId: "m1", onEvent });
       expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
       expect(scans).toBe(0);
       expect(adapter.allPrompts()[0]).toContain("Use find_project");
