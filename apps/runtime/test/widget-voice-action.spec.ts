@@ -76,7 +76,8 @@ describe("the final choice in one spoken request", () => {
   });
 
   it.each(["show the month, no thanks", "Xem theo tuần, à không, tháng mười hai",
-    "Show the week, no. What’s on my calendar this month?"])(
+    "Show the week, no. What’s on my calendar this month?", "Đừng xem theo tháng", "Do not switch to week",
+    "Please don’t show the month", "This week, never mind"])(
     "does not revive a choice or guess an unsupported correction in %s", (utterance) => {
       expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toMatchObject({ ok: false, reason: "withdrawn" });
     },
@@ -93,6 +94,7 @@ describe("the final choice in one spoken request", () => {
     ["Show the month — actually, this week", "week"],
     ["Show the week. I mean the month.", "month"],
     ["Đổi khoảng thời gian theo tuần", "week"],
+    ["Cho tôi xem tổng quan theo tháng", "month"],
     ["this week, this week", "week"],
   ])("takes only the unambiguous period in %s", (utterance, period) => {
     for (const label of ["Đổi khoảng thời gian", "Change the period"]) {
@@ -142,7 +144,9 @@ describe("the final choice in one spoken request", () => {
     },
   );
 
-  it.each(["How many days are in a week?", "What’s on my calendar this month?", "How long is a month?"])(
+  it.each(["How many days are in a week?", "What’s on my calendar this month?", "How long is a month?",
+    "Is a week or a month longer?", "Why is this week not a holiday?", "How many days are in a week? Actually, month.",
+    "Có bao nhiêu cuộc họp trong tuần này?", "Tuần này hay tháng này có nhiều việc hơn?"])(
     "leaves an English question about a period to the agent in %s", (utterance) => {
       const focused = view([{ actionBindingId: "period", label: "Change the period" }]);
       expect(resolveVoiceWidgetAction({ utterance, focused })).toEqual({ ok: false, focused: true, say: expect.any(String) });

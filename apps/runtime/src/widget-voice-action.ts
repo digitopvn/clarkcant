@@ -146,35 +146,48 @@ export function resolveVoiceWidgetAction(input: {
   // use “actually” to discard the prohibition, even when a label was already spoken.
   const action = matches[0];
   const retracted = prior.length > 0 && prior.every((choice) => withdrawn(before, choice.label, input.utterance));
-  const direct = action && directChoice(said, action);
-  if (!action || retracted || withdrawn(said, action.label, input.utterance) || (prior.length && !direct)) {
+  const indirect = prior.length && action && !action.args["period"] && !directLabel(said, words(action.label));
+  if (!action || retracted || indirect || withdrawn(said, action.label, input.utterance)) {
     const say = locale === "en"
       ? "I didn't make any changes. Ask again when you're ready."
       : "Mình chưa làm gì. Bạn có thể nói lại khi sẵn sàng.";
     return { ok: false, reason: "withdrawn", focused: true, say };
   }
-  // An unrelated question about a week or month belongs to the ordinary agent turn.
-  if (action.args["period"] && !direct) {
-    return { ok: false, focused: true, say: offeredSay(focused, locale) };
-  }
   return { ok: true, action };
 }
 
-function directChoice(said: string, action: VoiceWidgetAction) {
-  const label = words(action.label);
-  if (said === label) return true;
+function requestWords(said: string) {
   const half = Math.floor(said.length / 2);
   const once = said[half] === " " && said.slice(0, half) === said.slice(half + 1) ? said.slice(0, half) : said;
-  const request = once.replace(/^(?:please|hay|cho (?:toi|minh|tui)) /u, "")
+  return once.replace(/^(?:please|hay|cho (?:toi|minh|tui)) /u, "")
     .replace(/ (?:please|di|nhe|giup (?:toi|minh|tui))$/u, "");
-  if (request === label || request.replace(/^(?:press|click|tap|chon|nhan|bam|dung nut) /u, "") === label) return true;
-  if (!action.args["period"]) return false;
-  let period = request;
+}
+
+function directLabel(said: string, label: string) {
+  const request = requestWords(said);
+  return said === label || request === label || request.replace(/^(?:press|click|tap|chon|nhan|bam|dung nut) /u, "") === label;
+}
+
+// A calendar question must not become a press, even as the first half of a correction.
+// Strip withdrawal words only to recognize the request. The original still decides whether it can run.
+function requestedPeriods(said: string, correcting: boolean) {
+  let request = requestWords(said)
+    .replace(/^(?:dung|khong|khoi|chua|huy|ngung|never|no|not|don t|dont|do not|stop|cancel) /u, "")
+    .replace(/ (?:no thanks|never mind|nevermind|cancel that|scratch that|thoi|huy di|bo qua)$/u, "");
   for (const name of PERIOD_LABELS) {
-    if (request.startsWith(name + " ")) period = request.slice(name.length + 1).replace(/^to /u, "");
+    if (request.startsWith(name + " ")) request = request.slice(name.length + 1).replace(/^to /u, "");
   }
-  return /^(?:(?:show(?: me)?|switch to|change to|view|by) )?(?:(?:this|the) )?(?:week|month)(?: view)?$/u.test(period) ||
-    /^(?:xem )?(?:theo )?(?:thang|tuan)(?: nay)?$/u.test(period);
+  const options = request.split(/ (?:and|or|hay|hoac|va) /u);
+  const periods = new Set<string>();
+  for (const [i, option] of options.entries()) {
+    const en = /^(?:(?:show(?: me)?|switch to|change to|view|by) )?(?:(?:this|the) )?(week|month)(?: view)?$/u.exec(option);
+    const vi = /^(?:xem (?:tong quan )?)?(?:theo (tuan|thang)|(tuan|thang) nay)$/u.exec(option);
+    const name = en?.[1] ?? vi?.[1] ?? vi?.[2] ?? (i || correcting ? option : "");
+    const match = PERIODS.find(({ period, vi }) => name === period || name === vi);
+    if (!match) return [];
+    periods.add(match.period);
+  }
+  return [...periods];
 }
 
 /**
@@ -200,13 +213,9 @@ function choices(said: string, focused: SemanticView, correctingPeriod = false):
     const label = words(action.label);
     const named = has(label);
     if (PERIOD_LABELS.has(label)) {
-      // “tháng” alone can finish “theo tuần hay tháng” or a correction, but “xem tháng mười hai”
-      // on its own still belongs to the agent. Repeated synonyms contribute just one choice.
-      const periodRequest = named || (correctingPeriod && PERIODS.some(({ vi }) => said === vi)) ||
-        PERIODS.some(({ period, vi }) => has(period) || has(`theo ${vi}`) || has(`${vi} nay`));
-      const periods = periodRequest ? PERIODS.filter(({ period, vi }) => has(period) || has(vi)) : [];
+      const periods = requestedPeriods(said, correctingPeriod);
       if (periods.length) {
-        for (const { period } of periods) matches.push({ ...action, args: { period } });
+        for (const period of periods) matches.push({ ...action, args: { period } });
         continue;
       }
     }
