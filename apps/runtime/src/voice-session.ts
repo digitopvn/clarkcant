@@ -1990,6 +1990,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (!photo) send({ type: "ended", recordedMessages });
     };
 
+    const rejectOversizedInput = () => {
+      // Both readings heard the same audio. Neither can establish what the lost words changed.
+      pendingInterim = undefined;
+      abandonLive();
+      void finish();
+      deny("VOICE_INPUT_TOO_LONG", locale() === "en"
+        ? "That request was too long to capture in full. I skipped it. Reopen voice and try a shorter sentence."
+        : "Câu nói quá dài nên mình không nhận được đầy đủ và đã bỏ qua yêu cầu này. Hãy mở lại mic và nói ngắn hơn.");
+    };
+
     // Use the same voice lease and input adapters, with no conversation, vocabulary, playback or
     // fallback. A provider's final is the only boundary. A pause or a partial can still precede a
     // correction, and the normal recognition queue can settle after the preview has gone away.
@@ -2298,6 +2308,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!currentSession()) return;
         // Live can connect and then stop while the recognizer is still opening. The page
         // starts microphone capture on ready and ignores provider states before that.
+        if (state === "failed" && adapter?.inputTooLong) return rejectOversizedInput();
         if (!gatewayReady && (state === "failed" || state === "ended")) return failStartup();
         if (state === "failed" || state === "reconnecting" || state === "ended") {
           forgetReview();
@@ -2454,6 +2465,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           candidate.onStateChange((state) => {
             if (!currentSession()) return;
             if (state === "failed" || state === "ended") {
+              if (state === "failed" && candidate?.inputTooLong) return rejectOversizedInput();
               if (recognizer === candidate) return recognizerLost();
               // A terminal callback can race the continuation of a successful start.
               unavailable = true;

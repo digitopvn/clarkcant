@@ -24,6 +24,8 @@ import type { VoiceActivity } from "./provider.ts";
  * construction, so it does not sit in a field a logger can reach.
  */
 export interface SpeechRecognitionAdapter {
+  /** A rejected input can contain a correction. Do not resume it through another transcript. */
+  readonly inputTooLong?: boolean;
   readonly provider: string;
   readonly model: string;
   readonly capabilities: SpeechRecognitionCapabilities;
