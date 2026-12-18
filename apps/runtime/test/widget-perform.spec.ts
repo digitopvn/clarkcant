@@ -1085,7 +1085,7 @@ describe("pressing a widget and answering its confirmation or approval card out 
     expect(frames.some(skipped)).toBe(true);
   }
 
-  it("presses the focused widget's exact Stop timer label even though the words also name a stop request", async () => {
+  it.each(["Stop timer", "Please stop timer."])("presses the focused timer label for %s even when it resembles a job stop", async (words) => {
     const label = "Stop timer";
     const placed = placeSheet("stopTimer", {
       ...DEFINITION,
@@ -1097,7 +1097,7 @@ describe("pressing a widget and answering its confirmation or approval card out 
       }],
     });
     const { provider, performs, waitFor } = await session(placed, spokenWidgetAction, { status: "done" });
-    provider.hear(label);
+    provider.hear(words);
     await waitFor((frame) => frame["type"] === "widget-action-result", "the timer press");
     expect(performs).toEqual([expect.objectContaining({ instanceId: placed.instanceId, actionBindingId: placed.bindingId, action: "stopTimer", input: {} })]);
     expect(effects()).toEqual([expect.objectContaining({ state: "confirmed" })]);

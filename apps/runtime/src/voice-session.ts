@@ -38,7 +38,7 @@ import {
   websiteShotEditIntent,
   nowInstant,
 } from "@clarkcant/contracts";
-import { matchAppIntent, normaliseIntentText, recordVoiceTranscript } from "@clarkcant/core";
+import { matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
@@ -1823,17 +1823,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * or by saying that none is open.
        */
       let focusedAtSentence: WidgetTarget | undefined;
-      // An exact offered label such as “Stop timer” can name a widget press. A request to
-      // stop a job still uses the job's own target checks, even if the widget changed.
       const stopWork = isWorkStopRequest(text);
-      const widgetStop = stopWork && onset.focus?.view.availableActions.some(
-        ({ label }) => normaliseIntentText(label) === normaliseIntentText(text),
-      );
-      if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length &&
-        options.widgetAction !== undefined && (!stopWork || widgetStop)) {
+      if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const target = onset.focus;
-        if (onset.ambiguousFocus || !stillFocused(target)) return staleWidget(say);
         const resolved = resolveVoiceWidgetAction({ utterance: text, focused: target?.view, locale: locale() });
+        // “Please stop timer” can name an offered action. Only an unmatched job stop
+        // uses the job's own target checks independently of changes to the widget.
+        if ((resolved.ok || !stopWork) && (onset.ambiguousFocus || !stillFocused(target))) return staleWidget(say);
         if (resolved.ok) {
           if (!target) return staleWidget(say);
           const press = { action: resolved.action, target };
@@ -1855,7 +1851,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           say(resolved.say);
           return;
         }
-        if (resolved.focused) focusedAtSentence = target;
+        if (resolved.focused && !stopWork) focusedAtSentence = target;
       }
       const focusedWidgetContext = options.focusedWidgetContext;
       // The focused widget's offered actions, read when the turn starts: only while the same widget is still focused,
