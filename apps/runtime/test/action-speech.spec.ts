@@ -74,6 +74,18 @@ describe("what voice says after a widget action", () => {
     );
   });
 
+  it("distinguishes a host target refusal from a widget's own report", () => {
+    const stale = { code: "WIDGET_TARGET_STALE" };
+    const old = { code: "WIDGET_TARGET_UNSUPPORTED" };
+    const late = { code: "WIDGET_REFUSED", detail: { widgetCode: stale.code } };
+    expect(spokenActionRefusal("Format", stale, "en")).toContain("Check your selection");
+    expect(spokenActionRefusal("Định dạng", stale, "vi")).toContain("kiểm tra vùng chọn");
+    expect(spokenActionRefusal("Format", old, "en")).toContain("Update and reopen");
+    expect(spokenActionRefusal("Định dạng", old, "vi")).toContain("cập nhật và mở lại");
+    expect(spokenActionRefusal("Format", late, "en")).toContain("The widget reports");
+    expect(spokenActionRefusal("Định dạng", late, "vi")).not.toContain("Không có gì bị thay đổi");
+  });
+
   it("is what the voice session says for a refused, started or waiting action", () => {
     // The voice bootstrap has no harness of its own; what is asserted is that it speaks through these sentences.
     const bootstrap = readFileSync(join(import.meta.dirname, "..", "src", "bootstrap", "voice-bootstrap.ts"), "utf8");

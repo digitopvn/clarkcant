@@ -256,6 +256,12 @@ function describePerform(label: string, result: WidgetActionResult): string {
   if (result.detail?.outcome === "uncertain") {
     return `Unknown: ${inertLine(result.message)} (${result.code}). Do not perform it again before the person confirms.`;
   }
+  if (result.code === "WIDGET_REFUSED" && result.detail?.widgetCode === "WIDGET_TARGET_STALE") {
+    return "The widget reports that the target changed. Ask the person to check the result and selection before asking again.";
+  }
+  if (result.code === "WIDGET_TARGET_STALE") {
+    return "The original target could not be verified. Ask the person to reopen the widget if needed, reselect and repeat the request. Nothing was performed.";
+  }
   return `Not performed: ${inertLine(result.message)} (${result.code})${widgetCode}. Nothing was changed.`;
 }
 

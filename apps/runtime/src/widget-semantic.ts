@@ -50,7 +50,7 @@ import {
   readDocumentPage,
 } from "@clarkcant/contracts";
 import { ARTIFACT_VIEWER_KIND, AUDIO, CALENDAR, CAROUSEL, DIAGRAM, DOCUMENT, GALLERY, IMAGE, STATUS_CARD_KIND, TIMELINE, TREE, VIDEO, YOUTUBE } from "@clarkcant/data-canvas";
-import { type WidgetDeps, getActionBinding, getInstance, liveStateOf, semanticViewOf } from "@clarkcant/core";
+import { type WidgetDeps, getActionBinding, getInstance, liveStateOf, readWidgetStateRow, semanticViewOf } from "@clarkcant/core";
 import {
   findCompositionByInstance,
   getDatasetForPrincipal,
@@ -432,11 +432,15 @@ export function voiceWidgetTarget(deps: SemanticDeps, instanceId: string) {
   if (!instance) return undefined;
   const view = focusedSemanticView(deps, instanceId);
   if (!view) return undefined;
+  const proposal = getWidgetSemantic(deps.db, instanceId)?.proposal;
   return {
     view,
     revision: instance.revision,
+    // A saved draft can change action inputs without changing the public summary or instance.
+    stateRevision: readWidgetStateRow(deps.db, instanceId)?.revision ?? 0,
+    selectionRef: proposal?.selectionRef,
     // The spoken summary clips long ids and shows only the first 20 selections.
-    selectedIds: getWidgetSemantic(deps.db, instanceId)?.proposal?.selectedIds,
+    selectedIds: proposal?.selectedIds,
     bindingDigests: view.availableActions.map(({ actionBindingId }) => getActionBinding(deps, actionBindingId)?.bindingDigest),
   };
 }

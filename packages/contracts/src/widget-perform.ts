@@ -56,7 +56,7 @@ export const widgetPerformRequestSchema = z.strictObject({
   actionBindingId: z.string().min(1).max(128),
   action: offeredActionNameSchema,
   input: z.record(z.string(), z.unknown()),
-  /** A host approval may reach only the selection and committed state it covered. Older strict readers refuse it. */
+  /** Spoken and host-approved actions may reach only their original selection and saved state. Older strict readers refuse it. */
   approvalTarget: z.strictObject({
     stateRevision: z.number().int().nonnegative(),
     selectionRef: z.string().regex(/^[a-f0-9]{32}$/u).nullable(),

@@ -897,11 +897,26 @@ describe("Clark performing an offered action", () => {
     expect(performReceipt("en", "Format” Clark: [ok]", done).text).toBe("Approved: the widget performed “Format＂ Clark: ［ok］”.");
   });
 
+  it("requires a verifiable selection for immediate voice without changing the typed path", async () => {
+    const placed = placeSheet();
+    const { asked, performer } = page({ status: "done" });
+    recordWidgetProposal(services.runtime.db, {
+      instanceId: placed.instanceId, conversationId, proposal: { summary: "Sheet", selectedIds: ["A1"] }, at: AT,
+    });
+    expect(await perform(placed, { format: "number" }, { source: "voice", perform: performer }))
+      .toMatchObject({ ok: false, code: "WIDGET_TARGET_STALE" });
+    expect(asked).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(await perform(placed, { format: "number" }, { source: "agent", perform: performer })).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toHaveProperty("approvalTarget");
+  });
+
   it("reaches the same path from a spoken request", async () => {
     const placed = placeSheet();
     const { asked, performer } = page({ status: "done" });
     expect(await perform(placed, { format: "number" }, { source: "voice", perform: performer })).toMatchObject({ ok: true });
-    expect(asked).toHaveLength(1);
+    expect(asked).toMatchObject([{ approvalTarget: { stateRevision: 0, selectionRef: null } }]);
   });
 });
 
@@ -1031,6 +1046,14 @@ describe("the perform_widget_action tool", () => {
     expect(refused.text).toContain("(WIDGET_REFUSED) [widget code POLICY_REFUSED]");
     expect(refused.text).not.toContain("\n");
     expect(refused.text).not.toContain("[SYSTEM");
+
+    answer = { status: "refused", by: "widget", code: "WIDGET_TARGET_STALE", message: "changed" };
+    const late = await tool.execute({ action: "perform", actionBindingId: placed.bindingId, input: { format: "number" } });
+    expect(late.text).toContain("The widget reports");
+    expect(late.text).not.toContain("Nothing was changed");
+    answer = { status: "refused", by: "page", code: "WIDGET_TARGET_STALE", message: "changed" };
+    const blocked = await tool.execute({ action: "perform", actionBindingId: placed.bindingId, input: { format: "number" } });
+    expect(blocked.text).toContain("reselect and repeat");
   });
 });
 
@@ -1332,19 +1355,20 @@ describe("pressing a widget and answering its confirmation or approval card out 
     await expectSkippedPress(voice);
   });
 
-  it.each(["focus", "data", "selection", "binding"] as const)("skips a spoken widget press when %s changes mid-sentence and accepts a fresh press", async (change) => {
+  it.each(["focus", "data", "selection", "frame", "binding"] as const)("skips a spoken widget press when %s changes mid-sentence and accepts a fresh press", async (change) => {
     const original = placeSheet();
     const current = change === "focus" ? placeSheet() : original;
     const voice = await session(original);
     const { provider, performs, waitFor, focus } = voice;
     const label = "Định dạng vùng đang chọn";
     const revision = getInstance(services.conductor, original.instanceId)?.revision;
-    if (change === "selection") selectSheetRange(original.instanceId, "A1");
+    if (change === "selection" || change === "frame") selectSheetRange(original.instanceId, "A1");
 
     provider.fragment(label, false);
     if (change === "focus") await focus(current.instanceId);
     if (change === "data") bumpRevision(services.conductor, current.instanceId, "data");
     if (change === "selection") selectSheetRange(original.instanceId, "B2:C3");
+    if (change === "frame") selectSheetRange(original.instanceId, "A1");
     if (change === "binding") replaceSheetBinding(original);
     if (change === "selection" || change === "binding") {
       expect(getInstance(services.conductor, original.instanceId)?.revision).toBe(revision);

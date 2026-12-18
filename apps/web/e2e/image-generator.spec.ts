@@ -8,6 +8,7 @@ import { expect, test, type APIRequestContext, type FrameLocator, type Page } fr
 
 import { renderImage } from "../../../examples/reference-apps/image-generator/service/png.mjs";
 import { type FakeProvider, startFakeProvider } from "../../../examples/reference-apps/image-generator/test/fake-provider.ts";
+import { holdVoiceAudio } from "./hold-voice-audio.ts";
 
 /**
  * Reference app C, the image generator: a prompt, a job the widget follows, and an image that comes back as an artifact.
@@ -122,6 +123,30 @@ async function reopen(page: Page): Promise<FrameLocator> {
 
 async function imageCount(widget: FrameLocator): Promise<number> {
   return Number((await widget.locator("#root").getAttribute("data-image-count")) ?? "0");
+}
+
+async function widgetUrl(page: Page): Promise<string> {
+  const instanceId = await page.locator(FRAME).last().getAttribute("data-widget-frame");
+  if (!instanceId || !conversationId) throw new Error("the image generator is not open");
+  return `${GATEWAY}/conversations/${conversationId}/widgets/${instanceId}`;
+}
+
+/** Voice reads the saved prompt. Wait for the node to accept the frame's debounced write. */
+async function saveDraft(page: Page, widget: FrameLocator, prompt: string): Promise<number> {
+  const url = `${await widgetUrl(page)}/state`;
+  const saved = page.waitForResponse((response) => response.url() === url && response.request().method() === "POST");
+  await widget.locator("[data-image-prompt]").fill(prompt);
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  const draft = (await response.json()) as { stateRevision: number; state: { prompt: string } };
+  expect(draft.state.prompt).toBe(prompt);
+  return draft.stateRevision;
+}
+
+async function startSpokenRequest(page: Page): Promise<void> {
+  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words: "tạo ảnh" } });
+  expect(scripted.status()).toBe(200);
+  await page.locator('[data-voice-open="true"]').click();
 }
 
 /** Write a prompt and press "Tạo ảnh"; returns the JobRef of the new job, whose panel is the first: newest first. */
@@ -465,12 +490,8 @@ test("Clark and a spoken request start the same job through the widget, which fo
   await expect(widget.locator("[data-image-gallery] figcaption").first()).toContainText("a paper boat on a river");
 
   // Voice: the button's label, said with the widget open, runs the draft prompt kept in its state.
-  await widget.locator("[data-image-prompt]").fill("a snowy mountain at dawn");
-  // The draft is written to widget state after a short pause in typing.
-  await page.waitForTimeout(1_500);
-  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words: "tạo ảnh" } });
-  expect(scripted.status()).toBe(200);
-  await page.locator('[data-voice-open="true"]').click();
+  await saveDraft(page, widget, "a snowy mountain at dawn");
+  await startSpokenRequest(page);
   // Said as a job that started, not as done and not as waiting on an approval.
   await expect(page.getByText("Đã bắt đầu “Tạo ảnh”").first()).toBeVisible({ timeout: 30_000 });
   // The scripted provider hears the same words again every second of capture, so the session ends here.
@@ -498,6 +519,47 @@ test("Clark and a spoken request start the same job through the widget, which fo
     await expect(chips).toHaveCount(left - 1);
   }
 
+  await expectKeyNowhere(page, widget, request);
+});
+
+test("a spoken request cannot start a replacement draft until the person asks again", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const whilePaused = await holdVoiceAudio(page);
+  const widget = await reopen(page);
+  const jobsUrl = `${await widgetUrl(page)}/jobs`;
+  const jobIds = async () => {
+    const response = await request.get(jobsUrl, { headers: auth() });
+    expect(response.ok()).toBe(true);
+    const { jobs } = (await response.json()) as { jobs: { jobId: string }[] };
+    return jobs.map((job) => job.jobId);
+  };
+  const before = await jobIds();
+  const asked = fake().requests.length;
+  const original = await saveDraft(page, widget, "a goldfish in a bowl");
+  const replacement = "a silver fish in a stream";
+  await startSpokenRequest(page);
+  await whilePaused(async () => {
+    await page.locator("[data-voice-minimize]").click();
+    expect(await saveDraft(page, widget, replacement)).toBeGreaterThan(original);
+    await expect(page.locator("[data-voice-transcript]")).toHaveCount(0);
+  });
+
+  // End each session at its first answer, before the fixture repeats the words.
+  const answer = page.locator("[data-voice-transcript-agent]");
+  const first = await answer.textContent({ timeout: 30_000 });
+  await page.locator("[data-voice-end]").click();
+  expect(await jobIds()).toEqual(before);
+  expect(fake().requests).toHaveLength(asked);
+  expect(first).toContain("Tiện ích hoặc vùng chọn đã thay đổi");
+
+  await startSpokenRequest(page);
+  await expect(answer).toContainText("Đã bắt đầu “Tạo ảnh”", { timeout: 30_000 });
+  await page.locator("[data-voice-end]").click();
+  const image = widget.locator("[data-image-item]").filter({ hasText: replacement }).locator("img[data-image-loaded]");
+  await expect(image).toHaveAttribute("src", `data:image/png;base64,${renderImage(replacement).toString("base64")}`, { timeout: 60_000 });
+  expect(await jobIds()).toHaveLength(before.length + 1);
+  expect(fake().requests.slice(asked).filter((entry) => entry.method === "POST")).toHaveLength(1);
+  expectProviderRequestsSigned();
   await expectKeyNowhere(page, widget, request);
 });
 

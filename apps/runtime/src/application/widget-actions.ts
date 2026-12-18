@@ -1305,6 +1305,7 @@ async function invokePerformAction(
   services: WidgetActionServices,
   request: WidgetActionRequest,
   options: WidgetActionOptions,
+  source: "voice" | "agent",
   origin?: TurnOrigin,
 ): Promise<WidgetActionResult> {
   const target = checkPerform(services, request);
@@ -1316,10 +1317,10 @@ async function invokePerformAction(
 
   const now = (): Instant => new Date().toISOString() as Instant;
   const policy = readExecutionPolicy({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
-  const targetDigest = performTarget(services, request.instanceId, checked.instance.revision)?.digest;
+  const observed = performTarget(services, request.instanceId, checked.instance.revision);
   const operationDigest = performDigest({
     conversationId: request.conversationId,
-    ...(targetDigest === undefined ? {} : { targetDigest }),
+    ...(observed && { targetDigest: observed.digest }),
     instanceId: request.instanceId,
     actionBindingId: request.actionBindingId,
     bindingDigest: checked.binding.bindingDigest,
@@ -1337,9 +1338,7 @@ async function invokePerformAction(
     return refusal("POLICY_REFUSED", `${decided.reason}. Nothing was sent to the widget.`, { outcome: "refused" });
   }
   if (decided.kind === "ask") {
-    if (targetDigest === undefined) {
-      return refusal("WIDGET_TARGET_STALE", "This selection cannot be verified. Reopen the widget, select again and repeat the request.", { outcome: "refused" });
-    }
+    if (!observed) return unverifiableSelection();
     // The person chose to be asked: a host-owned card, answered by them alone. Nothing is sent until they approve, and
     // then only to the screen they approve on, if it still shows the widget.
     const at = now();
@@ -1381,7 +1380,7 @@ async function invokePerformAction(
     const locale = preferredAppIntentLocale({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
     const payload: PerformApprovalPayload = {
       kind: "widget-perform",
-      targetDigest,
+      targetDigest: observed.digest,
       instanceId: request.instanceId,
       actionBindingId: request.actionBindingId,
       bindingDigest: checked.binding.bindingDigest,
@@ -1457,7 +1456,13 @@ async function invokePerformAction(
       }),
     };
   }
-  return runPerform(services, request, target, perform, origin, askedBy);
+  // Voice may still see the old selection while a newer one is on its way from the frame.
+  if (source === "voice" && !observed) return unverifiableSelection();
+  return runPerform(services, request, target, perform, origin, askedBy, source === "voice" ? observed?.guard : undefined);
+}
+
+function unverifiableSelection(): WidgetActionResult {
+  return refusal("WIDGET_TARGET_STALE", "This selection cannot be verified. Reopen the widget, select again and repeat the request.", { outcome: "refused" });
 }
 
 /**
@@ -1694,7 +1699,7 @@ export async function invokeWidgetAction(
     if (source === "click") {
       return refusal("NOT_AUTHORIZED", "an action a widget offers to Clark is performed by Clark, not pressed. Nothing was sent.");
     }
-    return invokePerformAction(services, request, options, origin);
+    return invokePerformAction(services, request, options, source, origin);
   }
 
   // Read at the invocation rather than captured, so a mode the user changed applies to the next action they take

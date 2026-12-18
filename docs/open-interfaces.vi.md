@@ -104,7 +104,7 @@ quyết định không có header thì phê duyệt mà không gửi gì, và bi
 và vùng chọn đã báo cho host vẫn giữ nguyên,
 yêu cầu lặp lại khi thẻ còn chờ trả về `202` với `approvalRequired.approvalId` của thẻ đó và `alreadyWaiting: true`.
 Nếu đích thay đổi, cần yêu cầu mới. Nếu đích hiện tại không còn khớp hoặc thẻ cũ chưa có thông tin kiểm tra đích,
-host ghi nhận quyết định duyệt nhưng không trả về `perform`. Yêu cầu `perform` đã duyệt mang `approvalTarget` gồm
+host ghi nhận quyết định duyệt nhưng không trả về `perform`. Yêu cầu `perform` đã duyệt và lệnh `perform` chạy ngay qua giọng nói đều mang `approvalTarget` gồm
 `stateRevision` và mã `selectionRef` do host của frame tạo (null khi chưa báo vùng chọn). Trang phải giữ nguyên
 đối tượng này khi chuyển lệnh sang cửa sổ tách riêng. Nếu phát hiện thay đổi muộn, trang báo `refused` với
 `by: "page"` và `WIDGET_TARGET_STALE` trước khi hỏi frame. Nếu thiếu xác nhận hỗ trợ `actions.approval@1`, host trả về
