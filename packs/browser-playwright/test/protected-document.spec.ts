@@ -422,6 +422,12 @@ it("discards the frame if the server expires the session or changes, moves or hi
   }
 });
 
+for (const pseudo of ["first-line", "first-letter"]) it(`refuses a label hidden by ::${pseudo} on the final read`, async () => {
+  dashboard = (read) => marker + `<style>strong { display:block } ${read === 3 ? `strong::${pseudo} { color:transparent }` : ""}</style>`;
+  expectRefused(await capture(input(), signIn));
+  expect(reads).toBe(3);
+});
+
 it("withholds the child's masked frame when the grant is revoked on the final read", async () => {
   const request = input({ signInUrl: origin + "/sign-in?operator=test" });
   dashboard = (read) => {

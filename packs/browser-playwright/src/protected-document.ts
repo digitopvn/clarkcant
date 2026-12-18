@@ -126,7 +126,9 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
       if (style.transform !== "none" || style.scale !== "none" || style.translate !== "none" || style.rotate !== "none" ||
         style.clipPath !== "none" || style.clip !== "auto" || style.maskImage !== "none" || style.opacity !== "1") return;
       for (const paint of [style, getComputedStyle(node, "::first-letter"), getComputedStyle(node, "::first-line")]) {
-        if (paint.textShadow !== "none" || paint.webkitTextStrokeWidth !== "0px" ||
+        if (paint.webkitTextFillColor !== style.webkitTextFillColor ||
+          (paint !== style && paint.backgroundColor !== "rgba(0, 0, 0, 0)" && paint.backgroundColor !== style.backgroundColor) ||
+          paint.textShadow !== "none" || paint.webkitTextStrokeWidth !== "0px" ||
           parseFloat(paint.letterSpacing) < 0 || parseFloat(paint.wordSpacing) < 0 ||
           paint.textEmphasisStyle !== "none" || paint.fontSize !== style.fontSize) return;
       }
