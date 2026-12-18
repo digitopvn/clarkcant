@@ -200,7 +200,14 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   gặp lỗi, máy chỉ xử lý ngay những câu Live đã chốt. Phần còn dở phải chờ tín hiệu kết thúc
   của chính câu đó. Bản chép dự phòng trong bộ đệm không được trả lời thẻ đang chờ hoặc yêu cầu
   dừng tác vụ. Hãy kiểm tra thẻ rồi trả lời lại. Mã và giá trị băm của đề nghị phê duyệt phải
-  khớp với lúc bắt đầu nói. Cơ chế này không phát hiện được từ mà nhà cung cấp đã nghe sai và chốt.
+  khớp với lúc bắt đầu nói. Khi bạn xác nhận lệnh ứng dụng, thao tác trên widget hoặc trả lời
+  câu hỏi, Clark đối chiếu với câu hỏi lúc bạn bắt đầu nói. Nếu không có tín hiệu bắt đầu,
+  Clark dùng thời điểm nhận được những từ đầu tiên. Nếu câu hỏi đã đổi, hãy xem câu hỏi
+  hiện tại và trả lời lại. Trước khi ghi nhận lựa chọn đã xếp hàng, Clark đối chiếu lại với
+  cuộc trò chuyện. Nếu nhận nhiều tín hiệu bắt đầu nói trước khi có chữ, Clark bỏ qua câu
+  trả lời có thời điểm bắt đầu không rõ. Hãy chờ Clark hỏi xong rồi trả lời lại. Nếu vẫn
+  gặp lỗi, hãy mở phiên thoại mới. Cơ chế này không phát hiện được từ mà nhà cung cấp đã
+  nghe sai và chốt.
 - Mỗi đoạn nhận dạng đầu vào của Gemini Live hoặc bản chép của bộ nhận dạng riêng (kể cả
   phần nối từ phiên trước) có thể dài tối đa 8.000 đơn vị mã UTF-16. Nếu vượt giới hạn này,
   cổng thoại thông thường gửi `denied` với mã `VOICE_INPUT_TOO_LONG` và kết thúc phiên.

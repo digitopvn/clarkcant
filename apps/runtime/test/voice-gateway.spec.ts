@@ -3307,6 +3307,113 @@ describe("answering a question by voice", () => {
     return { adapter, client, calls };
   }
 
+  it.each(["stop", "stop now", "stop generating", "dừng trả lời"])("keeps idle %s on the conversation route when a question closes mid-sentence", async (command) => {
+    const adapter = new FakeAdapter();
+    let present = true;
+    const commands: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => present ? QUESTION : undefined,
+      answerQuestion: async () => { throw new Error("Stop cannot answer the card"); },
+      resolveAppIntent: ({ text }) => {
+        commands.push(text);
+        return { kind: "refused", say: "No running reply." };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    adapter.emitTranscript(command, "user");
+    present = false;
+    adapter.emitTranscript("", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["role"] === "assistant", "stop or stale notice");
+    expect(commands).toEqual([command]);
+  });
+
+  it("skips a queued option if a newer question takes its place before recording", async () => {
+    const adapter = new FakeAdapter();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let current: typeof QUESTION | undefined;
+    const recorded: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => current,
+      answer: async () => {
+        current = QUESTION;
+        await held;
+        return { reply: "Finished", recordedMessages: 0 };
+      },
+      answerQuestion: async ({ questionId }) => {
+        recorded.push(questionId);
+        return { ok: true, message: "đã ghi" };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    try {
+      sayFor(adapter, "triển khai giúp tui");
+      await expect.poll(() => current).toEqual(QUESTION);
+      sayFor(adapter, "production");
+      await client.waitFor((message) => spoken("production")(message) &&
+        !message.binary && message.control["final"] === true, "the queued choice");
+      current = { ...QUESTION, questionId: "q_new" };
+      release();
+      await client.waitFor((message) => spoken("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.")(message) ||
+        spoken("Đã ghi câu trả lời của bạn.")(message), "the first outcome");
+      expect(recorded).toEqual([]);
+
+      sayFor(adapter, "staging");
+      await client.waitFor(spoken("Đã ghi câu trả lời của bạn."), "the fresh answer");
+      expect(recorded).toEqual(["q_new"]);
+    } finally {
+      release();
+    }
+  });
+
+  it("reads and answers the same latest question when two cards have overlapping choices", async () => {
+    const adapter = new FakeAdapter();
+    const latest = { ...QUESTION, questionId: "q_2", voicePrompt: "Chọn máy chủ thứ hai." };
+    let offered = false;
+    const recorded: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => offered ? latest : undefined,
+      answer: async () => {
+        offered = true;
+        return { reply: "", recordedMessages: 2, pendingInteraction: QUESTION };
+      },
+      answerQuestion: async ({ questionId }) => {
+        recorded.push(questionId);
+        return { ok: true, message: "đã ghi" };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "chọn môi trường");
+    const prompt = await client.waitFor((m) => !m.binary && m.control["role"] === "assistant", "spoken question");
+    expect(spoken(latest.voicePrompt)(prompt)).toBe(true);
+    sayFor(adapter, "staging");
+    await client.waitFor(spoken("Đã ghi câu trả lời của bạn."), "the answer to the spoken card");
+    expect(recorded).toEqual(["q_2"]);
+  });
+
+  it("keeps an option already in progress from answering a new question", async () => {
+    const { adapter, client, calls } = await withQuestion();
+    sayFor(adapter, "triển khai giúp tui");
+    adapter.activity({ kind: "start", sample: 16_000 });
+    await client.waitFor(spoken(QUESTION.voicePrompt), "the question read out loud");
+    sayFor(adapter, "production");
+    await client.waitFor(spoken("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại."), "skipped stale choice");
+    expect(calls).toEqual([]);
+
+    sayFor(adapter, "staging");
+    await client.waitFor(spoken("Đã ghi câu trả lời của bạn."), "the new answer");
+    expect(calls).toEqual([{ questionId: "q_1", optionIds: ["staging"] }]);
+  });
+
   it("reads the question out with its own options, and takes a spoken option as the answer", async () => {
     const { adapter, client, calls } = await withQuestion();
 
@@ -3518,6 +3625,31 @@ describe("a spoken command to the application", () => {
     // The token is on the wire, but nothing executable is, and no confirmation has been taken.
     expect(executableFrames(client)).toHaveLength(0);
     expect(confirmed).toHaveLength(0);
+  });
+
+  it("never uses a yes already in progress to confirm an application prompt that appears later", async () => {
+    const adapter = new FakeAdapter();
+    const answers: string[] = [];
+    const client = await opened({
+      resolveAppIntent: () => QUIT_QUESTION,
+      confirmAppIntent: ({ decision }) => {
+        answers.push(decision);
+        return { kind: "refused", say: "Skipped." };
+      },
+    }, adapter);
+
+    say(adapter, "thoát ứng dụng");
+    // The gateway may still be settling previous words when the next sentence starts.
+    adapter.emitTranscript("đồng ý", "user");
+    await client.waitFor((message) => !message.binary && message.control["type"] === "app-intent", "the new question");
+    adapter.emitTranscript("", "user", true);
+    await client.waitFor((message) => !message.binary &&
+      message.control["text"] === "Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.", "skipped stale confirmation");
+    expect(answers).toEqual([]);
+    say(adapter, "không");
+    await client.waitFor((message) => !message.binary && message.control["text"] === "Skipped.", "the fresh answer");
+    expect(answers).toEqual(["denied"]);
+    expect(executableFrames(client)).toEqual([]);
   });
 
   it("turns a spoken yes into the executable decision, and a no into nothing", async () => {
