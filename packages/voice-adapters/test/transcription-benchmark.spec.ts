@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { transcribeVocabulary } from "../src/gemini-transcribe.ts";
-import { parseBenchArgs, pcmFromWav, runAudioRecognizers } from "../src/transcription-benchmark-cli.ts";
+import { GeminiTranscribeLiveAdapter, buildTranscribeSetupMessage, transcribeVocabulary } from "../src/gemini-transcribe.ts";
+import { AUDIO_RECOGNIZERS, RecordingTranscript } from "../src/transcription-benchmark-audio.ts";
+import { checkRecordings, parseBenchArgs, pcmFromWav, runAudioRecognizers } from "../src/transcription-benchmark-cli.ts";
 import { normalizeTranscript } from "../src/transcript-normalizer.ts";
 import {
   benchmarkRecognizer,
@@ -146,6 +147,84 @@ describe("the benchmark command line", () => {
     expect(benchmarkRecognizer(small, "good-audio").raw.exactUtteranceRate).toBe(1);
     expect(lines.join("")).toContain("good: finalization after end of audio");
     expect(lines.join("")).toContain("broken: failed after 1 of 2 recordings, not scored: socket closed");
+  });
+});
+
+describe("recognizing complete recordings", () => {
+  it("uses the reported model for each dedicated adapter and keeps the existing default", () => {
+    const [defaultId] = parseBenchArgs(["--audio", "recordings.json"]).recognizers;
+    for (const [id, model] of [[defaultId!, "gemini-3.5-transcribe-live"], ["gemini-transcribe-live-1", "gemini-transcribe-live-1"]] as const) {
+      const entry = AUDIO_RECOGNIZERS[id]!;
+      const adapter = entry.create(new RecordingTranscript());
+      expect(entry.model).toBe(model);
+      expect(adapter).toBeInstanceOf(GeminiTranscribeLiveAdapter);
+      expect(adapter).toMatchObject({ model });
+      expect(buildTranscribeSetupMessage({ model: entry.model, vocabulary: [] })).toMatchObject({ setup: { model: `models/${model}` } });
+    }
+  });
+
+  it("waits beyond the quiet interval for a provider final and the last correction", () => {
+    const turn = new RecordingTranscript();
+    expect(turn.result(1000, 1000, 3000)).toBeUndefined();
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 3100);
+    turn.utterance({ text: "à không", isFinal: false }, 3400);
+    expect(turn.result(1000, 1000, 5000)).toBeUndefined();
+    turn.utterance({ text: "à không, dev", isFinal: true, settledBy: "provider" }, 5200);
+    expect(turn.result(1000, 1000, 6699)).toBeUndefined();
+    expect(turn.result(1000, 1000, 6700)).toEqual({ text: "main à không, dev", finalizeMs: 4200 });
+  });
+
+  it("only reports zero after a real final during the recording", () => {
+    const turn = new RecordingTranscript();
+    turn.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 900);
+    expect(turn.result(1000, 1000, 2499)).toBeUndefined();
+    expect(turn.result(1000, 1000, 2500)).toEqual({ text: "dev", finalizeMs: 0 });
+  });
+
+  it("counts Live user deltas once, accepts an empty closing marker and excludes trailing silence from the audio length", () => {
+    const turn = new RecordingTranscript();
+    turn.fragment({ role: "user", text: "get", isFinal: false }, 400);
+    turn.fragment({ role: "user", text: "UserID", isFinal: false }, 700);
+    turn.fragment({ role: "assistant", text: "OK", isFinal: true }, 920);
+    expect(turn.result(1000, 2000, 4000)).toBeUndefined();
+    turn.fragment({ role: "user", text: "", isFinal: true }, 4100);
+    expect(turn.result(1000, 2000, 5600)).toEqual({ text: "getUserID", finalizeMs: 3100 });
+    turn.fragment({ role: "user", text: "wait", isFinal: false }, 5800);
+    expect(() => turn.result(1000, 2000, 17000)).toThrow("timed out");
+  });
+
+  it("refuses silence, unfinished interims, empty finals and session-end carries", () => {
+    const turn = new RecordingTranscript();
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+    turn.utterance({ text: "unfinished", isFinal: false }, 1500);
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+    for (const value of [{ text: " ", settledBy: "provider" }, { text: "unfinished", settledBy: "session-end" }] as const) {
+      const incomplete = new RecordingTranscript();
+      incomplete.utterance({ ...value, isFinal: true }, 2000);
+      expect(() => incomplete.result(1000, 1000, 4000)).toThrow("provider final");
+    }
+  });
+
+  it("does not accept an interrupted session or a final that could not settle within the deadline", () => {
+    for (const state of ["failed", "reconnecting", "ended"] as const) {
+      const turn = new RecordingTranscript();
+      turn.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 2000);
+      turn.state(state);
+      turn.state("listening");
+      expect(() => turn.result(1000, 1000, 4000)).toThrow("interrupted");
+    }
+    const late = new RecordingTranscript();
+    late.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 15999);
+    expect(() => late.result(1000, 1000, 18000)).toThrow("timed out");
+  });
+
+  it("rejects empty and duplicate recordings and stale score rows before using provider quota", () => {
+    const recording = { utterance: corpus.utterances[0]!, pcm: new Uint8Array(2) };
+    expect(() => checkRecordings(["live"], [], corpus)).toThrow("needs a recording");
+    expect(() => checkRecordings(["live"], [recording, recording], corpus)).toThrow("duplicate recording");
+    expect(() => checkRecordings(["live"], [{ ...recording, pcm: new Uint8Array() }], corpus)).toThrow("PCM");
+    const previous = { ...corpus.utterances[1]!, recognizers: { "live-audio": "previous" } };
+    expect(() => checkRecordings(["live"], [recording], { ...corpus, utterances: [recording.utterance, previous] })).toThrow("already contains");
   });
 });
 

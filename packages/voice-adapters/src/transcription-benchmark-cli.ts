@@ -3,8 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { GeminiLiveAdapter } from "./gemini-live.ts";
-import { GeminiTranscribeLiveAdapter } from "./gemini-transcribe.ts";
+import { AUDIO_RECOGNIZERS, recognizeRecording } from "./transcription-benchmark-audio.ts";
 import {
   type BenchmarkCorpus,
   type CorpusUtterance,
@@ -26,8 +25,8 @@ import {
  *     Recognizes real recordings with each named recognizer first, then scores them, as `<id>-audio`, side by side
  *     with each other and the corpus outputs in one table. The manifest
  *     is `{ "entries": [{ "id": "u001", "wav": "u001.wav" }] }`, paths relative to the manifest, each a PCM16 16 kHz
- *     mono WAV of the corpus utterance with that id. Recognizers: `gemini-transcribe-live` (dedicated, with the
- *     corpus vocabulary, and the default) and `gemini-live` (the conversational baseline's input transcription). The
+ *     mono WAV of the corpus utterance with that id. Recognizers: `gemini-transcribe-live` (3.5, the default) and
+ *     `gemini-transcribe-live-1` (both dedicated, with corpus vocabulary), or `gemini-live` (conversational). The
  *     key is read from GEMINI_API_KEY and never printed; without one the run stops and says which gate is missing.
  *     A recognizer that fails is named with its error and left out of the table, the ones that completed are still
  *     scored, and the run exits 1. The run exits 3 instead when a completed recognizer came back with a session term the
@@ -46,53 +45,6 @@ import {
  */
 
 const DEFAULT_CORPUS = resolve(dirname(fileURLToPath(import.meta.url)), "../bench/vi-en-coding-corpus.json");
-const PCM_BYTES_PER_SECOND = 32_000;
-
-type AudioRecognizer = (pcm: Uint8Array, apiKey: string, corpus: BenchmarkCorpus) => Promise<{ text: string; finalizeMs: number; firstInterimMs?: number }>;
-
-const AUDIO_RECOGNIZERS: Record<string, AudioRecognizer> = {
-  "gemini-transcribe-live": async (pcm, apiKey, corpus) => {
-    const recognizer = new GeminiTranscribeLiveAdapter();
-    const finals: string[] = [];
-    let firstInterimMs: number | undefined;
-    const started = performance.now();
-    let lastFinalAt = started;
-    recognizer.onUtterance((utterance) => {
-      if (!utterance.isFinal) {
-        firstInterimMs ??= performance.now() - started;
-        return;
-      }
-      finals.push(utterance.text.trim());
-      lastFinalAt = performance.now();
-    });
-    await recognizer.start({ sessionId: "bench", tokenProvider: async () => apiKey, context: corpusContext(corpus) });
-    const audioEnd = await streamRealtime(pcm, (frame) => recognizer.sendAudio(frame));
-    recognizer.endAudio();
-    await quietFor(() => Math.max(lastFinalAt, audioEnd), 1500, 15_000);
-    await recognizer.stop();
-    return { text: finals.join(" ").trim(), finalizeMs: Math.max(0, lastFinalAt - audioEnd), ...(firstInterimMs === undefined ? {} : { firstInterimMs }) };
-  },
-  "gemini-live": async (pcm, apiKey) => {
-    const adapter = new GeminiLiveAdapter({ systemInstruction: "Stay silent. Do not answer." });
-    let text = "";
-    let firstInterimMs: number | undefined;
-    const started = performance.now();
-    let lastAt = started;
-    adapter.onTranscript((fragment) => {
-      if (fragment.role !== "user") return;
-      if (fragment.text !== "") firstInterimMs ??= performance.now() - started;
-      text += fragment.text;
-      lastAt = performance.now();
-    });
-    await adapter.connect({ sessionId: "bench", tokenProvider: async () => apiKey });
-    const audioEnd = await streamRealtime(pcm, (frame) => adapter.sendAudio(frame));
-    // The live model ends a turn on silence, so silence is what it is sent.
-    const silenceEnd = await streamRealtime(new Uint8Array(PCM_BYTES_PER_SECOND), (frame) => adapter.sendAudio(frame));
-    await quietFor(() => Math.max(lastAt, silenceEnd), 1500, 15_000);
-    await adapter.disconnect();
-    return { text: text.trim(), finalizeMs: Math.max(0, lastAt - audioEnd), ...(firstInterimMs === undefined ? {} : { firstInterimMs }) };
-  },
-};
 
 export interface BenchArguments {
   corpus?: string;
@@ -133,7 +85,7 @@ async function main(): Promise<number> {
   let failed: RecognizerFailure[] = [];
 
   if (args.audio !== undefined) {
-    const unknown = args.recognizers.filter((id) => AUDIO_RECOGNIZERS[id] === undefined);
+    const unknown = args.recognizers.filter((id) => !Object.hasOwn(AUDIO_RECOGNIZERS, id));
     if (unknown.length > 0) {
       process.stderr.write(`unknown recognizer ${unknown.join(", ")}; known: ${Object.keys(AUDIO_RECOGNIZERS).join(", ")}\n`);
       return 1;
@@ -152,7 +104,9 @@ async function main(): Promise<number> {
       if (utterance === undefined) throw new Error(`manifest names ${entry.id}, which is not in the corpus`);
       return { utterance, pcm: pcmFromWav(readFileSync(resolve(dirname(manifestPath), entry.wav))) };
     });
-    failed = await runAudioRecognizers(args.recognizers, recordings, (id, pcm) => AUDIO_RECOGNIZERS[id]!(pcm, apiKey, corpus), (line) => process.stdout.write(line));
+    checkRecordings(args.recognizers, recordings, corpus);
+    for (const id of args.recognizers) process.stdout.write(`${id}: model ${AUDIO_RECOGNIZERS[id]!.model}\n`);
+    failed = await runAudioRecognizers(args.recognizers, recordings, (id, pcm) => recognizeRecording(id, pcm, apiKey, corpus), (line) => process.stdout.write(line));
     process.stdout.write("\n");
   }
 
@@ -202,7 +156,8 @@ export async function runAudioRecognizers(
     try {
       for (const { utterance, pcm } of recordings) {
         const heard = await recognize(id, pcm);
-        heardBy.set(utterance, heard.text === "" ? "(nothing recognized)" : heard.text);
+        if (!heard.text.trim()) throw new Error("empty transcript");
+        heardBy.set(utterance, heard.text);
         latencies.push(heard.finalizeMs);
       }
     } catch (cause) {
@@ -219,20 +174,23 @@ export async function runAudioRecognizers(
   return failed;
 }
 
-/** Send audio at the speed it was spoken, in 100 ms frames, so a live recognizer sees what a microphone gives it. */
-async function streamRealtime(pcm: Uint8Array, send: (frame: Uint8Array) => void): Promise<number> {
-  const frame = PCM_BYTES_PER_SECOND / 10;
-  for (let at = 0; at < pcm.byteLength; at += frame) {
-    send(pcm.subarray(at, at + frame));
-    await new Promise((resolveFrame) => setTimeout(resolveFrame, 100));
+/** Each score and latency must come from the same set of recordings, without stale or overwritten entries. */
+export function checkRecordings(
+  ids: readonly string[],
+  recordings: ReadonlyArray<{ utterance: CorpusUtterance; pcm: Uint8Array }>,
+  corpus: BenchmarkCorpus,
+): void {
+  if (!recordings.length) throw new Error("the manifest needs a recording");
+  const seen = new Set<string>();
+  for (const { utterance, pcm } of recordings) {
+    if (seen.has(utterance.id)) throw new Error(`duplicate recording for ${utterance.id}`);
+    if (!pcm.byteLength || pcm.byteLength % 2 !== 0) throw new Error(`missing or incomplete PCM samples for ${utterance.id}`);
+    seen.add(utterance.id);
   }
-  return performance.now();
-}
-
-async function quietFor(last: () => number, quietMs: number, limitMs: number): Promise<void> {
-  const started = performance.now();
-  while (performance.now() - last() < quietMs && performance.now() - started < limitMs) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  for (const id of ids) {
+    if (corpus.utterances.some((item) => Object.hasOwn(item.recognizers, `${id}-audio`))) {
+      throw new Error(`the corpus already contains results for ${id}-audio`);
+    }
   }
 }
 
