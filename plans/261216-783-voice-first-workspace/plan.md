@@ -16,7 +16,7 @@ Mốc đối chiếu là `ae71a759`. Đã cập nhật đến [#959](https://git
 [Ma trận nghiệm thu và quan hệ phụ thuộc](verification.md) theo dõi từng tình huống.
 [Báo cáo gốc](reports/baseline.md) tách kết quả trên máy, thông tin nhà cung cấp và bằng chứng còn thiếu.
 [Lựa chọn tên trong mã](phase-04-spoken-symbols.md) tách gợi ý nhận dạng khỏi quyền giao việc.
-[Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Xem bản vá đã đối chiếu](phase-06-selected-patch.md) đang thực hiện cho UX-15. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
+[Bản sửa riêng với Pi](phase-05-pinned-project-edit.md) giữ đúng nhánh và phiên bản mà người dùng chọn. [Xem bản vá đã đối chiếu](phase-06-selected-patch.md) đã vào main. Đang thực hiện [rà soát riêng bản vá đó](phase-07-review-selected-patch.md) cho UX-15. [Kết quả thử song ngữ](reports/selected-pi-edit.md) ghi cả các lần nhận dạng sai.
 [Chi phí một lần chạy Pi](reports/worker-usage.md) ghi số token, thời gian và những khoản chưa đo.
 [Thử trong năm phút](reports/voice-photos.md) hướng dẫn đặt tên dự án, chỉnh ảnh và đối chiếu các phép đo.
 [Ngắt tiếng và kiểm tra README](reports/public-capture-and-voice.md) ghi riêng thời điểm người dùng bấm dừng, khi âm thanh kết thúc và khi tiến trình thoát.

@@ -52,6 +52,7 @@ import { startUpdateCheckTimer } from "../update-checks.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { mediaPolicyFromEnv } from "../media-views.ts";
 import { nodeWorkerModel } from "../worker-model.ts";
+import { createPatchReviewer } from "../selected-patch-review.ts";
 import { type FixtureGates } from "./fixtures.ts";
 
 /**
@@ -320,19 +321,20 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
   if (!sessionFixture) {
+    const workerModel = nodeWorkerModel({
+      modelTurn,
+      candidates: () => workerModelCandidates(deps.services, modelTurn?.configuredModel()),
+      env: process.env,
+      storedCredential: (name) =>
+        readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, name),
+    });
+    if (workerModel.available()) {
+      deps.services.reviewSelectedPatch = createPatchReviewer(deps.services, workerModel,
+        (model) => nodeAllowedDataClasses(deps.services, model));
+    }
     const dispatcher = createTaskDispatcher({
       conductor: deps.services.conductor,
-      // The worker runs this node's model, chosen the way background work is; with no model, a task is refused before a
-      // worker starts rather than run on a script that cannot do it.
-      workerModel: nodeWorkerModel({
-        modelTurn,
-        // Asked before a browser task is created: when the catalogue states that none of these can call tools, the
-        // task is refused with the setting to change instead of being started on a model that can only answer in words.
-        candidates: () => workerModelCandidates(deps.services, modelTurn?.configuredModel()),
-        env: process.env,
-        storedCredential: (name) =>
-          readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, name),
-      }),
+      workerModel,
       projectRoots: () => deps.services.projects.roots(),
       ownedRoots: () =>
         ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]).roots,

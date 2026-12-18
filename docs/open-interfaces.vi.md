@@ -389,6 +389,25 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Hãy đối chiếu lại khi nhận
   `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
+- Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
+  sẽ kèm `canReview: true`.
+  Xem bản vá không gọi mô hình. Chỉ khi người dùng yêu cầu gửi bản vá đang hiển thị, hãy gọi
+  `POST /tasks/{taskId}/review-selected-patch` với `binding` gốc, `version: 1` cùng `headSha` và `digest`
+  của bản đang xem. [Máy chủ](../apps/runtime/src/selected-patch-review.ts) tự đọc bản vá từ Git.
+  Trường thừa như đường dẫn hoặc nội dung bản vá sẽ trả `400`. Yêu cầu có dấu `cli-api`, `mcp` hoặc
+  `relay` nhận `403`. Phản hồi `200` dùng `no-store`. Chỉ `queued` và `running` kèm `workId` để dừng qua
+  `POST /work/{id}/cancel`. Hãy đối chiếu lại khi nhận `changed`. Thiếu quyền, bản vá ngoài phạm vi hoặc
+  dịch vụ rà soát chưa sẵn sàng có thể dẫn đến `unavailable`. Nếu tác vụ đã có yêu cầu rà soát đang chờ
+  hoặc đang chạy, hay hàng đợi đã đầy, API trả `busy`. Khi nhận `busy` hoặc mất phản hồi, hãy xem `GET /work`
+  và cuộc trò chuyện trước khi tạo yêu cầu mới. Không tự gửi lại. Với lần rà soát còn trong nhật ký,
+  `POST /work/{id}/retry` trả `409 WORK_NOT_RETRYABLE`.
+- Để kiểm tra lượt đã nhận sau khi máy chủ khởi động lại, dùng `GET /work?includeFinished=1&conversationId=…&finishedWorkId=…`.
+  Nếu bộ nhớ không còn lượt đó, máy chủ chỉ bổ sung các trường công khai của tác vụ nền đã kết thúc trên
+  máy này trong đúng cuộc trò chuyện. Thiếu thông tin chưa đủ để kết luận tác vụ đã kết thúc.
+- Máy chủ đăng `task-summary-card.patchReview` ở cuộc trò chuyện ban đầu. Hãy coi `findings` là văn bản
+  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). Đối chiếu cả `headSha` và `digest` từ lần
+  kiểm tra Git mới với hai giá trị của bản đã rà soát. Trạng thái từ `diff-status` đối chiếu với bản sửa
+  gốc, có thể cũ hơn bản đã rà soát.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
@@ -848,7 +867,7 @@ thành hai nút: `404 RESOURCE_NOT_FOUND` với effect thuộc task của princi
 `source` là nhãn do bên gọi gửi để cho biết câu trả lời được đưa ra ở đâu và được lưu đúng như vậy, không phải
 nguồn gốc đã xác minh; ai trả lời là principal đã xác thực. `actions` của một thông báo (tối đa 12) cũng có thể đưa
 ra thao tác trên chính thứ được nói tới, mỗi thao tác có route thật phía sau: `retry` là `POST /work/:id/retry` (chạy
-lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn thành việc mới trong cùng hội thoại), `ask-again` là
+lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn trong cùng hội thoại nếu còn lưu nội dung yêu cầu), `ask-again` là
 `POST /conversations/:id/questions/:questionId/ask-again` (hỏi lại một câu hỏi đã hết hạn thành câu hỏi mới),
 `update` là `POST /packages/install` thông thường với phiên bản mà thông báo nêu, và `review-update` mở Cài đặt.
 Thông báo cập nhật gói còn mang `reachChange` khi gói đã được cài: phạm vi tiếp cận mà listing của phiên bản được nêu

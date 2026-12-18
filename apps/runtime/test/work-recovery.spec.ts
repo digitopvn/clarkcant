@@ -9,6 +9,7 @@ import { advanceResolving, applyTaskEvent, createTask, prepareEffect, type Condu
 import { effectsForTask, getTask, getWorkRun, recordWorkRun, upsertEffect, type WorkRunRecord } from "@clarkcant/storage";
 
 import { bootRuntime, type Runtime } from "../src/node.ts";
+import { retryableBackgroundRun } from "../src/notice-actions.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
 import { createWorkSupervisor } from "../src/work-supervisor.ts";
 import { RERUN_WINDOW_MS, WORK_RUN_RETENTION_MS, recoverUnfinishedWork, type WorkRecoveryDeps } from "../src/work-recovery.ts";
@@ -261,12 +262,13 @@ describe("tasks this node was executing", () => {
 });
 
 describe("a shutdown followed by a boot", () => {
+  const held = (signal: AbortSignal): Promise<void> =>
+    new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason as Error)));
+
   it("reports background work the shutdown interrupted, rather than losing it", async () => {
     const node = boot();
     const journal = createWorkJournal({ db: node.db, nodeId: node.identity.nodeId, now: () => AT, nodeBootId: OLD_BOOT });
     const supervisor = createWorkSupervisor({ now: () => AT, backgroundLimit: () => 1, journal });
-    const held = (signal: AbortSignal): Promise<void> =>
-      new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason as Error)));
     supervisor.submitBackground({ conversationId: CONVERSATION_ID, title: "running one", requestText: "a", run: held });
     supervisor.submitBackground({ conversationId: CONVERSATION_ID, title: "queued one", requestText: "b", run: held });
 
@@ -276,6 +278,35 @@ describe("a shutdown followed by a boot", () => {
     expect(report.interrupted).toBe(2);
     expect(said.some((text) => text.includes("running one") && text.includes("đang chạy"))).toBe(true);
     expect(said.some((text) => text.includes("queued one") && text.includes("đang chờ"))).toBe(true);
+  });
+
+  it("reports work with no saved request without retrying it, even in Autonomous mode", async () => {
+    const node = boot();
+    const journal = createWorkJournal({ db: node.db, nodeId: node.identity.nodeId, now: () => AT, nodeBootId: OLD_BOOT });
+    const supervisor = createWorkSupervisor({ now: () => AT, backgroundLimit: () => 1, journal });
+    const review = supervisor.submitBackground({
+      conversationId: CONVERSATION_ID,
+      title: "Review selected change",
+      run: held,
+    });
+    const other = supervisor.submitBackground({
+      conversationId: CONVERSATION_ID,
+      title: "Read logs",
+      requestText: "Read yesterday's logs",
+      run: held,
+    });
+    if (!review.accepted || !other.accepted) throw new Error("both runs should be admitted");
+
+    await supervisor.drain(200);
+    const { said, reruns } = recover(node);
+
+    expect(reruns).toEqual([other.workId]);
+    expect(said.some((text) => text.includes("Review selected change"))).toBe(true);
+    const saved = getWorkRun(node.db, review.workId);
+    if (saved === undefined) throw new Error("missing interrupted review");
+    expect(saved).toMatchObject({ state: "interrupted", conversationId: CONVERSATION_ID, effectful: false });
+    expect(saved).not.toHaveProperty("requestText");
+    expect(retryableBackgroundRun(saved)).toBe(false);
   });
 });
 

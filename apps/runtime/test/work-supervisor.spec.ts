@@ -231,6 +231,27 @@ describe("the work supervisor admits background work against a per-node limit", 
 
     expect(moves).toEqual(["opened:queued:false", "running", "done"]);
   });
+
+  it("keeps work stoppable without sending a request text field to the journal", async () => {
+    const opened: Parameters<WorkJournal["opened"]>[0][] = [];
+    const moves: string[] = [];
+    const journal: WorkJournal = {
+      opened: (entry) => opened.push(entry),
+      moved: (_workId, state) => moves.push(state),
+    };
+    const supervisor = createWorkSupervisor({ now: () => AT, journal });
+    const held = heldRun();
+    const run = supervisor.submitBackground({ conversationId: "conv-a", title: "Review selected change", run: held.run });
+    if (!run.accepted) throw new Error("review should run");
+
+    expect(supervisor.cancel(run.workId)).toBe("requested");
+    await flush();
+
+    expect(opened[0]).toMatchObject({ workId: run.workId, state: "queued" });
+    expect(opened[0]).not.toHaveProperty("requestText");
+    expect(held.aborted()).toMatchObject({ cause_: "stopped" });
+    expect(moves).toEqual(["running", "stopped"]);
+  });
 });
 
 describe("the work supervisor lists and stops every kind of work through one path", () => {

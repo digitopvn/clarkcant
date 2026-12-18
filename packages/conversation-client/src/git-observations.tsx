@@ -2,17 +2,20 @@ import { useEffect, useRef, useState, type ReactElement, type Ref } from "react"
 
 import {
   taskIdSchema, taskSummaryCardSchema, type GitObservationBinding, type GitObservationResponse, type SelectedPatchResponse,
+  type SelectedPatchReview,
 } from "@clarkcant/contracts";
 import type { GatewayClient } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
+import { PatchReviewRequest, usePatchReview, type PatchReviewActions } from "./selected-patch-review.tsx";
 
 export interface GitObservationActions {
   conversationId: string;
   contains: (block: Record<string, unknown>) => boolean;
   read: GatewayClient["checkGitObservation"];
   preview?: GatewayClient["previewSelectedPatch"];
+  review?: PatchReviewActions;
 }
 
 interface Labels {
@@ -32,18 +35,21 @@ export function GitObservations({ block, actions, t, locale }: Labels & {
     new Set(bindings.map((item) => item.repositoryId)).size !== bindings.length ||
     bindings.some((item) => item.conversationId !== actions.conversationId || item.runId !== card.cardId ||
       item.taskRevision !== bindings[0]?.taskRevision)) return null;
+  if (card.patchReview && (bindings.length !== 1 || card.outcome !== "succeeded" || card.websitePreview || card.websiteShots)) return null;
   const preview = card.outcome === "succeeded" && bindings.length === 1 ? actions.preview : undefined;
   return (
     <>
       {bindings.map((binding, index) => (
         <GitObservation
-          key={JSON.stringify([card.taskId, card.cardId, card.updatedAt, binding, !!preview])}
+          key={JSON.stringify([card.taskId, card.cardId, card.updatedAt, binding, !!preview, card.patchReview?.workId])}
           taskId={card.taskId}
           binding={binding}
           ordinal={index + 1}
           multiple={bindings.length > 1}
           read={actions.read}
           preview={preview}
+          review={preview && actions.review}
+          patchReview={card.patchReview}
           t={t}
           locale={locale}
         />
@@ -68,25 +74,28 @@ interface ObservationProps extends Labels {
   binding: GitObservationBinding;
   ordinal: number;
   multiple: boolean;
+  patchReview?: SelectedPatchReview | undefined;
 }
 
 type Snapshot = Pick<GitObservationBinding, "observedAt" | "headSha" | "digest">;
 
 /** A changed value must still look different if the first twelve digits coincide. */
-function displayHash(hash: string, other?: string): string {
+function displayHash(hash: string, ...others: (string | undefined)[]): string {
   const value = hash.replace("sha256:", "");
   const short = value.slice(0, 12);
-  return hash !== other && other?.replace("sha256:", "").startsWith(short) ? value : short;
+  return others.some((other) => hash !== other && other?.replace("sha256:", "").startsWith(short)) ? value : short;
 }
 
 /** The check belongs only to this view. Returning to a hidden page starts with the saved snapshot. */
-export function GitObservation({ taskId, read, preview, ...props }: ObservationProps & {
+export function GitObservation({ taskId, read, preview, review, ...props }: ObservationProps & {
   taskId: string;
   read: GitObservationActions["read"];
   preview?: GitObservationActions["preview"];
+  review?: GitObservationActions["review"];
 }): ReactElement {
   const [result, setResult] = useState<State>({ status: "idle" });
   const [patch, setPatch] = useState<PatchState>({ status: "closed" });
+  const requestReview = usePatchReview(taskId, props.binding, review, patch.status === "available" ? patch : undefined);
   const compare = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
 
@@ -111,6 +120,7 @@ export function GitObservation({ taskId, read, preview, ...props }: ObservationP
 
   async function check(): Promise<void> {
     if (result.status === "pending") return;
+    requestReview.clearRefusal();
     closePatch();
     const controller = new AbortController();
     request.current = controller;
@@ -133,9 +143,10 @@ export function GitObservation({ taskId, read, preview, ...props }: ObservationP
     setPatch({ status: "pending" });
     const answer = await preview(taskId, {
       version: 1, binding: props.binding, headSha: result.headSha, digest: result.digest,
-    }, controller.signal).catch(() => ({ status: "unavailable" } as const));
+    }, controller.signal, review && { includeReview: true }).catch(() => ({ status: "unavailable" } as const));
     if (controller.signal.aborted) return;
     request.current = undefined;
+    if (answer.status === "available") requestReview.clearRefusal();
     if (answer.status !== "available" && document.activeElement === trigger) compare.current?.focus();
     setPatch(answer);
   }
@@ -145,35 +156,59 @@ export function GitObservation({ taskId, read, preview, ...props }: ObservationP
       {...props}
       result={result}
       onCheck={() => void check()}
+      {...(review && { requestReview })}
       {...(preview && { patch: { state: patch, toggle: (trigger) => void toggle(trigger), compare } })}
     />
   );
 }
 
-export function GitObservationView({ binding, ordinal, multiple, result, onCheck, patch, t, locale }: ObservationProps & {
+export function GitObservationView({ binding, ordinal, multiple, result, onCheck, patch, patchReview, requestReview, t, locale }: ObservationProps & {
   result: State;
   onCheck: () => void;
   patch?: PatchControls;
+  requestReview?: ReturnType<typeof usePatchReview>;
 }): ReactElement {
   const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
   const repository = fillMessage(t("blocks.git.repository"), { ordinal, id: binding.repositoryId.slice(0, 12) });
   const check = t("blocks.git.check");
-  const label = (snapshot: Snapshot, other?: Snapshot) => ({
+  const checked = "headSha" in result ? result : undefined;
+  const label = (snapshot: Snapshot) => ({
     at: when.format(new Date(snapshot.observedAt)),
-    head: displayHash(snapshot.headSha, other?.headSha),
-    digest: displayHash(snapshot.digest, other?.digest),
+    head: displayHash(snapshot.headSha, binding.headSha, checked?.headSha, patchReview?.headSha),
+    digest: displayHash(snapshot.digest, binding.digest, checked?.digest, patchReview?.digest),
   });
-  const recorded = label(binding, "headSha" in result ? result : undefined);
-  const comparison = "headSha" in result
-    ? fillMessage(t(result.status === "current" ? "blocks.git.current" :
-      result.headSha === binding.headSha ? "blocks.git.sameHead" : "blocks.git.stale"), label(result, binding))
+  // The host compares with the original edit. The reviewer may have seen a later revision.
+  const changedSinceCheck = patch?.state.status === "changed" || requestReview?.status === "changed";
+  const reviewMatch = patchReview && checked && !changedSinceCheck
+    ? checked.headSha === patchReview.headSha && checked.digest === patchReview.digest ? "current" : "stale"
+    : undefined;
+  const comparison = changedSinceCheck ? null : "headSha" in result
+    ? fillMessage(t(reviewMatch ? `blocks.patchReview.${reviewMatch}` : result.status === "current" ? "blocks.git.current" :
+      result.headSha === binding.headSha ? "blocks.git.sameHead" : "blocks.git.stale"), label(result))
     : result.status === "idle" ? null : t(`blocks.git.${result.status}`);
   return (
-    <div data-git-observation={ordinal}>
+    <div data-git-observation={ordinal} style={{ overflowWrap: "anywhere" }}>
       <p className="cc-freshness" style={{ margin: 0 }} data-git-recorded="true">
         {multiple && <strong>{repository} · </strong>}
-        {fillMessage(t("blocks.git.recorded"), { ...recorded, base: binding.baseSha.slice(0, 12) })}
+        {patchReview && <strong>{t("blocks.patchReview.original")} · </strong>}
+        {fillMessage(t("blocks.git.recorded"), { ...label(binding), base: binding.baseSha.slice(0, 12) })}
       </p>
+      {patchReview && (
+        <div className="cc-card-stack" data-patch-review="true" aria-live="off">
+          <strong>{fillMessage(t("blocks.patchReview.reviewed"), label(patchReview))}</strong>
+          <pre className="cc-viewer-file-preview" tabIndex={0} data-patch-review-findings="true" aria-label={t("blocks.patchReview.findings")}>
+            {patchReview.findings}
+          </pre>
+          <p className="cc-freshness" style={{ margin: 0 }}>
+            {fillMessage(t("blocks.patchReview.usage"), {
+              model: patchReview.model, tokens: patchReview.tokens.toLocaleString(locale),
+            })}
+            {patchReview.estimatedCostUsd !== undefined && fillMessage(t("blocks.patchReview.cost"), {
+              cost: patchReview.estimatedCostUsd.toLocaleString(locale, { style: "currency", currency: "USD", maximumSignificantDigits: 4 }),
+            })}
+          </p>
+        </div>
+      )}
       <div className="cc-card-actions">
         <button
           ref={patch?.compare}
@@ -186,12 +221,14 @@ export function GitObservationView({ binding, ordinal, multiple, result, onCheck
         >
           {check}
         </button>
-        <LiveNote phase={PHASE[result.status]} data-git-comparison={result.status}>
+        <LiveNote phase={PHASE[reviewMatch ?? result.status]} data-git-comparison={result.status} data-patch-review-comparison={reviewMatch}>
           {comparison && multiple ? `${repository} · ${comparison}` : comparison}
         </LiveNote>
       </div>
       {patch && "headSha" in result && result.canPreviewPatch &&
         <SelectedPatch controls={patch} base={binding.baseSha} when={when} t={t} />}
+      {requestReview && <PatchReviewRequest controls={requestReview} t={t}
+        canReview={!!checked?.canPreviewPatch && patch?.state.status === "available" && !!patch.state.canReview} />}
     </div>
   );
 }

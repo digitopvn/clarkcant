@@ -69,7 +69,7 @@ export function createWorkJournal(deps: {
           kind: entry.kind,
           conversationId: entry.conversationId,
           title: entry.title,
-          requestText: entry.requestText,
+          ...(entry.requestText === undefined ? {} : { requestText: entry.requestText }),
           nodeBootId,
           state: entry.state,
           effectful: entry.effectful,

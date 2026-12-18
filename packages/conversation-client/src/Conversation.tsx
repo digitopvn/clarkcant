@@ -518,6 +518,7 @@ export function Conversation({
     conversationId,
     timeline,
     applyTimeline,
+    refreshTimeline,
     setError,
     send: (text, options) => void send(text, options),
     websiteReviews,

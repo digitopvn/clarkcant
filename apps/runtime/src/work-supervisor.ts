@@ -82,7 +82,7 @@ export interface WorkJournal {
     kind: "background";
     conversationId: string;
     title: string;
-    requestText: string;
+    requestText?: string;
     state: "queued" | "running";
     attempt: number;
     effectful: boolean;
@@ -96,8 +96,8 @@ export interface BackgroundSubmission {
   workId?: string;
   conversationId: string;
   title: string;
-  /** What was asked, kept so a run the node lost to a restart can be asked again. */
-  requestText: string;
+  /** Saved for automatic recovery and manual retry. Omit when the work requires a fresh request. */
+  requestText?: string;
   /** Re-runs after a restart so far. Zero for new work. */
   attempt?: number;
   /**
@@ -348,11 +348,10 @@ export function createWorkSupervisor(
           kind: "background",
           conversationId: input.conversationId,
           title,
-          requestText: input.requestText,
+          ...(input.requestText === undefined ? {} : { requestText: input.requestText }),
           state: "queued",
           attempt: input.attempt ?? 0,
-          // A background worker has no project root and only read-only tools (`createWorkerSession`), so nothing it
-          // does can change anything outside this node. That is what makes it safe to run again after a restart.
+          // Background work is read-only. Recovery also requires a saved request.
           effectful: false,
           startedAt: now(),
         }),

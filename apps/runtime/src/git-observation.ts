@@ -143,7 +143,7 @@ export async function checkGitObservation(
 
 /** Open only the revision the person just compared. No patch in history, logs or model context. */
 export async function previewSelectedPatch(
-  services: Services, taskId: string, request: SelectedPatchRequest,
+  services: Services, taskId: string, request: SelectedPatchRequest, signal?: AbortSignal,
 ): Promise<SelectedPatchResponse> {
   const unavailable = { status: "unavailable" } as const;
   const { binding, headSha, digest } = request;
@@ -154,7 +154,7 @@ export async function previewSelectedPatch(
       taskId, runId: binding.runId, taskRevision: binding.taskRevision,
       repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"),
       selectedFile: repo.selected.file, headSha, digest,
-    }, services.conductor.now);
+    }, services.conductor.now, signal);
     if (!isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return unavailable;
     if (result.status !== "available") return { status: result.status };
     if (result.recorded.digest !== binding.digest || result.live.digest !== digest ||

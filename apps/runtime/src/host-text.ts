@@ -70,6 +70,9 @@ export interface HostText {
   /** Receipts for decisions and for tasks. */
   tasks: {
     gitTitle: string;
+    patchReviewTitle: string;
+    patchReviewSummary: string;
+    patchReviewFailed: string;
     gitSummary: string;
     gitWorkerUsage: (tokens?: number, estimatedCostUsd?: number) => string;
     draftTitle: string;
@@ -474,6 +477,9 @@ const VI: HostText = {
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
     gitTitle: "Thay đổi trong Git",
+    patchReviewTitle: "Rà soát bản vá với Pi",
+    patchReviewSummary: "Pi đã đọc bản vá ở phiên bản ghi bên dưới. Hãy kiểm tra nhận xét trước khi sử dụng. Chưa có thay đổi nào được áp dụng.",
+    patchReviewFailed: "Không thể trả kết quả rà soát cho đúng phiên bản này. Tệp vẫn nguyên vẹn. Hãy đối chiếu lại và kiểm tra quyền truy cập cùng cấu hình mô hình.",
     gitWorkerUsage: (tokens, usd) => {
       const count = tokens ? `dùng ${tokens.toLocaleString("vi-VN")} token` : "chưa có số token";
       const cost = usd ? `chi phí mô hình ước tính ${usd.toLocaleString("vi-VN", { maximumSignificantDigits: 4 })} USD` : "chưa có ước tính chi phí mô hình";
@@ -821,6 +827,9 @@ const EN: HostText = {
   },
   tasks: {
     gitTitle: "Git changes",
+    patchReviewTitle: "Pi patch review",
+    patchReviewSummary: "Pi read the patch at the revision below. Check the findings before using them. No changes were applied.",
+    patchReviewFailed: "The review could not return findings for this revision. The file was left alone. Compare again and check access and model settings.",
     gitWorkerUsage: (tokens, usd) => {
       const count = tokens ? `used ${tokens.toLocaleString("en-US")} ${tokens === 1 ? "token" : "tokens"}` : "has no token count";
       const cost = usd ? `Estimated model cost is ${usd.toLocaleString("en-US", { maximumSignificantDigits: 4 })} USD.` : "No model cost estimate is available.";

@@ -44,6 +44,8 @@ export interface WorkerBrief {
   projectRoots: string[];
   /** In an isolated file-only run, show the single approved project root as "." without moving the session. */
   projectRelativePaths?: boolean;
+  /** Use only host-supplied text in an isolated, in-memory session without tools, roots or personalization. */
+  textOnly?: boolean;
   /** Capability refs the worker may call. Anything else is not registered. */
   allowedCapabilityRefs: string[];
   /**

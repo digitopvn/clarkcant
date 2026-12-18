@@ -661,9 +661,30 @@ export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
     patch: z.string().min(1).max(32 * 1024).refine((text) => new TextEncoder().encode(text).length <= 32 * 1024),
+    canReview: z.literal(true).optional(),
   }),
 ]);
 export type SelectedPatchResponse = z.infer<typeof selectedPatchResponseSchema>;
+
+export const selectedPatchReviewResponseSchema = z.union([
+  z.strictObject({ status: z.enum(["changed", "unavailable", "busy"]) }),
+  z.strictObject({ status: z.enum(["queued", "running"]), workId: z.string().min(1).max(128) }),
+]);
+export type SelectedPatchReviewResponse = z.infer<typeof selectedPatchReviewResponseSchema>;
+
+/** Findings describe one read. They are untrusted text and never authorize an action. */
+export const selectedPatchReviewSchema = z.strictObject({
+  version: z.literal(1),
+  workId: z.string().min(1).max(128),
+  headSha: gitObjectIdSchema,
+  digest: digestSchema,
+  observedAt: instantSchema,
+  model: z.string().min(1).max(256),
+  findings: z.string().trim().min(1).max(8000),
+  tokens: z.int().positive(),
+  estimatedCostUsd: z.number().positive().optional(),
+});
+export type SelectedPatchReview = z.infer<typeof selectedPatchReviewSchema>;
 
 /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
 const websitePreviewBinding = z.strictObject({
@@ -689,6 +710,7 @@ export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
   readmeReview: readmeReviewBindingSchema.optional(),
   gitObservations: z.array(gitObservationBindingSchema).min(1).max(8).optional(),
+  patchReview: selectedPatchReviewSchema.optional(),
   websitePreview: websitePreviewBinding.optional(),
   websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
   owner: z.literal("host"),

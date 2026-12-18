@@ -8,6 +8,7 @@ import {
   type WidgetDevFolderForgetResult,
   type WidgetDevSessionView,
   settleSurfaceStatus,
+  taskSummaryCardSchema,
 } from "@clarkcant/contracts";
 
 import { type GatewayClient, GatewayError, type Timeline, type WidgetDevSessionRead } from "./api.ts";
@@ -40,6 +41,7 @@ export interface BlockActionsDeps {
   conversationId: string | undefined;
   timeline: Timeline | undefined;
   applyTimeline: (next: Timeline) => void;
+  refreshTimeline?: () => void;
   setError: (message: string | undefined) => void;
   /** The same path as a question: an answer becomes the user's own next message. */
   send: (text: string, options?: SendOptions) => void;
@@ -586,6 +588,7 @@ export function useBlockActions({
   conversationId,
   timeline,
   applyTimeline,
+  refreshTimeline,
   setError,
   send,
   t,
@@ -1070,9 +1073,23 @@ export function useBlockActions({
             read: (taskId, binding, signal, options) => binding.conversationId === conversationId
               ? client.checkGitObservation(taskId, binding, signal, options)
               : Promise.resolve({ status: "unavailable" }),
-            preview: (taskId, request, signal) => request.binding.conversationId === conversationId
-              ? client.previewSelectedPatch(taskId, request, signal)
+            preview: (taskId, request, signal, options) => request.binding.conversationId === conversationId
+              ? client.previewSelectedPatch(taskId, request, signal, options)
               : Promise.resolve({ status: "unavailable" }),
+            review: {
+              start: (taskId, request) => request.binding.conversationId === conversationId
+                ? client.reviewSelectedPatch(taskId, request)
+                : Promise.resolve({ status: "unavailable" }),
+              stop: (workId) => client.cancelWork(workId),
+              read: (workId, signal) => client.backgroundWorkState(conversationId, workId, signal),
+              refresh: () => refreshTimeline?.(),
+              hasFindings: (taskId, workId) => timeline.messages.some((message) =>
+                message.role === "assistant" && message.blocks.some((block) => {
+                  if (block.type !== "task-summary-card" || block.taskId !== taskId || !block.patchReview) return false;
+                  const card = taskSummaryCardSchema.safeParse(block).data;
+                  return card?.patchReview?.workId === workId && card.gitObservations?.[0]?.conversationId === conversationId;
+                })),
+            },
           },
         }),
         readmeReview: {
@@ -1124,6 +1141,7 @@ export function useBlockActions({
       chips,
       websiteReviews,
       replying,
+      refreshTimeline,
       client,
       timeline,
       modelPicker,

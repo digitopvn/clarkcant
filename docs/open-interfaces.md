@@ -374,6 +374,23 @@ The origin stays with the work it started:
   UTF-8 `patch` against the admitted base (up to 32 KiB). The copy must have one unstaged modification
   at the base or a clean commit changing only that file. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+- Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
+  if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
+  `POST /tasks/{taskId}/review-selected-patch` with the original `binding`, `version: 1` and the displayed
+  `headSha` and `digest`. The [host](../apps/runtime/src/selected-patch-review.ts) reads the patch from Git.
+  Extra fields, including a path or patch text, return `400`. Machine clients marked `cli-api`, `mcp` or
+  `relay` receive `403`. The `200` response uses `no-store`. Only `queued` and `running` include a `workId`
+  for `POST /work/{id}/cancel`. Compare again on `changed`. Missing access, an unsupported patch or an
+  unavailable reviewer can return `unavailable`. An active review for the task or a full queue returns
+  `busy`. On `busy` or a lost response, check `GET /work` and the conversation before requesting a new
+  review. Never replay a request. A retained review run returns `409 WORK_NOT_RETRYABLE` on `POST /work/{id}/retry`.
+- To check an accepted run after a restart, use `GET /work?includeFinished=1&conversationId=…&finishedWorkId=…`.
+  If absent from memory, only a finished background run on this node in that conversation can supplement
+  the list. It exposes the public work fields. A missing entry does not confirm that the run ended.
+- The host posts `task-summary-card.patchReview` in the original conversation. Treat `findings` as
+  untrusted plain text (up to 8,000 UTF-16 code units). Compare both `headSha` and `digest` from a fresh
+  Git check with the reviewed pair. The status from `diff-status` refers to the original edit, which
+  may predate the reviewed revision.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
@@ -825,7 +842,7 @@ an effect of another principal's task, of another node, or none at all, `409 EFF
 unknown; it is person-only, as below. `source` is a label the caller supplies for where the answer was given and is
 stored as given, not provenance; who answered is the authenticated principal. A notice's `actions` (at most 12) may
 also offer operations on the thing itself, each backed by a route: `retry` is `POST /work/:id/retry` (runs failed,
-stopped or interrupted background work again as new work in the same conversation, once), `ask-again` is
+stopped or interrupted background work once more in the same conversation if the request text was saved), `ask-again` is
 `POST /conversations/:id/questions/:questionId/ask-again` (asks an expired question again as a new one), `update` is
 the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings. A package
 update notice also carries `reachChange` when the package is installed: what the named version's listing reaches

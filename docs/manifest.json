@@ -130,13 +130,13 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 171614,
-      "sha256": "ec9c61ebd8003fd7a8a5ff49a217cd0f854d189b83a39a0f015949436c77dc7b"
+      "bytes": 172276,
+      "sha256": "7ce70cf2311c09c865632ed76118006a286964c3af8bd0ae13353a6036015fa4"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 206748,
-      "sha256": "75a791816d2fec63b4182e2016701d2f05c5786bee1635deaf0b949d78bc54bc"
+      "bytes": 207873,
+      "sha256": "ce464a95c89fc01cccb557d0be0eafee03211f830939ef487e55ccda5460eeed"
     },
     {
       "path": "widget-development.md",
@@ -170,13 +170,13 @@
     },
     {
       "path": "voice-live-provider.md",
-      "bytes": 19195,
-      "sha256": "ddd05f37fae31100310bdf822eb4327011540821da84184acca95a1b21e1ed29"
+      "bytes": 20049,
+      "sha256": "d66c0e6396c8092c40df6ea9e68adfb7932b33108b0a9ad65e28d86e3307af0c"
     },
     {
       "path": "voice-live-provider.vi.md",
-      "bytes": 25223,
-      "sha256": "496a1fe355e64d7465da6fb974c6080951ece2a7a86f7cb958dc0f7f742a100d"
+      "bytes": 26332,
+      "sha256": "e160686bc3449c0c221278958980d4e43051d13d0bc0e5e263b49ac378b9720c"
     }
   ]
 }

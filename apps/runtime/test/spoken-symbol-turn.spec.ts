@@ -13,7 +13,7 @@ import {
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, recordRun } from "@clarkcant/storage";
+import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -22,6 +22,7 @@ import { attachVoiceGateway } from "../src/voice-session.ts";
 import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { nodeAllowedDataClasses } from "../src/bootstrap/model-bootstrap.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
@@ -34,6 +35,8 @@ import { recoverUnfinishedWork } from "../src/work-recovery.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
+import { createPatchReviewer } from "../src/selected-patch-review.ts";
+import { nodeWorkerModel } from "../src/worker-model.ts";
 import { validSymbolEdit, symbolEditAttempt, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
@@ -437,21 +440,21 @@ async function completedSelectedEdit() {
     .find((block) => block.type === "task-summary-card");
   const binding = card?.gitObservations?.[0];
   if (!binding) throw new Error("Missing selected-file observation");
-  return { taskId, tree, file, binding };
+  const journal = () => ({
+    task: getTask(db, taskId), runs: allRows(db, "SELECT document FROM runs WHERE task_id = ?", taskId),
+    work: allRows(db, "SELECT * FROM work_runs"), taskIds: allRows(db, "SELECT task_id FROM tasks"),
+    messages: messagesSince(db, conversationId, 0), events: eventsSince(db, { afterSequence: 0 }),
+  });
+  const post = (route: string, body: unknown, query: Record<string, string> = {}, surface?: string) => handleRequest({ services }, {
+    method: "POST", path: `/tasks/${taskId}/${route}`, query, body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
+  });
+  return { tree, file, binding, journal, post };
 }
 
 it("opens only the selected patch just compared by the owner and preserves the recorded edit", async () => {
-  const { taskId, tree, file, binding } = await completedSelectedEdit();
-  const { db, identity } = services.runtime;
-  const journal = () => ({
-    task: getTask(db, taskId), runs: allRows(db, "SELECT document FROM runs WHERE task_id = ?", taskId),
-    messages: messagesSince(db, conversationId, 0), events: eventsSince(db, { afterSequence: 0 }),
-  });
+  const { tree, file, binding, journal, post } = await completedSelectedEdit();
   const recorded = journal();
-  const post = (route: string, body: unknown, query: Record<string, string> = {}, surface?: string) => handleRequest({ services }, {
-    method: "POST", path: `/tasks/${taskId}/${route}`, query, body: JSON.stringify(body),
-    headers: { authorization: `Bearer ${identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
-  });
   expect((await post("diff-status", binding)).body).toEqual({
     status: "current", headSha: binding.headSha, digest: binding.digest, observedAt: expect.any(String),
   });
@@ -490,6 +493,55 @@ it("opens only the selected patch just compared by the owner and preserves the r
   expect(await preview()).toEqual({ status: "changed" });
   expect(journal()).toEqual(recorded);
   expect(git("branch", "--show-current")).toBe("main");
+  expect(git("status", "--porcelain")).toBe("");
+  expect(git("rev-parse", "dev")).toBe(binding.baseSha);
+});
+
+it("refuses selected patch reviews without a model and rechecks the compared worktree before dispatch", async () => {
+  const { tree, file, binding, journal, post } = await completedSelectedEdit();
+  const recorded = journal();
+  const request = { version: 1, binding, headSha: binding.headSha, digest: binding.digest };
+  const preview = await post("selected-patch", request, { includeReview: "1" });
+  expect(preview).toMatchObject({ status: 200, cache: "no-store" });
+  const result = selectedPatchResponseSchema.parse(preview.body);
+  if (result.status !== "available") throw new Error("Expected the selected patch");
+  expect(result).not.toHaveProperty("canReview");
+  const review = async (body: unknown = request) => {
+    const response = await post("review-selected-patch", body);
+    expect(response).toMatchObject({ status: 200, cache: "no-store" });
+    return response.body;
+  };
+  expect(await review()).toEqual({ status: "unavailable" });
+  for (const surface of ["mcp", "cli-api", "relay"]) {
+    expect(await post("review-selected-patch", request, {}, surface)).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+  }
+  for (const extra of [{ path: "account.ts" }, { patch: result.patch }]) {
+    expect(await post("review-selected-patch", { ...request, ...extra }))
+      .toMatchObject({ status: 400, body: { code: "INVALID_SCHEMA" } });
+  }
+
+  const { db, identity } = services.runtime;
+  let credentialReads = 0;
+  const models = nodeWorkerModel({
+    modelTurn: undefined, env: {},
+    storedCredential: (name) => {
+      credentialReads++;
+      return readCredential(db, identity.ownerPrincipalId, name);
+    },
+  });
+  services.reviewSelectedPatch = createPatchReviewer(services, models, (model) => nodeAllowedDataClasses(services, model));
+  // The first check owns the task until Git returns. A second click cannot start a second review.
+  expect(await Promise.all([review(), review()])).toEqual([{ status: "unavailable" }, { status: "busy" }]);
+  expect(git("-C", tree.path, "diff", "--full-index", binding.baseSha, "--") + "\n").toBe(result.patch);
+  const changed = "export const getUserID = () => 4;\n";
+  writeFileSync(file, changed);
+  expect(await review()).toEqual({ status: "changed" });
+  expect(await review({ ...request, binding: { ...binding, runId: "run_other" } })).toEqual({ status: "unavailable" });
+  expect(credentialReads).toBe(0);
+  expect(journal()).toEqual(recorded);
+  expect(readFileSync(file, "utf8")).toBe(changed);
+  expect(git("-C", tree.path, "rev-parse", "HEAD")).toBe(binding.headSha);
+  expect(git("-C", tree.path, "diff", "--cached")).toBe("");
   expect(git("status", "--porcelain")).toBe("");
   expect(git("rev-parse", "dev")).toBe(binding.baseSha);
 });

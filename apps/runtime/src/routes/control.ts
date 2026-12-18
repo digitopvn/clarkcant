@@ -2,6 +2,7 @@ import {
   gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal,
   readmeReviewBindingSchema, selectedPatchRequestSchema,
 } from "@clarkcant/contracts";
+import { getWorkRun } from "@clarkcant/storage";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
@@ -33,7 +34,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -130,10 +131,20 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   if (segments.length === 1 && segments[0] === "work" && request.method === "GET") {
     const conversationId = request.query["conversationId"];
     const includeFinished = request.query["includeFinished"] === "1";
-    return json(200, {
-      limit: nodeWork().backgroundLimit(),
-      work: nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished }),
-    });
+    const finishedWorkId = request.query["finishedWorkId"];
+    const work = nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished });
+    // After a restart only the journal knows how a run ended. Never infer live work from it or return its retry text.
+    if (includeFinished && conversationId && finishedWorkId && !work.some((item) => item.workId === finishedWorkId)) {
+      const run = getWorkRun(runtime.db, finishedWorkId);
+      if (run?.workId === finishedWorkId && run.nodeId === runtime.identity.nodeId &&
+          run.conversationId === conversationId && run.kind === "background" && run.endedAt &&
+          (run.state === "done" || run.state === "failed" || run.state === "stopped" || run.state === "interrupted")) {
+        const { workId, kind, title, state, startedAt, endedAt } = run;
+        work.push({ workId, kind, title, state, conversationId, startedAt, endedAt });
+        work.sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+      }
+    }
+    return json(200, { limit: nodeWork().backgroundLimit(), work });
   }
 
   if (segments.length === 3 && segments[0] === "work" && segments[2] === "cancel" && request.method === "POST") {
@@ -172,7 +183,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   }
 
   if (segments.length === 3 && segments[0] === "tasks" && request.method === "POST" &&
-    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
+    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "review-selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
     const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     if (surface !== undefined) {
       const refusal = personOnlyRefusal(surface, request.method, request.path);
@@ -186,10 +197,17 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       const result = await checkGitObservation(services, segments[1] ?? "", binding.data, request.query.includeSelectedPatch === "1");
       return { status: 200, cache: "no-store", body: result };
     }
-    if (segments[2] === "selected-patch") {
+    if (segments[2] === "selected-patch" || segments[2] === "review-selected-patch") {
       const target = selectedPatchRequestSchema.safeParse(body.value);
       if (!target.success) return fail(400, "INVALID_SCHEMA", "Compare the task's Git revisions before opening the patch.");
-      return { status: 200, cache: "no-store", body: await previewSelectedPatch(services, segments[1] ?? "", target.data) };
+      const taskId = segments[1] ?? "";
+      if (segments[2] === "review-selected-patch") {
+        const result = await services.reviewSelectedPatch?.(taskId, target.data);
+        return { status: 200, cache: "no-store", body: result ?? { status: "unavailable" } };
+      }
+      const preview = await previewSelectedPatch(services, taskId, target.data);
+      const offer = request.query.includeReview === "1" && services.reviewSelectedPatch && preview.status === "available";
+      return { status: 200, cache: "no-store", body: offer ? { ...preview, canReview: true } : preview };
     }
     const binding = readmeReviewBindingSchema.safeParse(body.value);
     if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
