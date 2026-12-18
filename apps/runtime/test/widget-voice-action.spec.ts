@@ -47,6 +47,8 @@ describe("the final choice in one spoken request", () => {
     "Don't generate image", "Please don’t generate image", "Do not generate image", "Generate image, never mind",
     "Generate image — actually, don't", "Generate image, scratch that", "Generate image, no, cancel that",
     "Generate image, don't actually generate image", "Generate image, no, no, generate image",
+    "Tạo ảnh, à không, Tạo ảnh là gì?", "Tạo ảnh, à không, bỏ lệnh Tạo ảnh",
+    "Generate image, no, what does Generate image do?", "Đừng dùng nút Tạo ảnh",
   ])("withholds even an approval request for %s", (utterance) => {
     const focused = view([
       { actionBindingId: "act_image", label: "Tạo ảnh", requiresApproval: true },
@@ -73,7 +75,8 @@ describe("the final choice in one spoken request", () => {
     });
   });
 
-  it.each(["show the month, no thanks", "Xem theo tuần, à không, tháng mười hai"])(
+  it.each(["show the month, no thanks", "Xem theo tuần, à không, tháng mười hai",
+    "Show the week, no. What’s on my calendar this month?"])(
     "does not revive a choice or guess an unsupported correction in %s", (utterance) => {
       expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toMatchObject({ ok: false, reason: "withdrawn" });
     },
@@ -85,6 +88,7 @@ describe("the final choice in one spoken request", () => {
     ["xem theo tuần, ý tôi là tháng", "month"],
     ["show the week, no, show the month", "month"],
     ["week, no, I mean month.", "month"],
+    ["show the week, no, actually show the month", "month"],
     ["Xem theo tuần, à không, ý mình là xem theo tháng.", "month"],
     ["Show the month — actually, this week", "week"],
     ["Show the week. I mean the month.", "month"],
@@ -135,6 +139,20 @@ describe("the final choice in one spoken request", () => {
       expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toEqual({
         ok: false, focused: true, say: expect.any(String),
       });
+    },
+  );
+
+  it.each(["How many days are in a week?", "What’s on my calendar this month?", "How long is a month?"])(
+    "leaves an English question about a period to the agent in %s", (utterance) => {
+      const focused = view([{ actionBindingId: "period", label: "Change the period" }]);
+      expect(resolveVoiceWidgetAction({ utterance, focused })).toEqual({ ok: false, focused: true, say: expect.any(String) });
+    },
+  );
+
+  it.each([["Dùng nút Tạo ảnh", "Tạo ảnh"], ["Dùng mẫu này", "Dùng mẫu này"]])(
+    "keeps the accented affirmative verb in %s", (utterance, label) => {
+      const focused = view([{ actionBindingId: "press", label }]);
+      expect(resolveVoiceWidgetAction({ utterance, focused })).toMatchObject({ ok: true, action: { actionBindingId: "press" } });
     },
   );
 

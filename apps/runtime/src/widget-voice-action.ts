@@ -94,7 +94,7 @@ export function actionGoneSay(locale: SpeechLocale): string {
 // Keep punctuation for a stand-alone “no,”. A leading “no” or “không” is never permission to press.
 const CORRECTION = /(?<![\p{L}\p{M}\p{N}_])(?:a khong|y (?:toi|minh|tui) la|actually|i mean|make that|no(?=[,.;!?…—]))(?![\p{L}\p{M}\p{N}_])/gu;
 // “thời gian” (time) and “thôi” (never mind) share a spelling after tone folding.
-const WITHDRAWAL = /(?:^| )(?:dung|khong|thoi(?! gian)|huy|bo qua|khoi|ngung|chua|no|nope|not|don t|dont|never|nevermind|cancel|stop|scratch that|forget it|forget that)(?: |$)/u;
+const WITHDRAWAL = /(?:^| )(?:dung|khong|thoi(?! gian)|huy|bo qua|bo lenh|khoi|ngung|chua|no|nope|not|don t|dont|never|nevermind|cancel|stop|scratch that|forget it|forget that)(?: |$)/u;
 
 /** Ignore only the leading verb of an offered control like “Stop timer”. A package cannot hide
  * a negation by including it in its label. “Dừng” (stop) and “đừng” (don't) need the original accents. */
@@ -103,7 +103,10 @@ function withdrawn(said: string, label: string, utterance: string): boolean {
   const stop = /^dừng(?:\s|$)/iu.test(label.normalize()) && /(?<!\p{L})dừng(?!\p{L})/iu.test(utterance.normalize());
   const verb = stop ? "dung" : /^(?:stop|cancel|huy|ngung)(?= |$)/u.exec(name)?.[0];
   const rest = verb ? ` ${said} `.replace(` ${name} `, name.slice(verb.length) + " ") : said;
-  return WITHDRAWAL.test(rest);
+  // “Dùng” means “use”. An unaccented “dung” can still be a prohibition.
+  const withoutUse = utterance.normalize().replace(/(?<!\p{L})dùng(?!\p{L})/giu, " ");
+  const onlyUse = !words(withoutUse).split(" ").includes("dung");
+  return WITHDRAWAL.test(onlyUse ? rest.replace(/\bdung\b/gu, " ").trim() : rest);
 }
 
 /** A correction can replace a named choice only with one clear choice from the same view. */
@@ -123,7 +126,7 @@ export function resolveVoiceWidgetAction(input: {
   const lastCue = cues.pop();
   const previousCue = cues.at(-1);
   // Treat “no, I mean” as one correction. Preserve repeated or separated prohibitions.
-  const combined = lastCue && previousCue && /^(?:i mean|y (?:minh|toi|tui) la)$/u.test(lastCue[0]) &&
+  const combined = lastCue && previousCue && /^(?:actually|i mean|y (?:minh|toi|tui) la)$/u.test(lastCue[0]) &&
     !words(text.slice(previousCue.index + previousCue[0].length, lastCue.index));
   const cue = combined ? previousCue : lastCue;
   const before = cue ? words(text.slice(0, cue.index)) : "";
@@ -143,13 +146,35 @@ export function resolveVoiceWidgetAction(input: {
   // use “actually” to discard the prohibition, even when a label was already spoken.
   const action = matches[0];
   const retracted = prior.length > 0 && prior.every((choice) => withdrawn(before, choice.label, input.utterance));
-  if (!action || retracted || withdrawn(said, action.label, input.utterance)) {
+  const direct = action && directChoice(said, action);
+  if (!action || retracted || withdrawn(said, action.label, input.utterance) || (prior.length && !direct)) {
     const say = locale === "en"
       ? "I didn't make any changes. Ask again when you're ready."
       : "Mình chưa làm gì. Bạn có thể nói lại khi sẵn sàng.";
     return { ok: false, reason: "withdrawn", focused: true, say };
   }
+  // An unrelated question about a week or month belongs to the ordinary agent turn.
+  if (action.args["period"] && !direct) {
+    return { ok: false, focused: true, say: offeredSay(focused, locale) };
+  }
   return { ok: true, action };
+}
+
+function directChoice(said: string, action: VoiceWidgetAction) {
+  const label = words(action.label);
+  if (said === label) return true;
+  const half = Math.floor(said.length / 2);
+  const once = said[half] === " " && said.slice(0, half) === said.slice(half + 1) ? said.slice(0, half) : said;
+  const request = once.replace(/^(?:please|hay|cho (?:toi|minh|tui)) /u, "")
+    .replace(/ (?:please|di|nhe|giup (?:toi|minh|tui))$/u, "");
+  if (request === label || request.replace(/^(?:press|click|tap|chon|nhan|bam|dung nut) /u, "") === label) return true;
+  if (!action.args["period"]) return false;
+  let period = request;
+  for (const name of PERIOD_LABELS) {
+    if (request.startsWith(name + " ")) period = request.slice(name.length + 1).replace(/^to /u, "");
+  }
+  return /^(?:(?:show(?: me)?|switch to|change to|view|by) )?(?:(?:this|the) )?(?:week|month)(?: view)?$/u.test(period) ||
+    /^(?:xem )?(?:theo )?(?:thang|tuan)(?: nay)?$/u.test(period);
 }
 
 /**

@@ -537,7 +537,7 @@ test("withdrawing a spoken image request starts no job until a fresh request", a
   const before = await readJobIds(page);
   const asked = fake().requests.length;
   const answer = page.locator("[data-voice-transcript-agent]");
-  for (const words of ["Đừng tạo ảnh.", "Tạo ảnh, à không, thôi."]) {
+  for (const words of ["Đừng tạo ảnh.", "Tạo ảnh, à không, thôi.", "Tạo ảnh, à không, Tạo ảnh là gì?"]) {
     await startSpokenRequest(page, words);
     const reply = await answer.textContent({ timeout: 30_000 });
     await page.locator("[data-voice-end]").click();
