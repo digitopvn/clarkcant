@@ -1159,12 +1159,31 @@ describe("a session with a dedicated recognizer", () => {
     await client.waitFor((frame) => frame["text"] === "Quit?", "new prompt");
     final("yes");
     await client.waitFor((frame) => frame["text"] === "Skipped." ||
-      String(frame["text"]).includes("không xác định được"), "early reply");
+      String(frame["text"]).includes("Câu hỏi đã thay đổi"), "early reply");
     expect(decisions).toEqual([]);
     activity("ACTIVITY_END", "3s");
     activity("ACTIVITY_START", "4s");
     final("no");
     await client.waitFor((frame) => frame["text"] === "Skipped.", "new refusal");
+    expect(decisions).toEqual(["denied"]);
+  });
+
+  it("recovers after an empty activity without losing an unchanged approval", async () => {
+    const recognizer = new FakeRecognizer();
+    const decisions: string[] = [];
+    const client = await open({
+      createRecognizer: () => recognizer,
+      pendingFor: () => ({ kind: "approval", approvalId: "appr", digest: "d", description: "Run tests" }),
+      decideApproval: async ({ decision }) => {
+        decisions.push(decision);
+        return { ok: true, message: "Recorded." };
+      },
+    }, new FakeLive());
+    recognizer.activity({ kind: "start", sample: 0 });
+    recognizer.activity({ kind: "end", sample: 8_000 });
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    recognizer.emit("voice-1:s0", "no", true);
+    await client.waitFor((m) => m["text"] === "Recorded.", "fresh response to the same approval");
     expect(decisions).toEqual(["denied"]);
   });
 

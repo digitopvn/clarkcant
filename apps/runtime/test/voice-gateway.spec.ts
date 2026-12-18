@@ -3307,7 +3307,7 @@ describe("answering a question by voice", () => {
     return { adapter, client, calls };
   }
 
-  it("keeps an idle stop on the conversation route when a question closes mid-sentence", async () => {
+  it.each(["stop", "stop now", "stop generating", "dừng trả lời"])("keeps idle %s on the conversation route when a question closes mid-sentence", async (command) => {
     const adapter = new FakeAdapter();
     let present = true;
     const commands: string[] = [];
@@ -3323,11 +3323,11 @@ describe("answering a question by voice", () => {
     await client.opened;
     client.auth(TOKEN, CONVERSATION);
     await client.control("ready");
-    adapter.emitTranscript("stop", "user");
+    adapter.emitTranscript(command, "user");
     present = false;
     adapter.emitTranscript("", "user", true);
     await client.waitFor((m) => !m.binary && m.control["role"] === "assistant", "stop or stale notice");
-    expect(commands).toEqual(["stop"]);
+    expect(commands).toEqual([command]);
   });
 
   it("skips a queued option if a newer question takes its place before recording", async () => {

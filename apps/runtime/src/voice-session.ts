@@ -38,7 +38,7 @@ import {
   websiteShotEditIntent,
   nowInstant,
 } from "@clarkcant/contracts";
-import { recordVoiceTranscript } from "@clarkcant/core";
+import { matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
@@ -763,7 +763,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // Activity has no utterance id. Several starts can precede the first delayed word.
     // Don't assign them to individual transcripts or use a later prompt to fill the gap.
     let startsWithoutWords = 0;
-    let ambiguousStart = false;
+    let conflictingStarts = 0;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
@@ -809,12 +809,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
-        if (startsWithoutWords === 0) {
-          promptsAtActivity = promptsNow();
-          ambiguousStart = false;
-        } else {
-          ambiguousStart = true;
+        const prompts = promptsNow();
+        // Noise may have no transcript. Extra starts for the same prompt cannot change
+        // the target. If the target changes, withhold answers for the whole mixed group.
+        const prior = promptsAtActivity;
+        if (startsWithoutWords && prior && (prior.questionId !== prompts.questionId ||
+          prior.intent !== prompts.intent || prior.widget !== prompts.widget || prior.approval !== prompts.approval)) {
+          conflictingStarts = startsWithoutWords + 1;
         }
+        promptsAtActivity = prompts;
         startsWithoutWords++;
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
@@ -845,6 +848,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A reply belongs to the prompt present at speech start, before any recognition queue.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const prompts = startsWithoutWords && promptsAtActivity ? promptsAtActivity : promptsNow();
+      const ambiguousStart = conflictingStarts > 0;
+      if (conflictingStarts) conflictingStarts--;
       if (startsWithoutWords) startsWithoutWords--;
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
@@ -1551,10 +1556,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
-      // A bare Stop in silence still belongs to the current conversation if a card
+      // A Stop command in silence still belongs to the current conversation if a card
       // closed mid-sentence. Playback Stop and Stop on a waiting card were handled above.
-      if (!bareStop(text) && (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId)) {
-        return staleQuestion();
+      if (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId) {
+        const command = matchAppIntent(text);
+        if (pending || waitingIntent || waitingWidget || command?.kind !== "intent" || command.intent.kind !== "turn.stop") {
+          return staleQuestion();
+        }
       }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
