@@ -20,6 +20,8 @@ const { it, settled } = trackedTests(60_000);
 const password = randomUUID();
 const name = "Disposable reader";
 const marker = `<strong id="account">${name}</strong>`;
+// With some platform fonts the next form wins the hit test at the bottom edge of an inline label.
+const markerBeforeForm = `<style>strong { display: block; line-height: 40px; padding: 8px; margin-bottom: 16px }</style>${marker}`;
 const form = '<form method="post" action="/sign-in"><input type="password" name="password"><button>Sign in</button></form>';
 const setup = '<form action="/setup"><input type="password" style="position:absolute;top:1500px"></form>';
 let origin: string;
@@ -126,7 +128,7 @@ it("does not export the operator harness or begin without a grant and a canonica
 });
 
 it("uses a fresh isolated session and two uncached reads after explicit handback", async () => {
-  dashboard = () => `${marker}<link rel="stylesheet" href="/style.css"><script src="/active.js"></script>
+  dashboard = () => `${markerBeforeForm}<link rel="stylesheet" href="/style.css"><script src="/active.js"></script>
     <link rel="stylesheet" href="${other}/remote.css"><form method="post" action="/write"><button>Write</button></form>`;
   let atHandback = 0;
   const result = await capture(input({ handback: async () => { atHandback = reads; return true; } }), signIn);
@@ -331,10 +333,10 @@ for (const [reason, content] of [
   ["password prompt", marker + '<input type="password">'],
   ["unmeasurable password", marker + '<input type="password" hidden>'],
   ["partially visible password", marker + '<input type="password" style="position:absolute;top:719px">'],
-  ["offscreen login", marker + setup.replace("/setup", "/sign-in")],
-  ["offscreen challenge", marker + setup.replace("<input", '<input autocomplete="current-password"')],
+  ["offscreen login", markerBeforeForm + setup.replace("/setup", "/sign-in")],
+  ["offscreen challenge", markerBeforeForm + setup.replace("<input", '<input autocomplete="current-password"')],
   ["verification challenge", marker + '<input autocomplete="one-time-code">'],
-  ["login form", marker + '<form action="/sign-in"></form>'],
+  ["login form", markerBeforeForm + '<form action="/sign-in"></form>'],
   ["open shadow login", marker + `<div><template shadowrootmode="open">
     <form action="/sign-in"><button>Sign in</button></form></template></div>`],
   ["closed shadow challenge", marker + `<div><template shadowrootmode="closed">
@@ -354,7 +356,7 @@ for (const [reason, content] of [
 }
 
 it("allows only a private viewport with measurable setup fields entirely outside the frame", async () => {
-  dashboard = () => marker + setup + `
+  dashboard = () => markerBeforeForm + setup + `
     <input type="date"><select><option>Today</option></select>
     <svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>
     <template><span>Inert template</span></template>
@@ -367,7 +369,7 @@ it("allows only a private viewport with measurable setup fields entirely outside
 });
 
 it("refuses a label that would move only while the password overlay is present", async () => {
-  dashboard = () => marker + setup + "<style>body:not(:last-child) strong { position:relative; left:400px; background:red }</style>";
+  dashboard = () => markerBeforeForm + setup + "<style>body:not(:last-child) strong { position:relative; left:400px; background:red }</style>";
   expectRefused(await capture(input(), signIn));
 });
 
@@ -462,7 +464,7 @@ it("refuses handback with a pending document even when the previous login succee
 });
 
 it("blocks a form submission racing the first read after handback", async () => {
-  dashboard = () => marker + '<form method="post" action="/write"><button>Write</button></form>';
+  dashboard = () => markerBeforeForm + '<form method="post" action="/write"><button>Write</button></form>';
   let attempted = false;
   const result = await capture(input(), async (page) => {
     await signIn(page);
