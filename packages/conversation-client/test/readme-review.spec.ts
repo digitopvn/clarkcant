@@ -221,6 +221,20 @@ describe("reviewing a recorded README draft", () => {
     await expect(session({ ...current, status: "stale" }).client.reviewReadme(summary.taskId, binding)).rejects.toThrow();
   });
 
+  it.each([
+    ["en", "at the last README check", "Comparing Git revisions doesn’t update this result",
+      "Check README again to see if preview and Undo are available"],
+    ["vi", "Lần kiểm tra README gần nhất", "Đối chiếu Git không cập nhật kết quả này",
+      "Kiểm tra lại README để biết có thể xem trước ảnh hoặc hoàn tác hay không"],
+  ] as const)("dates the mismatch to the README check and explains how to recheck in %s", (locale, when, scope, next) => {
+    const html = view({ status: "stale", digest: binding.digest }, locale);
+    expect(html).toContain(when);
+    expect(html).toContain("(aaaaaaaaaaaa)");
+    expect(html).toContain(scope);
+    expect(html).toContain(next);
+    expect(html).not.toMatch(/data-readme-undo|data-readme-preview|data-diff-keyboard|code-diff/u);
+  });
+
   it("offers a closed preview only for the complete current review and keeps the diff and Undo available", () => {
     const review = readmeReviewResponseSchema.parse({ ...current, undoAvailable: true });
     const english = view(review);
