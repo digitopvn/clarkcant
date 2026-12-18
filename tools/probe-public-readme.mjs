@@ -268,6 +268,46 @@ try {
   if (spoken) await openConversation(1);
   await page.locator("[data-website-swap]").click();
   await expect(page.locator("[data-website-shot]").first()).toHaveAttribute("data-website-shot", guide.slot);
+  await page.locator(`[data-website-omit="${home.slot}"]`).click();
+  const selected = page.locator("[data-website-shot]");
+  const visibleImages = page.locator("[data-website-preview-image]");
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute("data-website-shot", guide.slot);
+  // Hold the real identity read behind the transcript. Never let a default order take a press.
+  const identity = /\/node(?:\?.*)?$/u;
+  let delayed = false;
+  const gate = Promise.withResolvers();
+  const holdNode = async (route) => {
+    if (route.request().method() === "GET") {
+      delayed = true;
+      await gate.promise;
+    }
+    await route.continue();
+  };
+  await page.route(identity, holdNode);
+  await page.reload();
+  const reopen = page.locator("[data-website-preview]").last();
+  try {
+    await expect(reopen).toBeVisible({ timeout: 15_000 });
+    assert(delayed, "The identity response must still be pending.");
+    await expect(reopen).toBeDisabled();
+    await expect(visibleImages).toHaveCount(0);
+  } finally {
+    gate.resolve();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await expect(reopen).toBeEnabled();
+  await reopen.click();
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute("data-website-shot", guide.slot);
+  await page.locator("[data-website-undo]").click();
+  await expect(selected.first()).toHaveAttribute("data-website-shot", guide.slot);
+  await expect(selected.last()).toHaveAttribute("data-website-shot", home.slot);
+  await checkedImages(visibleImages, [guide.preview.digest, home.preview.digest]);
+  assert.equal(attachments(), 0);
+  assert.equal(tasks().length, 1);
+  await page.screenshot({ path: join(evidence, "recovered-order.png") });
+  console.log("Reload restored the omission, Undo restored the swapped pair and both pixel hashes matched.");
   const [kept, fresh] = await capture("Retake the second screenshot without the sidebar.", 2);
   assert.deepEqual(kept, guide);
   assert.equal(fresh.slot, home.slot);

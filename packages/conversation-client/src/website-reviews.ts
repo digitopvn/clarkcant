@@ -1,5 +1,6 @@
 import { websiteReviewSchema, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
+import { readTabEdits, saveTabEdit, type WebsiteReviewTab } from "./website-review-tab.ts";
 
 export interface WebsiteReviewSelection {
   review: WebsiteReview;
@@ -32,12 +33,24 @@ export function websiteReviewKey(taskId: string, cardId: string, shots: readonly
 }
 
 /** One conversation's edits survive virtualization. Only visible, verified previews can supply a target. */
-export function createWebsiteReviews(conversationId: string | undefined) {
+export function createWebsiteReviews(conversationId: string | undefined, tab?: WebsiteReviewTab) {
   const saved = new Map<string, {
     expires: number;
     slots: WebsiteShot["slot"][][];
     submitted: WebsiteSubmission | undefined;
   }>();
+  if (tab && conversationId) {
+    for (const { nodeId, taskId, cardId, shots, swaps, omit } of readTabEdits(tab)) {
+      if (nodeId !== tab.nodeId || shots[0].preview.conversationId !== conversationId) continue;
+      const original = shots.map(({ slot }) => slot);
+      const reversed = original.toReversed();
+      const slots = Array.from({ length: swaps + 1 }, (_, index) => index % 2 ? reversed : original);
+      if (omit) slots.push([slots.at(-1)![omit === "omit-first" ? 1 : 0]!]);
+      saved.set(websiteReviewKey(taskId, cardId, shots), {
+        expires: Date.parse(shots[0].preview.expiresAt), slots, submitted: undefined,
+      });
+    }
+  }
   const open = new Map<HTMLElement, {
     expires: number;
     review: WebsiteReview | undefined;
@@ -55,6 +68,7 @@ export function createWebsiteReviews(conversationId: string | undefined) {
     const key = websiteReviewKey(taskId, cardId, original);
     if (!submitted && history.length === 1) saved.delete(key);
     else saved.set(key, { expires, slots: history.map((selection) => selection.map(({ slot }) => slot)), submitted });
+    if (tab && !submitted) saveTabEdit(tab, taskId, cardId, history);
   }
 
   function resume(taskId: string, cardId: string, shots: readonly WebsiteShot[]) {
@@ -133,7 +147,8 @@ export function createWebsiteReviews(conversationId: string | undefined) {
       },
     };
   }
-  return { save, resume, register, capture, captureEdit };
+  const inUse = () => open.size > 0 || saved.size > 0;
+  return { nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit } as const;
 }
 
-export type WebsiteReviews = ReturnType<typeof createWebsiteReviews>;
+export type WebsiteReviews = ReturnType<typeof createWebsiteReviews> & { waitingForNode?: boolean };
