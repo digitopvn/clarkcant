@@ -78,7 +78,8 @@ describe("the final choice in one spoken request", () => {
   it.each(["show the month, no thanks", "Xem theo tuần, à không, tháng mười hai",
     "Show the week, no. What’s on my calendar this month?", "Đừng xem theo tháng", "Do not switch to week",
     "Please don’t show the month", "This week, never mind", "Show the month, no",
-    "Xem theo tháng, không", "Show the month, cancel", "Do not actually show the month"])(
+    "Xem theo tháng, không", "Show the month, cancel", "Do not actually show the month",
+    "Do not show the month, no", "Đừng xem theo tháng, thôi", "Show the month, never mind, cancel that"])(
     "does not revive a choice or guess an unsupported correction in %s", (utterance) => {
       expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toMatchObject({ ok: false, reason: "withdrawn" });
     },
