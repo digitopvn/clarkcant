@@ -422,6 +422,72 @@ describe("input voice activity", () => {
 });
 
 describe("transcripts", () => {
+  it.each(["finished", "empty final", "turn completion"])("never finalizes a truncated input on %s", async (boundary) => {
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    const exact = "undo".padEnd(8000);
+    socket.deliver({ serverContent: { inputTranscription: { text: exact, finished: true } } });
+    expect(fragments.map((f) => f.text.length)).toEqual([8000]);
+    socket.deliver({ serverContent: {
+      inputTranscription: { text: exact + "actually redo", finished: boundary === "finished" },
+      turnComplete: boundary === "turn completion",
+    } });
+    if (boundary === "empty final") socket.deliver({ serverContent: { inputTranscription: { text: "", finished: true } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "yes", finished: true } } });
+    expect(fragments.map((f) => f.text.length)).toEqual([8000]);
+    expect(adapter.state).toBe("failed");
+    expect(socket.closed).toBe(true);
+  });
+
+  it("does not carry a rejected fragment into a new Live connection", async () => {
+    const sockets: FakeSocket[] = [];
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        queueMicrotask(() => {
+          socket.open();
+          socket.deliver({ setupComplete: {} });
+        });
+        return socket;
+      },
+    });
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    const tokenProvider = async () => CREDENTIAL;
+    await adapter.connect({ sessionId: "first", tokenProvider });
+    sockets[0]!.deliver({ serverContent: { inputTranscription: { text: "undo" } } });
+    sockets[0]!.deliver({ serverContent: { inputTranscription: { text: "x".repeat(8001) } } });
+    expect(adapter.inputTooLong).toBe(true);
+    await adapter.connect({ sessionId: "second", tokenProvider });
+    expect(adapter.inputTooLong).toBe(false);
+    expect(adapter.pendingOutput).toBeUndefined();
+    sockets[0]!.deliver({ serverContent: { inputTranscription: { text: "late", finished: true } } });
+    sockets[1]!.deliver({ serverContent: { turnComplete: true } });
+    sockets[1]!.deliver({ serverContent: { inputTranscription: { text: "next", finished: true } } });
+    expect(fragments.filter((f) => f.isFinal)).toMatchObject([
+      { voiceSessionId: "second", text: "next", fragmentIndex: 0 },
+    ]);
+    await adapter.disconnect();
+  });
+
+  it("keeps output limits independent of the person's next request", async () => {
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ serverContent: { outputTranscription: { text: "a".repeat(8001) } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "next", finished: true } } });
+    expect(fragments.map((f) => [f.role, f.text.length])).toEqual([["assistant", 8000], ["user", 4]]);
+    expect(socket.closed).toBe(false);
+  });
+
   it.each(["alone", "together", "followed by completion"])("keeps input across a playback interruption %s", async (order) => {
     const { adapter, socket, connected } = await begin();
     const fragments: VoiceTranscriptFragment[] = [];

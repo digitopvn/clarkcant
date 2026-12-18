@@ -156,6 +156,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #socket: LiveSocket | undefined;
   #sessionId = "";
   #state: VoiceState = "idle";
+  #inputTooLong = false;
   #muted = false;
   #sequence = 0;
   #interrupted = false;
@@ -194,6 +195,10 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     return this.#state;
   }
 
+  get inputTooLong(): boolean {
+    return this.#inputTooLong;
+  }
+
   get pendingOutput(): "microphone" | "speech" | undefined {
     if (this.#microphoneTurn) return "microphone";
     return this.#speechRequested ? "speech" : undefined;
@@ -225,6 +230,11 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     }
 
     this.#sessionId = input.sessionId;
+    this.#inputTooLong = false;
+    this.#fragmentCounts.clear();
+    this.#microphoneTurn = false;
+    this.#speechRequested = false;
+    this.#interrupted = false;
     // Disconnect must settle connect even when the credential provider never responds.
     return new Promise<void>((resolve, reject) => {
       const pending = { resolve, reject };
@@ -446,6 +456,13 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       case "transcript": {
         // The provider's own end-of-utterance flag is passed through: it is what closes a sentence when
         // the model says nothing, which is the normal case here.
+        if (event.role === "user" && event.text.length > 8000) {
+          // Clipping here would turn a prefix into a complete instruction on the next close.
+          this.#inputTooLong = true;
+          this.#setState("failed");
+          void this.disconnect();
+          return;
+        }
         this.#emitFragment(event.role, event.text, event.final);
         return;
       }
@@ -536,7 +553,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       utteranceId,
       fragmentIndex: existing,
       isFinal: final,
-      text: text.slice(0, 8000),
+      text: role === "user" ? text : text.slice(0, 8000),
       role,
       at: this.#now(),
       sequence: this.#sequence,

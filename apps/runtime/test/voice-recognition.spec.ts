@@ -22,6 +22,7 @@ import {
   type VoiceActivity,
   type VoiceProviderAdapter,
   buildRecognitionContext,
+  recognizerRetry,
 } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
@@ -369,6 +370,32 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     });
     return { socket, live };
   }
+
+  it("keeps an oversized photo correction from becoming a truncated undo", async () => {
+    const { live, socket } = liveWithSocket();
+    const client = await openBeforeReady({}, live, false, { photoEdit });
+    await client.waitFor((control) => control["photoEditVersion"] === 1, "ready");
+    client.sendAudio([0, 1]);
+    await until(() => live.audioFrameCounts.sent === 1);
+    socket.deliver({ serverContent: { inputTranscription: { text: "undo".padEnd(8000) + "actually redo", finished: true } } });
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    expect(client.received.some((control) => control["type"] === "photo-edit")).toBe(false);
+    expect(client.received.some((control) => control["code"] === "VOICE_PHOTO_UNAVAILABLE")).toBe(true);
+  });
+
+  it("retires a Live session before an oversized final can complete its prefix", async () => {
+    const { live, socket } = liveWithSocket();
+    const agent = recordingAgent();
+    const client = await open({ answer: agent.answer }, live);
+    socket.deliver({ serverContent: { inputTranscription: { text: "yes" } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: " ".repeat(8000) + "actually no", finished: true } } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    await settle();
+    expect(agent.asked).toEqual([]);
+    await client.waitFor((control) => control["code"] === "VOICE_INPUT_TOO_LONG", "request to reconnect");
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    expect(messagesSince(client.db, CONVERSATION, 0)).toHaveLength(0);
+  });
 
   it.each(["turn complete", "lost"])("requires a complete Live photo utterance across a pause (%s)", async (boundary) => {
     const { live, socket } = liveWithSocket();
@@ -1067,6 +1094,47 @@ describe("a session with a dedicated recognizer", () => {
     });
     return { sockets, recognizer };
   }
+
+  it.each(["interim", "final", "combined"])("discards all retry results after an oversized %s transcription", async (stage) => {
+    const primary = new FakeRecognizer();
+    const retry = reconnectingTranscriber();
+    const agent = recordingAgent();
+    const client = await open({
+      createRecognizer: () => primary,
+      recognitionContext: async () => CONTEXT,
+      utteranceRetry: recognizerRetry({ createRecognizer: () => retry.recognizer, tokenProvider: async () => "token", quietMs: 500 }),
+      answer: agent.answer,
+    }, new FakeLive());
+    client.sendAudio([1, 2]);
+    await until(() => primary.frames.length > 0);
+    primary.emit("s0", "đổi tên biến voice session cho rõ hơn", true);
+    await until(() => retry.sockets.length === 1 && retry.sockets[0]!.sent.length > 1);
+    const socket = retry.sockets[0]!;
+    socket.deliver({ serverContent: { inputTranscription: { text: "đổi tên biến voiceSession cho rõ hơn" } } });
+    const continuation = { text: "x".repeat(stage === "combined" ? 7999 : 8001) };
+    socket.deliver({ serverContent: stage === "interim"
+      ? { interimInputTranscription: continuation } : { inputTranscription: continuation } });
+    await settle(60);
+    expect(agent.asked).toEqual([]);
+    await client.waitFor((control) => control["code"] === "VOICE_INPUT_TOO_LONG", "retry refusal");
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    expect(messagesSince(client.db, CONVERSATION, 0)).toHaveLength(0);
+  });
+
+  it("does not dispatch the independent Live reading after an oversized dedicated correction", async () => {
+    const { sockets, recognizer } = reconnectingTranscriber();
+    const live = new FakeLive();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    live.hear("yes");
+    sockets[0]!.deliver({ serverContent: { interimInputTranscription: { text: "yes" } } });
+    sockets[0]!.deliver({ serverContent: { inputTranscription: { text: "yes".padEnd(8000) + "actually no" } } });
+    await settle();
+    expect(agent.asked).toEqual([]);
+    await client.waitFor((control) => control["code"] === "VOICE_INPUT_TOO_LONG", "request to reconnect");
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    expect(messagesSince(client.db, CONVERSATION, 0)).toHaveLength(0);
+  });
 
   it("never sends a carried interim to the agent when the reopened connection times out", async () => {
     const { sockets, recognizer } = reconnectingTranscriber(10);

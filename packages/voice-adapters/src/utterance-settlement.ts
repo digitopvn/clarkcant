@@ -45,6 +45,9 @@ export type UtteranceRetry = (input: {
   signal: AbortSignal;
 }) => Promise<string | undefined>;
 
+/** An incomplete reading cannot be used even when a previous attempt looked complete. */
+export class VoiceInputTooLongError extends Error {}
+
 export interface SettledUtterance {
   /** The reading that was kept, before normalisation. */
   heard: string;
@@ -92,7 +95,8 @@ export async function settleUtterance(input: SettleInput): Promise<SettledUttera
         } else {
           retry = { reason, outcome: "kept-original" };
         }
-      } catch {
+      } catch (cause) {
+        if (cause instanceof VoiceInputTooLongError) throw cause;
         retry = { reason, outcome: "failed" };
       }
     }
@@ -240,7 +244,8 @@ export function recognizerRetry(options: {
     if (signal.aborted) return undefined;
     const recognizer = options.createRecognizer();
     count += 1;
-    const finals: string[] = [];
+    let text = "";
+    let tooLong = false;
     let settle: () => void = () => undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const quiet = new Promise<void>((resolve) => {
@@ -250,9 +255,20 @@ export function recognizerRetry(options: {
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(settle, options.quietMs ?? 700);
     };
+    const unsubscribeState = recognizer.onStateChange(() => {
+      if (recognizer.inputTooLong) {
+        tooLong = true;
+        settle();
+      }
+    });
     const unsubscribe = recognizer.onUtterance((utterance) => {
-      if (!utterance.isFinal) return;
-      if (utterance.text.trim() !== "") finals.push(utterance.text.trim());
+      if (!utterance.isFinal || tooLong) return;
+      const next = utterance.text.trim();
+      if (next) text = text ? `${text} ${next}` : next;
+      if (text.length > 8000) {
+        tooLong = true;
+        return settle();
+      }
       arm();
     });
     // The caller stopped waiting: close the session now, which also releases a start still waiting for setup.
@@ -272,10 +288,11 @@ export function recognizerRetry(options: {
       signal.removeEventListener("abort", onAbort);
       if (timer !== undefined) clearTimeout(timer);
       unsubscribe();
+      unsubscribeState();
       await recognizer.stop().catch(() => undefined);
     }
     if (signal.aborted) return undefined;
-    const text = finals.join(" ").trim();
+    if (tooLong || recognizer.inputTooLong) throw new VoiceInputTooLongError();
     return text === "" ? undefined : text;
   };
 }

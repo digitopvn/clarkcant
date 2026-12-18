@@ -16,6 +16,8 @@ export type VoiceActivity = { kind: "start" | "end"; sample: number } | { kind: 
  * in which it exists as short as the caller wants it to be.
  */
 export interface VoiceProviderAdapter {
+  /** A rejected input can contain a correction. Do not resume it through another transcript. */
+  readonly inputTooLong?: boolean;
   readonly provider: string;
   /**
    * What this provider can do, as it reports it.

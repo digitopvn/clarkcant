@@ -198,6 +198,11 @@ The origin stays with the work it started:
   response after checking the card. A spoken approval must still match the proposal identifier
   and digest from the start of speech. These checks cannot detect a provider that reports a wrong
   word as final.
+- A Gemini Live input fragment or dedicated reading (including carried words) may contain up to
+  8,000 UTF-16 code units. If either exceeds this limit, the ordinary voice gateway sends
+  `denied` with `VOICE_INPUT_TOO_LONG` and closes the session. Reopen voice and use a shorter
+  request. Never retry a prefix or switch to the other reading of the same audio. A photo-only
+  session keeps its existing `VOICE_PHOTO_UNAVAILABLE` refusal and leaves the preview unchanged.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.

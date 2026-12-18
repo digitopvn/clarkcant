@@ -201,6 +201,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   của chính câu đó. Bản chép dự phòng trong bộ đệm không được trả lời thẻ đang chờ hoặc yêu cầu
   dừng tác vụ. Hãy kiểm tra thẻ rồi trả lời lại. Mã và giá trị băm của đề nghị phê duyệt phải
   khớp với lúc bắt đầu nói. Cơ chế này không phát hiện được từ mà nhà cung cấp đã nghe sai và chốt.
+- Mỗi đoạn nhận dạng đầu vào của Gemini Live hoặc bản chép của bộ nhận dạng riêng (kể cả
+  phần nối từ phiên trước) có thể dài tối đa 8.000 đơn vị mã UTF-16. Nếu vượt giới hạn này,
+  cổng thoại thông thường gửi `denied` với mã `VOICE_INPUT_TOO_LONG` và kết thúc phiên.
+  Hãy mở lại mic và nói ngắn hơn. Không tự gửi lại phần đầu câu hoặc chuyển sang bản chép
+  khác của cùng đoạn âm thanh. Phiên chỉ dùng để sửa ảnh vẫn báo `VOICE_PHOTO_UNAVAILABLE`
+  và giữ nguyên ảnh xem trước.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi đã giải mã và phát hết, gửi `{ type: "playback-drained", version: 1, through: count }`.

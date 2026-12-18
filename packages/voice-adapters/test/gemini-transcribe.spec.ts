@@ -210,6 +210,48 @@ describe("reading the provider's messages", () => {
 });
 
 describe("a transcription session", () => {
+  it.each(["interim", "final"])("never emits a truncated %s or accepts its suffix", async (stage) => {
+    const { socket, adapter, utterances, sockets } = await started();
+    const exact = "undo".padEnd(8000);
+    socket.deliver({ serverContent: { inputTranscription: { text: exact } } });
+    expect(utterances.map((u) => u.text.length)).toEqual([8000]);
+    const oversized = { text: exact + "actually redo" };
+    socket.deliver({ serverContent: stage === "interim"
+      ? { interimInputTranscription: oversized, inputTranscription: { text: "yes" } }
+      : { inputTranscription: oversized } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "yes" } } });
+    socket.drop(1000, "session limit");
+    await Promise.resolve();
+    expect(utterances.map((u) => u.text.length)).toEqual([8000]);
+    expect(adapter.state).toBe("failed");
+    expect(socket.closed).toBe(true);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("rejects an oversized blank interim before a final in the same frame", async () => {
+    const { socket, adapter, utterances } = await started();
+    socket.deliver({ serverContent: {
+      interimInputTranscription: { text: " ".repeat(8001) }, inputTranscription: { text: "undo" },
+    } });
+    expect(utterances).toEqual([]);
+    expect(adapter.state).toBe("failed");
+  });
+
+  it("checks the whole reopened sentence before emitting the new final", async () => {
+    const { socket, adapter, utterances, nextSocket } = await started({ carryTimeoutMs: 10 });
+    socket.deliver({ serverContent: { interimInputTranscription: { text: "a".repeat(7996) } } });
+    const reopened = nextSocket();
+    socket.drop(1000, "session limit");
+    const second = await reopened;
+    second.open();
+    second.deliver({ setupComplete: {} });
+    second.deliver({ serverContent: { inputTranscription: { text: "redo" } } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(utterances.map((u) => u.isFinal)).toEqual([false]);
+    expect(adapter.state).toBe("failed");
+    expect(second.closed).toBe(true);
+  });
+
   it("keeps activity independent of hypotheses and finals, including when they share a frame", async () => {
     const { socket, adapter, utterances } = await started();
     const activity: VoiceActivity[] = [];

@@ -182,9 +182,9 @@ export function parseTranscribeMessage(raw: string): TranscribeEvent[] {
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
     const interim = asString(asRecord(server["interimInputTranscription"])?.["text"]);
-    if (interim !== undefined && interim.trim() !== "") events.push({ kind: "interim", text: interim });
+    if (interim !== undefined && (interim.length > 8000 || interim.trim() !== "")) events.push({ kind: "interim", text: interim });
     const final = asString(asRecord(server["inputTranscription"])?.["text"]);
-    if (final !== undefined && final.trim() !== "") events.push({ kind: "final", text: final });
+    if (final !== undefined && (final.length > 8000 || final.trim() !== "")) events.push({ kind: "final", text: final });
     // A model turn, `turnComplete` or `generationComplete` carries nothing a transcriber needs.
     if (events.length === 0 && server["turnComplete"] === undefined && server["generationComplete"] === undefined && server["modelTurn"] === undefined) {
       events.push({ kind: "unrecognised", keys: Object.keys(server).map((key) => `serverContent.${key}`) });
@@ -244,6 +244,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   #context: RecognitionContext | undefined;
   #contextApplied = false;
   #state: VoiceState = "idle";
+  #inputTooLong = false;
   #stopped = false;
   #muted = false;
   #reopens = 0;
@@ -285,6 +286,10 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
 
   get state(): VoiceState {
     return this.#state;
+  }
+
+  get inputTooLong(): boolean {
+    return this.#inputTooLong;
   }
 
   /** Frames forwarded and frames refused, so "it heard nothing" can be told apart from "nothing was sent". */
@@ -504,9 +509,17 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   }
 
   /** A reading of the current utterance, after whatever a closed session had already heard of it. */
-  #withCarry(text: string): string {
+  #withCarry(text: string): string | undefined {
     const carry = this.#carry?.trim();
-    return carry === undefined || carry === "" ? text : `${carry} ${text.trim()}`;
+    const reading = carry === undefined || carry === "" ? text : `${carry} ${text.trim()}`;
+    if (text.length <= 8000 && reading.length <= 8000) return reading;
+    // A suffix can reverse the request. Do not retain the prefix for a later reconnect.
+    this.#inputTooLong = true;
+    this.#interim = undefined;
+    this.#carry = undefined;
+    this.#setState("failed");
+    void this.stop();
+    return undefined;
   }
 
   #rejectPending(cause: Error): void {
@@ -542,6 +555,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
         // The reopened session is still in the carried sentence.
         this.#clearCarryTimer();
         const text = this.#withCarry(event.text);
+        if (text === undefined) return;
         this.#interim = text;
         this.#emit(text, false);
         return;
@@ -549,6 +563,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       case "final": {
         this.#clearCarryTimer();
         const text = this.#withCarry(event.text);
+        if (text === undefined) return;
         this.#carry = undefined;
         this.#interim = undefined;
         this.#emit(text, true);
@@ -576,7 +591,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       utteranceId: `${this.#sessionId}:s${this.#utterance}`,
       revision: this.#revision,
       isFinal,
-      text: text.slice(0, 8000),
+      text,
       ...(isFinal ? { settledBy } : {}),
       provider: this.provider,
       model: this.model,
