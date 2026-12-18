@@ -8,7 +8,9 @@ Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](ht
 
 [Đo ngắt tiếng và kiểm tra ảnh](reports/public-capture-and-voice.md) bổ sung bằng chứng cho UX-05 và UX-20. Hai lệnh Git thật vẫn trả lời sau khi ngắt tiếng. Hai ảnh công khai đã được hiển thị đúng thứ tự trong README ở hai kích thước, rồi hoàn tác sau khi tải lại. UX-20 còn thiếu ảnh dashboard do chủ tài khoản duyệt.
 
-UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn/clarkcant/issues/929). Sau bản sửa, [hai tác nhân Pi cùng soạn văn bản](reports/two-workers.md) vẫn chạy khi ngắt tiếng. Chọn theo số hoặc tên chỉ hủy việc đã chọn. Đã kiểm tra [dừng khẩn cấp, trả lời muộn và ba lệnh chụp ảnh](reports/voice-capture-and-stop.md). UX-05 còn thiếu người nói thật và tác nhân lập trình. UX-20 đã đi đến hoàn tác bằng ba lần mở mic với ảnh công khai. Cần thử tiếp với một website khác, dashboard đã được duyệt và hội thoại liên tục.
+UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn/clarkcant/issues/929). Sau bản sửa, [hai tác nhân Pi cùng soạn văn bản](reports/two-workers.md) vẫn chạy khi ngắt tiếng. Chọn theo số hoặc tên chỉ hủy việc đã chọn. Đã kiểm tra [dừng khẩn cấp, trả lời muộn và ba lệnh chụp ảnh](reports/voice-capture-and-stop.md). UX-05 còn thiếu người nói thật và tác nhân lập trình. UX-20 đã đi đến hoàn tác bằng ba lần mở mic với ảnh công khai. [Thử thêm với Vitest](reports/speech-and-review.md) đã lấy được trang hướng dẫn dự phòng. Cần thử tiếp với dashboard đã được duyệt và hội thoại liên tục.
+
+[Kiểm tra câu nói và đích thao tác](reports/speech-and-review.md) ghi kết quả từ chối câu chưa chốt và câu quá dài, kiểm tra lại bản nháp ở UX-15 và 243 lượt đo phản hồi ở UX-17 và UX-18. Cả sáu nhóm thao tác cục bộ có p95 dưới 150 ms. Chưa xác minh độ chính xác khi người thật chọn. Ở UX-04, [#960](https://github.com/digitopvn/clarkcant/issues/960) theo dõi việc đổi bảng giữa câu và [#961](https://github.com/digitopvn/clarkcant/issues/961) theo dõi lệnh gọi công cụ đến muộn.
 
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
