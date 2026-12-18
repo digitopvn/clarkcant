@@ -93,8 +93,9 @@ async function offlineDecoder(context: BrowserContext) {
 }
 
 // Runs only in the disposable decoder. The source site never sees the image or the comparison.
-async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, pngOnly }: {
+async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, pngOnly, verifyMask }: {
   png: string; width: number; height: number; rectangles: Rectangle[]; maxBytes: number; seen: Set<string>; pngOnly: boolean;
+  verifyMask: boolean;
 }) {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -120,11 +121,13 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
   const uniform = (data: Uint32Array) => data.every((pixel) => pixel === data[0]);
   if (uniform(pixels)) return { reason: "blank" } as const;
   if (rectangles.length) {
+    const before = pixels;
     context.globalCompositeOperation = "source-over";
     context.fillStyle = "#000";
     for (const box of rectangles) context.fillRect(box.x, box.y, box.width, box.height);
     pixels = snapshot();
     if (uniform(pixels)) return { reason: "blank" } as const;
+    if (verifyMask && pixels.every((pixel, index) => pixel === before[index])) return { reason: "invalid" } as const;
   }
   const hash = await crypto.subtle.digest("SHA-256", pixels);
   const fingerprint = `${width}x${height}:${new Uint8Array(hash).join(",")}`;
@@ -132,6 +135,10 @@ async function inspectPixels({ png, width, height, rectangles, maxBytes, seen, p
 
   // Save the masked PNG before testing WebP. Decoding a candidate overwrites the canvas.
   const fallback = rectangles.length ? await canvas.convertToBlob({ type: "image/png" }) : source;
+  if (verifyMask) {
+    const decoded = await read(fallback);
+    if (!decoded || !pixels.every((pixel, index) => pixel === decoded[index])) return { reason: "invalid" } as const;
+  }
   // Preserve even fine text edges. A smaller encoding is useful only when it round-trips pixel for pixel.
   const optimize = async () => {
     const webp = await canvas.convertToBlob({ type: "image/webp", quality: 1 });
@@ -172,9 +179,21 @@ export async function inspectReviewPng(browser: Browser, artifact: InspectionInp
   return image;
 }
 
+// The signed-in driver supplies only a rectangle and an in-memory frame. Start an independent
+// offline decoder and replace only the pixels and digest in the driver's original receipt.
+export async function maskProtectedPng(artifact: BrowserCaptureArtifact, rectangle: Rectangle, signal: AbortSignal) {
+  const mask: BrowserCaptureMask = { sourceDigest: artifact.digest, space: "image-px", rectangles: [rectangle] };
+  const [image] = await inspectBatch([{ ...artifact, mask }], signal, "protected");
+  if (signal.aborted || !image?.ok || image.sourceDigest !== artifact.digest || image.digest === artifact.digest ||
+    image.contentType !== "image/png" || image.width !== artifact.width || image.height !== artifact.height ||
+    !completePng(Buffer.from(image.bytes), image.width, image.height)) return;
+  return { ...artifact, bytes: image.bytes, digest: image.digest };
+}
+
 async function inspectBatch(
-  artifacts: readonly InspectionInput[], signal?: AbortSignal, reviewBrowser?: Browser,
+  artifacts: readonly InspectionInput[], signal?: AbortSignal, review?: Browser | "protected",
 ): Promise<BrowserCaptureInspection[]> {
+  const reviewBrowser = review === "protected" ? undefined : review;
   const results: BrowserCaptureInspection[] = [];
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -210,7 +229,8 @@ async function inspectBatch(
       decoder ??= await offlineDecoder(context);
       signal?.throwIfAborted();
       const result = await decoder.page.evaluate(inspectPixels, {
-        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen, pngOnly: !!reviewBrowser,
+        png: original.toString("base64"), width, height, rectangles, maxBytes: MAX_CAPTURE_BYTES, seen: decoder.seen,
+        pngOnly: !!review, verifyMask: review === "protected",
       });
       signal?.throwIfAborted();
       if ("reason" in result) {

@@ -1,12 +1,14 @@
-import { randomUUID } from "node:crypto";
+/// <reference lib="dom" />
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { observationIdSchema } from "@clarkcant/contracts";
-import type { Page } from "playwright";
+import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { reviewDashboardCapture } from "../../../tools/probe-protected-view.mjs";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import * as pack from "../src/index.ts";
 import { captureInProcess, checkedFrame, launchProtectedWorker } from "../src/protected-process.ts";
@@ -99,6 +101,7 @@ async function signIn(page: Page) {
 }
 
 function expectRefused(result: pack.BrowserCaptureResult) {
+  if (result.ok) throw new Error("A protected image was released unexpectedly.");
   expect(result).toMatchObject({ ok: false, status: "refused" });
   expect(result).not.toHaveProperty("artifact");
   for (const data of [password, token, origin, name, "Private title", "#account"]) {
@@ -111,6 +114,7 @@ it("does not export the operator harness or begin without a grant and a canonica
   expect(pack).not.toHaveProperty("protectedPage");
   expect(pack).not.toHaveProperty("captureInProcess");
   expect(pack).not.toHaveProperty("launchProtectedWorker");
+  expect(pack).not.toHaveProperty("maskProtectedPng");
   for (const overrides of [
     { captureAllowed: false }, { signal: AbortSignal.abort() }, { expectedAccount: " " },
     { documentUrl: "https://example.org/view" }, { signInUrl: other + "/sign-in" },
@@ -158,6 +162,65 @@ it("keeps the operator's form in a dedicated child and releases only an approved
   } finally {
     if (previous === undefined) delete process.env.CC_PROCESS_SENTINEL;
     else process.env.CC_PROCESS_SENTINEL = previous;
+  }
+});
+
+it("masks the account before the child releases pixels and keeps it covered after owner Undo", async () => {
+  dashboard = () => `<style>
+    body { background: #369 }
+    strong { position: absolute; left: 100.25px; top: 80.5px; width: 200px; height: 48px;
+      line-height: 48px; text-align: center; background: red; color: white }
+  </style>${marker}`;
+  const result = await captureInProcess(input({ signInUrl: origin + "/sign-in?operator=test" }), operatorEntry);
+  if (!result.ok) throw new Error(result.message);
+  const { artifact } = result;
+  expect(artifact.digest).toBe("sha256:" + createHash("sha256").update(artifact.bytes).digest("hex"));
+  const browser = await chromium.launch({ chromiumSandbox: true });
+  try {
+    const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
+    page.setDefaultTimeout(8_000);
+    // Independently decode the child frame before opening review. Check the whole
+    // fractional marker box and a nearby area that the owner can choose to cover.
+    const pixels = (png?: string) => page.evaluate(async (png) => {
+      const canvas = png ? document.createElement("canvas") : document.querySelector("canvas")!;
+      const ctx = canvas.getContext("2d")!;
+      if (png) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        ctx.drawImage(image, 0, 0);
+      }
+      const solid = (data: Uint8ClampedArray, color: number[]) => data.every((v, i) => v === color[i % 4]);
+      const neighbor = ctx.getImageData(340, 80, 32, 48).data;
+      return {
+        covered: solid(ctx.getImageData(100, 80, 201, 49).data, [0, 0, 0, 255]),
+        unchanged: solid(neighbor, [51, 102, 153, 255]),
+        edited: solid(neighbor, [0, 0, 0, 255]),
+      };
+    }, png);
+    const expected = { covered: true, unchanged: true, edited: false };
+    expect(await pixels(Buffer.from(artifact.bytes).toString("base64"))).toEqual(expected);
+    const review = reviewDashboardCapture(page, artifact, {
+      signal: AbortSignal.timeout(30_000), language: "en", destination: "Local review",
+    });
+    await page.getByText(/0 masks/).waitFor();
+    expect(await page.locator("#share").count()).toBe(0);
+    for (const [field, value] of Object.entries({ x: 340, y: 80, width: 32, height: 48 })) {
+      await page.locator("#" + field).fill(String(value));
+    }
+    await page.locator("#apply").press("Enter");
+    await page.locator("#share:enabled").waitFor();
+    expect(await pixels()).toEqual({ covered: true, unchanged: false, edited: true });
+    await page.locator("#undo").press("Enter");
+    await page.getByText(/0 masks/).waitFor();
+    expect(await pixels()).toEqual(expected);
+    expect(await page.locator("#share").count()).toBe(0);
+    await page.keyboard.press("Escape");
+    expect(await review).toBeUndefined();
+  } finally {
+    await browser.close();
   }
 });
 
@@ -242,6 +305,14 @@ for (const [reason, content] of [
   ["duplicate marker", marker + marker],
   ["hidden marker", `<div style="opacity:0">${marker}</div>`],
   ["covered marker", marker + '<div style="position:fixed;inset:0;background:white"></div>'],
+  ["partially covered marker", marker + '<div style="position:fixed;inset:0 auto 0 0;width:16px;background:white"></div>'],
+  ["transparent text", marker + "<style>strong { color: transparent }</style>"],
+  ["fragmented marker", marker + "<style>strong { display:block; width:6em; overflow-wrap:anywhere }</style>"],
+  ["nested label", marker.replace(name, `<em>${name}</em>`)],
+  ["displaced text shadow", marker + "<style>strong { text-shadow: 300px 0 red }</style>"],
+  ["ancestor filter", `<header style="filter:drop-shadow(300px 0 red)">${marker}</header>`],
+  ["generated paint", marker + `<style>strong::before { content:"${name}"; position:fixed; right:0 }</style>`],
+  ["reflected marker", marker + "<style>strong { display:block; -webkit-box-reflect: below 150px }</style>"],
   ["signed-out marker", marker + '<p hidden id="signed-out">Sign in</p>'],
   ["password prompt", marker + '<input type="password">'],
   ["unmeasurable password", marker + '<input type="password" hidden>'],
@@ -281,6 +352,11 @@ it("allows only a private viewport with measurable setup fields entirely outside
   expect(reads).toBe(3);
 });
 
+it("refuses a label that would move only while the password overlay is present", async () => {
+  dashboard = () => marker + setup + "<style>body:not(:last-child) strong { position:relative; left:400px; background:red }</style>";
+  expectRefused(await capture(input(), signIn));
+});
+
 it("still blocks offscreen passwords in ordinary and public captures", async () => {
   const profileDir = mkdtempSync(join(tmpdir(), "clarkcant-setup-fields-"));
   const url = origin + "/setup";
@@ -313,13 +389,29 @@ it("still blocks offscreen passwords in ordinary and public captures", async () 
   }
 });
 
-it("discards the frame if the server expires or changes the session during capture", async () => {
-  for (const stale of [form, marker.replace(name, "Other reader"), "error"]) {
+it("refuses a mask that changes the PNG encoding but would change no pixels", async () => {
+  dashboard = () => marker + "<style>body { color:black; background:black } aside { margin-top:120px; background:white }</style><aside>Chart</aside>";
+  expectRefused(await capture(input(), signIn));
+  expect(reads).toBe(2);
+});
+
+it("discards the frame if the server expires the session, changes the account or moves the label", async () => {
+  for (const stale of [form, marker.replace(name, "Other reader"), "error", marker + "<style>strong { position:relative; left:0.25px }</style>"]) {
     reads = 0;
     dashboard = (read) => read === 3 ? stale : marker;
     expectRefused(await capture(input(), signIn));
     expect(reads).toBe(3);
   }
+});
+
+it("withholds the child's masked frame when the grant is revoked on the final read", async () => {
+  const request = input({ signInUrl: origin + "/sign-in?operator=test" });
+  dashboard = (read) => {
+    if (read === 3) request.captureAllowed = false;
+    return marker;
+  };
+  expectRefused(await captureInProcess(request, operatorEntry));
+  expect(reads).toBe(3);
 });
 
 it("requires explicit release and discards sensitive errors from callbacks", async () => {
