@@ -10,7 +10,7 @@ Dùng Node 22.19 trở lên trong dòng 22 hoặc Node 24. Chạy `ak host gate 
 
 1. Tạo hai bảng tổng quan công việc theo tuần. Mở A, bật mic, thu nhỏ phần thoại và nói “Xem theo tháng”. Sau những từ đầu, chuyển sang B trước khi Clark chốt câu. Chờ thông báo chọn lại. Nói lại cả câu, kiểm tra B hiển thị tháng rồi mở lại A để kiểm tra tuần.
 2. Trong bảng tính thử, nhập `0.25` vào B2 và `0.5` vào C3. Chọn B2, nói “Format this as a percentage” rồi chọn C3 khi Clark còn nhận dạng. Cả hai ô phải giữ nguyên. Đợi vùng chọn ổn định và nói lại. Chỉ C3 hiện 50%. Hoàn tác một lần phải khôi phục cách hiển thị.
-3. Nếu chính sách yêu cầu duyệt, đổi vùng chọn hoặc lưu một thay đổi sau khi thẻ hiện ra. Duyệt thẻ cũ không được định dạng ô nào. Chọn lại B2, gửi yêu cầu mới rồi duyệt khi vùng chọn vẫn giữ nguyên. B2 phải hiện 25%.
+3. Nếu chính sách yêu cầu duyệt, đổi vùng chọn hoặc lưu một thay đổi sau khi thẻ hiện ra. Duyệt thẻ cũ không được định dạng ô nào. Chọn lại B2 và đợi bảng lưu xong, vùng chọn ổn định ở B2. Gửi yêu cầu mới rồi duyệt khi vùng chọn vẫn giữ nguyên. B2 phải hiện 25%.
 
 Để thử bằng kịch bản cục bộ, chạy `ak host gate -- corepack pnpm test:e2e voice-widget-action.spec.ts` hoặc `ak host gate -- corepack pnpm test:e2e widget-perform.spec.ts image-generator.spec.ts`.
 
