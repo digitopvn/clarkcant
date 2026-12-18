@@ -199,7 +199,9 @@ The origin stays with the work it started:
   and digest from the start of speech. App and widget confirmations and question replies must
   match the prompt present at speech start, or at the first words if no start signal is available.
   If the prompt changed, check the current question and answer again. A queued choice is checked
-  again against the conversation before recording. These checks cannot detect a provider that
+  again against the conversation before recording. When several speech starts arrive before
+  any words, the gateway skips ambiguous answers. Wait for the prompt and speak again. If the
+  problem continues, start a new voice session. These checks cannot detect a provider that
   reports a wrong word as final.
 - A Gemini Live input fragment or dedicated reading (including carried words) may contain up to
   8,000 UTF-16 code units. If either exceeds this limit, the ordinary voice gateway sends

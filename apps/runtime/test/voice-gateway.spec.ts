@@ -3307,6 +3307,29 @@ describe("answering a question by voice", () => {
     return { adapter, client, calls };
   }
 
+  it("keeps an idle stop on the conversation route when a question closes mid-sentence", async () => {
+    const adapter = new FakeAdapter();
+    let present = true;
+    const commands: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => present ? QUESTION : undefined,
+      answerQuestion: async () => { throw new Error("Stop cannot answer the card"); },
+      resolveAppIntent: ({ text }) => {
+        commands.push(text);
+        return { kind: "refused", say: "No running reply." };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    adapter.emitTranscript("stop", "user");
+    present = false;
+    adapter.emitTranscript("", "user", true);
+    await client.waitFor((m) => !m.binary && m.control["role"] === "assistant", "stop or stale notice");
+    expect(commands).toEqual(["stop"]);
+  });
+
   it("skips a queued option if a newer question takes its place before recording", async () => {
     const adapter = new FakeAdapter();
     let release!: () => void;
@@ -3347,6 +3370,34 @@ describe("answering a question by voice", () => {
     } finally {
       release();
     }
+  });
+
+  it("reads and answers the same latest question when two cards have overlapping choices", async () => {
+    const adapter = new FakeAdapter();
+    const latest = { ...QUESTION, questionId: "q_2", voicePrompt: "Chọn máy chủ thứ hai." };
+    let offered = false;
+    const recorded: string[] = [];
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => offered ? latest : undefined,
+      answer: async () => {
+        offered = true;
+        return { reply: "", recordedMessages: 2, pendingInteraction: QUESTION };
+      },
+      answerQuestion: async ({ questionId }) => {
+        recorded.push(questionId);
+        return { ok: true, message: "đã ghi" };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    sayFor(adapter, "chọn môi trường");
+    const prompt = await client.waitFor((m) => !m.binary && m.control["role"] === "assistant", "spoken question");
+    expect(spoken(latest.voicePrompt)(prompt)).toBe(true);
+    sayFor(adapter, "staging");
+    await client.waitFor(spoken("Đã ghi câu trả lời của bạn."), "the answer to the spoken card");
+    expect(recorded).toEqual(["q_2"]);
   });
 
   it("keeps an option already in progress from answering a new question", async () => {

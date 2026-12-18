@@ -733,6 +733,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       questionId: string | undefined;
       intent: string | undefined;
       widget: VoiceWidgetAction | undefined;
+      ambiguousStart: boolean;
       fromShadow?: true;
     };
     const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
@@ -759,6 +760,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       };
     };
     let promptsAtActivity: ReturnType<typeof promptsNow> | undefined;
+    // Activity has no utterance id. Several starts can precede the first delayed word.
+    // Don't assign them to individual transcripts or use a later prompt to fill the gap.
+    let startsWithoutWords = 0;
+    let ambiguousStart = false;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
@@ -804,7 +809,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
-        promptsAtActivity = promptsNow();
+        if (startsWithoutWords === 0) {
+          promptsAtActivity = promptsNow();
+          ambiguousStart = false;
+        } else {
+          ambiguousStart = true;
+        }
+        startsWithoutWords++;
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
@@ -833,13 +844,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const wasPlaying = playing();
       // A reply belongs to the prompt present at speech start, before any recognition queue.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
-      const prompts = atActivity && promptsAtActivity ? promptsAtActivity : promptsNow();
+      const prompts = startsWithoutWords && promptsAtActivity ? promptsAtActivity : promptsNow();
+      if (startsWithoutWords) startsWithoutWords--;
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1520,6 +1532,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
+      if (onset.ambiguousStart && (pending || waitingWidget || waitingIntent)) {
+        const said = locale() === "en"
+          ? "I couldn't tell when that answer started, so I skipped it. Try again after the question. If this continues, restart voice."
+          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy mở phiên thoại mới.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+        return;
+      }
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
       if (options.decideApproval && onset.approval !== approvalKey(pending)) return unfinished();
       const questionId = options.answerQuestion && pending?.kind === "question" ? pending.questionId : undefined;
@@ -1531,7 +1551,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
-      if (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId) {
+      // A bare Stop in silence still belongs to the current conversation if a card
+      // closed mid-sentence. Playback Stop and Stop on a waiting card were handled above.
+      if (!bareStop(text) && (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId)) {
         return staleQuestion();
       }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
@@ -1945,7 +1967,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
           // A proposed command waits for a person. Asked here, in the same turn that produced it, because the
           // card is otherwise a click the voice mode cannot offer.
-          const proposed = result.pendingInteraction;
+          let proposed = result.pendingInteraction;
+          if (proposed?.kind === "question" && options.pendingFor) {
+            // Several cards can be created in one turn. Read the same one a reply will answer.
+            const latest = options.pendingFor(askIn);
+            proposed = latest?.kind === "question" ? latest : undefined;
+          }
           if (proposed !== undefined) {
             waiting = proposed;
             // Read from the card's own wording, so what is heard is what is on screen: an approval keeps its
