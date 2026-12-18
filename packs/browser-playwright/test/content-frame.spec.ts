@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { contentFrame } from "../src/content-frame.ts";
-import { createDriver, type BrowserDriver, type BrowserCaptureRegion } from "../src/driver.ts";
+import { createDriver, type BrowserDriver, type BrowserCaptureRegion, type ObserveResult } from "../src/driver.ts";
 
 const { it, settled } = trackedTests(60_000);
 const server = createServer((request, response) => {
@@ -24,6 +24,21 @@ const server = createServer((request, response) => {
     <img width="160" height="174" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
   </div>`;
   const cards = `<article class="cards"><h2>More articles</h2></article>`;
+  const controlPaint: Record<string, string> = {
+    "/outline": "outline:6px solid red",
+    "/outer-outline": "right:6.5px !important; outline:6px solid red",
+    "/shadow": "box-shadow:0 0 0 6px red",
+    "/filter": "filter:drop-shadow(-6px 0 0 red)",
+  };
+  const marginContent: Record<string, string> = {
+    "/summary": '<details><summary>+</summary></details>',
+    "/unmarked": '<span>+</span>',
+    "/generated": '<style>.edge::after { content:"+"; position:absolute; left:16px; top:40px; pointer-events:none }</style>',
+    "/paint": '<style>.edge::before { content:""; position:absolute; left:16px; top:40px; width:16px; height:8px; background:red }</style>',
+    "/canvas": '<canvas width="16" height="8"></canvas>',
+    "/video": '<video width="16" height="8"></video>',
+    "/dialog": '<dialog open style="padding:0;border:none">+</dialog>',
+  };
   const pages: Record<string, string> = {
     "/figure-guide": `<main><article><h1>Start here</h1><p>Read this first</p>
       <figure style="padding:12px;margin-top:20px"><img style="display:block;width:100%;height:120vh" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></figure>
@@ -41,11 +56,20 @@ const server = createServer((request, response) => {
     "/overlapping-cards": `${split}${cards}`,
     "/retake": `<main><nav><h1>Guide index</h1><p>Contents</p></nav>
       <aside><h1>Related</h1><p>More reading</p></aside><article>${content}</article></main>`,
+    "/spaced-retake": `<style>nav::before { content:""; position:absolute; inset:0 }</style>
+    <main><nav>Contents</nav><article style="position:relative;padding:32px">
+      <p>Getting started</p><h1><em>Typography</em></h1><p style="height:100vh">Read the guide</p>
+      <button aria-label="Menu" style="position:absolute;top:40px;right:16.5px;width:8px;height:8px;padding:0"></button>
+    </article><aside>More reading</aside></main>`,
   };
-  const page = pages[request.url ?? ""] ?? guide;
+  const paint = controlPaint[request.url ?? ""];
+  const extra = marginContent[request.url ?? ""];
+  const page = extra ? `<main><article class="edge" style="position:relative;padding:32px">
+    ${lead}${extra}</article></main>` : pages[paint ? "/spaced-retake" : request.url ?? ""] ?? guide;
   response.writeHead(200, { "content-type": "text/html" });
   response.end(`<!doctype html><style>
     * { margin: 0 }
+    button { ${paint ?? ""} }
     .layout, main { position: relative; height: 110vh }
     body > main > h1 + p { height: 100vh }
     header { height: 240px }
@@ -60,6 +84,7 @@ const server = createServer((request, response) => {
     p { height: 32px }
     h1 + p { margin-top: 11px }
     p + p { margin-top: 12px }
+    .edge > :is(details, span, canvas, video, dialog) { position:absolute; left:16px; top:40px; width:16px; font-size:8px }
     h2 { margin-top: 23px; height: 36px }
   </style><div style="height:48px">Site menu</div>${page}`);
 });
@@ -88,10 +113,10 @@ afterAll(async () => {
   if (profileDir) await removeTestDirectory(profileDir);
 }, 60_000);
 
-function action(operation: "navigate" | "screenshot", args: Record<string, unknown>, id = "obs_none"): AutomationAction {
+function action(operation: "navigate" | "screenshot", args: Record<string, unknown>, id = "obs_none", browser = driver): AutomationAction {
   return {
     operation, arguments: args, actionId: `act_${operation}`, observationId: observationIdSchema.parse(id),
-    targetId: driver.target.targetId, leaseEpoch: driver.leaseEpoch, expectedTargetVersion: driver.targetVersion,
+    targetId: browser.target.targetId, leaseEpoch: browser.leaseEpoch, expectedTargetVersion: browser.targetVersion,
     consequential: false,
   };
 }
@@ -159,6 +184,97 @@ it("retakes only the heading and introduction between navigation and complementa
   });
   if (!shot.ok) throw new Error(shot.message);
   expect(shot.artifact.provenance.bounds).toEqual({ x: frame.x, y: frame.y, width: frame.width, height: frame.height });
+});
+
+async function withPublicPage(path: string, run: (view: ObserveResult, browser: BrowserDriver) => Promise<void>) {
+  const url = origin + path;
+  const created = createDriver({
+    nodeId: "node_test", profileName: "retake", profileDir, allowedOrigins: [origin], publicDocument: url, deviceScaleFactor: 1.25,
+  });
+  if (!created.ok) throw new Error(created.refused);
+  const browser = created.driver;
+  try {
+    browser.startLease();
+    const navigation = await browser.act(action("navigate", { url }, "obs_none", browser), { approvalGranted: false });
+    if (navigation.status !== "applied") throw new Error(navigation.message);
+    await run(await browser.observe(), browser);
+  } finally {
+    await browser.close();
+  }
+}
+
+it("leaves room around a public introduction without crossing nearby content or controls", async () => {
+  await withPublicPage("/spaced-retake", async (view, browser) => {
+    const { viewport, observationId } = view.observation;
+    if (!viewport || !view.captureRegions) throw new Error("no layout");
+    const tight = { x: 179 + 32, y: 48 + 32, width: viewport.width - 179 - 137 - 64, height: 32 + 60 };
+    const frame = contentFrame(view, "overview", true);
+    if (!frame) throw new Error("expected an introduction");
+    // The button fits entirely in a 16px margin. Leave half the 7.5px gap to it and half
+    // the 11px gap to the next paragraph, rounding towards the introduction.
+    expect(view.captureControls).toMatchObject([{ x: tight.x + tight.width + 7.5, width: 8 }]);
+    expect(frame).toMatchObject({
+      x: tight.x - 16, y: tight.y - 16, width: tight.width + 16 + 3, height: tight.height + 16 + 5,
+    });
+    const shot = await browser.captureArtifact(action("screenshot", frame, observationId, browser), {
+      approvalGranted: false, captureAllowed: true,
+    });
+    if (!shot.ok) throw new Error(shot.message);
+    expect(shot.artifact).toMatchObject({ width: frame.width, height: frame.height });
+
+    const unmeasured = { ...view };
+    delete unmeasured.captureControls;
+    expect(contentFrame(unmeasured, "overview", true)).toMatchObject(tight);
+    const [button] = view.elements;
+    if (!button) throw new Error("expected a control");
+    const atLimit = { ...view, elements: Array<typeof button>(500).fill(button) };
+    expect(contentFrame(atLimit, "overview", true)).toMatchObject(tight);
+    expect(contentFrame({ ...view, elements: [{ ...button, tag: "input" }] }, "overview", true)).toMatchObject(tight);
+    const corner = { x: tight.x - 2, y: tight.y - 2, width: 2, height: 2 };
+    for (const role of ["complementary", "navigation", "img", "paragraph"] as const) {
+      const captureRegions = [...view.captureRegions, { role, bounds: corner, clipped: false }];
+      expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject({ x: tight.x, y: tight.y });
+    }
+    for (const role of ["main", "article"] as const) {
+      const captureRegions = view.captureRegions.map((part) => part.role === role ? { ...part, bounds: tight } : part);
+      expect(contentFrame({ ...view, captureRegions }, "overview", true)).toMatchObject(tight);
+    }
+  });
+});
+
+it("keeps the exact crop when a nearby button paints outside its measured box", async () => {
+  for (const path of ["/outline", "/outer-outline", "/shadow", "/filter"]) {
+    await withPublicPage(path, async (view, browser) => {
+      const title = view.captureRegions?.find(({ role }) => role === "heading");
+      const frame = contentFrame(view, "overview", true);
+      if (!title || !frame) throw new Error("expected an introduction");
+      const edge = title.bounds.x + title.bounds.width;
+      // Even a button outside the proposed 16px margin can paint into it.
+      expect(view.captureControls).toMatchObject([{ x: edge + (path === "/outer-outline" ? 17.5 : 7.5) }]);
+      const shot = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId, browser), {
+        approvalGranted: false, captureAllowed: true,
+      });
+      if (!shot.ok) throw new Error(shot.message);
+      const { x, width } = shot.artifact.provenance.bounds;
+      expect(x + width, path).toBe(edge);
+    });
+  }
+});
+
+it("keeps unreferenced content and generated paint outside a public retake", async () => {
+  for (const path of ["/summary", "/unmarked", "/generated", "/paint", "/canvas", "/video", "/dialog"]) {
+    await withPublicPage(path, async (view, browser) => {
+      expect(view.captureControls).toEqual([]);
+      const frame = contentFrame(view, "overview", true);
+      if (!frame) throw new Error("expected an introduction");
+      expect(frame.x, path).toBe(179 + 32);
+      const shot = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId, browser), {
+        approvalGranted: false, captureAllowed: true,
+      });
+      if (!shot.ok) throw new Error(path + " " + shot.message);
+      expect(shot.artifact.provenance.bounds.x).toBe(frame.x);
+    });
+  }
 });
 
 it("uses a complete introduction above the heading only when the following copy is unavailable", async () => {
