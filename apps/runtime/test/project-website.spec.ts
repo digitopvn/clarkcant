@@ -149,9 +149,9 @@ describe("project website capture", () => {
     expect(changed.checks).toEqual([[{ ...site, origin: "https://other.invalid" }, "observe"]]);
   });
 
-  it("offers the first documented public guide only when requested and scopes each permission to that document", async () => {
+  it("offers two documented guides only for multiple images and scopes each permission to one document", async () => {
     const guidePath = "/guides/mcp-server/";
-    const markdown = readme + "**[Guide](https://Atlas.invalid" + guidePath + ")**\n\n[Next](https://atlas.invalid/guides/setup)";
+    const markdown = readme + "**[Guide](https://Atlas.invalid" + guidePath + ")**\n\n[Next](https://atlas.invalid/guides/setup)\n\n[Last](https://atlas.invalid/guides/third)";
     repository(remote, "first", markdown);
     const host = { projects, lookupPublicWebsite: async () => homepage };
     const taskId = "task_public_site";
@@ -160,13 +160,24 @@ describe("project website capture", () => {
     expect(home).toBeDefined();
     expect(home).not.toHaveProperty("guidePath");
     const guide = await resolveProjectHomepage(host, "Atlas", taskId, signal, true);
-    expect(guide).toEqual({ ...home, guidePath });
+    expect(guide).toEqual({ ...home, guidePath, alternateGuidePath: "/guides/setup" });
     expect(Object.isFrozen(guide)).toBe(true);
+    if (!guide) throw new Error("Expected both approved paths");
+    expect(await stillCurrentWebsite(host, "Atlas", taskId, signal, guide)).toBe(true);
+    expect(await stillCurrentWebsite(host, "Atlas", taskId, signal, { ...guide, alternateGuidePath: "/guide/wrong" })).toBe(false);
+    const unlisted = await attempt(undefined, "observe", signal, taskId, "/guides/third");
+    expect(unlisted.result).toEqual({ ok: false, reason: "metadata" });
+    expect(unlisted.checks).toEqual([]);
     expect((await attempt(undefined, "observe", signal, taskId)).checks).toEqual([[home, "observe"]]);
     for (const deny of ["observe", "capture"] as const) {
       const { result, checks } = await attempt(undefined, deny, signal, taskId, guidePath);
       expect(result).toEqual({ ok: false, reason: "permission" });
-      expect(checks).toEqual(deny === "observe" ? [[guide, "observe"]] : [[guide, "observe"], [guide, "capture"]]);
+      const document = { ...home, guidePath };
+      expect(checks).toEqual(deny === "observe" ? [[document, "observe"]] : [[document, "observe"], [document, "capture"]]);
+      const backup = await attempt(undefined, deny, signal, taskId, "/guides/setup");
+      expect(backup.result).toEqual({ ok: false, reason: "permission" });
+      const alternate = { ...home, guidePath: "/guides/setup" };
+      expect(backup.checks).toEqual(deny === "observe" ? [[alternate, "observe"]] : [[alternate, "observe"], [alternate, "capture"]]);
     }
   });
 

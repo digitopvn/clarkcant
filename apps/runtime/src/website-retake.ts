@@ -57,12 +57,14 @@ export function websiteRetakeTurn(
         ? "Current permissions do not allow this retake. No capture started."
         : "Quyền hiện tại không cho phép chụp lại. Chưa bắt đầu chụp." };
       const source = websiteReviewSource(conductor, projects, principalId, review);
-      if (!source) return clarify;
+      if (!source?.capturedGuidePath) return clarify;
       const checked = verifyProject(projects, source.request.projectId);
       if (!checked.ok) return clarify;
       const repositoryId = managedRepositoryId(taskId, checked.project.path);
+      const current = { ...source.request, guidePath: source.capturedGuidePath };
+      delete current.alternateGuidePath;
       const queued = queueWebsiteCapture(conductor, taskDispatch, principalId, conversationId, taskId, {
-        ...source.request, messageId, repositoryId, retake,
+        ...current, messageId, repositoryId, retake,
       });
       if (queued) return { taskId, text: en
         ? `Queued a retake of screenshot ${asked.index + 1}. The other image stays unchanged.`

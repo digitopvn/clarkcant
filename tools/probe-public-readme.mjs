@@ -187,6 +187,7 @@ try {
     return { task, card, remaining: Math.max(1, deadline - globalThis.performance.now()) };
   }
   const pixels = new Map();
+  let reviewedGuide;
   async function capture(text, count) {
     const start = globalThis.performance.now();
     const phase = count === 1 ? "Public capture" : "Website retake";
@@ -215,7 +216,16 @@ try {
     assert.equal(site.head, head);
     const row = db.prepare("SELECT document FROM runs WHERE task_id = ? AND run_id = ?").get(current.taskId, card.cardId);
     const { evidence } = JSON.parse(row.document);
-    assert.deepEqual(evidence.map(({ ref }) => ref), count === 1 ? [site.origin, site.origin + site.guidePath] : [site.origin]);
+    if (count === 1) {
+      assert(site.guidePath);
+      reviewedGuide = [site.guidePath, site.alternateGuidePath].find((path) => path && site.origin + path === evidence[1]?.ref);
+      assert(reviewedGuide, "The guide must be a document named before approval.");
+      console.log("Guide selected", reviewedGuide === site.guidePath ? "first" : "alternate");
+    } else {
+      assert.equal(site.guidePath, reviewedGuide);
+      assert.equal(site.alternateGuidePath, undefined);
+    }
+    assert.deepEqual(evidence.map(({ ref }) => ref), count === 1 ? [site.origin, site.origin + reviewedGuide] : [site.origin]);
     const changed = count === 1 ? card.websiteShots : card.websiteShots.slice(1);
     assert.deepEqual(evidence.map(({ digest, verdict }) => ({ digest, verdict })),
       changed.map(({ preview }) => ({ digest: preview.digest, verdict: "verified" })));

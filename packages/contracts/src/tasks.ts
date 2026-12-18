@@ -303,6 +303,8 @@ export const runRecordSchema = z.strictObject({
 });
 export type RunRecord = z.infer<typeof runRecordSchema>;
 
+const publicGuidePath = z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional();
+
 /**
  * Why a task exists, carried from the moment it is created (#197).
  *
@@ -337,7 +339,9 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
         withoutSidebar: z.boolean(),
         chartOnly: z.literal(true).optional(),
       }).optional(),
-      guidePath: z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional(),
+      guidePath: publicGuidePath,
+      /** Only a new multiple-image request can authorize this second documented candidate. */
+      alternateGuidePath: publicGuidePath,
       branch: z.string().min(1).max(255),
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/).max(300),

@@ -25,6 +25,12 @@ const server = createServer((request, response) => {
   </div>`;
   const cards = `<article class="cards"><h2>More articles</h2></article>`;
   const pages: Record<string, string> = {
+    "/figure-guide": `<main><article><h1>Start here</h1><p>Read this first</p>
+      <figure style="padding:12px;margin-top:20px"><img style="display:block;width:100%;height:120vh" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></figure>
+    </article></main>`,
+    "/illustrated-guide": `<main><article><h1>Start here</h1><p>Read this first</p>
+      <img style="display:block;width:100%;height:120vh;margin-top:20px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+    </article></main>`,
     "/home": `<main>${intro}</main>`,
     "/hero": `<header>${intro}</header><main></main>`,
     "/caption": `<main><p style="margin-left:319px;width:160px">Image caption</p>
@@ -201,6 +207,32 @@ it("captures the first complete article section in CSS pixels between adjacent s
   expect(result.artifact).toMatchObject({ width: frame.width, height: frame.height });
   expect(contentFrame((await open("/column")).observed, "section")).toEqual(frame);
   expect(contentFrame((await open("/overlap")).observed, "section")).toBeUndefined();
+});
+
+it("ends a guide introduction before a large illustration continuing below the viewport", async () => {
+  const { observed, regions, viewport } = await open("/illustrated-guide");
+  const image = regions.find(({ role }) => role === "img")!;
+  expect(image.clipped).toBe(true);
+  const frame = contentFrame(observed, "section");
+  if (!frame) throw new Error("expected the complete text above the illustration");
+  expect(frame).toEqual({
+    kind: "rectangle", space: "viewport-css", x: 179, y: 48,
+    width: viewport.width - 179 - 137, height: 60 + 11 + 32 + 10,
+  });
+  const shot = await driver.captureArtifact(action("screenshot", frame, observed.observation.observationId), {
+    approvalGranted: false, captureAllowed: true,
+  });
+  expect(shot.ok).toBe(true);
+  expect(contentFrame((await open("/figure-guide")).observed, "section")).toEqual(frame);
+  const withoutImage = regions.filter((region) => region !== image);
+  const changed = (part: BrowserCaptureRegion) => contentFrame({ ...observed, captureRegions: [...withoutImage, part] }, "section");
+  expect(changed({ ...image, clipped: false })).toBeUndefined();
+  expect(changed({ ...image, bounds: { ...image.bounds, height: 50 } })).toBeUndefined();
+  const center = image.bounds.x + Math.floor(image.bounds.width / 2);
+  expect(changed({ ...image, bounds: { ...image.bounds, x: center - 8, width: 16 } })).toBeUndefined();
+  expect(changed({ ...image, role: "paragraph" })).toBeUndefined();
+  const button = { x: frame.x + 10, y: frame.y + frame.height - 2, width: 100, height: 10 };
+  expect(contentFrame({ ...observed, captureControls: [button] }, "section")).toBeUndefined();
 });
 
 it("requires a single complete chart in main, with no controls or other content over it", async () => {

@@ -111,7 +111,7 @@ export function websiteCaptureRequested(
   return requireMultiple && !request?.multiple ? undefined : request?.taskId;
 }
 
-export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string, retake?: CaptureRequest["retake"]): string {
+export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string, retake?: CaptureRequest["retake"], alternateGuidePath?: string): string {
   if (retake) {
     const page = origin + (retake.review.shots[retake.index].slot === "section" ? guidePath : "/");
     const number = retake.index + 1;
@@ -119,6 +119,9 @@ export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | 
       ? `Retake screenshot ${number} of ${name} at ${page}${retake.chartOnly ? ", only the chart" : ""}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other image unchanged. Preview only. No saving, sending or README edit.`
       : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.chartOnly ? ", chỉ lấy biểu đồ" : ""}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên ảnh còn lại. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
   }
+  if (guidePath && alternateGuidePath) return locale === "en"
+    ? `Capture the public homepage of ${name} at ${origin} and the guide at ${origin}${guidePath}. If unavailable, try ${origin}${alternateGuidePath} once. Preview only. No dashboard, saving, sending or README edit.`
+    : `Chụp trang chủ công khai của ${name} tại ${origin} và hướng dẫn tại ${origin}${guidePath}. Nếu không chụp được, thử một lần tại ${origin}${alternateGuidePath}. Chỉ xem trước. Không mở dashboard, lưu, gửi ảnh hay sửa README.`;
   if (guidePath) return locale === "en"
     ? "Capture the public homepage of " + name + " at " + origin + " and the guide at " + origin + guidePath +
       " for local review. Do not open the dashboard, save or send images, or edit the README."
@@ -147,7 +150,7 @@ export function queueWebsiteCapture(
   const { name, origin, guidePath, retake } = request;
   createTask(tasks, {
     taskId, conversationId: conversationIdSchema.parse(conversationId),
-    goal: websiteCaptureGoal(name, origin, preferredAppIntentLocale(tasks, principalId), guidePath, retake),
+    goal: websiteCaptureGoal(name, origin, preferredAppIntentLocale(tasks, principalId), guidePath, retake, request.alternateGuidePath),
     principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
     origin: { kind: "interactive", principalId, turnOrigin: "person", websiteCapture: request },
   });
