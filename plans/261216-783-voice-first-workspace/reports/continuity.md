@@ -259,9 +259,21 @@ Giữ [#868](https://github.com/digitopvn/clarkcant/issues/868) chặn phát hà
 
 [Báo cáo M1–M4](speech-and-review.md) ghi các kết quả đã gộp sau đó, cách chạy và thử trong năm phút. #945, #946, #948, #949 và #950 đã kiểm tra lại đường dẫn Git, hai trang công khai, trang dự phòng và mép ảnh. #952, #955 và #959 xử lý lần lượt câu chưa chốt, câu vượt giới hạn và câu trả lời sai thời điểm. #957 đã tách kết quả đối chiếu Git khỏi lần kiểm tra README. Bản tích hợp đang đối chiếu là `e0dd0ead`. [#958](https://github.com/digitopvn/clarkcant/pull/958#issuecomment-7827008587) đã đóng sau khi dùng UUID sinh mới cho kiểm thử và chuyển sang #959. Các hướng dẫn ở staging, chưa đưa lên môi trường sản xuất.
 
-Ở UX-04, [#962](https://github.com/digitopvn/clarkcant/pull/962) trên `codex/788-widget-onset` tại `1687b032` đã thử đổi bảng trong khi nói. 973 ca trong 19 tệp và chín hành trình Chromium đạt trên nhánh. Kiểm tra kết quả CI và `verify:full`, sau đó chạy lại trên bản tích hợp và kiểm tra [hướng dẫn](https://github.com/digitopvn/clarkcant-web/pull/234). [#961](https://github.com/digitopvn/clarkcant/issues/961#issuecomment-7827598153) trên `codex/788-widget-tool-target` cần đi sau #960. Đã tái hiện việc công cụ dùng lại mã hành động dù dữ liệu gửi cho mô hình không còn nhắc đến nó. Phải kiểm tra lại đích ngay trước khi gửi yêu cầu hoặc tạo thẻ phê duyệt. Quyết định trên thẻ đã tạo cần được kiểm tra riêng.
+## Bản tích hợp đến #977 ngày 18/12/2026
+
+[Hướng dẫn thử và số đo](voice-widget-targets.md) ghi kết quả đến `2622ae96`. #962 và #965 giữ đúng bảng khi người dùng đang nói và khi mô hình gọi công cụ muộn. #968 kiểm tra lại thẻ đang chờ duyệt. #974 chặn lệnh chạy ngay khi nội dung hoặc vùng chọn đã đổi. #972 khôi phục tên tệp trong lời nhắc, #975 cho xem bản vá đã đối chiếu và #977 khôi phục lựa chọn ảnh công khai sau khi tải lại cùng thẻ.
+
+Hai lượt `verify:full` trên Windows đạt trên cây Git của #962 và #968. #967 chỉ sửa bộ thử. [Lượt đầy đủ sau #968](https://github.com/digitopvn/clarkcant/issues/796#issuecomment-7830324339) ở `6b71d022` chưa bao gồm các thay đổi từ #972.
+
+## M2 sau khi gộp #979 ngày 18/12/2026
+
+[#969](https://github.com/digitopvn/clarkcant/issues/969#issuecomment-7830544374) đã vào `main` qua #975 tại `eaf7adda`. [#976](https://github.com/digitopvn/clarkcant/issues/976#issuecomment-7831455553) đã vào `main` qua [#979](https://github.com/digitopvn/clarkcant/pull/979) tại `8a9b962d`. Chỉ khi người dùng yêu cầu rà soát, Clark mới gửi bản vá đang xem đến một phiên Pi riêng không có công cụ. Đã kiểm tra nhận xét cũ sau khi tải lại, Dừng, tệp thay đổi trong lúc chờ và tra lại trạng thái mà không gửi lại. [UX-15](https://github.com/digitopvn/clarkcant/issues/795#issuecomment-7831467143) còn thiếu so sánh trực tiếp nội dung A với B, phối hợp Claude Code với Codex và điều khiển phiên.
+
+Trên bản gộp, 201 kiểm thử tập trung, 15 quy tắc và bản dựng đạt. Trong lúc chạy hồi quy trên Windows, hai bộ Chromium dùng chung cổng 8881 khiến dịch vụ ảnh không khởi động được một lần. Bảy ca ảnh đạt khi chạy riêng trong 68,16 giây. [Lượt hồi quy Windows](https://github.com/digitopvn/clarkcant/issues/796#issuecomment-7831766566) còn lỗi ở ca duyệt định dạng B2. Theo dõi [#983](https://github.com/digitopvn/clarkcant/issues/983) và chạy lại toàn bộ trên bản tích hợp.
 
 ## Thứ tự tiếp theo
+
+Theo dõi [#978](https://github.com/digitopvn/clarkcant/issues/978) với lệnh đã rút lại hoặc sửa giữa câu, [#980](https://github.com/digitopvn/clarkcant/issues/980) với cách nghe “chi nhánh dev” khi tra tên mã và [#981](https://github.com/digitopvn/clarkcant/issues/981) với việc che nhãn tài khoản trên ảnh thử cục bộ. Chạy riêng từng bộ Chromium dùng cổng 8881 để tránh tranh chấp.
 
 1. Kiểm tra CI, rà soát độc lập và chạy lại trên mã gộp của từng PR. Dùng `corepack pnpm exec vitest run packs/project-work/test packs/browser-playwright/test --maxWorkers=1` và [phép thử bằng giọng nói](../../../docs/voice-live-provider.vi.md). Dùng `ak host gate --` cho lệnh nặng. Kiểm tra hồi quy bằng `corepack pnpm verify:full`.
 2. Với #795, kiểm tra lại giọng nói ở cả hai ngôn ngữ và bảo đảm bản chép thiếu đích không dẫn tới tìm kho khác. Kiểm tra bản tích hợp của thao tác hoàn tác sau khi khởi động lại. Đảm bảo hủy đúng việc, không lặp thao tác đã ghi.
