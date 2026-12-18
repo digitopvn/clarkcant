@@ -208,10 +208,6 @@ async function openSheetForSelectionChange(page: Page, request: APIRequestContex
     const { state } = await response.json() as { state: { edits: Record<string, string> } };
     return state.edits["B2"] === "0.25" && state.edits["C3"] === "0.5";
   });
-  await typeCell(page, frame, "B2", "0.25");
-  await typeCell(page, frame, "C3", "0.5");
-  await saved;
-
   // Cursor moves publish a selection without editing the sheet. The node must hold the
   // exact range before a request, even on a fast browser.
   const waitForSelection = (range: string) =>
@@ -222,6 +218,12 @@ async function openSheetForSelectionChange(page: Page, request: APIRequestContex
       const { proposal } = sent.postDataJSON() as { proposal: { selectedIds?: string[] } };
       return proposal.selectedIds?.length === 1 && proposal.selectedIds[0] === range && response.ok();
     });
+  await typeCell(page, frame, "B2", "0.25");
+  // Enter in C3 selects C4. Wait for that publication as well as the save so an
+  // earlier B2 response cannot be mistaken for a fresh selection after setup.
+  const moved = waitForSelection("C4");
+  await typeCell(page, frame, "C3", "0.5");
+  await Promise.all([saved, moved]);
   return { frame, cell, waitForSelection };
 }
 
