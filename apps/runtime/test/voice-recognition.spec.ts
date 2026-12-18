@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -1143,7 +1144,7 @@ describe("a session with a dedicated recognizer", () => {
       createRecognizer: () => recognizer,
       resolveAppIntent: () => ({
         kind: "needs-confirmation", intent: { kind: "app.quit" }, readBack: "Quit?",
-        confirmationToken: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        confirmationToken: randomUUID(),
       }),
       confirmAppIntent: ({ decision }) => {
         decisions.push(decision);
