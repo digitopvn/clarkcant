@@ -28,6 +28,7 @@ import type {
   ReadmeUndoResponse,
   SelectedPatchRequest,
   SelectedPatchResponse,
+  SelectedPatchReviewResponse,
   SseEvent,
   TableFilterValue,
   TableSort,
@@ -108,6 +109,7 @@ import {
   readmeUndoResponseSchema,
   selectedPatchRequestSchema,
   selectedPatchResponseSchema,
+  selectedPatchReviewResponseSchema,
   websiteReviewSchema,
   websiteReviewIntent,
   semverSchema,
@@ -2183,17 +2185,31 @@ export class GatewayClient {
   }
 
   /** Read the compared revision only. The saved binding may describe an earlier edit. */
-  async previewSelectedPatch(taskId: string, request: SelectedPatchRequest, signal: AbortSignal): Promise<SelectedPatchResponse> {
+  async previewSelectedPatch(
+    taskId: string, request: SelectedPatchRequest, signal: AbortSignal, options?: { includeReview: true },
+  ): Promise<SelectedPatchResponse> {
     if (!this.hasToken) return { status: "unavailable" };
     const selected = selectedPatchRequestSchema.parse(request);
-    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/selected-patch`;
+    const query = options?.includeReview ? "?includeReview=1" : "";
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/selected-patch${query}`;
     const answer = selectedPatchResponseSchema.parse(await this.#call("POST", path, selected, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     }));
-    if (answer.status === "available" && (answer.headSha !== selected.headSha || answer.digest !== selected.digest)) {
-      return { status: "unavailable" };
+    if (answer.status === "available") {
+      if (answer.canReview && !options?.includeReview) throw new Error("Unexpected review capability");
+      if (answer.headSha !== selected.headSha || answer.digest !== selected.digest) return { status: "unavailable" };
     }
     return answer;
+  }
+
+  /** Send the reference once. Only the host can resolve the file or dispatch its patch. */
+  async reviewSelectedPatch(taskId: string, request: SelectedPatchRequest): Promise<SelectedPatchReviewResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const selected = selectedPatchRequestSchema.parse(request);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/review-selected-patch`;
+    return selectedPatchReviewResponseSchema.parse(await this.#call("POST", path, selected, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS),
+    }));
   }
 
   /** Read only the draft the host recorded on this task. A different digest cannot stand in for it. */
@@ -3246,6 +3262,26 @@ export class GatewayClient {
   /** The same, from the inbox's list of quieted kinds, for a kind with no notice left to act from. */
   removeNoticeSuppression(suppressionId: string): Promise<{ removed: true }> {
     return this.#call("DELETE", `/inbox/suppressions/${encodeURIComponent(suppressionId)}`);
+  }
+
+  /** Only a unique entry in the originating conversation can confirm the outcome of a background request. */
+  async backgroundWorkState(
+    conversationId: string, workId: string, signal: AbortSignal,
+  ): Promise<TerminalOverview["background"][number]["status"] | undefined> {
+    if (!this.hasToken || !conversationId || !workId) return;
+    const path = `/work?includeFinished=1&conversationId=${encodeURIComponent(conversationId)}`;
+    const body = await this.#call<{ work?: unknown }>("GET", path, undefined, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    });
+    if (!Array.isArray(body?.work)) return;
+    const matches = body.work.filter((entry: unknown): entry is Record<string, unknown> =>
+      typeof entry === "object" && entry !== null && "workId" in entry && entry.workId === workId);
+    const [entry] = matches;
+    if (matches.length !== 1 || entry?.kind !== "background" || entry.conversationId !== conversationId) return;
+    const { state } = entry;
+    if (state === "running" || state === "queued" || state === "done" || state === "failed" ||
+        state === "interrupted" || state === "stopped") return state;
+    return;
   }
 
   /**

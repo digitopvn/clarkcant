@@ -43,6 +43,10 @@ export async function inspectWorkerPrompt(cwd: string, agentDir: string) {
       await runner.emitBeforeAgentStart(goal, undefined, base);
       return {
         prompt,
+        autoRetry: session.settingsManager.getRetryEnabled(),
+        providerRetries: session.settingsManager.getProviderRetrySettings().maxRetries,
+        cacheWarming: session.settingsManager.getCacheWarmingMode(),
+        autoCompact: session.settingsManager.getCompactionEnabled(),
         cwd: session.sessionManager.getCwd(),
         tools: session.getActiveToolNames(),
         skills: session.resourceLoader.getSkills().skills,

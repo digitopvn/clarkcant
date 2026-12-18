@@ -747,6 +747,15 @@ export class RealPiAdapter implements PiAdapter {
   }
 
   async createWorkerSession(brief: WorkerBrief): Promise<WorkerSessionHandle> {
+    const textOnly = brief.textOnly === true;
+    if (textOnly && (
+      this.#options.isolated !== true || this.#options.sessionDir !== undefined ||
+      this.#options.personalInstructions !== undefined || (this.#options.builtinTools?.length ?? 0) > 0 ||
+      brief.projectRoots.length > 0 || brief.confineToProjectRoots === true ||
+      brief.allowedCapabilityRefs.length > 0 || (brief.customTools?.length ?? 0) > 0
+    )) {
+      throw new Error("A text-only session requires isolation, in-memory history and no tools, roots or personal instructions.");
+    }
     const sdk = await this.#load();
 
     // A loader configured for this cwd and agent dir with no implicit extension
@@ -762,17 +771,22 @@ export class RealPiAdapter implements PiAdapter {
     const guard = brief.contextGuard;
     const projectRelativePaths = this.#options.isolated === true && brief.projectRelativePaths === true &&
       brief.projectRoots.length === 1;
-    const shareLoader = guard === undefined && !projectRelativePaths;
+    const shareLoader = guard === undefined && !projectRelativePaths && !textOnly;
     const extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = [];
-    if (projectRelativePaths) {
+    if (projectRelativePaths || textOnly) {
       extensionFactories.push({
-        name: "clark-project-relative-paths",
+        name: textOnly ? "clark-text-only" : "clark-project-relative-paths",
         hidden: true,
         factory: (api) => {
           api.on("before_agent_start", (event) => {
-            // Change only the rendered cwd, before any personal instructions render the full prompt.
-            // Pi's resource loader, settings and session must stay in the worker's scratch directory.
+            // Change the rendered cwd before any personal instructions render the full prompt.
+            // Pi's loader and session must stay in the worker's scratch directory.
             event.systemPromptOptions.cwd = ".";
+            // Pi's default preamble also includes absolute paths to its own documentation.
+            if (textOnly) {
+              event.systemPromptOptions.customPrompt =
+                "Use only the supplied text. You have no tools or access to local files or environment variables.";
+            }
           });
         },
       });
@@ -792,6 +806,12 @@ export class RealPiAdapter implements PiAdapter {
         },
       });
     }
+    // Pi discovers SYSTEM.md and APPEND_SYSTEM.md even with noContextFiles. Supply empty sources
+    // to skip discovery, and keep machine settings out of both the loader and the session.
+    // A second model send would require a new host check of the selected data and its permissions.
+    const settingsManager = textOnly ? sdk.SettingsManager.inMemory({
+      retry: { enabled: false, provider: { maxRetries: 0 } }, compaction: { enabled: false }, cacheWarming: "off",
+    }, { projectTrusted: false }) : undefined;
     const loader =
       (shareLoader ? this.#loader : undefined) ??
       new sdk.DefaultResourceLoader({
@@ -800,6 +820,7 @@ export class RealPiAdapter implements PiAdapter {
         ...(this.#options.isolated === true
           ? { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }
           : {}),
+        ...(textOnly ? { settingsManager, systemPrompt: "", appendSystemPrompt: [] } : {}),
         ...(guard === undefined ? {} : contextGuardOverrides(guard)),
         ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
       } as never);
@@ -874,6 +895,7 @@ export class RealPiAdapter implements PiAdapter {
       ...(this.#options.agentDir === undefined ? {} : { agentDir: this.#options.agentDir }),
       ...(selection.runtime === undefined ? {} : { modelRuntime: selection.runtime }),
       ...(selection.model === undefined ? {} : { model: selection.model }),
+      ...(settingsManager === undefined ? {} : { settingsManager }),
       // The person's choice for this session, else the level the adapter was configured with.
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
       // Persistent when a directory is configured, in memory otherwise. The distinction is
@@ -1104,6 +1126,12 @@ export class RealPiAdapter implements PiAdapter {
     entry.session.dispose();
     this.#aborted.delete(sessionId);
     this.#sessions.delete(sessionId);
+  }
+
+  /** Resolve the exact destination after SDK catalogue aliases, before applying a model's send boundary. */
+  sessionModel(sessionId: string): { provider: string; id: string } | undefined {
+    const model = this.#require(sessionId).session.model;
+    return model && { provider: model.provider, id: model.id };
   }
 
   usage(sessionId: string): WorkerUsage {

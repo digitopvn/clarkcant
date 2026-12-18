@@ -1,14 +1,15 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
-  gitObservationBindingSchema, gitObservationResponseSchema, selectedPatchRequestSchema, selectedPatchResponseSchema,
+  gitObservationBindingSchema, gitObservationResponseSchema, selectedPatchRequestSchema, selectedPatchResponseSchema, selectedPatchReviewSchema,
 } from "@clarkcant/contracts";
 import { GatewayClient, type TimelineMessage } from "../src/api.ts";
 import { renderBlock, type BlockActions } from "../src/blocks.tsx";
 import { GitObservations, GitObservationView } from "../src/git-observations.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
+import { reviewForPreview, usePatchReview, watchPatchReview } from "../src/selected-patch-review.tsx";
 import { useBlockActions } from "../src/use-block-actions.ts";
 import { findAll } from "./block-helpers.ts";
 
@@ -62,10 +63,14 @@ function session(answer: unknown = current, token = "test") {
 }
 
 type View = ComponentProps<typeof GitObservationView>;
-function view(result: View["result"], locale: "en" | "vi" = "en", patch?: NonNullable<View["patch"]>["state"]) {
+function view(
+  result: View["result"], locale: "en" | "vi" = "en", patch?: NonNullable<View["patch"]>["state"],
+  review?: Pick<View, "patchReview" | "requestReview">,
+) {
   return renderToStaticMarkup(createElement(GitObservationView, {
     binding, ordinal: 1, multiple: false, result, locale, t: (key) => CATALOGS[locale][key],
     onCheck: () => { throw new Error("render must not act"); },
+    ...review,
     ...(patch && { patch: { state: patch, toggle: () => { throw new Error("render must not act"); }, compare: null } }),
   }));
 }
@@ -298,6 +303,212 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(view(observed, "vi", patch)).toContain("Tệp đã chọn so với commit gốc aaaaaaaaaaaa");
     for (const status of ["pending", "failed", "unavailable"] as const) {
       expect(view({ status }, "en", patch)).not.toContain("data-selected-patch");
+    }
+  });
+
+  it("offers review only inside an opted-in preview and sends both compared identifiers once on a press", async () => {
+    const offered = { ...available, canReview: true };
+    const previewSession = session(offered);
+    const preview = previewSession.draw(completed).action!.preview!;
+    const signal = new AbortController().signal;
+    const patch = await preview(summary.taskId, selected, signal, { includeReview: true });
+    expect(previewSession.requests[0]!.url).toBe("http://127.0.0.1:8765/tasks/task_code/selected-patch?includeReview=1");
+    expect(await previewSession.requests[0]!.json()).toEqual(selected);
+    await expect(preview(summary.taskId, selected, signal)).rejects.toThrow();
+    if (patch.status !== "available") throw new Error("Expected the compared patch");
+
+    const { draw, requests } = session({ status: "queued", workId: "work_review" });
+    const review = draw(completed).action!.review!;
+    let requestReview!: ReturnType<typeof usePatchReview>;
+    function Probe() {
+      requestReview = usePatchReview(summary.taskId, binding, review, patch.status === "available" ? patch : undefined);
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    const controls = { requestReview };
+    for (const state of [{ status: "closed" } as const, { status: "pending" } as const, selectedPatchResponseSchema.parse(available)]) {
+      expect(view(observed, "en", state, controls)).not.toContain("data-patch-review-request");
+    }
+    expect(view(observed, "en", patch)).not.toContain("data-patch-review-request");
+    expect(view({ status: "unavailable" }, "en", patch, controls)).not.toContain("data-patch-review-request");
+    const html = view(observed, "en", patch, controls);
+    expect(html).toContain("configured background model");
+    expect(html).toContain("can’t change files");
+    expect(html).toContain('aria-disabled="false">Review this patch</button>');
+    expect(html).not.toContain("data-patch-review-stop");
+    expect(view(observed, "vi", patch, controls)).toContain("Rà soát bản vá này");
+    expect(requests).toHaveLength(0);
+
+    await Promise.all([requestReview.start(), requestReview.start()]);
+    expect(requests).toHaveLength(1);
+    const request = requests[0]!;
+    expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_code/review-selected-patch");
+    expect(request.method).toBe("POST");
+    expect(request.cache).toBe("no-store");
+    expect(request.redirect).toBe("error");
+    expect(request.headers.get("authorization")).toBe("Bearer test");
+    expect(await request.json()).toEqual(selected);
+
+    const receipt = (status: typeof requestReview.status) => view(observed, "en", patch, {
+      requestReview: { ...requestReview, status, showStop: true, canStop: status === "queued" },
+    });
+    expect(receipt("queued")).toContain('aria-disabled="true">Review this patch</button>');
+    expect(receipt("queued")).toContain('aria-disabled="false">Stop review</button>');
+    expect(receipt("requested")).toContain('aria-disabled="true">Stop review</button>');
+    expect(receipt("requested")).toContain("The review may still be running.");
+    expect(receipt("requested")).not.toContain("The review stopped.");
+    expect(receipt("stopped")).toContain("The review stopped.");
+    expect(receipt("already-ended")).toContain("had already ended");
+    expect(receipt("stopFailed")).toContain("Couldn’t confirm the stop request");
+    for (const status of ["unknown", "unconfirmed", "requested", "running"] as const) {
+      expect(receipt(status)).toContain('aria-disabled="true">Review this patch</button>');
+    }
+    for (const status of ["done", "failed", "interrupted", "reported", "stopped", "dequeued", "already-ended"] as const) {
+      expect(receipt(status)).toContain('aria-disabled="false">Review again</button>');
+    }
+    expect(requests).toHaveLength(1);
+  });
+
+  it("keeps the same receipt when a patch is hidden, reopened or recomputed with a new timestamp", () => {
+    const active = { status: "running", workId: "work_review", revision: selected } as const;
+    const uncertain = { status: "unknown", revision: selected } as const;
+    const reopened = { ...selected, observedAt: current.observedAt };
+    for (const preview of [undefined, reopened]) {
+      expect(reviewForPreview(active, preview)).toEqual({ status: "running", previous: false, showStop: true });
+      expect(reviewForPreview(uncertain, preview)).toEqual({ status: "unknown", previous: false, showStop: false });
+    }
+    for (const next of [{ ...selected, digest: binding.digest }, { ...selected, headSha: binding.headSha }]) {
+      expect(reviewForPreview(active, next)).toEqual({ status: "running", previous: true, showStop: true });
+      expect(reviewForPreview({ ...active, status: "failed" }, next).status).toBe("idle");
+      expect(reviewForPreview(uncertain, next).status).toBe("idle");
+      expect(reviewForPreview(uncertain, reopened).status).toBe("unknown");
+      expect(reviewForPreview({ status: "busy", revision: next }, reopened, [selected]).status).toBe("unknown");
+    }
+  });
+
+  it("reads the accepted work only and stops polling after a verified terminal result", async () => {
+    vi.useFakeTimers();
+    const entry = { workId: "work_review", kind: "background", conversationId: binding.conversationId, state: "running" };
+    const { draw, requests } = session({ work: [{ ...entry, workId: "work_other", state: "done" }, entry] });
+    const review = draw(completed).action!.review!;
+    const states: string[] = [];
+    const stop = watchPatchReview(entry.workId, review.read, (status) => states.push(status));
+    try {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(states).toEqual(["running"]);
+      expect(requests[0]!.url).toBe("http://127.0.0.1:8765/work?includeFinished=1&conversationId=conv_one");
+      expect(requests[0]!.method).toBe("GET");
+      expect(requests[0]!.cache).toBe("no-store");
+      expect(requests[0]!.redirect).toBe("error");
+      expect(requests[0]!.headers.get("authorization")).toBe("Bearer test");
+      entry.state = "failed";
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(states).toEqual(["running", "failed"]);
+      expect(requests).toHaveLength(2);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("never turns missing, conflicting or wrong-conversation work into an outcome", async () => {
+    const entry = { workId: "work_review", kind: "background", conversationId: binding.conversationId, state: "done" };
+    for (const work of [undefined, [], [entry, entry], [{ ...entry, kind: "command" }], [{ ...entry, conversationId: "conv_two" }],
+      [{ ...entry, workId: "work_other" }], [{ ...entry, state: "unexpected" }]]) {
+      expect(await session({ work }).client.backgroundWorkState(binding.conversationId, entry.workId, new AbortController().signal)).toBeUndefined();
+    }
+    vi.useFakeTimers();
+    const { draw, requests } = session({ work: [] });
+    const states: string[] = [];
+    const stop = watchPatchReview(entry.workId, draw(completed).action!.review!.read, (status) => states.push(status));
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(states).toEqual(["unconfirmed"]);
+      expect(requests).toHaveLength(3);
+      stop();
+      expect(requests[0]!.signal.aborted).toBe(true);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses mismatched conversations, extra dispatch fields and malformed review receipts", async () => {
+    const { draw, requests, client } = session();
+    const other = draw(completed, { active: "conv_two" }).action!.review!;
+    expect(await other.start(summary.taskId, selected)).toEqual({ status: "unavailable" });
+    await expect(client.reviewSelectedPatch("../other", selected)).rejects.toThrow();
+    for (const extra of [{ path: "page.html" }, { patch: available.patch }, { workId: "work_other" }]) {
+      await expect(client.reviewSelectedPatch(summary.taskId, { ...selected, ...extra })).rejects.toThrow();
+    }
+    expect(requests).toHaveLength(0);
+    const anonymous = session({}, "");
+    expect(await anonymous.client.reviewSelectedPatch(summary.taskId, selected)).toEqual({ status: "unavailable" });
+    expect(anonymous.requests).toHaveLength(0);
+    const dispatch = (answer: unknown) => session(answer).client.reviewSelectedPatch(summary.taskId, selected);
+    for (const status of ["busy", "changed", "unavailable"]) expect(await dispatch({ status })).toEqual({ status });
+    for (const status of ["running", "queued"]) {
+      const receipt = { status, workId: "work_review" };
+      expect(await dispatch(receipt)).toEqual(receipt);
+      await expect(dispatch({ status })).rejects.toThrow();
+      await expect(dispatch({ ...receipt, findings: "No issues." })).rejects.toThrow();
+    }
+    await expect(dispatch({ status: "changed", workId: "work_other" })).rejects.toThrow();
+  });
+
+  const patchReview = selectedPatchReviewSchema.parse({
+    version: 1, workId: "work_review", headSha: selected.headSha, digest: selected.digest, observedAt: available.observedAt,
+    model: "local/example", findings: "Line 1\n<img src=x onerror=alert(1)> [Apply](https://example.org)\n/approve",
+    tokens: 1234, estimatedCostUsd: 0.0045,
+  });
+  const reviewed = { ...completed, evidence: "not-verified", patchReview };
+
+  it("restores literal, dated findings and reported usage only on the matching host card, without acting", () => {
+    const { draw, requests } = session();
+    const { html, action } = draw(reviewed);
+    expect(html).toContain("Original edit");
+    expect(html).toContain("HEAD bbbbbbbbbbbb · Diff digest cccccccccccc");
+    expect(html).toContain("HEAD eeeeeeeeeeee · Diff digest dddddddddddd");
+    expect(html).toContain(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(available.observedAt)));
+    expect(html).toContain('tabindex="0" data-patch-review-findings="true"');
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; [Apply](https://example.org)\n/approve");
+    expect(html).toContain("local/example · 1,234 tokens · Estimated cost $0.0045");
+    expect(html).not.toMatch(/<img|href=|work_review|data-patch-review-(?:request|comparison|stop)|data-selected-patch|data-approval/u);
+    expect(draw(reviewed, { locale: "vi" }).html).toContain("Bản đã rà soát");
+    expect(draw({ ...reviewed, patchReview: { ...patchReview, estimatedCostUsd: undefined } }).html).not.toContain("Estimated cost");
+    expect(action!.review!.hasFindings(summary.taskId, patchReview.workId)).toBe(true);
+    expect(action!.review!.hasFindings(summary.taskId, "work_other")).toBe(false);
+    expect(draw(reviewed, { role: "tool" }).html).not.toContain("data-patch-review-findings");
+    expect(draw(reviewed, { active: "conv_two" }).html).not.toContain("data-patch-review-findings");
+    for (const block of [
+      { ...summary, patchReview }, { ...reviewed, gitObservations: [binding, { ...binding, repositoryId: "0".repeat(64) }] },
+      { ...reviewed, patchReview: { ...patchReview, command: "merge" } }, { ...reviewed, cardId: "run_other" },
+    ]) expect(draw(block).html).not.toContain("data-patch-review-findings");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("checks the reviewed HEAD and digest independently from the original edit and offers the newly compared patch", () => {
+    const closed = { status: "closed" } as const;
+    const matched = view(observed, "en", closed, { patchReview });
+    expect(matched).toContain('data-git-comparison="stale" data-patch-review-comparison="current"');
+    expect(matched).toContain("matched the reviewed revision");
+    expect(matched).not.toContain("HEAD had changed");
+    const changedBeforePreview = view(observed, "en", { status: "changed" }, { patchReview });
+    expect(changedBeforePreview).toContain("Compare again.");
+    expect(changedBeforePreview).not.toContain("data-patch-review-comparison");
+    for (const check of [current, edited, committed]) {
+      const compared = gitObservationResponseSchema.parse({ ...check, canPreviewPatch: true });
+      const html = view(compared, "en", closed, { patchReview });
+      expect(html).toContain('data-patch-review-comparison="stale"');
+      expect(html).toContain("These findings apply only to the reviewed revision");
+      expect(html).not.toContain("matched the recording");
+      expect(html).toContain("Show current patch");
+      expect(view(compared, "vi", closed, { patchReview })).toContain("Nhận xét chỉ áp dụng cho bản đã rà soát");
+    }
+    for (const status of ["pending", "failed", "unavailable"] as const) {
+      const html = view({ status }, "en", closed, { patchReview });
+      expect(html).toContain("data-patch-review-findings");
+      expect(html).not.toContain("data-patch-review-comparison");
     }
   });
 });

@@ -20,6 +20,7 @@ import {
 } from "../src/index.ts";
 import { toSdkTool } from "../src/real.ts";
 import { guardToolResult } from "../src/tool-result-guard.ts";
+import { inspectWorkerPrompt } from "./inspect-worker-prompt.ts";
 
 describe("a tool result that carries an image", () => {
   type CapturedConfig = {
@@ -928,6 +929,66 @@ describe("a brief confined to its approved project roots", () => {
     await adapter.createWorkerSession({ goal: "prove the pack runs", projectRoots: [], allowedCapabilityRefs: [] });
 
     expect(sdk.sessions[0]?.tools).toEqual([]);
+  });
+
+  it("keeps a text-only prompt free of machine paths and instructions, with no tools or transcript", async () => {
+    const cwd = mkdtempSync(join(base, "scratch-"));
+    const agentDir = mkdtempSync(join(base, "agent-"));
+    for (const dir of [agentDir, join(cwd, ".pi")]) {
+      mkdirSync(join(dir, "prompts"), { recursive: true });
+      mkdirSync(join(dir, "skills", "private"), { recursive: true });
+      writeFileSync(join(dir, "prompts", "private.md"), "LOCAL-TEMPLATE");
+      writeFileSync(join(dir, "skills", "private", "SKILL.md"), "---\nname: private\ndescription: LOCAL-SKILL\n---\nsecret");
+      writeFileSync(join(dir, "SYSTEM.md"), "LOCAL-SYSTEM");
+      writeFileSync(join(dir, "APPEND_SYSTEM.md"), "LOCAL-APPEND");
+    }
+    writeFileSync(join(cwd, "AGENTS.md"), "LOCAL-GUIDANCE");
+    const probe = await inspectWorkerPrompt(cwd, agentDir);
+    const brief = { goal: "Review the supplied patch", projectRoots: [], allowedCapabilityRefs: [], contextGuard: () => false };
+    const handle = await probe.adapter.createWorkerSession({ ...brief, textOnly: true });
+    try {
+      expect(handle.sessionFile).toBeUndefined();
+      const view = await probe.inspect(brief.goal);
+      expect(view.cwd).toBe(cwd);
+      expect(view.autoRetry).toBe(false);
+      expect(view.providerRetries).toBe(0);
+      expect(view.cacheWarming).toBe("off");
+      expect(view.autoCompact).toBe(false);
+      expect(view.tools).toEqual([]);
+      expect(view.skills).toEqual([]);
+      expect(view.templates).toEqual([]);
+      // Assert the entire rendered prompt. Pi's defaults include both scratch and SDK installation paths.
+      expect(view.prompt).toBe(
+        "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>",
+      );
+      await probe.adapter.setActiveTools(handle.sessionId, ["read", "bash", "write", "read_context", ...SCOPED_FS_TOOL_NAMES]);
+      expect((await probe.inspect(brief.goal)).tools).toEqual([]);
+    } finally {
+      await probe.adapter.dispose(handle.sessionId);
+    }
+
+    const ordinary = await probe.adapter.createWorkerSession(brief);
+    try {
+      expect((await probe.inspect(brief.goal)).prompt).toContain(cwd.replaceAll("\\", "/"));
+    } finally {
+      await probe.adapter.dispose(ordinary.sessionId);
+    }
+  });
+
+  it("refuses a text-only session configured to load local instructions, persist history or use tools", async () => {
+    const brief = { goal: "Review the supplied patch", projectRoots: [], allowedCapabilityRefs: [], textOnly: true };
+    for (const options of [
+      { isolated: false }, { sessionDir: base }, { personalInstructions: () => "LOCAL" }, { builtinTools: ["read"] },
+    ]) {
+      const adapter = new RealPiAdapter({ cwd: root, agentDir: base, isolated: true, ...options });
+      await expect(adapter.createWorkerSession(brief)).rejects.toThrow(/text-only/);
+    }
+    const adapter = new RealPiAdapter({ cwd: root, agentDir: base, isolated: true });
+    for (const changes of [
+      { projectRoots: [root] }, { allowedCapabilityRefs: ["read"] }, { customTools: [scoped("read_context")] },
+    ]) {
+      await expect(adapter.createWorkerSession({ ...brief, ...changes })).rejects.toThrow(/text-only/);
+    }
   });
 
   it("still runs the built-in read-only tools for an adapter that opts in by name", async () => {

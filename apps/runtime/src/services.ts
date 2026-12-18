@@ -52,6 +52,7 @@ import type { BrowserTokenBroker } from "./browser-token-broker.ts";
 import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import type { createPatchReviewer } from "./selected-patch-review.ts";
 import type { ChannelService } from "./channels/channel-service.ts";
 import {
   type VectorIndexService,
@@ -294,6 +295,8 @@ export interface NodeServices {
    * scripted journey never asked to see.
    */
   taskDispatch?: TaskDispatcher;
+  /** Only a configured node can accept an explicit review of a selected-file patch. */
+  reviewSelectedPatch?: ReturnType<typeof createPatchReviewer>;
   /**
    * The periodic sweep that notices an approval or question left unanswered past its deadline.
    *

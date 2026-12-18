@@ -33,7 +33,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -172,7 +172,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   }
 
   if (segments.length === 3 && segments[0] === "tasks" && request.method === "POST" &&
-    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
+    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "review-selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
     const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     if (surface !== undefined) {
       const refusal = personOnlyRefusal(surface, request.method, request.path);
@@ -186,10 +186,17 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       const result = await checkGitObservation(services, segments[1] ?? "", binding.data, request.query.includeSelectedPatch === "1");
       return { status: 200, cache: "no-store", body: result };
     }
-    if (segments[2] === "selected-patch") {
+    if (segments[2] === "selected-patch" || segments[2] === "review-selected-patch") {
       const target = selectedPatchRequestSchema.safeParse(body.value);
       if (!target.success) return fail(400, "INVALID_SCHEMA", "Compare the task's Git revisions before opening the patch.");
-      return { status: 200, cache: "no-store", body: await previewSelectedPatch(services, segments[1] ?? "", target.data) };
+      const taskId = segments[1] ?? "";
+      if (segments[2] === "review-selected-patch") {
+        const result = await services.reviewSelectedPatch?.(taskId, target.data);
+        return { status: 200, cache: "no-store", body: result ?? { status: "unavailable" } };
+      }
+      const preview = await previewSelectedPatch(services, taskId, target.data);
+      const offer = request.query.includeReview === "1" && services.reviewSelectedPatch && preview.status === "available";
+      return { status: 200, cache: "no-store", body: offer ? { ...preview, canReview: true } : preview };
     }
     const binding = readmeReviewBindingSchema.safeParse(body.value);
     if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
