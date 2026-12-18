@@ -7,6 +7,101 @@ function shadowAt(): { shadow: LiveShadow; advance: (ms: number) => void } {
   return { shadow: new LiveShadow({ nowMs: () => now }), advance: (ms) => (now += ms) };
 }
 
+describe("handing the live reading back to the session", () => {
+  it("separates provider finals from a tail that still needs its own final", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "mở file ", isFinal: false });
+    shadow.hear({ utteranceId: "s:u1", text: "voice session", isFinal: false });
+    shadow.hear({ utteranceId: "s:u1", text: "", isFinal: true });
+    shadow.hear({ utteranceId: "s:u2", text: "rồi chạy test", isFinal: true });
+    shadow.hear({ utteranceId: "s:u3", text: "đừng ", isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({
+      complete: "mở file voice session rồi chạy test",
+      partial: { utteranceId: "s:u3", text: "đừng " },
+    });
+    expect(shadow.takeForFallback()).toEqual({ complete: "" });
+  });
+
+  it("keeps only what follows a delivered prefix, with spacing for the next fragment", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "chạy test đi rồi mở ", isFinal: false });
+    shadow.delivered("chạy test đi");
+    expect(shadow.takeForFallback()).toEqual({
+      complete: "",
+      partial: { utteranceId: "s:u1", text: "rồi mở " },
+    });
+  });
+
+  it("does not resume a live reading still catching up to a delivered final", () => {
+    const { shadow } = shadowAt();
+    shadow.delivered("sửa lỗi stale closure trong useEffect");
+    shadow.hear({ utteranceId: "s:u1", text: "sửa lỗi stale ", isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({ complete: "" });
+  });
+
+  it("keeps uncertain matches whole but separates the unfinished reading", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "chạy lại tét đi mà", isFinal: true });
+    shadow.hear({ utteranceId: "s:u2", text: "chạy lại test đi nha", isFinal: true });
+    shadow.delivered("chạy lại test đi nha");
+    shadow.hear({ utteranceId: "s:u3", text: "rồi mở ", isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({
+      complete: "chạy lại tét đi mà chạy lại test đi nha",
+      partial: { utteranceId: "s:u3", text: "rồi mở " },
+    });
+  });
+
+  it("never treats a change of utterance id as a provider final", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "đồng ý", isFinal: false });
+    shadow.hear({ utteranceId: "s:u2", text: "đừng chạy", isFinal: true });
+    shadow.hear({ utteranceId: "s:u3", text: "xóa", isFinal: false });
+    shadow.hear({ utteranceId: "s:u4", text: "mở file ", isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({
+      complete: "đừng chạy",
+      partial: { utteranceId: "s:u4", text: "mở file " },
+    });
+  });
+
+  it("retains complete readings at the limit without slicing a joined group", () => {
+    const { shadow } = shadowAt();
+    const text = "a".repeat(8000);
+    shadow.hear({ utteranceId: "s:u1", text, isFinal: false });
+    shadow.hear({ utteranceId: "s:u1", text: "", isFinal: true });
+    shadow.hear({ utteranceId: "s:u2", text: "đừng chạy", isFinal: true });
+    expect(shadow.takeForFallback()).toEqual({ complete: `${text} đừng chạy` });
+  });
+
+  it("drops both truncated finals and every chunk of an overflowed utterance", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "a".repeat(8001), isFinal: true });
+    shadow.hear({ utteranceId: "s:u2", text: "a".repeat(8000), isFinal: false });
+    shadow.hear({ utteranceId: "s:u2", text: "đồng ", isFinal: false });
+    shadow.hear({ utteranceId: "s:u2", text: "ý", isFinal: true });
+    shadow.hear({ utteranceId: "s:u3", text: "mở file", isFinal: true });
+    expect(shadow.takeForFallback()).toEqual({ complete: "mở file" });
+  });
+
+  it.each([" ", "đồng ý"])("marks a still overflowing id for discard after %j", (text) => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "mở file", isFinal: true });
+    shadow.hear({ utteranceId: "s:u2", text: "a".repeat(8000), isFinal: false });
+    shadow.hear({ utteranceId: "s:u2", text, isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({ complete: "mở file", discardUntilFinal: "s:u2" });
+    expect(shadow.takeForFallback()).toEqual({ complete: "" });
+  });
+
+  it("resumes a new utterance after an overlong one without a final", () => {
+    const { shadow } = shadowAt();
+    shadow.hear({ utteranceId: "s:u1", text: "a".repeat(8001), isFinal: false });
+    shadow.hear({ utteranceId: "s:u2", text: "mở file ", isFinal: false });
+    expect(shadow.takeForFallback()).toEqual({
+      complete: "",
+      partial: { utteranceId: "s:u2", text: "mở file " },
+    });
+  });
+});
+
 describe("the live reading kept while a recognizer is the source", () => {
   it("does not answer again a sentence the live session read in two bursts", () => {
     const { shadow, advance } = shadowAt();

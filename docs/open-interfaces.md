@@ -188,6 +188,16 @@ The origin stays with the work it started:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. A client draws such a message as a quiet line from the
   host in its own language ("Approved — Clark carries on") rather than as the person's words, and treats any kind or
   version it does not know the same way; search and a new session's recap leave it out.
+- On `/voice`, a provisional user transcript can update the displayed words. Local silence cannot
+  submit a request or answer an approval. Live waits for a final input fragment or the provider's
+  non-interrupted turn completion. The dedicated recognizer can carry speech across a reconnect.
+  If its timer expires without a provider final, the node skips the incomplete request and requires
+  a new speech start. Repeat the entire sentence, including any correction. When the recognizer
+  fails, only complete Live readings are eligible immediately. An unfinished tail waits for its
+  own final. A buffered fallback cannot answer a pending card or request a job stop. Repeat your
+  response after checking the card. A spoken approval must still match the proposal identifier
+  and digest from the start of speech. These checks cannot detect a provider that reports a wrong
+  word as final.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.

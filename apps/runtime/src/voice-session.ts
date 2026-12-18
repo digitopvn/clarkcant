@@ -379,16 +379,6 @@ export interface VoiceGatewayOptions {
    */
   voiceLiveUtterance?: { sendUserText?: (text: string) => void };
   now?: () => Instant;
-  /**
-   * How long the transcription has to be quiet before the sentence is taken as finished.
-   *
-   * Measured rather than assumed: the provider sends the user's sentence once, whole, with no interim text on
-   * the way, and its closing marker arrives only when the model's own turn ends - which was six point eight
-   * seconds later in the probe, with the agent's answer waiting behind it. Closing on the transcription's own
-   * silence takes the model's turn off the critical path. Short enough to feel immediate, long enough that a
-   * provider which does send partials is not cut off mid-sentence.
-   */
-  utteranceSettleMs?: number;
   /** Path the socket is served on. */
   path?: string;
 }
@@ -736,8 +726,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let dispatchedEpoch = 0;
     type ProjectPrompt = ReturnType<typeof currentProjectPrompt>;
     type Onset = {
-      epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string; split?: true;
+      epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
+      approval: string | undefined;
+      fromShadow?: true;
     };
     const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
       ? currentProjectPrompt(options.services.projects, conversationId) : undefined;
@@ -746,6 +738,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
     const currentWorkId = () => conversationId && options.answerQuestion
       ? workId(options.pendingFor ? options.pendingFor(conversationId) : waiting) : undefined;
+    const approvalKey = (card?: PendingVoiceInteraction) =>
+      card?.kind === "approval" ? JSON.stringify([card.approvalId, card.digest]) : undefined;
+    const currentApproval = () => {
+      if (!conversationId || !options.decideApproval) return;
+      // A spoken approval can be local to this session while pendingFor lists questions.
+      if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false) return approvalKey(waiting);
+      return approvalKey(options.pendingFor?.(conversationId));
+    };
+    let approvalAtActivity: string | undefined;
     let workAtActivity: string | undefined;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
@@ -793,6 +794,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (source === "activity") {
         lastActivity = inputEpoch;
         workAtActivity = currentWorkId();
+        approvalAtActivity = currentApproval();
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
@@ -822,12 +824,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A number belongs only to the list present when speech began, even if a different card opens in chat.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const workQuestionId = atActivity ? workAtActivity : currentWorkId();
+      const approval = atActivity ? approvalAtActivity : currentApproval();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, approval, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -841,7 +844,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** Keep the latest hypothesis and its own binding together through revisions, failover and close. */
     let pendingInterim: { id: string; text: string; onset: Onset; pathRetryId: string | undefined } | undefined;
     let liveText = "";
-    let livePrefixDispatched = false;
+    let liveInput: { id: string; next: number } | undefined;
+    let needsSpeechStart = false;
     let userText = "";
     // A correction belongs to the host reply visible when the provider heard it.
     // Both recognition and the answer itself may wait behind an unrelated turn.
@@ -865,14 +869,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (projectRetryId(text, onset?.project) || projectRetryId(text)) return;
       userText = userText === "" ? text : `${userText} ${text}`;
     };
-    /**
-     * Closes the sentence when the transcription stops growing.
-     *
-     * The provider's own end-of-utterance marker is tied to the model's turn, so waiting for it puts a full
-     * model turn between the person stopping and the agent starting. This is the same decision made from
-     * evidence that arrives first.
-     */
-    let settle: ReturnType<typeof setTimeout> | undefined;
     let assistantText = "";
     let recorded = false;
     /** Messages the agent's turns wrote, so the closing report counts what actually happened. */
@@ -1077,21 +1073,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** The live reading the recognizer has not delivered yet: what takes over if the recognizer fails mid-sentence. */
     const liveShadow = new LiveShadow();
 
-    /**
-     * Wait for the transcription to go quiet, then take the sentence.
-     *
-     * Restarted on every fragment, so a provider that streams partials extends the same sentence rather than being cut
-     * off in the middle of it.
-     */
-    const armSettle = (): void => {
-      if (settle !== undefined) clearTimeout(settle);
-      settle = setTimeout(() => {
-        settle = undefined;
-        // A partial path, job name or number may be followed by a correction. Wait for the provider's final.
-        if (livePathRetryId || livePlayback?.workQuestionId || isWorkStopRequest(liveText)) return;
-        // A pause can precede a task name after “stop” or a correction to the selected screenshot.
-        if (!projectMode && !picks && !review && !bareStop(liveText) && !websiteReviewIntent(liveText) && !websiteShotEditIntent(liveText)) askLive(now(), false);
-      }, options.utteranceSettleMs ?? 400);
+    const unfinished = (): void => {
+      forgetReview();
+      if (projectMode) return rejectProject();
+      if (picks) return discardPicks();
+      send({
+        type: "error", code: "VOICE_ANSWER_FAILED",
+        message: locale() === "en"
+          ? "I missed part of that request and skipped it. Please say the whole sentence again."
+          : "Mình không nghe đủ câu nên đã bỏ qua yêu cầu này. Bạn hãy nói lại cả câu.",
+      });
     };
 
     // Live can take over while an earlier final is still being retried. Both sources must
@@ -1101,6 +1092,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (closing) {
         if (!playbackOnly && !retryId) keepUnanswered(text, onset);
         return;
+      }
+      // A buffered Live reading can predate the current card and even the latest dedicated
+      // interim. It cannot choose a job, answer a newly opened prompt or approve an action.
+      if (onset.fromShadow && !playbackOnly && (waiting || waitingIntent || waitingWidget ||
+        (conversationId && options.pendingFor?.(conversationId)) || onset.workQuestionId || isWorkStopRequest(text))) {
+        return unfinished();
       }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
@@ -1134,18 +1131,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * in-progress line with it, so the person reads what was answered, once, rather than the raw reading and then a
      * second, corrected copy of it.
      */
-    const askLive = (at: Instant, final = true): void => {
-      // A silence timer can drain “do not” before the provider sends “cancel <name>”.
-      // Only a provider boundary, including an empty final, clears that ambiguity.
-      const split = livePrefixDispatched;
-      livePrefixDispatched = !final;
+    const askLive = (at: Instant): void => {
       const heard = liveText.trim();
       if (!heard || closing) return;
       liveText = "";
       liveUtterances += 1;
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
-      if (split) onset.split = true;
       const playbackOnly = silencePlayback(heard, onset.reply);
       const retryId = livePathRetryId ?? projectRetryId(heard, onset.project);
       livePathRetryId = undefined;
@@ -1166,6 +1158,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
     };
 
+    const abandonLive = () => {
+      if (liveInput) markSettled("live:" + liveInput.id);
+      liveInput = undefined;
+      liveText = "";
+      livePlayback = undefined;
+      livePathRetryId = undefined;
+    };
+
     /**
      * One result from the dedicated recognizer.
      *
@@ -1175,6 +1175,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     const onRecognized = (utterance: RecognizedUtterance): void => {
       if (closing || recognizer === undefined || settledUtterances.has(utterance.utteranceId)) return;
+      if (needsSpeechStart) {
+        markSettled(utterance.utteranceId);
+        utteranceAudio?.clear();
+        return;
+      }
       if (utterance.text.trim()) hearReview(utterance.utteranceId);
       const interim = pendingInterim?.id === utterance.utteranceId ? pendingInterim : undefined;
       if (!utterance.isFinal) {
@@ -1192,16 +1197,22 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       markSettled(utterance.utteranceId);
       if (interim) pendingInterim = undefined;
-      liveShadow.delivered(utterance.text);
       const audio = utteranceAudio?.take();
       const context = recognitionContext;
       if (utterance.text.trim() === "") return;
-      if (projectMode && utterance.settledBy === "session-end") return rejectProject();
-      if (picks && utterance.settledBy === "session-end") return discardPicks();
-      if (utterance.settledBy === "session-end") forgetReview();
+      // A reconnect timeout closes the recognizer's bookkeeping, not the person's sentence.
+      // Retire this id and its audio without running an approval, retry, tool or agent turn.
+      if (utterance.settledBy === "session-end") {
+        // An undelivered prefix cannot be subtracted from a second reading ("do not say" + "yes").
+        // The next id may still be its suffix. Wait for new speech before resuming either source.
+        needsSpeechStart = true;
+        liveShadow.take();
+        abandonLive();
+        return unfinished();
+      }
+      liveShadow.delivered(utterance.text);
       freezePicks();
       const onset = interim?.onset ?? playbackAtOnset();
-      if (utterance.settledBy === "session-end" && (onset.workQuestionId || isWorkStopRequest(utterance.text))) return;
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
       // A revision can drop the path separator and still contain the private folder name.
       const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text, onset.project);
@@ -1221,7 +1232,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               options.onRecognition?.(settled.provenance);
             }
           }
-          if (utterance.settledBy === "session-end" && (websiteReviewIntent(text) || websiteShotEditIntent(text))) return;
           dispatchSentence(text, utterance.at, playbackOnly, onset, retryId);
         })
         .catch(dispatchFailed);
@@ -1241,13 +1251,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       utteranceAudio?.clear();
       // Losing the recognizer is not a finalization event. Its provisional words (even a bare
       // "yes") must never enter ask(). Only the independent Live reading can take over.
-      const inProgress = liveShadow.take();
-      if (inProgress !== "") {
-        liveText = inProgress;
-        livePlayback = pendingInterim?.onset ?? playbackAtOnset();
-        livePathRetryId = pendingInterim?.pathRetryId ?? pathRetryId(inProgress, livePlayback);
-        armSettle();
+      const { complete, partial, discardUntilFinal } = liveShadow.takeForFallback();
+      const resume = (text: string) => {
+        liveText = text;
+        livePlayback = { ...(pendingInterim?.onset ?? playbackAtOnset()), fromShadow: true };
+        livePathRetryId = pendingInterim?.pathRetryId ?? pathRetryId(text, livePlayback);
+      };
+      if (complete.length > 8000 || discardUntilFinal) unfinished();
+      if (complete && complete.length <= 8000) {
+        resume(complete);
+        askLive(now());
       }
+      if (discardUntilFinal) markSettled("live:" + discardUntilFinal);
+      if (partial && partial.utteranceId === liveInput?.id) resume(partial.text);
+      else abandonLive();
       pendingInterim = undefined;
       void lost.stop().catch(() => undefined);
       process.stderr.write("voice: the dedicated recognizer stopped, so this session continues on the live session's transcription\n");
@@ -1262,12 +1279,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const record = (): number => {
       if (recorded || !authenticated) return 0;
       recorded = true;
-      // A sentence still settling when the session closes belongs to the session, not to a turn that will never
-      // arrive, so the pending close is dropped and whatever was transcribed is left for the fallback to keep.
-      if (settle !== undefined) {
-        clearTimeout(settle);
-        settle = undefined;
-      }
       // Ending before an agreed subset cancels the whole request, including unbound transcript fragments.
       // Local project lookups already stored accepted turns. Never persist an unbound fragment.
       if (projectMode) return answeredMessages;
@@ -1500,15 +1511,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
-      if (onset.split && (onset.workQuestionId || isWorkStopRequest(text))) {
-        const said = locale() === "en"
-          ? "I heard only part of that request. No stop was requested. Please repeat the whole sentence."
-          : "Mình chỉ nghe được một phần câu nói. Chưa gửi yêu cầu dừng. Hãy nói lại cả câu.";
-        send({ type: "transcript", role: "assistant", text: said, final: true });
-        say(said);
-        return;
-      }
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
+      if (options.decideApproval && onset.approval !== approvalKey(pending)) return unfinished();
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1522,8 +1526,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
 
+        const sessionApproval = waiting === pending;
         waiting = undefined;
         answerQueue = answerQueue.then(async () => {
+          if (options.approvalWaits?.(pending.approvalId) === false ||
+            (!sessionApproval && onset.approval !== approvalKey(options.pendingFor?.(askIn)))) return unfinished();
           const decided = await decide({
             conversationId: askIn,
             approvalId: pending.approvalId,
@@ -2355,13 +2362,39 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       adapter.onTranscript((fragment) => {
         if (!currentSession()) return;
-        if (fragment.role === "user" && recognizer !== undefined) {
-          // The dedicated recognizer is the source of the person's words. The live reading of the same audio is
-          // kept only as the fallback for the utterance in progress, should the recognizer fail in the middle of it.
-          liveShadow.hear(fragment);
-          return;
-        }
         if (fragment.role === "user") {
+          // Track ids and indices before the two paths diverge. A replay cannot become new
+          // speech when a recognizer drops and a missing prefix might have been a negation.
+          const id = "live:" + fragment.utteranceId;
+          if (settledUtterances.has(id)) return;
+          if (needsSpeechStart) {
+            markSettled(id);
+            return;
+          }
+          if (liveInput && liveInput.id !== fragment.utteranceId) {
+            abandonLive();
+            if (!recognizer) unfinished();
+            if (closing || projectMode) return;
+          }
+          liveInput ??= { id: fragment.utteranceId, next: 0 };
+          if (fragment.fragmentIndex !== liveInput.next++) {
+            abandonLive();
+            if (!recognizer) unfinished();
+            return;
+          }
+          if (fragment.isFinal) {
+            markSettled(id);
+            liveInput = undefined;
+          }
+          if (recognizer) {
+            // Keep the independent reading for failover without dispatching it as well.
+            liveShadow.hear(fragment);
+            return;
+          }
+          if (liveText.length + fragment.text.length > 8000) {
+            abandonLive();
+            return unfinished();
+          }
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
           if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
           liveText += fragment.text;
@@ -2371,13 +2404,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.text !== "") send({ type: "transcript", role: fragment.role, text: fragment.text, final: false });
           // The final fragment of an utterance is the adapter saying this one is complete, so this is
           // where a sentence becomes a message.
-          if (fragment.isFinal) {
-            if (settle !== undefined) clearTimeout(settle);
-            settle = undefined;
-            askLive(fragment.at);
-          } else if (fragment.text.trim() !== "") {
-            armSettle();
-          }
+          if (fragment.isFinal) askLive(fragment.at);
           return;
         }
         if (fragment.role === "assistant") assistantText += fragment.text;
@@ -2474,7 +2501,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const watchInput = (source: SpeechRecognitionAdapter | VoiceProviderAdapter) => {
         source.onVoiceActivity?.((event) => {
           if (!currentSession() || source !== (recognizer ?? adapter)) return;
-          if (event.kind === "start") noteInput("activity");
+          if (event.kind === "start") {
+            needsSpeechStart = false;
+            noteInput("activity");
+          }
           if (picks && !picks.activity(event)) discardPicks();
         });
       };

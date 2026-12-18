@@ -1,10 +1,12 @@
 /**
  * The live session's reading of the person's words, kept while a dedicated recognizer is the source.
  *
- * It is only ever read once: if the recognizer fails, what it had not delivered is answered from here. Two streams hear
- * the same audio but neither delivers at the same instants nor cuts sentences in the same places: the live reading of
- * a sentence can arrive after the recognizer finalized it, one live utterance can hold two of the recognizer's
- * sentences, and either stream can pause mid-sentence.
+ * If the recognizer fails, the session drains the shadow once. Only provider finals may be answered immediately. The
+ * unfinished tail waits for a matching final.
+ *
+ * The two streams hear the same audio but deliver their readings at different times
+ * and cut sentences in different places. A live reading can arrive after the recognizer finalized the sentence,
+ * one live utterance can hold two of the recognizer's sentences, and either stream can pause mid-sentence.
  *
  * So the live reading is kept as the live session cut it - a sentence ends only at its own final fragment or a new
  * utterance id, never at a pause - and a cursor marks how far the recognizer has delivered. A recognizer final moves
@@ -79,7 +81,8 @@ interface Sentence {
   ordinal: number;
   utteranceId: string;
   text: string;
-  closed: boolean;
+  /** A new id or the storage limit closes a chunk for alignment but can never finalize it for dispatch. */
+  state: "open" | "final" | "discarded";
   /** When its first fragment was heard. */
   heardMs: number;
   /** A recognizer final moved the cursor into it, so it is not the late reading of an expired final. */
@@ -126,6 +129,8 @@ export interface LiveFragment {
 export class LiveShadow {
   readonly #nowMs: () => number;
   #sentences: Sentence[] = [];
+  /** The remainder of an overlong utterance cannot stand alone, even after its earlier chunks are evicted. */
+  #discardUntilFinal: string | undefined;
   #nextOrdinal = 0;
   /** Everything before this point of the live reading was delivered by the recognizer. */
   #cursor = { ordinal: 0, offset: 0 };
@@ -152,23 +157,23 @@ export class LiveShadow {
   hear(fragment: LiveFragment): void {
     this.#expire();
     const last = this.#sentences.at(-1);
-    const continues =
-      last !== undefined &&
-      !last.closed &&
-      last.utteranceId === fragment.utteranceId &&
-      last.text.length + fragment.text.length <= MAX_SENTENCE_CHARS;
-    if (continues) {
+    const continues = last?.state === "open" && last.utteranceId === fragment.utteranceId;
+    const fits = (continues ? last.text.length : 0) + fragment.text.length <= MAX_SENTENCE_CHARS;
+    const overflow = !fits || this.#discardUntilFinal === fragment.utteranceId;
+    this.#discardUntilFinal = overflow && !fragment.isFinal ? fragment.utteranceId : undefined;
+    const state = !fragment.isFinal ? "open" : overflow ? "discarded" : "final";
+    if (continues && fits) {
       last.text = `${last.text}${fragment.text}`;
-      if (fragment.isFinal) last.closed = true;
+      last.state = state;
     } else {
-      if (last !== undefined) last.closed = true;
+      if (last?.state === "open") last.state = "discarded";
       // A close with no words of its own only ends the sentence it belongs to.
       if (fragment.text.trim() !== "") {
         this.#sentences.push({
           ordinal: this.#nextOrdinal,
           utteranceId: fragment.utteranceId,
           text: fragment.text.slice(0, MAX_SENTENCE_CHARS),
-          closed: fragment.isFinal,
+          state,
           heardMs: this.#nowMs(),
           aligned: false,
           alignedMs: Number.NEGATIVE_INFINITY,
@@ -216,23 +221,30 @@ export class LiveShadow {
 
   /** What the recognizer had not delivered, oldest first, and an empty shadow afterwards. */
   take(): string {
+    return this.#drain().map((sentence) => sentence.text.trim()).join(" ");
+  }
+
+  /** Only provider finals are ready to dispatch. An open tail must wait for the same utterance to finish. */
+  takeForFallback(): { complete: string; partial?: { text: string; utteranceId: string }; discardUntilFinal?: string } {
+    const discardUntilFinal = this.#discardUntilFinal;
+    const remaining = this.#drain();
+    const complete = remaining
+      .filter((sentence) => sentence.state === "final")
+      .map((sentence) => sentence.text.trim())
+      .join(" ");
+    if (discardUntilFinal !== undefined) return { complete, discardUntilFinal };
+    const tail = remaining.at(-1);
+    if (tail?.state !== "open") return { complete };
+    return { complete, partial: { text: tail.text.trimStart(), utteranceId: tail.utteranceId } };
+  }
+
+  #drain(): Sentence[] {
     this.#expire();
-    const remainders: Array<{ ordinal: number; text: string }> = [];
-    for (const sentence of this.#sentences) {
-      if (sentence.ordinal < this.#cursor.ordinal) continue;
-      const from = sentence.ordinal === this.#cursor.ordinal ? this.#cursor.offset : 0;
-      const text = sentence.text.slice(from).trim();
-      if (text === "") continue;
-      // The live session is still reading a sentence the recognizer already delivered: what it has so far is the
-      // beginning of that final.
-      const heard = words(text).map((word) => word.text);
-      if (this.#pending.some((pending) => coveredWords(heard, pending.words) > 0)) continue;
-      remainders.push({ ordinal: sentence.ordinal, text });
-    }
     // A later clean match clears the unclear mark, but not what an earlier unsure match left unaccounted for.
     const unclear = this.#unclear || this.#pending.length > 0 || this.#unsure.length > 0;
-    const answer = (unclear ? this.#uncoveredWhole() : remainders.map((remainder) => remainder.text)).join(" ");
+    const answer = unclear ? this.#uncoveredWhole() : this.#remainders();
     this.#sentences = [];
+    this.#discardUntilFinal = undefined;
     this.#pending = [];
     this.#expired = [];
     this.#cursor = { ordinal: this.#nextOrdinal, offset: 0 };
@@ -240,6 +252,17 @@ export class LiveShadow {
     this.#unsure = [];
     this.#short = [];
     return answer;
+  }
+
+  #remainders(): Sentence[] {
+    const remainders: Sentence[] = [];
+    for (const sentence of this.#sentences) {
+      if (sentence.ordinal < this.#cursor.ordinal) continue;
+      const from = sentence.ordinal === this.#cursor.ordinal ? this.#cursor.offset : 0;
+      const text = sentence.text.slice(from);
+      if (text.trim() !== "") remainders.push({ ...sentence, text });
+    }
+    return remainders;
   }
 
   /**
@@ -252,14 +275,14 @@ export class LiveShadow {
    * already delivered, nor the late live reading of a final that expired waiting for it. Sentences a match owes, before
    * the cursor too, are answered whatever else holds.
    */
-  #uncoveredWhole(): string[] {
+  #uncoveredWhole(): Sentence[] {
     const { late, misread } = this.#lateReadings();
     const owed = this.#owed(late, misread);
-    const answered: string[] = [];
+    const answered: Sentence[] = [];
     for (const sentence of this.#sentences) {
       const text = sentence.text.trim();
       if (owed.has(sentence.ordinal)) {
-        if (words(text).length > 0) answered.push(text);
+        if (words(text).length > 0) answered.push(sentence);
         continue;
       }
       if (sentence.ordinal < this.#cursor.ordinal) continue;
@@ -269,7 +292,7 @@ export class LiveShadow {
       const heard = words(text).map((word) => word.text);
       if (heard.length === 0 || this.#pending.some((pending) => coveredWords(heard, pending.words) > 0)) continue;
       if (late.has(sentence)) continue;
-      answered.push(text);
+      answered.push(sentence);
     }
     return answered;
   }
@@ -339,7 +362,7 @@ export class LiveShadow {
             affordable(expired.words, heard) &&
             coveredWords(expired.words, heard) === heard.length) ||
             (sentence === newest &&
-              !sentence.closed &&
+              sentence.state === "open" &&
               affordable(heard, expired.words) &&
               coveredWords(heard, expired.words) > 0));
         return known[final];

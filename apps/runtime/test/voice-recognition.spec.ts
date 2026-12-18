@@ -55,6 +55,8 @@ class FakeLive implements VoiceProviderAdapter {
   #onTranscript: Parameters<VoiceProviderAdapter["onTranscript"]>[0] | undefined;
   #onState: ((state: VoiceState) => void) | undefined;
   #fragments = 0;
+  #index = 0;
+  #utterance = 0;
 
   async connect(): Promise<void> {
     this.#onState?.("listening");
@@ -91,28 +93,37 @@ class FakeLive implements VoiceProviderAdapter {
     for (const [fragment, isFinal] of [[text, false], ["", true]] as const) {
       this.#onTranscript?.({
         voiceSessionId: "session",
-        utteranceId: "session:u0",
-        fragmentIndex: this.#fragments++,
+        utteranceId: "session:u" + this.#utterance,
+        fragmentIndex: this.#index++,
         isFinal,
         text: fragment,
         role: "user",
         at: AT,
-        sequence: this.#fragments,
+        sequence: ++this.#fragments,
       });
     }
+    this.#utterance++;
+    this.#index = 0;
   }
 
-  /** Words only, no close: the session has to wait for the quiet. */
+  replay(id: number, text: string): void {
+    this.#onTranscript?.({
+      voiceSessionId: "session", utteranceId: "session:u" + id, fragmentIndex: 0, isFinal: true,
+      text, role: "user", at: AT, sequence: ++this.#fragments,
+    });
+  }
+
+  /** Words only. The sentence is still in progress. */
   hearPartial(text: string): void {
     this.#onTranscript?.({
       voiceSessionId: "session",
-      utteranceId: "session:u0",
-      fragmentIndex: this.#fragments++,
+      utteranceId: "session:u" + this.#utterance,
+      fragmentIndex: this.#index++,
       isFinal: false,
       text,
       role: "user",
       at: AT,
-      sequence: this.#fragments,
+      sequence: ++this.#fragments,
     });
   }
 }
@@ -361,7 +372,7 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
 
   it.each(["turn complete", "lost"])("requires a complete Live photo utterance across a pause (%s)", async (boundary) => {
     const { live, socket } = liveWithSocket();
-    const client = await openBeforeReady({ utteranceSettleMs: 5 }, live, false, { photoEdit });
+    const client = await openBeforeReady({}, live, false, { photoEdit });
     await client.waitFor((control) => control["photoEditVersion"] === 1, "ready");
     client.sendAudio([0, 1]);
     await until(() => live.audioFrameCounts.sent === 1);
@@ -778,7 +789,7 @@ describe("a session with a dedicated recognizer", () => {
     await client.waitFor((control) => control["final"] === true, "Live final");
   });
 
-  it.each(["Retake screenshot 1.", "Thử lại ảnh dashboard."])("never routes %s from an interim, a session-end flush or a replay", async (text) => {
+  it.each(["Retake screenshot 1.", "Thử lại ảnh dashboard.", "Chụp ảnh trang web của Multix.", "Run pnpm test.", "yes"])("never routes %s from an interim, a session-end flush or a replay", async (text) => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
@@ -787,6 +798,7 @@ describe("a session with a dedicated recognizer", () => {
     recognizer.emit("voice-1:s0", text, false);
     recognizer.emit("voice-1:s0", text, true, { settledBy: "session-end" });
     recognizer.emit("voice-1:s0", text, true, { settledBy: "provider" });
+    recognizer.activity({ kind: "start", sample: 16_000 });
     recognizer.emit("voice-1:s1", "Chụp lại hình thứ hai, bỏ sidebar.", true, { settledBy: "provider" });
     await client.waitFor((control) => control["role"] === "assistant", "the settled reply");
     expect(agent.asked).toEqual(["Chụp lại hình thứ hai, bỏ sidebar."]);
@@ -998,7 +1010,7 @@ describe("a session with a dedicated recognizer", () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
-    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer, utteranceSettleMs: 20 }, live);
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
 
     recognizer.emit("voice-1:s0", "sửa lỗi stale closure nhé", true);
     await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
@@ -1008,6 +1020,9 @@ describe("a session with a dedicated recognizer", () => {
     live.hearPartial(" mở file");
     recognizer.emit("voice-1:s1", "mở", false);
     recognizer.fail();
+    await settle(50);
+    expect(agent.asked).toHaveLength(1);
+    live.hear("");
 
     await client.waitFor((control) => control["text"] === "ok 2", "the second answer");
     expect(agent.asked).toEqual(["sửa lỗi stale closure nhé", "mở file"]);
@@ -1017,7 +1032,7 @@ describe("a session with a dedicated recognizer", () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
-    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer, utteranceSettleMs: 20 }, live);
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
 
     live.hearPartial("sửa lỗi stale closure nhé");
     await settle(60);
@@ -1027,28 +1042,58 @@ describe("a session with a dedicated recognizer", () => {
     await client.waitFor((control) => control["text"] === "ok 1", "the first answer");
     recognizer.emit("voice-1:s1", "mở", false);
     recognizer.fail();
+    await settle(50);
+    expect(agent.asked).toHaveLength(1);
+    live.hear("");
 
     await client.waitFor((control) => control["text"] === "ok 2", "the second answer");
     expect(agent.asked).toEqual(["sửa lỗi stale closure nhé", "mở file voice session"]);
   });
 
+  function reconnectingTranscriber(carryTimeoutMs?: number) {
+    const sockets: TranscribeSocket[] = [];
+    const recognizer = new GeminiTranscribeLiveAdapter({
+      ...(carryTimeoutMs === undefined ? {} : { carryTimeoutMs }),
+      createSocket: () => {
+        const socket = new TranscribeSocket();
+        sockets.push(socket);
+        // Accepts and completes setup as soon as the adapter has wired its listeners.
+        queueMicrotask(() => {
+          socket.open();
+          socket.deliver({ setupComplete: {} });
+        });
+        return socket;
+      },
+    });
+    return { sockets, recognizer };
+  }
+
+  it("never sends a carried interim to the agent when the reopened connection times out", async () => {
+    const { sockets, recognizer } = reconnectingTranscriber(10);
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, new FakeLive());
+    let flushed = false;
+    recognizer.onUtterance((utterance) => {
+      if (utterance.settledBy === "session-end") flushed = true;
+    });
+    sockets[0]!.deliver({ serverContent: { interimInputTranscription: { text: "đồng ý" } } });
+    await client.waitFor((control) => control["final"] === false, "provisional answer");
+    sockets[0]!.drop(1000, "session limit");
+    await until(() => flushed);
+    // The adapter gives a delayed suffix a new id. It still has no evidence of a new speaker turn.
+    sockets[1]!.deliver({ serverContent: { inputTranscription: { text: "yes" } } });
+    sockets[1]!.deliver({ voiceActivity: { type: "ACTIVITY_START", audioOffset: "1s" } });
+    sockets[1]!.deliver({ serverContent: { inputTranscription: { text: "không đồng ý" } } });
+    await client.waitFor((control) => control["text"] === "ok 1", "the completed answer");
+    expect(agent.asked).toEqual(["không đồng ý"]);
+    expect(client.userLines().filter((line) => line.final)).toEqual([{ text: "không đồng ý", final: true }]);
+  });
+
   it("keeps a sentence whole across the provider's session limit, with the real recognizer", async () => {
     const live = new FakeLive();
     const agent = recordingAgent();
-    const sockets: TranscribeSocket[] = [];
-    const createRecognizer = (): SpeechRecognitionAdapter =>
-      new GeminiTranscribeLiveAdapter({
-        createSocket: () => {
-          const socket = new TranscribeSocket();
-          sockets.push(socket);
-          // Accepts and completes setup as soon as the adapter has wired its listeners.
-          queueMicrotask(() => {
-            socket.open();
-            socket.deliver({ setupComplete: {} });
-          });
-          return socket;
-        },
-      });
+    const { sockets, recognizer } = reconnectingTranscriber();
+    const createRecognizer = () => recognizer;
     const client = await open({ createRecognizer, answer: agent.answer }, live);
     expect(sockets).toHaveLength(1);
 
@@ -1099,7 +1144,7 @@ describe("a session with a dedicated recognizer", () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
-    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer, utteranceSettleMs: 20 }, live);
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
 
     recognizer.emit("voice-1:s0", "đồng ý", false);
     recognizer.fail();
@@ -1117,7 +1162,7 @@ describe("a session with a dedicated recognizer", () => {
     const recognizer = new FakeRecognizer();
     const agent = recordingAgent();
     const client = await open(
-      { createRecognizer: () => recognizer, recognitionContext: async () => CONTEXT, answer: agent.answer, utteranceSettleMs: 20 },
+      { createRecognizer: () => recognizer, recognitionContext: async () => CONTEXT, answer: agent.answer },
       live,
     );
 
@@ -1127,6 +1172,9 @@ describe("a session with a dedicated recognizer", () => {
     live.hearPartial("mở file voice session");
     recognizer.emit("voice-1:s1", "mở file", false);
     recognizer.fail();
+    await settle(50);
+    expect(agent.asked).toHaveLength(1);
+    live.hear("");
 
     await client.waitFor((control) => control["text"] === "ok 2", "the second answer");
     expect(agent.asked).toEqual(["câu đầu", "mở file voice session"]);
@@ -1134,6 +1182,70 @@ describe("a session with a dedicated recognizer", () => {
     recognizer.emit("voice-1:s1", "mở file voiceSession", true);
     await settle(60);
     expect(agent.asked).toHaveLength(2);
+  });
+
+  it("does not turn a discarded hypothesis into an affirmative suffix during failover", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    live.hear("I did not say yes");
+    recognizer.emit("s0", "I did not say", true, { settledBy: "session-end" });
+    recognizer.fail();
+    await client.waitFor((control) => control["type"] === "error", "repeat request");
+    await settle();
+    expect(agent.asked).toEqual([]);
+    expect(client.userLines().filter((line) => line.final)).toEqual([]);
+  });
+
+  it.each(["jobs", "approval"])("never applies an old Live answer to a new %s card on failover", async (kind) => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const recorded: string[] = [];
+    let offered = false;
+    const client = await open({
+      createRecognizer: () => recognizer,
+      answer: recordingAgent().answer,
+      pendingFor: () => !offered ? undefined : kind === "jobs" ? {
+        kind: "question", questionId: "q_work_later", questionType: "single-choice", prompt: "Which one?",
+        options: [{ id: "first", label: "First" }, { id: "second", label: "Second" }],
+        allowOther: false, voicePrompt: "Choose 1 or 2.",
+      } : { kind: "approval", approvalId: "approval_later", digest: "digest", description: "Run pnpm test" },
+      answerQuestion: async ({ questionId }) => {
+        recorded.push(questionId);
+        return { ok: true, message: "answered" };
+      },
+      decideApproval: async ({ approvalId }) => {
+        recorded.push(approvalId);
+        return { ok: true, message: "answered" };
+      },
+    }, live);
+    live.hear(kind === "jobs" ? "2" : "yes");
+    offered = true;
+    recognizer.emit("s0", "wait", false);
+    recognizer.fail();
+    await settle(80);
+    expect(recorded).toEqual([]);
+    await client.waitFor((control) => control["type"] === "error", "request a new answer");
+    live.hear(kind === "jobs" ? "1" : "no");
+    await client.waitFor((control) => control["text"] === "answered", "the fresh answer");
+    expect(recorded).toEqual([kind === "jobs" ? "q_work_later" : "approval_later"]);
+  });
+
+  it("keeps a completed fallback separate from the next interrupted sentence", async () => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({ createRecognizer: () => recognizer, answer: agent.answer }, live);
+    live.hear("Describe the project.");
+    live.hearPartial("Run ");
+    recognizer.fail();
+    await client.waitFor((control) => control["text"] === "ok 1", "the complete fallback");
+    expect(agent.asked).toEqual(["Describe the project."]);
+    live.replay(0, "Describe the project.");
+    live.hear("no commands.");
+    await client.waitFor((control) => control["text"] === "ok 2", "the completed correction");
+    expect(agent.asked).toEqual(["Describe the project.", "Run no commands."]);
   });
 
   it("dispatches the last dedicated final before live fallback even during a slow retry", async () => {
@@ -1236,14 +1348,16 @@ describe("a session with a dedicated recognizer", () => {
 
 describe("a session on the live transcription", () => {
   it.each([
+    ["Take a screenshot of the Multix website", " — actually, cancel that."],
+    ["Run pnpm test", " — no, just list the tests."],
     ["Retake screenshot 1", " without the sidebar."],
     ["Retry the dashboard screenshot", " and publish it."],
   ])("waits for a provider final after %s even without a review", async (partial, rest) => {
     const live = new FakeLive();
     const agent = recordingAgent();
-    const client = await open({ answer: agent.answer, utteranceSettleMs: 10 }, live);
+    const client = await open({ answer: agent.answer }, live);
     live.hearPartial(partial);
-    await settle(40);
+    await settle(500);
     expect(agent.asked).toEqual([]);
     live.hear(rest);
     await client.waitFor((control) => control["role"] === "assistant", "the complete request");
@@ -1280,12 +1394,39 @@ describe("a session on the live transcription", () => {
     expect(provenance[0]?.normalization.map((change) => change.rule).sort()).toEqual(["alias", "spacing"]);
   });
 
-  it("leaves a spoken decision alone, so normalisation can never turn a refusal into something else", async () => {
+  it.each(["opened", "replaced", "revised"])("does not approve a proposal %s during a Live pause", async (change) => {
+    const live = new FakeLive();
+    const decided: string[] = [];
+    const proposal = { kind: "approval" as const, approvalId: "approval_1", digest: "d1", description: "Run tests" };
+    let current = change === "opened" ? undefined : proposal;
+    const client = await open({
+      pendingFor: () => current,
+      decideApproval: async ({ decision }) => {
+        decided.push(decision);
+        return { ok: true, message: "decided" };
+      },
+    }, live);
+    live.hearPartial("yes");
+    current = {
+      ...proposal,
+      approvalId: change === "replaced" ? "approval_2" : proposal.approvalId,
+      digest: change === "revised" ? "d2" : proposal.digest,
+    };
+    live.hear("");
+    await settle(50);
+    expect(decided).toEqual([]);
+    live.hear("no");
+    await client.waitFor((control) => control["text"] === "decided", "new refusal");
+    expect(decided).toEqual(["denied"]);
+  });
+
+  it.each([false, true])("keeps the session's approval when the separate question lookup is enabled (%s)", async (lookup) => {
     const live = new FakeLive();
     const decided: string[] = [];
     const client = await open(
       {
         recognitionContext: async () => CONTEXT,
+        ...(lookup ? { pendingFor: () => undefined } : {}),
         answer: async () => ({
           reply: "Tui sẽ chạy lệnh.",
           recordedMessages: 0,

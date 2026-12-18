@@ -192,6 +192,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. Client vẽ tin nhắn như vậy thành một dòng lặng lẽ của
   host bằng ngôn ngữ của chính client ("Đã duyệt — Clark tiếp tục") thay vì lời của người dùng, và xử lý y như vậy với
   mọi kind hoặc version nó không biết; tìm kiếm và phần tóm tắt cho phiên mới đều bỏ qua nó.
+- Với `/voice`, trang có thể hiện bản chép tạm để người nói theo dõi. Khoảng lặng trên máy
+  không thể gửi yêu cầu hoặc trả lời câu hỏi phê duyệt. Live chờ đoạn cuối của lời nói hoặc
+  tín hiệu kết thúc lượt không bị ngắt từ nhà cung cấp. Bộ nhận dạng riêng có thể nối tiếp câu
+  khi kết nối lại. Nếu hết thời gian chờ mà chưa có bản chép cuối, máy bỏ qua yêu cầu còn dở
+  và chờ tín hiệu bắt đầu nói mới. Hãy nói lại cả câu, kể cả phần đính chính. Khi bộ nhận dạng
+  gặp lỗi, máy chỉ xử lý ngay những câu Live đã chốt. Phần còn dở phải chờ tín hiệu kết thúc
+  của chính câu đó. Bản chép dự phòng trong bộ đệm không được trả lời thẻ đang chờ hoặc yêu cầu
+  dừng tác vụ. Hãy kiểm tra thẻ rồi trả lời lại. Mã và giá trị băm của đề nghị phê duyệt phải
+  khớp với lúc bắt đầu nói. Cơ chế này không phát hiện được từ mà nhà cung cấp đã nghe sai và chốt.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi đã giải mã và phát hết, gửi `{ type: "playback-drained", version: 1, through: count }`.
