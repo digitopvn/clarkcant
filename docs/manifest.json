@@ -170,13 +170,13 @@
     },
     {
       "path": "voice-live-provider.md",
-      "bytes": 20049,
-      "sha256": "d66c0e6396c8092c40df6ea9e68adfb7932b33108b0a9ad65e28d86e3307af0c"
+      "bytes": 20441,
+      "sha256": "17aea68395edcc255458a5b39f85c6c1b30f889ba7559af12d35a73ae10aa088"
     },
     {
       "path": "voice-live-provider.vi.md",
-      "bytes": 26332,
-      "sha256": "e160686bc3449c0c221278958980d4e43051d13d0bc0e5e263b49ac378b9720c"
+      "bytes": 26796,
+      "sha256": "5711b8d9132f7d16000ed2e80f5a1c284ebbdf17a5852fa7b37d085e5a728a0d"
     }
   ]
 }

@@ -18,9 +18,11 @@ type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
 // Only an explicit branch or an explicit correction at the end of the sentence is unambiguous.
 // In particular, an ASR fragment between two names cannot turn the last one into a correction.
-export function requestedBranch(text: string) {
+export function requestedBranch(text: string, reference?: VoiceProject["reference"]) {
   const words = text.normalize().trim().replace(/[.!?]$/u, "");
-  const ending = /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
+  // “Chi nhánh” can also name a business location. Only the project microphone pins Git branches before speech.
+  const ending = (reference && /(?:^|\s)chi\s+nhánh\s+([\w./-]+)$/iu.exec(words)) ??
+    /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
   if (!ending || /(?:^|\s)(?:branch|nhánh|trên|on|not|never|đừng|không|or|hay|hoặc)(?=\s|[,.:!?]|$)/iu.test(words.slice(0, ending.index))) return;
   return { branch: ending[1]!, request: words.slice(0, ending.index).trim() };
 }
@@ -69,7 +71,7 @@ async function inspect(
     const reference = second?.type === "reference" && second.reference.kind === "project" ? second.reference : undefined;
     if (message.blocks.length !== (reference ? 2 : 1) ||
         (pinned && !isDeepStrictEqual(pinned.reference, reference))) return;
-    const requested = requestedBranch(first.content);
+    const requested = requestedBranch(first.content, reference);
     if (!requested) return;
     const { branch, request } = requested;
     const folded = reference && selectedIdentifier(request);
@@ -109,7 +111,7 @@ export function spokenSymbolTurn(
   voiceProject?: VoiceProject,
 ): Pick<UserMessageInput, "resolveAccepted" | "referenceBlocks"> {
   if (!voiceProject && (!collisions?.length || !isSymbolEdit(text))) return {};
-  const requested = voiceProject && requestedBranch(text);
+  const requested = voiceProject && requestedBranch(text, voiceProject.reference);
   const note = requested && selectedIdentifier(requested.request) ? voiceProject?.heads.get(requested.branch) : undefined;
   return {
     ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference, ...(note && { note }) }] } : {}),
