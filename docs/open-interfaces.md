@@ -194,7 +194,10 @@ The origin stays with the work it started:
   If its timer expires without a provider final, the node skips the incomplete request and requires
   a new speech start. Repeat the entire sentence, including any correction. When the recognizer
   fails, only complete Live readings are eligible immediately. An unfinished tail waits for its
-  own final. These checks cannot detect a provider that reports a wrong word as final.
+  own final. A buffered fallback cannot answer a pending card or request a job stop. Repeat your
+  response after checking the card. A spoken approval must still match the proposal identifier
+  and digest from the start of speech. These checks cannot detect a provider that reports a wrong
+  word as final.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.

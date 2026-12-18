@@ -1198,6 +1198,40 @@ describe("a session with a dedicated recognizer", () => {
     expect(client.userLines().filter((line) => line.final)).toEqual([]);
   });
 
+  it.each(["jobs", "approval"])("never applies an old Live answer to a new %s card on failover", async (kind) => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const recorded: string[] = [];
+    let offered = false;
+    const client = await open({
+      createRecognizer: () => recognizer,
+      answer: recordingAgent().answer,
+      pendingFor: () => !offered ? undefined : kind === "jobs" ? {
+        kind: "question", questionId: "q_work_later", questionType: "single-choice", prompt: "Which one?",
+        options: [{ id: "first", label: "First" }, { id: "second", label: "Second" }],
+        allowOther: false, voicePrompt: "Choose 1 or 2.",
+      } : { kind: "approval", approvalId: "approval_later", digest: "digest", description: "Run pnpm test" },
+      answerQuestion: async ({ questionId }) => {
+        recorded.push(questionId);
+        return { ok: true, message: "answered" };
+      },
+      decideApproval: async ({ approvalId }) => {
+        recorded.push(approvalId);
+        return { ok: true, message: "answered" };
+      },
+    }, live);
+    live.hear(kind === "jobs" ? "2" : "yes");
+    offered = true;
+    recognizer.emit("s0", "wait", false);
+    recognizer.fail();
+    await settle(80);
+    expect(recorded).toEqual([]);
+    await client.waitFor((control) => control["type"] === "error", "request a new answer");
+    live.hear(kind === "jobs" ? "1" : "no");
+    await client.waitFor((control) => control["text"] === "answered", "the fresh answer");
+    expect(recorded).toEqual([kind === "jobs" ? "q_work_later" : "approval_later"]);
+  });
+
   it("keeps a completed fallback separate from the next interrupted sentence", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();
@@ -1360,12 +1394,39 @@ describe("a session on the live transcription", () => {
     expect(provenance[0]?.normalization.map((change) => change.rule).sort()).toEqual(["alias", "spacing"]);
   });
 
-  it("leaves a spoken decision alone, so normalisation can never turn a refusal into something else", async () => {
+  it.each(["opened", "replaced", "revised"])("does not approve a proposal %s during a Live pause", async (change) => {
+    const live = new FakeLive();
+    const decided: string[] = [];
+    const proposal = { kind: "approval" as const, approvalId: "approval_1", digest: "d1", description: "Run tests" };
+    let current = change === "opened" ? undefined : proposal;
+    const client = await open({
+      pendingFor: () => current,
+      decideApproval: async ({ decision }) => {
+        decided.push(decision);
+        return { ok: true, message: "decided" };
+      },
+    }, live);
+    live.hearPartial("yes");
+    current = {
+      ...proposal,
+      approvalId: change === "replaced" ? "approval_2" : proposal.approvalId,
+      digest: change === "revised" ? "d2" : proposal.digest,
+    };
+    live.hear("");
+    await settle(50);
+    expect(decided).toEqual([]);
+    live.hear("no");
+    await client.waitFor((control) => control["text"] === "decided", "new refusal");
+    expect(decided).toEqual(["denied"]);
+  });
+
+  it.each([false, true])("keeps the session's approval when the separate question lookup is enabled (%s)", async (lookup) => {
     const live = new FakeLive();
     const decided: string[] = [];
     const client = await open(
       {
         recognitionContext: async () => CONTEXT,
+        ...(lookup ? { pendingFor: () => undefined } : {}),
         answer: async () => ({
           reply: "Tui sẽ chạy lệnh.",
           recordedMessages: 0,

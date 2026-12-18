@@ -198,7 +198,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   khi kết nối lại. Nếu hết thời gian chờ mà chưa có bản chép cuối, máy bỏ qua yêu cầu còn dở
   và chờ tín hiệu bắt đầu nói mới. Hãy nói lại cả câu, kể cả phần đính chính. Khi bộ nhận dạng
   gặp lỗi, máy chỉ xử lý ngay những câu Live đã chốt. Phần còn dở phải chờ tín hiệu kết thúc
-  của chính câu đó. Cơ chế này không phát hiện được từ mà nhà cung cấp đã nghe sai và chốt.
+  của chính câu đó. Bản chép dự phòng trong bộ đệm không được trả lời thẻ đang chờ hoặc yêu cầu
+  dừng tác vụ. Hãy kiểm tra thẻ rồi trả lời lại. Mã và giá trị băm của đề nghị phê duyệt phải
+  khớp với lúc bắt đầu nói. Cơ chế này không phát hiện được từ mà nhà cung cấp đã nghe sai và chốt.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi đã giải mã và phát hết, gửi `{ type: "playback-drained", version: 1, through: count }`.

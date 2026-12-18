@@ -728,6 +728,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type Onset = {
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
+      approval: string | undefined;
+      fromShadow?: true;
     };
     const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
       ? currentProjectPrompt(options.services.projects, conversationId) : undefined;
@@ -736,6 +738,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       card?.kind === "question" && card.questionId.startsWith(WORK_QUESTION) ? card.questionId : undefined;
     const currentWorkId = () => conversationId && options.answerQuestion
       ? workId(options.pendingFor ? options.pendingFor(conversationId) : waiting) : undefined;
+    const approvalKey = (card?: PendingVoiceInteraction) =>
+      card?.kind === "approval" ? JSON.stringify([card.approvalId, card.digest]) : undefined;
+    const currentApproval = () => {
+      if (!conversationId || !options.decideApproval) return;
+      // A spoken approval can be local to this session while pendingFor lists questions.
+      if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false) return approvalKey(waiting);
+      return approvalKey(options.pendingFor?.(conversationId));
+    };
+    let approvalAtActivity: string | undefined;
     let workAtActivity: string | undefined;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
@@ -783,6 +794,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (source === "activity") {
         lastActivity = inputEpoch;
         workAtActivity = currentWorkId();
+        approvalAtActivity = currentApproval();
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
@@ -812,12 +824,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A number belongs only to the list present when speech began, even if a different card opens in chat.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
       const workQuestionId = atActivity ? workAtActivity : currentWorkId();
+      const approval = atActivity ? approvalAtActivity : currentApproval();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, approval, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1080,6 +1093,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!playbackOnly && !retryId) keepUnanswered(text, onset);
         return;
       }
+      // A buffered Live reading can predate the current card and even the latest dedicated
+      // interim. It cannot choose a job, answer a newly opened prompt or approve an action.
+      if (onset.fromShadow && !playbackOnly && (waiting || waitingIntent || waitingWidget ||
+        (conversationId && options.pendingFor?.(conversationId)) || onset.workQuestionId || isWorkStopRequest(text))) {
+        return unfinished();
+      }
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
@@ -1235,7 +1254,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const { complete, partial, discardUntilFinal } = liveShadow.takeForFallback();
       const resume = (text: string) => {
         liveText = text;
-        livePlayback = pendingInterim?.onset ?? playbackAtOnset();
+        livePlayback = { ...(pendingInterim?.onset ?? playbackAtOnset()), fromShadow: true };
         livePathRetryId = pendingInterim?.pathRetryId ?? pathRetryId(text, livePlayback);
       };
       if (complete.length > 8000 || discardUntilFinal) unfinished();
@@ -1493,6 +1512,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         say(said);
       };
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
+      if (options.decideApproval && onset.approval !== approvalKey(pending)) return unfinished();
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1506,8 +1526,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
 
+        const sessionApproval = waiting === pending;
         waiting = undefined;
         answerQueue = answerQueue.then(async () => {
+          if (options.approvalWaits?.(pending.approvalId) === false ||
+            (!sessionApproval && onset.approval !== approvalKey(options.pendingFor?.(askIn)))) return unfinished();
           const decided = await decide({
             conversationId: askIn,
             approvalId: pending.approvalId,

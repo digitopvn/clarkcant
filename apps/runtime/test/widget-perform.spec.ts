@@ -305,20 +305,22 @@ class SilentProvider implements VoiceProviderAdapter {
   speak(text: string): void {
     this.spoken.push(text);
   }
+  #utterance = 0;
   /** A finished sentence, as the provider reports one: the words, then an empty closing fragment. */
   hear(text: string): void {
     for (const [words, isFinal] of [[text, false], ["", true]] as const) {
       this.#onTranscript?.({
         voiceSessionId: "session",
-        utteranceId: "session:u0",
-        fragmentIndex: 0,
+        utteranceId: "session:u" + this.#utterance,
+        fragmentIndex: isFinal ? 1 : 0,
         isFinal,
         text: words,
         role: "user",
         at: AT,
-        sequence: 0,
+        sequence: this.#utterance * 2 + (isFinal ? 1 : 0),
       });
     }
+    this.#utterance++;
   }
 }
 
