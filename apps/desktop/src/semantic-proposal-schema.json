@@ -15,6 +15,10 @@
         "maxLength": 200
       }
     },
+    "selectionRef": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
     "values": {
       "type": "object",
       "propertyNames": {

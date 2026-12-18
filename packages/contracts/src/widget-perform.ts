@@ -56,6 +56,11 @@ export const widgetPerformRequestSchema = z.strictObject({
   actionBindingId: z.string().min(1).max(128),
   action: offeredActionNameSchema,
   input: z.record(z.string(), z.unknown()),
+  /** A host approval may reach only the selection and committed state it covered. Older strict readers refuse it. */
+  approvalTarget: z.strictObject({
+    stateRevision: z.number().int().nonnegative(),
+    selectionRef: z.string().regex(/^[a-f0-9]{32}$/u).nullable(),
+  }).optional(),
 });
 export type WidgetPerformRequest = z.infer<typeof widgetPerformRequestSchema>;
 
@@ -72,6 +77,8 @@ export const PAGE_PERFORM_REFUSAL_CODES = [
    */
   "FRAME_DETACHED",
   "FRAME_NOT_READY",
+  "WIDGET_TARGET_STALE",
+  "WIDGET_TARGET_UNSUPPORTED",
   "EXTENSION_NOT_OFFERED",
   "ACTION_NOT_OFFERED",
   "PERFORM_IN_PROGRESS",

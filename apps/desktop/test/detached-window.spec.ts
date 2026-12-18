@@ -1319,6 +1319,10 @@ describe("Clark's performs on a detached frame", () => {
       request("perform_1", { v: 2 }),
       request("bad id"),
       request("perform_1", { action: "" }),
+      request("perform_1", { approvalTarget: { stateRevision: 3 } }),
+      request("perform_1", { approvalTarget: { stateRevision: -1, selectionRef: null } }),
+      request("perform_1", { approvalTarget: { stateRevision: 3, selectionRef: "B2" } }),
+      request("perform_1", { approvalTarget: { stateRevision: 3, selectionRef: null, selectedIds: ["B2"] } }),
       request("perform_1", { input: { blob: "x".repeat(DETACHED_PERFORM_LIMITS.requestMaxBytes) } }),
       "perform_1",
       undefined,
@@ -1367,10 +1371,22 @@ describe("Clark's performs on a detached frame", () => {
     vi.useRealTimers();
   });
 
+  it("keeps the approved revision and opaque selection reference through review and delivery to the window", () => {
+    for (const selectionRef of ["a".repeat(32), null]) {
+      const approvalTarget = { stateRevision: 3, selectionRef };
+      const checked = reviewForwardedPerform(request("perform_approved", { approvalTarget }));
+      if (!checked.ok) throw new Error(checked.reason);
+      const { registry, pushed } = performs();
+      expect(registry.forward(checked.request)).toEqual({ ok: true });
+      expect(pushed).toStrictEqual([{ performId: "perform_approved", action: "format", input: { format: "percent" }, approvalTarget }]);
+      expect(registry.settle({ performId: "perform_approved", report: { status: "done" } })).toEqual({ ok: true });
+    }
+  });
+
   it("pushes the id, action and input to the window, and posts the window's report once, under the node's id", async () => {
     const { registry, pushed, reported } = performs();
     expect(registry.forward(reviewed("perform_1"))).toEqual({ ok: true });
-    expect(pushed).toEqual([{ performId: "perform_1", action: "format", input: { format: "percent" } }]);
+    expect(pushed).toStrictEqual([{ performId: "perform_1", action: "format", input: { format: "percent" } }]);
     expect(registry.settle({ performId: "perform_1", report: { status: "done", output: "ok" } })).toEqual({ ok: true });
     await flush();
     expect(reported).toEqual([["perform_1", { status: "done", output: "ok" }]]);

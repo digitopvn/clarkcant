@@ -65,6 +65,8 @@ export interface WidgetSemanticDoc {
 export const semanticProposalSchema = z.strictObject({
   summary: z.string().min(1).max(600),
   selectedIds: z.array(z.string().max(200)).max(64).optional(),
+  /** Opaque reference minted by the frame host. Never part of the widget or model context. */
+  selectionRef: z.string().regex(/^[a-f0-9]{32}$/u).optional(),
   values: z
     .record(z.string().max(80), z.union([z.string().max(600), z.number(), z.boolean(), z.array(z.string().max(600)).max(64)]))
     .optional(),

@@ -2232,13 +2232,28 @@ bằng giọng nói đều không bấm được nó.
 **Chính sách quyết định, người dùng phê duyệt.** Chính sách từ chối thì trả `POLICY_REFUSED`. Chính sách muốn hỏi thì
 đặt một thẻ phê duyệt do host sở hữu vào hội thoại, và không có gì được gửi cho tới khi người dùng phê duyệt. Thẻ hiện
 toàn bộ input: phần mô tả của thẻ mang nó cho hộp thư và câu hỏi bằng giọng nói, và thẻ trình bày nó đầy đủ. Input dài
-hơn 1.200 ký tự khi viết dạng JSON bị từ chối với `PERFORM_INPUT_TOO_LONG` thay vì chỉ hiện một phần. Hỏi lại cùng hành
-động với cùng input trong lúc thẻ của nó còn chờ thì nhận lại phê duyệt của thẻ đó, không có thẻ thứ hai, và một hội
-thoại giữ tối đa 8 thẻ perform đang chờ (quá mức đó thì trả `PERFORM_CARDS_WAITING`). Khi được phê duyệt, frame được
+hơn 1.200 ký tự khi viết dạng JSON bị từ chối với `PERFORM_INPUT_TOO_LONG` thay vì chỉ hiện một phần. Khi widget, trạng thái đã lưu và vùng chọn đã báo cho host vẫn giữ nguyên,
+yêu cầu lại cùng hành động với cùng input sẽ trả về thẻ đang chờ. Một hội thoại giữ tối đa 8 thẻ perform đang chờ (quá mức đó thì trả `PERFORM_CARDS_WAITING`). Khi được phê duyệt, frame được
 hỏi lúc đó, nhưng chỉ khi màn hình bạn phê duyệt vẫn hiện widget; phê duyệt từ hộp thư, hoặc từ một trang không có
 widget, được trả lời "đã duyệt nhưng không thực hiện", và không có gì được gửi. Lần phê duyệt kiểm tra lại payload của
-thẻ với digest đã được quyết định (digest bao gồm hội thoại, widget, binding, hành động và input), binding, input,
-chính sách và sổ hiệu ứng. Cả widget lẫn model đều không phê duyệt được.
+thẻ với digest đã được duyệt, binding, input, chính sách và sổ hiệu ứng. Digest bao gồm hội thoại, widget, binding,
+hành động, input và `targetDigest` tính từ phiên bản instance, phiên bản trạng thái đã lưu, toàn bộ mã mục được chọn
+và mã ngẫu nhiên `selectionRef` do host của frame tạo. Host đổi mã này khi vùng chọn đổi hoặc khi mở lại frame.
+Thẻ không lưu mã này hay thêm mã mục được chọn. Nếu đích đã đổi hoặc thẻ cũ thiếu thông tin kiểm tra đích, node
+ghi nhận quyết định nhưng không gửi thao tác. Hãy kiểm tra vùng chọn rồi yêu cầu lại. Nếu trang cũ đã báo vùng
+chọn mà thiếu mã tham chiếu, hãy mở lại widget. Chỉ người dùng có thể phê duyệt.
+
+Host công bố `actions.approval@1` cùng `actions.perform@1` trong `init.extensions`. Chỉ khi có phần mở rộng này,
+SDK hỗ trợ mới trả về `approvalTarget: 1` trong `ready` và kèm `semanticSequence` trong mỗi lần báo thông tin.
+Nhờ vậy, thao tác thông thường và việc báo thông tin vẫn tương thích với bản cũ. Nếu thiếu tín hiệu xác nhận hỗ trợ,
+host từ chối lệnh đã duyệt trước khi chuyển lệnh (`WIDGET_TARGET_UNSUPPORTED`). Hãy cập nhật SDK đóng gói cùng
+widget và mở lại widget trước khi yêu cầu thẻ mới.
+
+Yêu cầu đã duyệt mang `approvalTarget` để host của frame kiểm tra mã tham chiếu và trạng thái trước khi chuyển
+lệnh, kể cả khi vùng chọn mới chưa tới node. SDK đếm số lần báo thông tin trong lần mở frame này. Host gửi lại
+`semanticSequence` gần nhất đã nhận hợp lệ và phiên bản trạng thái trong `action.perform`. SDK có thể chặn lệnh
+trước khi gọi hàm xử lý nếu có lần báo mới, trạng thái thay đổi hoặc đang ghi dữ liệu. Widget cần báo ngay khi
+vùng chọn đổi và tự kiểm tra lại đích nếu phải chờ tác vụ bất đồng bộ trước khi áp dụng thay đổi.
 
 **Frame làm việc đó.** Node chỉ gửi sự kiện `widget-perform` có phiên bản (`v: 1`) tới bên gọi đã nói là mình chạy được
 nó:
@@ -2434,8 +2449,8 @@ một hộp thoại mở tại một thời điểm. Widget nhận cùng câu tr
 
 Các lần perform của Clark (`offeredActions`) cũng tới được cửa sổ tách rời
 ([#617](https://github.com/digitopvn/clarkcant/issues/617)). Trang của hội thoại giao lần perform cho host
-(`desktop:forwardWidgetPerform`), và chỉ cho đúng instance mà cửa sổ đang hiện. Host đẩy cho cửa sổ id, action và input
-của lần perform (`detached:perform`), cửa sổ hỏi frame của nó giống hệt cách hội thoại sẽ hỏi, rồi trả lời qua
+(`desktop:forwardWidgetPerform`), và chỉ cho đúng instance mà cửa sổ đang hiện. Host đẩy cho cửa sổ id, action, input
+và `approvalTarget` nếu có (`detached:perform`), cửa sổ hỏi frame của nó giống hệt cách hội thoại sẽ hỏi, rồi trả lời qua
 `detached:perform.report` kèm id và báo cáo của widget. Host gửi báo cáo đó lên node
 (`POST /app-intents/widget-perform/:performId`) bằng token của chính nó, nên cửa sổ không bao giờ giữ token. Host từ
 chối:

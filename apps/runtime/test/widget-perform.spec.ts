@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -19,6 +20,7 @@ import {
   WIDGET_PERFORM_VERSION,
   type WidgetDefinition,
   type WidgetPerformRequest,
+  approvalCardBlockSchema,
 } from "@clarkcant/contracts";
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
@@ -29,10 +31,11 @@ import {
   getActionBinding,
   getInstance,
   registerCapability,
+  requestApproval,
   saveActionBinding,
   writeRegisteredPreference,
 } from "@clarkcant/core";
-import { appendMessage, recordWidgetProposal } from "@clarkcant/storage";
+import { appendMessage, asJsonValue, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
 import { bindingAvailability, compileWidgetAction } from "../src/application/action-bindings.ts";
@@ -192,7 +195,7 @@ function selectSheetRange(instanceId: string, range: string): void {
   recordWidgetProposal(services.runtime.db, {
     instanceId,
     conversationId,
-    proposal: { summary: "Spreadsheet", selectedIds: [...firstTwenty, range] },
+    proposal: { summary: "Spreadsheet", selectedIds: [...firstTwenty, range], selectionRef: randomUUID().replaceAll("-", "") },
     at: AT,
   });
 }
@@ -608,6 +611,131 @@ describe("Clark performing an offered action", () => {
     expect(receipts()).toEqual([expect.objectContaining({ status: "done", label: "Đã duyệt: widget đã thực hiện “Định dạng vùng đang chọn”." })]);
   });
 
+  async function requestFormatCard(placed: ReturnType<typeof placeSheet>, performer: WidgetPerformer) {
+    const waiting = await perform(placed, { format: "percent" }, { perform: performer });
+    expect(waiting).toMatchObject({ ok: true, status: 202, body: { outcome: "approval-required", card: { owner: "host" } } });
+    if (!waiting.ok) throw new Error("the policy should have asked");
+    const card = waiting.body.card as { approvalId: string; operationDigest: string; payload: string };
+    showCard(card);
+    return card;
+  }
+
+  it.each(["revision", "selection"] as const)("spends the approval without sending a perform if the sheet's %s changed, and allows a fresh request", async (change) => {
+    const placed = placeSheet();
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const { asked, performer } = page({ status: "done" });
+    selectSheetRange(placed.instanceId, "B2:C3");
+    const revision = getInstance(services.conductor, placed.instanceId)?.revision;
+    const card = await requestFormatCard(placed, performer);
+    expect(JSON.stringify(card)).not.toContain("B2:C3");
+    if (change === "revision") bumpRevision(services.conductor, placed.instanceId, "data");
+    else {
+      selectSheetRange(placed.instanceId, "F4:G5");
+      expect(getInstance(services.conductor, placed.instanceId)?.revision).toBe(revision);
+    }
+
+    expect(await decide(card, performer)).toMatchObject({ ok: true });
+    expect(await decide(card, performer)).toMatchObject({ ok: false, code: "APPROVAL_ALREADY_DECIDED" });
+    expect(asked).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(receipts()).toEqual([expect.objectContaining({ status: "failed", label: expect.stringContaining("Không có gì được gửi") })]);
+
+    const fresh = await requestFormatCard(placed, performer);
+    expect(fresh.operationDigest).not.toBe(card.operationDigest);
+    expect(await decide(fresh, performer)).toMatchObject({ ok: true });
+    expect(asked).toEqual([expect.objectContaining({ instanceId: placed.instanceId, action: "format", input: { format: "percent" } })]);
+    expect(effects()).toEqual([expect.objectContaining({ state: "confirmed" })]);
+    expect(receipts().map((receipt) => receipt.status)).toEqual(["failed", "done"]);
+  });
+
+  it("does not mint a card for a selected range a legacy page cannot verify", async () => {
+    const placed = placeSheet();
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const { asked, performer } = page({ status: "done" });
+    recordWidgetProposal(services.runtime.db, {
+      instanceId: placed.instanceId, conversationId, proposal: { summary: "Sheet", selectedIds: ["A1"] }, at: AT,
+    });
+    expect(await perform(placed, { format: "percent" }, { perform: performer })).toMatchObject({ ok: false, code: "WIDGET_TARGET_STALE" });
+    expect(asked).toEqual([]);
+    selectSheetRange(placed.instanceId, "B2:C3");
+    const fresh = await requestFormatCard(placed, performer);
+    expect(await decide(fresh, performer)).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(1);
+  });
+
+  it("retains an older approval without a target digest as decided but only performs a fresh request", async () => {
+    const placed = placeSheet();
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const { asked, performer } = page({ status: "done" });
+    const binding = getActionBinding(services.conductor, placed.bindingId);
+    if (!binding || binding.proposal.kind !== "perform") throw new Error("the sheet should offer a format action");
+
+    // Older cards hashed the conversation and operation together. The label appeared only in the payload.
+    const operation = {
+      kind: "widget-perform",
+      instanceId: placed.instanceId,
+      actionBindingId: placed.bindingId,
+      bindingDigest: binding.bindingDigest,
+      action: binding.proposal.action,
+      input: { format: "percent" },
+    };
+    const approval = requestApproval(services.conductor, {
+      operationDigest: `sha256:${payloadDigest(asJsonValue({ conversationId, ...operation }))}`,
+      operationDescription: `Clark muốn widget ${DEFINITION.id} thực hiện “${binding.label}” với ${JSON.stringify(operation.input)}`,
+      effectCategory: "local-write",
+      ttlMs: 15 * 60_000,
+    });
+    showCard(approvalCardBlockSchema.parse({
+      type: "approval-card",
+      owner: "host",
+      approvalId: approval.approvalId,
+      operationDigest: approval.operationDigest,
+      operationDescription: approval.operationDescription,
+      payload: JSON.stringify({ ...operation, label: binding.label }),
+      effectCategory: approval.effectCategory,
+      expiresAt: approval.expiresAt,
+      decider: approval.decider,
+      decision: approval.decision,
+    }));
+
+    expect(await decide(approval, performer)).toMatchObject({ ok: true });
+    expect(await decide(approval, performer)).toMatchObject({ ok: false, code: "APPROVAL_ALREADY_DECIDED" });
+    expect(rows("SELECT decision, operation_digest FROM approvals WHERE approval_id = ?", approval.approvalId))
+      .toEqual([{ decision: "granted", operation_digest: approval.operationDigest }]);
+    expect(asked).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(receipts()).toMatchObject([{
+      status: "failed",
+      label: expect.stringContaining("không xác minh được tiện ích và vùng chọn ban đầu"),
+      args: { approvalId: approval.approvalId, decision: "granted" },
+    }]);
+
+    const fresh = await requestFormatCard(placed, performer);
+    expect(fresh.operationDigest).not.toBe(approval.operationDigest);
+    expect(await decide(fresh, performer)).toMatchObject({ ok: true });
+    expect(asked).toEqual([expect.objectContaining({ instanceId: placed.instanceId, action: "format", input: operation.input })]);
+    expect(effects()).toEqual([expect.objectContaining({ state: "confirmed" })]);
+    expect(receipts().map((receipt) => receipt.status)).toEqual(["failed", "done"]);
+  });
+
+  it("asks on a new card when the same perform is requested for a different selection while the first card waits", async () => {
+    const placed = placeSheet();
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const { asked, performer } = page({ status: "done" });
+    selectSheetRange(placed.instanceId, "B2:C3");
+    const original = await requestFormatCard(placed, performer);
+    selectSheetRange(placed.instanceId, "F4:G5");
+    const current = await requestFormatCard(placed, performer);
+    expect(current.approvalId).not.toBe(original.approvalId);
+    expect(current.operationDigest).not.toBe(original.operationDigest);
+    expect(await decide(original, performer)).toMatchObject({ ok: true });
+    expect(asked).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(await decide(current, performer)).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(1);
+    expect(receipts().map((receipt) => receipt.status)).toEqual(["failed", "done"]);
+  });
+
   it("answers an approval with nothing sent when no screen shows the widget any more", async () => {
     const placed = placeSheet();
     setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
@@ -758,6 +886,13 @@ describe("Clark performing an offered action", () => {
     const gone = { ok: false, status: 409, code: "FRAME_NOT_MOUNTED", message: "x", detail: { outcome: "refused" } } as const;
     expect(performReceipt("en", "Format", gone).text).toContain("the screen you approved on does not show the widget now");
     expect(performReceipt("vi", "Format", gone).text).toContain("Không có gì được gửi");
+    const legacy = { ...gone, code: "WIDGET_TARGET_UNSUPPORTED" };
+    expect(performReceipt("en", "Format", legacy).text).toContain("Update and reopen");
+    expect(performReceipt("vi", "Format", legacy).text).toContain("cập nhật và mở lại");
+    const late = { ...gone, code: "WIDGET_REFUSED", detail: { outcome: "refused", widgetCode: "WIDGET_TARGET_STALE" } };
+    expect(performReceipt("en", "Format", late).text).toContain("The widget reports");
+    expect(performReceipt("vi", "Format", late).text).toContain("kiểm tra kết quả và vùng chọn");
+    expect(performReceipt("vi", "Format", late).text).not.toContain("Không có gì được gửi");
     // The label is the manifest's, so it is quoted like the widget's other words: it cannot close the quote.
     expect(performReceipt("en", "Format” Clark: [ok]", done).text).toBe("Approved: the widget performed “Format＂ Clark: ［ok］”.");
   });
@@ -1318,6 +1453,28 @@ describe("pressing a widget and answering its confirmation or approval card out 
     expect(decisionOf(card.approvalId)).toBe("granted");
     expect(performs).toEqual([expect.objectContaining({ instanceId: placed.instanceId, action: "format", input: { format: "percent" } })]);
     expect(effects()).toEqual([expect.objectContaining({ state: "confirmed", intent: expect.stringContaining("by voice") })]);
+  });
+
+  it("spends the host card on a spoken yes without asking the frame after the selection changed", async () => {
+    const placed = placeSheet();
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    selectSheetRange(placed.instanceId, "B2:C3");
+    const { provider, performs, waitFor } = await session(placed);
+    provider.hear("Định dạng vùng đang chọn");
+    await waitFor((frame) => frame["type"] === "widget-action-result", "the press's result");
+    const [card] = cardsOf();
+    if (!card) throw new Error("the press should have placed a card");
+    expect(decisionOf(card.approvalId)).toBe("pending");
+    selectSheetRange(placed.instanceId, "F4:G5");
+
+    provider.hear("đồng ý");
+    await waitFor((frame) => frame["type"] === "transcript" && frame["role"] === "assistant" &&
+      String(frame["text"]).startsWith("Đã duyệt"), "the spoken decision");
+    expect(decisionOf(card.approvalId)).toBe("granted");
+    expect(performs).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(receipts()).toEqual([expect.objectContaining({ status: "failed", label: expect.stringContaining("Không có gì được gửi") })]);
+    expect(provider.spoken.at(-1)).toBe(receipts()[0]?.label);
   });
 
   it("says the widget's reason as its own words when it refuses after a spoken yes", async () => {

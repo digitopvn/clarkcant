@@ -8,7 +8,7 @@ import {
   type WidgetPerformReport,
   type WidgetPerformRequest,
 } from "@clarkcant/contracts";
-import type { FramePerformOutcome, FrameSession } from "@clarkcant/widget-host/session";
+import type { FramePerformOutcome, FramePerformRequest, FrameSession } from "@clarkcant/widget-host/session";
 
 import {
   answerForwardedPerforms,
@@ -34,11 +34,11 @@ const request = (instanceId: string, performId = "perform_1"): WidgetPerformRequ
 });
 
 /** A mounted frame's session that answers as told and records what it was asked. */
-function frame(outcome: FramePerformOutcome): { session: FrameSession; asked: string[] } {
-  const asked: string[] = [];
+function frame(outcome: FramePerformOutcome): { session: FrameSession; asked: FramePerformRequest[] } {
+  const asked: FramePerformRequest[] = [];
   const session = {
-    perform: async (call: { performId: string }) => {
-      asked.push(call.performId);
+    perform: async (call: FramePerformRequest) => {
+      asked.push(call);
       return outcome;
     },
   } as unknown as FrameSession;
@@ -132,7 +132,9 @@ describe("a perform for a widget open in its own desktop window", () => {
       return { ok: true };
     });
     expect(await answer(request("wi_window", "perform_window"))).toEqual([]);
-    expect(forwarded).toEqual([request("wi_window", "perform_window")]);
+    const approved = { ...request("wi_window", "perform_approved"), approvalTarget: { stateRevision: 3, selectionRef: "a".repeat(32) } };
+    expect(await answer(approved)).toEqual([]);
+    expect(forwarded).toStrictEqual([request("wi_window", "perform_window"), approved]);
     expect(shown.asked).toHaveLength(0);
 
     // Back in the conversation, the frame here is asked again.
@@ -221,7 +223,7 @@ describe("the detached window answering the host's performs", () => {
     const stop = answerForwardedPerforms({ instanceId: "wi_detached_window", onPerform: bridge.onPerform, reportPerform: bridge.reportPerform });
     bridge.push({ performId: "perform_pushed", action: "format", input: { format: "percent" } });
     await bridge.reported;
-    expect(shown.asked).toEqual(["perform_pushed"]);
+    expect(shown.asked).toStrictEqual([{ performId: "perform_pushed", action: "format", input: { format: "percent" } }]);
     expect(bridge.reports).toEqual([{ performId: "perform_pushed", report: { status: "done", output: "edited" } }]);
 
     // A push it cannot read is not answered; the host's own wait reports it.
@@ -233,6 +235,44 @@ describe("the detached window answering the host's performs", () => {
     stop();
     expect(bridge.listening()).toBe(false);
     remove();
+  });
+
+  it("passes an approval target to the detached frame session and returns its stale-target refusal", async () => {
+    const instanceId = "wi_approved";
+    const shown = frame({ status: "refused", by: "host", code: "WIDGET_TARGET_STALE", message: "selection changed" });
+    const remove = registerMountedFrame(instanceId, shown.session);
+    const bridge = host();
+    const stop = answerForwardedPerforms({ instanceId, onPerform: bridge.onPerform, reportPerform: bridge.reportPerform });
+    const approvalTarget = { stateRevision: 3, selectionRef: "a".repeat(32) };
+    const push = { performId: "perform_approved", action: "format", input: { format: "percent" }, approvalTarget };
+    bridge.push(push);
+    await bridge.reported;
+    stop();
+    remove();
+    expect(shown.asked).toStrictEqual([push]);
+    expect(bridge.reports).toEqual([{
+      performId: push.performId,
+      report: { status: "refused", by: "page", code: "WIDGET_TARGET_STALE", message: "selection changed" },
+    }]);
+  });
+
+  it("refuses a malformed approval target without asking the frame or echoing the raw selection", async () => {
+    const instanceId = "wi_bad_target";
+    const shown = frame({ status: "done" });
+    const remove = registerMountedFrame(instanceId, shown.session);
+    const bridge = host();
+    const stop = answerForwardedPerforms({ instanceId, onPerform: bridge.onPerform, reportPerform: bridge.reportPerform });
+    const approvalTarget = { stateRevision: 3, selectionRef: null, selectedIds: ["private-cell"] };
+    bridge.push({ performId: "perform_bad_target", action: "format", input: {}, approvalTarget });
+    await bridge.reported;
+    stop();
+    remove();
+    expect(shown.asked).toEqual([]);
+    expect(bridge.reports).toEqual([{
+      performId: "perform_bad_target",
+      report: expect.objectContaining({ status: "refused", by: "page", code: "PERFORM_UNREADABLE" }),
+    }]);
+    expect(JSON.stringify(bridge.reports)).not.toContain("private-cell");
   });
 
   it("reports a perform that arrives before the frame mounts as not mounted", async () => {

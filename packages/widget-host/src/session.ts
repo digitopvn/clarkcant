@@ -1,5 +1,6 @@
-import { appearanceSnapshotSchema, type AppearanceSnapshot, type SemanticProposal } from "@clarkcant/contracts";
+import { appearanceSnapshotSchema, type AppearanceSnapshot, type SemanticProposal, type WidgetPerformRequest } from "@clarkcant/contracts";
 import {
+  ACTIONS_APPROVAL_EXTENSION,
   ACTIONS_PERFORM_EXTENSION,
   ARTIFACTS_EXTENSION,
   JOBS_EXTENSION,
@@ -79,6 +80,7 @@ export type FramePerformOutcome =
   | { status: "no-answer"; message: string };
 
 export interface FramePerformRequest {
+  approvalTarget?: WidgetPerformRequest["approvalTarget"];
   performId: string;
   action: string;
   input: Record<string, unknown>;
@@ -459,11 +461,15 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
   let appearance = input.appearance === undefined ? undefined : appearanceSnapshotSchema.parse(input.appearance);
   let appearanceRevision = "";
   const offeredActions = new Set(input.offeredActions ?? []);
+  let selectionRef: string | null = null;
+  let selectedIds: string[] = [];
+  let semanticSequence = 0;
   const performTimeoutMs = input.performTimeoutMs ?? FRAME_PERFORM_TIMEOUT_MS;
   /** Performs asked and not yet answered, by id. Only one of these may be answered. */
   const performs = new Map<string, { resolve: (outcome: FramePerformOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   /** Whether the widget has said `ready`: before that, nothing in the frame is listening for a perform. */
   let frameReady = false;
+  let supportsApprovalTarget = false;
   const settlePerform = (performId: string, outcome: FramePerformOutcome): void => {
     const waiting = performs.get(performId);
     if (waiting === undefined) return;
@@ -472,7 +478,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
     waiting.resolve(outcome);
   };
   const initExtensions = [
-    ...(offeredActions.size === 0 ? [] : [ACTIONS_PERFORM_EXTENSION]),
+    ...(offeredActions.size === 0 ? [] : [ACTIONS_PERFORM_EXTENSION, ACTIONS_APPROVAL_EXTENSION]),
     ...(input.artifacts === undefined ? [] : [ARTIFACTS_EXTENSION]),
     // `jobs.list@1` is answered by the same broker, so it is offered with `jobs@1`; a widget asks `list` only when it sees it.
     ...(input.jobs === undefined ? [] : [JOBS_EXTENSION, JOBS_LIST_EXTENSION]),
@@ -606,6 +612,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
   const dispatch = (message: WidgetToHostMessage): FrameAcceptance => {
     switch (message.kind) {
       case "ready":
+        supportsApprovalTarget = message.approvalTarget === 1;
         frameReady = true;
         record({ kind: "ready", detail: message.nonce });
         return { ok: true, kind: "ready" };
@@ -902,7 +909,15 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         // Published for a reader who cannot see the widget, and for the next model turn and voice to know what it shows.
         // Handed on as a proposal: the node bounds and cleans it, and adds the actions from its own bindings.
         record({ kind: "semantic.publish", detail: message.summary });
+        // Compare before the page debounces the POST. Each mount owns its own reference, even for identical ids.
+        semanticSequence = message.semanticSequence ?? semanticSequence + 1;
+        if (offeredActions.size > 0 && (selectionRef === null || selectedIds.length !== message.selectedIds.length ||
+          selectedIds.some((id, index) => id !== message.selectedIds[index]))) {
+          selectedIds = [...message.selectedIds];
+          selectionRef = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        }
         input.publishSemantic?.({
+          ...(selectionRef === null ? {} : { selectionRef }),
           summary: message.summary,
           selectedIds: message.selectedIds,
           ...(message.values === undefined ? {} : { values: message.values }),
@@ -1036,6 +1051,13 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       if (!offeredActions.has(request.action)) {
         return refused("ACTION_NOT_OFFERED", `this widget does not offer an action named "${request.action}"`);
       }
+      const guard = request.approvalTarget;
+      if (guard !== undefined && !supportsApprovalTarget) {
+        return refused("WIDGET_TARGET_UNSUPPORTED", "the widget runtime cannot verify an approved target");
+      }
+      if (guard !== undefined && (writeInFlight || guard.stateRevision !== stateRevision || guard.selectionRef !== selectionRef)) {
+        return refused("WIDGET_TARGET_STALE", "the selection or saved state changed before the frame was asked");
+      }
       if (performs.has(request.performId)) return refused("PERFORM_IN_PROGRESS", "this perform is already waiting for the widget's answer");
       if (performs.size >= FRAME_PERFORMS_IN_FLIGHT) {
         return refused("PERFORM_BUSY", `the widget is already performing ${String(FRAME_PERFORMS_IN_FLIGHT)} actions`);
@@ -1051,6 +1073,8 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         record({ kind: "action.perform", detail: `${request.performId} ${request.action}` });
         input.post({
           kind: "action.perform",
+          // The SDK can publish again while this message waits in the browser event queue.
+          ...(guard === undefined ? {} : { approvalTarget: { stateRevision, semanticSequence } }),
           nonce: input.nonce,
           performId: request.performId,
           action: request.action,
