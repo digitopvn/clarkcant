@@ -94,7 +94,7 @@ export function actionGoneSay(locale: SpeechLocale): string {
 // Keep punctuation for a stand-alone “no,”. A leading “no” or “không” is never permission to press.
 const CORRECTION = /(?<![\p{L}\p{M}\p{N}_])(?:a khong|y (?:toi|minh|tui) la|actually|i mean|make that|no(?=[,.;!?…—]))(?![\p{L}\p{M}\p{N}_])/gu;
 // “thời gian” (time) and “thôi” (never mind) share a spelling after tone folding.
-const WITHDRAWAL = /(?:^| )(?:dung|khong|thoi(?! gian)|huy|bo qua|bo lenh|khoi|ngung|chua|no|nope|not|don t|dont|never|nevermind|cancel|stop|scratch that|forget it|forget that)(?: |$)/u;
+const WITHDRAWAL = /(?:^| )(?:dung|khong|thoi(?! gian)|huy(?: di)?|bo qua|bo lenh|khoi|ngung|chua|no(?: thanks)?|nope|do not|not|don t|dont|never(?: mind)?|nevermind|cancel(?: that)?|stop|scratch that|forget it|forget that)(?: |$)/u;
 
 /** Ignore only the leading verb of an offered control like “Stop timer”. A package cannot hide
  * a negation by including it in its label. “Dừng” (stop) and “đừng” (don't) need the original accents. */
@@ -171,9 +171,8 @@ function directLabel(said: string, label: string) {
 // A calendar question must not become a press, even as the first half of a correction.
 // Strip withdrawal words only to recognize the request. The original still decides whether it can run.
 function requestedPeriods(said: string, correcting: boolean) {
-  let request = requestWords(said)
-    .replace(/^(?:dung|khong|khoi|chua|huy|ngung|never|no|not|don t|dont|do not|stop|cancel) /u, "")
-    .replace(/ (?:no thanks|never mind|nevermind|cancel that|scratch that|thoi|huy di|bo qua)$/u, "");
+  let request = requestWords(said);
+  if (WITHDRAWAL.test(request)) request = request.replace(WITHDRAWAL, " ").trim().replace(/^actually /u, "");
   for (const name of PERIOD_LABELS) {
     if (request.startsWith(name + " ")) request = request.slice(name.length + 1).replace(/^to /u, "");
   }
