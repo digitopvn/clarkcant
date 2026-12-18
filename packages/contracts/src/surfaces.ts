@@ -661,14 +661,19 @@ const reviewedRevision = z.strictObject({
 });
 
 /** The inner identifiers describe the review. The outer preview identifies the current revision. */
+const availableChanges = reviewedRevision.extend({ status: z.literal("available"), patch: selectedPatchText });
 export const changesSinceReviewSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unavailable") }),
   reviewedRevision.extend({ status: z.literal("same") }),
-  reviewedRevision.extend({ status: z.literal("available"), patch: selectedPatchText }),
+  availableChanges,
 ]);
 export type ChangesSinceReview = z.infer<typeof changesSinceReviewSchema>;
 
 export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("restored"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
+    sinceReview: availableChanges,
+  }),
   z.strictObject({ status: z.literal("unavailable") }),
   z.strictObject({ status: z.literal("changed") }),
   z.strictObject({

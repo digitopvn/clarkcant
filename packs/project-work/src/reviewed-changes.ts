@@ -58,14 +58,14 @@ function reconstruct(base: string, lines: number, input: NonNullable<ReturnType<
 
 /** Compare two host-verified selected-file patches. Neither draft need ever have been committed. */
 export async function compareReviewedPatches(
-  repoPath: string, reviewed: string, current: string, signal: AbortSignal,
+  repoPath: string, reviewed: string, current: string | { sha256: string }, signal: AbortSignal,
 ): Promise<{ status: "available"; patch: string } | { status: "same" } | { status: "unavailable" }> {
   const unavailable = { status: "unavailable" } as const;
   try {
     signal.throwIfAborted();
     const a = readPatch(reviewed);
-    const b = readPatch(current);
-    if (!a || !b || a.base !== b.base) return unavailable;
+    const b = typeof current === "string" ? readPatch(current) : undefined;
+    if (!a || (typeof current === "string" && (!b || a.base !== b.base))) return unavailable;
     // Only a full object ID reaches Git. Never open a path from either patch or materialize a draft.
     const bytes = await managedGitBytes(repoPath, ["cat-file", "blob", a.base], signal);
     signal.throwIfAborted();
@@ -74,7 +74,8 @@ export async function compareReviewedPatches(
     const lines = verifyBlob(base, a.base);
     const changed = new Set<string>();
     const from = reconstruct(base, lines, a, changed);
-    const to = reconstruct(base, lines, b, changed);
+    if (typeof current !== "string" && createHash("sha256").update(bytes).digest("hex") !== current.sha256) return unavailable;
+    const to = b ? reconstruct(base, lines, b, changed) : base;
     if (from === to) return { status: "same" };
     const diff = structuredPatch("reviewed", "current", from, to, undefined, undefined, {
       context: 0, maxEditLength: 1024, timeout: 100,

@@ -7,6 +7,6 @@ Bản A chưa commit có thể mất ngay khi sửa sang B. Mã băm chỉ cho b
 - Trong `packs/project-work`, kiểm tra mã băm Git khi dựng hai bản trong bộ nhớ. Chỉ trả dòng đã thay đổi.
 - Trong `apps/runtime` và `packages/contracts`, giới hạn dữ liệu theo lần rà soát. Giữ nguyên phản hồi cũ nếu không yêu cầu so sánh.
 - Trong `packages/conversation-client`, tách thay đổi kể từ lần rà soát khỏi bản vá so với gốc. Giữ cảnh báo cũ nếu chỉ thay commit.
-- Thử với Git thật, Pi, Chromium, bàn phím, tiếng Việt và tiếng Anh. Kiểm tra mất quyền, đổi phiên bản, hết hạn, thiếu bản cũ, máy khách cũ và giới hạn dữ liệu. Chạy kiểm tra hồi quy và xác minh sau khi gộp.
+- Thử với Git thật, Pi, Chromium, bàn phím, tiếng Việt và tiếng Anh. Kiểm tra hoàn tác về bản gốc trước và sau khi commit, mất quyền, đổi phiên bản, hết hạn, thiếu bản cũ, máy khách cũ và giới hạn dữ liệu. Chạy kiểm tra hồi quy và xác minh sau khi gộp.
 
 Không ghi thêm mã nguồn vào lịch sử, đĩa hay yêu cầu gửi mô hình. Có thể quay lại bằng cách bỏ phần so sánh tùy chọn và khởi động lại máy thực thi. Không cần đổi dữ liệu.

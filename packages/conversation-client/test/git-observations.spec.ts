@@ -487,6 +487,14 @@ describe("inspecting the selected file against its admitted base", () => {
   const checked = gitObservationResponseSchema.parse({ ...committed, canPreviewPatch: true });
   const preview = { ...available, digest: latest.digest, canReview: true };
   const changes = { ...earlier, status: "available", patch: "@@ -3 +3 @@\n-Reviewed\n+<script>alert(1)</script>\n" };
+  const original = selectedPatchRequestSchema.parse({ ...latest, headSha: binding.baseSha, digest: `sha256:${"0".repeat(64)}` });
+  const restored = {
+    status: "restored", headSha: original.headSha, digest: original.digest, observedAt: available.observedAt,
+    sinceReview: { ...changes, patch: "@@ -1 +1 @@\n-Reviewed\n+<p>Original</p>\n" },
+  };
+  const checkedOriginal = gitObservationResponseSchema.parse({
+    ...committed, headSha: original.headSha, digest: original.digest, canPreviewPatch: true,
+  });
 
   it("requests the comparison by encoded review ID without adding anything to the current patch body", async () => {
     const workId = "work/1?&sinceReview=other";
@@ -501,10 +509,55 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(await requests[0]!.json()).toEqual(latest);
     expect(requests[0]!.cache).toBe("no-store");
     await expect(open(summary.taskId, latest, signal, { includeReview: true })).rejects.toThrow();
+    expect(await open(summary.taskId, latest, signal, { includeReview: true, sinceReview: "another" }))
+      .toEqual({ ...preview, sinceReview: { status: "unavailable" } });
     for (const wrong of [{ headSha: binding.headSha }, { digest: selected.digest }]) {
       const client = session({ ...answer, ...wrong }).client;
       expect(await client.previewSelectedPatch(summary.taskId, latest, signal, { includeReview: true, sinceReview: workId }))
         .toEqual({ status: "unavailable" });
+    }
+  });
+
+  it("shows a verified reversal with a hide control and no current patch or new review", async () => {
+    const { draw, requests } = session(restored);
+    const actions = draw(reviewed).action!;
+    const patch = await actions.preview!(summary.taskId, original, new AbortController().signal,
+      { includeReview: true, sinceReview: earlier.workId });
+    expect(patch).toEqual(restored);
+    const requestReview = reviewControls(actions.review!, patch);
+    const html = view(checkedOriginal, "en", patch, { patchReview, requestReview });
+    expect(html).toContain('data-patch-review-comparison="stale"');
+    expect(html).toContain('data-selected-patch-close="true" aria-expanded="true">Hide patch</button>');
+    expect(html).toContain('data-selected-patch-status="restored" data-since-review-status="available"');
+    expect(html).toContain('tabindex="0" data-since-review-patch="true" aria-label="Changes since this review"');
+    expect(html).toContain("-Reviewed\n+&lt;p&gt;Original&lt;/p&gt;");
+    expect(html).toContain("The file matched the original commit aaaaaaaaaaaa");
+    expect(html).toContain("There’s no current patch to review.");
+    expect(html).not.toMatch(/data-selected-patch="true"|data-patch-review-request|configured background model/u);
+    expect(view(checkedOriginal, "vi", patch, { patchReview })).toContain("tệp khớp với commit gốc aaaaaaaaaaaa");
+    await requestReview.start();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("never claims a restored file without a requested comparison matching both revisions and the review ID", async () => {
+    const signal = new AbortController().signal;
+    const options = { includeReview: true, sinceReview: earlier.workId } as const;
+    const client = session(restored).client;
+    await expect(client.previewSelectedPatch(summary.taskId, original, signal, { includeReview: true })).rejects.toThrow();
+    for (const wrong of [{ headSha: binding.headSha }, { digest: binding.digest },
+      { sinceReview: { ...restored.sinceReview, workId: "other" } }]) {
+      expect(await session({ ...restored, ...wrong }).client.previewSelectedPatch(summary.taskId, original, signal, options))
+        .toEqual({ status: "unavailable" });
+    }
+    const patch = selectedPatchResponseSchema.parse(restored);
+    for (const html of [
+      view(checkedOriginal, "en", patch), view(checked, "en", patch, { patchReview }),
+      ...[{ workId: "other" }, { headSha: binding.headSha }, { digest: binding.digest },
+        { headSha: original.headSha, digest: original.digest }].map((wrong) =>
+        view(checkedOriginal, "en", patch, { patchReview: { ...patchReview, ...wrong } })),
+    ]) {
+      expect(html).toContain('data-selected-patch-status="unavailable"');
+      expect(html).not.toMatch(/data-since-review|matched the original commit|-Reviewed|data-patch-review-request/u);
     }
   });
 

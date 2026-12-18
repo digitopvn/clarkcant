@@ -49,7 +49,7 @@ export function createPatchReviewer(services: NodeServices, models: WorkerModelS
     let accepted = false;
     try {
       const first = await previewSelectedPatch(services, taskId, request);
-      if (first.status !== "available") return { status: first.status };
+      if (first.status !== "available") return { status: first.status === "changed" ? "changed" : "unavailable" };
       if (!exists() || !models.available()) return { status: "unavailable" };
       const title = copy().tasks.patchReviewTitle;
       const report = (text: string) => {

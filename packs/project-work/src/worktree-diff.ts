@@ -19,7 +19,7 @@ import { checkReadmeFile, readmeFiles, type ReadmePatch } from "./readme-patch.t
 
 const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"];
 type ExpectedEdit = { relativePath: string; output: { path: string; sha256: string } };
-type SelectedPatch = { selectedFile: string; patch?: string };
+type SelectedPatch = { selectedFile: string; allowClean?: boolean; patch?: string; cleanSha256?: string };
 type PatchRequest = ReadmePatch | SelectedPatch;
 type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha"> & {
   /** A single-file draft requires one unstaged content change, not just a readable Git diff. */
@@ -104,7 +104,8 @@ async function diffDigest(
   if (review && present) await checkReadmeFile(cwd, "README.md");
   const output = await git(cwd, ["diff", ...diff, "--ignore-submodules=none",
     ...(preview ? ["--raw", "-z", "--patch"] : []), base, ...(present ? [] : [head]), "--"], signal);
-  const tracked = preview ? selectedBytes(output, preview) : output;
+  const clean = preview?.allowClean && !output.length;
+  const tracked = preview && !clean ? selectedBytes(output, preview) : output;
   const staged = present
     ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
     : Buffer.alloc(0);
@@ -123,12 +124,15 @@ async function diffDigest(
     if (tree.expectedEdit || preview) {
       // The edit is either wholly committed or one unstaged change at the admitted base.
       const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
-      const matches = head === base ? modified?.[2] === selected : status === "";
-      if (!tracked.length || staged.length || !matches) throw new Error("Unexpected draft changes");
+      const matches = clean || head !== base ? status === "" : modified?.[2] === selected;
+      if ((!clean && !tracked.length) || staged.length || !matches) throw new Error("Unexpected draft changes");
     }
     // Git may normalize line endings. Include the physical bytes for drafts that verified a worker write.
     if (selected !== undefined) {
-      hash.update(sha256(Buffer.from(selected))).update(await fileDigest(cwd, selected, signal, tree.expectedEdit?.output, !!preview));
+      const physical = await fileDigest(cwd, selected, signal, tree.expectedEdit?.output, !!preview);
+      hash.update(sha256(Buffer.from(selected))).update(physical);
+      // A clean index can hide working bytes. Require the comparator to match the original Git blob.
+      if (preview && clean) preview.cleanSha256 = physical.toString("hex");
     }
     for (const entry of status.split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
@@ -209,16 +213,19 @@ export async function checkManagedDiff(runRecord: RunRecord, input: DiffInput, n
 
 /** The caller names a live comparison, which may be newer than the worker's original edit. */
 export async function checkSelectedFileDiff(
-  runRecord: RunRecord, input: DiffInput & { selectedFile: string; headSha: string; digest: string }, now: () => Instant,
+  runRecord: RunRecord, input: DiffInput & { selectedFile: string; headSha: string; digest: string; allowClean?: boolean }, now: () => Instant,
   signal?: AbortSignal,
-): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } | { status: "changed" } | { status: "unavailable" }> {
-  const preview: SelectedPatch = { selectedFile: input.selectedFile };
+): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } |
+  { status: "clean"; sha256: string; recorded: Evidence; live: Evidence } | { status: "changed" } | { status: "unavailable" }> {
+  const preview: SelectedPatch = { selectedFile: input.selectedFile, allowClean: input.allowClean === true };
   try {
     signal?.throwIfAborted();
     const checked = await checkRun(runRecord, input, now, preview, signal);
-    if (checked.status === "unavailable" || !preview.patch || signal?.aborted) return { status: "unavailable" };
+    if (checked.status === "unavailable" || signal?.aborted) return { status: "unavailable" };
     const { live, recorded } = checked;
     if (live.ref?.split(":").at(-1) !== input.headSha || live.digest !== input.digest) return { status: "changed" };
+    if (preview.cleanSha256) return { status: "clean", sha256: preview.cleanSha256, recorded, live };
+    if (!preview.patch) return { status: "unavailable" };
     return { status: "available", patch: preview.patch, recorded, live };
   } catch {
     return { status: "unavailable" };

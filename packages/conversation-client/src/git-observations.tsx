@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type Ref } from "react";
 
 import {
-  taskIdSchema, taskSummaryCardSchema, type ChangesSinceReview, type GitObservationBinding, type GitObservationResponse,
+  taskIdSchema, taskSummaryCardSchema, type GitObservationBinding, type GitObservationResponse,
   type SelectedPatchResponse, type SelectedPatchReview,
 } from "@clarkcant/contracts";
 import type { GatewayClient } from "./api.ts";
@@ -67,7 +67,7 @@ interface PatchControls {
 }
 const PHASE = {
   idle: undefined, pending: "pending", current: "success", stale: "partial", unavailable: "unavailable", failed: "error",
-  closed: undefined, available: "success", changed: "partial",
+  closed: undefined, available: "success", restored: "success", changed: "partial",
 } as const;
 
 interface ObservationProps extends Labels {
@@ -84,14 +84,15 @@ function sameRevision(left: Revision, right: Revision): boolean {
   return left.headSha === right.headSha && left.digest === right.digest;
 }
 
-function changesSinceReview(
-  state: PatchState, checked: Revision, review: SelectedPatchReview | undefined,
-): ChangesSinceReview | undefined {
-  if (!review || state.status !== "available") return undefined;
+/** A restored file has no independent patch to show if the comparison cannot be verified. */
+function checkedPatch(state: PatchState, checked: Revision, staleReview: SelectedPatchReview | undefined): PatchState {
+  if (!("headSha" in state)) return state;
+  if (!sameRevision(state, checked)) return { status: "unavailable" };
   const changes = state.sinceReview;
-  if (!sameRevision(state, checked) || !changes || changes.status === "unavailable" ||
-    changes.workId !== review.workId || !sameRevision(changes, review)) return { status: "unavailable" };
-  return changes;
+  if (staleReview && changes && changes.status !== "unavailable" &&
+    changes.workId === staleReview.workId && sameRevision(changes, staleReview)) return state;
+  if (state.status === "restored") return { status: "unavailable" };
+  return { ...state, sinceReview: staleReview ? { status: "unavailable" } : undefined };
 }
 
 /** A changed value must still look different if the first twelve digits coincide. */
@@ -156,16 +157,17 @@ export function GitObservation({ taskId, read, preview, review, ...props }: Obse
     const controller = new AbortController();
     request.current = controller;
     setPatch({ status: "pending" });
-    const since = props.patchReview && !sameRevision(result, props.patchReview) ? props.patchReview.workId : undefined;
+    const staleReview = props.patchReview && !sameRevision(result, props.patchReview) ? props.patchReview : undefined;
     const answer = await preview(taskId, {
       version: 1, binding: props.binding, headSha: result.headSha, digest: result.digest,
-    }, controller.signal, review || since ? { includeReview: true, ...(since && { sinceReview: since }) } : undefined)
+    }, controller.signal, review || staleReview ? { includeReview: true, ...(staleReview && { sinceReview: staleReview.workId }) } : undefined)
       .catch(() => ({ status: "unavailable" } as const));
     if (controller.signal.aborted) return;
     request.current = undefined;
-    if (answer.status === "available") requestReview.clearRefusal();
-    if (answer.status !== "available" && document.activeElement === trigger) compare.current?.focus();
-    setPatch(answer);
+    const next = checkedPatch(answer, result, staleReview);
+    if (next.status === "available" || next.status === "restored") requestReview.clearRefusal();
+    else if (document.activeElement === trigger) compare.current?.focus();
+    setPatch(next);
   }
 
   return (
@@ -198,6 +200,9 @@ export function GitObservationView({ binding, ordinal, multiple, result, onCheck
   const changedSinceCheck = patch?.state.status === "changed" || requestReview?.status === "changed";
   const reviewMatch = patchReview && checked && !changedSinceCheck
     ? sameRevision(checked, patchReview) ? "current" : "stale"
+    : undefined;
+  const preview = patch && checked?.canPreviewPatch
+    ? { ...patch, state: checkedPatch(patch.state, checked, reviewMatch === "stale" ? patchReview : undefined) }
     : undefined;
   const comparison = changedSinceCheck ? null : "headSha" in result
     ? fillMessage(t(reviewMatch ? `blocks.patchReview.${reviewMatch}` : result.status === "current" ? "blocks.git.current" :
@@ -242,25 +247,23 @@ export function GitObservationView({ binding, ordinal, multiple, result, onCheck
           {comparison && multiple ? `${repository} · ${comparison}` : comparison}
         </LiveNote>
       </div>
-      {patch && checked?.canPreviewPatch &&
-        <SelectedPatch controls={patch} base={binding.baseSha} when={when} t={t}
-          changes={changesSinceReview(patch.state, checked, reviewMatch === "stale" ? patchReview : undefined)} />}
+      {preview && <SelectedPatch controls={preview} base={binding.baseSha} when={when} t={t} />}
       {requestReview && <PatchReviewRequest controls={requestReview} t={t}
-        canReview={!!checked?.canPreviewPatch && patch?.state.status === "available" && !!patch.state.canReview} />}
+        canReview={preview?.state.status === "available" && !!preview.state.canReview} />}
     </div>
   );
 }
 
-function SelectedPatch({ controls: { state, toggle }, base, when, t, changes }: {
+function SelectedPatch({ controls: { state, toggle }, base, when, t }: {
   controls: PatchControls;
   base: string;
   when: Intl.DateTimeFormat;
   t: Labels["t"];
-  changes: ChangesSinceReview | undefined;
 }): ReactElement {
-  const open = state.status === "pending" || state.status === "available";
-  const caption = state.status === "available"
-    ? fillMessage(t("blocks.selectedPatch.available"), { base: base.slice(0, 12), at: when.format(new Date(state.observedAt)) })
+  const open = state.status === "pending" || "headSha" in state;
+  const changes = "headSha" in state ? state.sinceReview : undefined;
+  const caption = "headSha" in state
+    ? fillMessage(t(`blocks.selectedPatch.${state.status}`), { base: base.slice(0, 12), at: when.format(new Date(state.observedAt)) })
     : state.status === "closed" ? null : t(`blocks.selectedPatch.${state.status}`);
   return (
     <div className="cc-card-stack" aria-live="off">
@@ -280,6 +283,7 @@ function SelectedPatch({ controls: { state, toggle }, base, when, t, changes }: 
         <LiveNote phase={changes?.status === "unavailable" ? "partial" : PHASE[state.status]}
           data-selected-patch-status={state.status} data-since-review-status={changes?.status}>
           {changes ? t(`blocks.sinceReview.${changes.status}`) : caption}
+          {state.status === "restored" && ` · ${caption}`}
         </LiveNote>
       </div>
       {changes?.status === "available" && (
@@ -287,7 +291,7 @@ function SelectedPatch({ controls: { state, toggle }, base, when, t, changes }: 
           {changes.patch}
         </pre>
       )}
-      {changes && <p className="cc-freshness" style={{ margin: 0 }}>{caption}</p>}
+      {changes && state.status === "available" && <p className="cc-freshness" style={{ margin: 0 }}>{caption}</p>}
       {state.status === "available" && (
         <pre className="cc-viewer-file-preview" tabIndex={0} data-selected-patch="true" aria-label={t("blocks.selectedPatch.label")}>
           {state.patch}

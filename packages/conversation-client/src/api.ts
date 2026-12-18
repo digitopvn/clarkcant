@@ -2196,10 +2196,13 @@ export class GatewayClient {
     const answer = selectedPatchResponseSchema.parse(await this.#call("POST", path, selected, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     }));
-    if (answer.status === "available") {
-      if (answer.canReview && !options?.includeReview) throw new Error("Unexpected review capability");
+    if (answer.status === "available" || answer.status === "restored") {
+      if (answer.status === "available" && answer.canReview && !options?.includeReview) throw new Error("Unexpected review capability");
       if (answer.sinceReview && !options?.sinceReview) throw new Error("Unexpected review comparison");
       if (answer.headSha !== selected.headSha || answer.digest !== selected.digest) return { status: "unavailable" };
+      if (answer.sinceReview && answer.sinceReview.status !== "unavailable" && answer.sinceReview.workId !== options?.sinceReview) {
+        return answer.status === "restored" ? { status: "unavailable" } : { ...answer, sinceReview: { status: "unavailable" } };
+      }
     }
     return answer;
   }

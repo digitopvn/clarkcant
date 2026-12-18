@@ -110,7 +110,7 @@ If **Review this patch** appears, choose it only if you want Clark to send the d
 
 The review card shows the original edit and the revision Pi read, along with the model, token count and any estimated cost. Choose **Compare Git revisions** on that card after another edit or commit. The findings apply only to the reviewed HEAD and diff digest. They grant no approval and Pi cannot change files or run tests during review. After an interruption, compare again, open the current patch and request a new review.
 
-After editing the same file, choose **Show current patch** on the earlier review card. **Changes since this review** shows the lines you changed, even before you commit. The full patch against the original commit follows. This check stays local. Clark keeps up to eight reviewed patches in memory for ten minutes each. After a restart, expiry or an unsupported comparison, inspect the current patch and request a new review if needed.
+After editing the same file, choose **Show current patch** on the earlier review card. **Changes since this review** shows the lines you changed, even before you commit. The full patch against the original commit follows. If you restore the exact original file, Clark can show the reversal alone. There is no current patch to send. This check stays local. Clark keeps up to eight reviewed patches in memory for ten minutes each. After a restart, expiry or an unsupported comparison, inspect the current patch and request a new review if needed.
 
 ## Check a quick reply
 

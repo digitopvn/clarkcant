@@ -405,6 +405,10 @@ The origin stays with the work it started:
   `same` means identical Git text. It never renews a stale review. An absent field or inner
   `unavailable` means no comparison. Neither prevents inspection of the outer patch. A changed
   checkout or revoked access during the read withholds both patches.
+- Only with that opt-in, outer `restored` returns `headSha`, `digest`, `observedAt` and an available
+  `sinceReview` showing the reversal. There is no outer `patch` or `canReview`. This requires a clean
+  checkout and selected file bytes matching the base blob exactly. Without a verified reversal a
+  clean copy returns `unavailable`. The host limits the whole read to 26 seconds.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).

@@ -153,15 +153,17 @@ export async function previewSelectedPatch(
     const repo = authorizedRepository(services, taskId, binding);
     if (!repo?.selected) return unavailable;
     const { run, file } = repo.selected;
+    const deadline = AbortSignal.timeout(26_000);
+    const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const read = () => checkSelectedFileDiff(run, {
       taskId, runId: binding.runId, taskRevision: binding.taskRevision,
       repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"),
-      selectedFile: file, headSha, digest,
-    }, services.conductor.now, signal);
-    const authorized = () => isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
+      selectedFile: file, headSha, digest, allowClean: sinceReview !== undefined,
+    }, services.conductor.now, lifetime);
+    const authorized = () => !lifetime.aborted && isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
     let result = await read();
     if (!authorized()) return unavailable;
-    if (result.status !== "available") return { status: result.status };
+    if (result.status === "changed" || result.status === "unavailable") return { status: result.status };
 
     let comparison: ChangesSinceReview | undefined;
     if (sinceReview !== undefined) {
@@ -169,14 +171,14 @@ export async function previewSelectedPatch(
       const draft = find();
       comparison = unavailable;
       if (draft) {
-        const timeout = AbortSignal.timeout(5_000);
-        const delta = await compareReviewedPatches(repo.repoPath, draft.patch, result.patch,
-          signal ? AbortSignal.any([signal, timeout]) : timeout);
+        const current = result.status === "clean" ? { sha256: result.sha256 } : result.patch;
+        const delta = await compareReviewedPatches(repo.repoPath, draft.patch, current,
+          AbortSignal.any([lifetime, AbortSignal.timeout(5_000)]));
         // A Git read can outlive either the permission or the revision it was meant to describe.
         if (!authorized()) return unavailable;
         result = await read();
         if (!authorized()) return unavailable;
-        if (result.status !== "available") return { status: result.status };
+        if (result.status === "changed" || result.status === "unavailable") return { status: result.status };
         if (delta.status !== "unavailable" && find() === draft) {
           comparison = { ...delta, workId: sinceReview, headSha: draft.request.headSha, digest: draft.request.digest };
         }
@@ -184,6 +186,12 @@ export async function previewSelectedPatch(
     }
     if (result.recorded.digest !== binding.digest || result.live.digest !== digest ||
         result.live.ref !== `git-diff:v1:${binding.repositoryId}:${binding.baseSha}:${headSha}`) return unavailable;
+    if (result.status === "clean") {
+      if (comparison?.status !== "available") return unavailable;
+      return selectedPatchResponseSchema.parse({
+        status: "restored", headSha, digest, observedAt: result.live.observedAt, sinceReview: comparison,
+      });
+    }
     return selectedPatchResponseSchema.parse({
       status: "available", headSha, digest, observedAt: result.live.observedAt, patch: result.patch,
       ...(comparison && { sinceReview: comparison }),

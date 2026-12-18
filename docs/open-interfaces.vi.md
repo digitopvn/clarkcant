@@ -423,6 +423,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   phiên bản cũ. Nếu thiếu trường này hoặc bên trong trả `unavailable`, bạn vẫn xem được bản vá
   bên ngoài nhưng không có so sánh. Nếu bản làm việc thay đổi hoặc mất quyền khi đang đọc, máy
   chủ không trả bản vá nào.
+- Chỉ khi yêu cầu so sánh, trạng thái bên ngoài `restored` có thể trả `headSha`, `digest`, `observedAt`
+  và `sinceReview` ở trạng thái `available` với các dòng đã hoàn tác. Bên ngoài không có `patch`
+  hay `canReview`. Bản làm việc phải sạch và nội dung tệp phải khớp từng byte với đối tượng Git gốc.
+  Khi không xác minh được phần hoàn tác, bản sao sạch trả `unavailable`. Máy chủ giới hạn toàn bộ
+  lượt đọc trong 26 giây.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,

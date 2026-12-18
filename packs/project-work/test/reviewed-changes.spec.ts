@@ -79,6 +79,12 @@ describe("changes since a selected patch review", () => {
     expect(await compareReviewedPatches(repo, a.replace("+updated", "+forged"), b, signal)).toEqual(unavailable);
   });
 
+  it("requires the physical file to match the Git base before returning a reversal", async () => {
+    const patch = fixture("original\n");
+    const a = patch("reviewed\n");
+    expect(await compareReviewedPatches(repo, a, { sha256: "0".repeat(64) }, signal)).toEqual(unavailable);
+  });
+
   it("shows restored lines when a reviewed draft had emptied the file", async () => {
     const patch = fixture("original\n");
     const a = patch("");

@@ -625,10 +625,11 @@ it("opens only the selected patch just compared by the owner and preserves the r
   expect(git("rev-parse", "dev")).toBe(binding.baseSha);
 });
 
-it("compares a published review with a same-HEAD edit only while both versions are authorized", async () => {
-  const { card, file, binding, journal, post } = await completedSelectedEdit();
+async function reviewedSelectedEdit() {
+  const edit = await completedSelectedEdit();
+  const { card, binding, post } = edit;
   const { db } = services.runtime;
-  const { newId, now, nodeId } = services.conductor;
+  const { newId, now } = services.conductor;
   const { taskId } = card;
   const a = { version: 1 as const, binding, headSha: binding.headSha, digest: binding.digest };
   const preview = selectedPatchResponseSchema.parse((await post("selected-patch", a)).body);
@@ -645,8 +646,14 @@ it("compares a published review with a same-HEAD edit only while both versions a
   };
   const workId = newId("work");
   const messageId = publish(workId);
+  return { ...edit, taskId, a, preview, workId, messageId, publish, query: { includeReview: "1", sinceReview: workId } };
+}
+
+it("compares a published review with a same-HEAD edit only while both versions are authorized", async () => {
+  const { taskId, file, binding, journal, post, a, preview, workId, messageId, publish, query } = await reviewedSelectedEdit();
+  const { db } = services.runtime;
+  const { newId, nodeId } = services.conductor;
   const recorded = journal();
-  const query = { includeReview: "1", sinceReview: workId };
   writeFileSync(file, "export const getUserID = () => 4;\n");
   const checked = gitObservationResponseSchema.parse((await post("diff-status", binding)).body);
   if (checked.status !== "stale") throw new Error("Expected the follow-up edit");
@@ -684,6 +691,45 @@ it("compares a published review with a same-HEAD edit only while both versions a
   expect(find(workId)?.patch).toBe(preview.patch);
   publish(newId("work"));
   expect(find(workId)).toBeUndefined();
+});
+
+it("shows a reversal after restoring the selected file, including a clean revert commit", async () => {
+  const { tree, file, binding, post, workId, query, a } = await reviewedSelectedEdit();
+  const current = async () => {
+    const checked = gitObservationResponseSchema.parse((await post("diff-status", binding)).body);
+    if (checked.status !== "stale") throw new Error("Expected a stale review");
+    return { ...a, headSha: checked.headSha, digest: checked.digest };
+  };
+  const restored = async (b: typeof a) => {
+    const reversal = selectedPatchResponseSchema.parse((await post("selected-patch", b, query)).body);
+    expect(reversal).toMatchObject({
+      status: "restored", digest: b.digest, headSha: b.headSha,
+      sinceReview: { status: "available", workId, digest: a.digest, headSha: a.headSha,
+        patch: expect.stringContaining("-export const getUserID = () => 3;\n+export const getUserID = () => 2;\n") },
+    });
+    expect(reversal).not.toHaveProperty("canReview");
+    expect(reversal).not.toHaveProperty("patch");
+  };
+  const original = "export const getUserID = () => 2;\n";
+  writeFileSync(file, original);
+  const clean = await current();
+  expect(clean.headSha).toBe(binding.headSha);
+  await restored(clean);
+  expect((await post("selected-patch", clean)).body).toEqual({ status: "unavailable" });
+  expect((await post("selected-patch", clean, { ...query, sinceReview: "old" })).body).toEqual({ status: "unavailable" });
+
+  writeFileSync(file, "export const getUserID = () => 7;\n");
+  git("-C", tree.path, "commit", "-qam", "Edit the selected file");
+  writeFileSync(file, original);
+  git("-C", tree.path, "commit", "-qam", "Restore the selected file");
+  const reverted = await current();
+  expect(reverted.headSha).not.toBe(clean.headSha);
+  await restored(reverted);
+  git("-C", tree.path, "update-index", "--assume-unchanged", "legacy.ts");
+  writeFileSync(file, "hidden change\n");
+  expect(git("-C", tree.path, "status", "--porcelain")).toBe("");
+  expect((await post("diff-status", binding)).body).toEqual({ status: "unavailable" });
+  expect((await post("selected-patch", reverted, query)).body).toEqual({ status: "unavailable" });
 });
 
 it("refuses selected patch reviews without a model and rechecks the compared worktree before dispatch", async () => {
