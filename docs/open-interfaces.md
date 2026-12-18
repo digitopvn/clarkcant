@@ -196,8 +196,11 @@ The origin stays with the work it started:
   fails, only complete Live readings are eligible immediately. An unfinished tail waits for its
   own final. A buffered fallback cannot answer a pending card or request a job stop. Repeat your
   response after checking the card. A spoken approval must still match the proposal identifier
-  and digest from the start of speech. These checks cannot detect a provider that reports a wrong
-  word as final.
+  and digest from the start of speech. App and widget confirmations and question replies must
+  match the prompt present at speech start, or at the first words if no start signal is available.
+  If the prompt changed, check the current question and answer again. A queued choice is checked
+  again against the conversation before recording. These checks cannot detect a provider that
+  reports a wrong word as final.
 - A Gemini Live input fragment or dedicated reading (including carried words) may contain up to
   8,000 UTF-16 code units. If either exceeds this limit, the ordinary voice gateway sends
   `denied` with `VOICE_INPUT_TOO_LONG` and closes the session. Reopen voice and use a shorter

@@ -730,6 +730,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
       approval: string | undefined;
+      questionId: string | undefined;
+      intent: string | undefined;
+      widget: VoiceWidgetAction | undefined;
       fromShadow?: true;
     };
     const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
@@ -741,14 +744,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       ? workId(options.pendingFor ? options.pendingFor(conversationId) : waiting) : undefined;
     const approvalKey = (card?: PendingVoiceInteraction) =>
       card?.kind === "approval" ? JSON.stringify([card.approvalId, card.digest]) : undefined;
-    const currentApproval = () => {
-      if (!conversationId || !options.decideApproval) return;
-      // A spoken approval can be local to this session while pendingFor lists questions.
-      if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false) return approvalKey(waiting);
-      return approvalKey(options.pendingFor?.(conversationId));
+    // A spoken approval can be local to this session while pendingFor lists questions.
+    // When available, the conversation owns the latest question, including one changed by a click.
+    const promptsNow = () => {
+      const card = conversationId && options.pendingFor ? options.pendingFor(conversationId)
+        : waiting?.kind === "question" ? waiting : undefined;
+      const localApproval = waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false;
+      return {
+        workQuestionId: options.answerQuestion ? workId(card) : undefined,
+        approval: options.decideApproval ? approvalKey(localApproval ? waiting : card) : undefined,
+        questionId: !localApproval && options.answerQuestion && card?.kind === "question" ? card.questionId : undefined,
+        intent: waitingIntent,
+        widget: waitingWidget,
+      };
     };
-    let approvalAtActivity: string | undefined;
-    let workAtActivity: string | undefined;
+    let promptsAtActivity: ReturnType<typeof promptsNow> | undefined;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
@@ -794,8 +804,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
-        workAtActivity = currentWorkId();
-        approvalAtActivity = currentApproval();
+        promptsAtActivity = promptsNow();
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
@@ -822,16 +831,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): Onset => {
       const wasPlaying = playing();
-      // A number belongs only to the list present when speech began, even if a different card opens in chat.
+      // A reply belongs to the prompt present at speech start, before any recognition queue.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
-      const workQuestionId = atActivity ? workAtActivity : currentWorkId();
-      const approval = atActivity ? approvalAtActivity : currentApproval();
+      const prompts = atActivity && promptsAtActivity ? promptsAtActivity : promptsNow();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, approval, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1464,8 +1472,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An approval this session remembers may have been decided by a click, or expired, since it was asked: then it no
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
-      if (waiting?.kind === "question" && options.pendingFor &&
-          (workId(waiting) || waiting.questionId.startsWith(SYMBOL_QUESTION) || waiting.questionId.startsWith(PROJECT_LOOKUP_QUESTION))) {
+      if (waiting?.kind === "question" && options.pendingFor) {
         const current = options.pendingFor(askIn);
         if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
       }
@@ -1515,6 +1522,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       };
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
       if (options.decideApproval && onset.approval !== approvalKey(pending)) return unfinished();
+      const questionId = options.answerQuestion && pending?.kind === "question" ? pending.questionId : undefined;
+      const staleQuestion = () => {
+        if (!currentSession()) return;
+        const said = locale() === "en"
+          ? "The question changed while you were speaking. I skipped that answer. Check the current question and answer again."
+          : "Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+      };
+      if (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId) {
+        return staleQuestion();
+      }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1672,6 +1691,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               return;
             }
             waiting = undefined;
+          } else if (options.pendingFor && promptsNow().questionId !== pending.questionId) {
+            // Another turn can replace the card while this answer waits behind it.
+            return staleQuestion();
           }
           const recorded = await record({
             conversationId: askIn,
