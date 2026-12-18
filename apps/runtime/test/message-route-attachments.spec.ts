@@ -1,16 +1,19 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPOSER_SURFACE_HEADER, type ConversationId, type Principal } from "@clarkcant/contracts";
-import { FakePiAdapter } from "@clarkcant/pi-adapter";
+import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { latestMessages } from "@clarkcant/storage";
 
 import { attachmentRefsForLastUserMessage, attachmentRefsForMessage } from "../src/attachments.ts";
+import { referenceBrief, referencesForMessage } from "../src/composer-references.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { createModelTurn } from "../src/model-turn.ts";
+import { createReadAttachmentTool, createSearchFilesTool } from "../src/node-tools.ts";
+import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /**
@@ -39,13 +42,18 @@ afterEach(() => {
 });
 
 /** A node whose model turn runs on the fake adapter, wired the way the node wires it. */
-async function node(script: readonly string[], surface?: "composer") {
+async function node(
+  script: readonly ScriptedTurn[],
+  surface?: "composer",
+  options: Pick<Parameters<typeof createModelTurn>[0], "extraTools" | "references"> = {},
+) {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-route-attachments-"));
   services = bootNodeServices({ dataDir: dir, label: "test node" });
   const deps: GatewayDeps = { services, now: () => AT, newConversationId: () => "conv_route_attachments" };
   const adapter = new FakePiAdapter({ script: [...script] });
   const promptedIds: (string | undefined)[] = [];
   const turn = await createModelTurn({
+    ...options,
     env: ENV,
     cwd: process.cwd(),
     adapter,
@@ -88,12 +96,12 @@ async function node(script: readonly string[], surface?: "composer") {
     });
   const created = await call("POST", "/conversations", { title: "tệp đính kèm" });
   const conversationId = (created.body as { conversationId: string }).conversationId;
-  const upload = async (): Promise<string> => {
+  const upload = async (content = FILE_TEXT): Promise<string> => {
     const uploaded = await call("POST", "/attachments", {
       conversationId,
       filename: "ghi-chu.md",
       mime: "text/markdown",
-      contentBase64: Buffer.from(`# Ghi chú\n${FILE_TEXT}\n`).toString("base64"),
+      contentBase64: Buffer.from(`# Ghi chú\n${content}\n`).toString("base64"),
     });
     expect(uploaded.status).toBe(201);
     return (uploaded.body as { attachmentRef: { attachmentId: string } }).attachmentRef.attachmentId;
@@ -121,6 +129,75 @@ async function node(script: readonly string[], surface?: "composer") {
     attachmentRefsForLastUserMessage({ db: services.runtime.db, conversationId }).map((ref) => ref.attachmentId);
   return { adapter, turn, steered, interrupted, backgrounded, conversationId, upload, send, sendStreamed, storedFiles, promptedIds };
 }
+
+describe("named local project lookups sent through the API", () => {
+  it("only reads a file from the current lookup even with an earlier valid id in this conversation", async () => {
+    const earlier = { attachmentId: "" };
+    const current = { attachmentId: "" };
+    const { send, upload } = await node(["OK", { callTools: [
+      { name: "read_attachment", params: earlier }, { name: "read_attachment", params: current },
+    ], reply: "Checked the selected file" }], undefined, {
+      extraTools: ({ conversationId }) => [createReadAttachmentTool({
+        db: services.search.db, principalId: services.search.principalId, conversationId, dataDir: dir,
+      })],
+    });
+    earlier.attachmentId = await upload("old-file-only");
+    await send({ text: "Read this file", attachmentIds: [earlier.attachmentId] });
+    current.attachmentId = await upload("current-file-only");
+    const result = await send({ text: "Find the Atlas project in this attachment", attachmentIds: [current.attachmentId] });
+    expect(result.status).toBe(200);
+    expect(JSON.stringify(result.body)).toContain("current-file-only");
+    expect(JSON.stringify(result.body)).not.toContain("old-file-only");
+  });
+
+  it.each([
+    ["plain", "Locate the Atlas project", "file"],
+    ["streaming", "Tìm dự án Atlas trên máy", "file"],
+    ["plain", "Locate the Atlas project", "project reference"],
+  ] as const)("blocks wider searches on the %s route for “%s” with a %s", async (route, text, context) => {
+    const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
+    const roots = vi.fn(() => [join(dir, "approved"), join(dir, "other")]);
+    const { adapter, upload, send, sendStreamed, storedFiles } = await node([
+      { callTools: [search, { name: "find_project", params: { query: "Atlas" } }, search], reply: "Found Atlas" },
+      { callTool: search, reply: "Search complete" },
+    ], undefined, {
+      extraTools: ({ beginProjectLookup }) => [
+        createFindProjectTool(services.projects, beginProjectLookup),
+        createSearchFilesTool(roots),
+      ],
+      references: {
+        briefFor: (conversationId, skillBody, messageId) => referenceBrief({
+          blocks: messageId ? referencesForMessage({ db: services.runtime.db, conversationId, messageId }) : [],
+          projects: services.projects, skillBody,
+        }),
+      },
+    });
+    const approved = join(dir, "approved");
+    mkdirSync(join(approved, "Atlas", ".git"), { recursive: true });
+    mkdirSync(join(dir, "other"));
+    writeFileSync(join(dir, "other", "outside-canary.txt"), "outside");
+    services.projects.roots = () => [approved];
+    const indexed = indexDirectoryPath(services.projects, join(approved, "Atlas"));
+    if (!indexed.ok) throw new Error(indexed.message);
+    // Exercise host enforcement even if the provider keeps the wider tool list.
+    vi.spyOn(adapter, "setActiveTools").mockRejectedValue(new Error("the SDK refused"));
+    const attachmentIds = context === "file" ? [await upload()] : [];
+    const body = context === "file" ? { text, attachmentIds } : {
+      text, references: { version: 1, items: [{ kind: "project", projectId: indexed.projectId, label: "Atlas" }] },
+    };
+    const result = route === "plain" ? (await send(body)).body : (await sendStreamed(body)).done;
+    expect(result).toMatchObject({ resolution: "model" });
+    expect(storedFiles()).toEqual(attachmentIds);
+    expect(adapter.allPrompts()[0]).toContain(context === "file" ? FILE_TEXT : indexed.projectId);
+    expect(JSON.stringify(result)).toContain("1 match(es)");
+    expect(roots).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("outside-canary.txt");
+
+    const wider = await send({ text: "Search for the Atlas project on all drives" });
+    expect(roots).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(wider.body)).toContain("outside-canary.txt");
+  });
+});
 
 describe("messages that need their own turn while another is answering", () => {
   /** A node with a first typed turn held answering until `open` is called. */
