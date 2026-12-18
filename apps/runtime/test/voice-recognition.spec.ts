@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -1134,6 +1135,88 @@ describe("a session with a dedicated recognizer", () => {
     await client.waitFor((control) => control["code"] === "VOICE_INPUT_TOO_LONG", "request to reconnect");
     await until(() => client.ws.readyState === WebSocket.CLOSED);
     expect(messagesSince(client.db, CONVERSATION, 0)).toHaveLength(0);
+  });
+
+  it("does not lend a second speech start to a delayed final and then accept the early yes", async () => {
+    const { sockets, recognizer } = reconnectingTranscriber();
+    const decisions: string[] = [];
+    const client = await open({
+      createRecognizer: () => recognizer,
+      resolveAppIntent: () => ({
+        kind: "needs-confirmation", intent: { kind: "app.quit" }, readBack: "Quit?",
+        confirmationToken: randomUUID(),
+      }),
+      confirmAppIntent: ({ decision }) => {
+        decisions.push(decision);
+        return { kind: "refused", say: "Skipped." };
+      },
+    }, new FakeLive());
+    const activity = (type: string, audioOffset: string) => sockets[0]!.deliver({ voiceActivity: { type, audioOffset } });
+    const final = (text: string) => sockets[0]!.deliver({ serverContent: { inputTranscription: { text } } });
+    activity("ACTIVITY_START", "0s");
+    activity("ACTIVITY_END", "1s");
+    activity("ACTIVITY_START", "2s");
+    final("quit");
+    await client.waitFor((frame) => frame["text"] === "Quit?", "new prompt");
+    final("yes");
+    await client.waitFor((frame) => frame["text"] === "Skipped." ||
+      String(frame["text"]).includes("Câu hỏi đã thay đổi"), "early reply");
+    expect(decisions).toEqual([]);
+    activity("ACTIVITY_END", "3s");
+    activity("ACTIVITY_START", "4s");
+    final("no");
+    await client.waitFor((frame) => frame["text"] === "Skipped.", "new refusal");
+    expect(decisions).toEqual(["denied"]);
+  });
+
+  it("recovers after an empty activity without losing an unchanged approval", async () => {
+    const recognizer = new FakeRecognizer();
+    const decisions: string[] = [];
+    const client = await open({
+      createRecognizer: () => recognizer,
+      pendingFor: () => ({ kind: "approval", approvalId: "appr", digest: "d", description: "Run tests" }),
+      decideApproval: async ({ decision }) => {
+        decisions.push(decision);
+        return { ok: true, message: "Recorded." };
+      },
+    }, new FakeLive());
+    recognizer.activity({ kind: "start", sample: 0 });
+    recognizer.activity({ kind: "end", sample: 8_000 });
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    recognizer.emit("voice-1:s0", "no", true);
+    await client.waitFor((m) => m["text"] === "Recorded.", "fresh response to the same approval");
+    expect(decisions).toEqual(["denied"]);
+  });
+
+  it("keeps a delayed yes out of an approval even when a fresh start overtakes it", async () => {
+    const recognizer = new FakeRecognizer();
+    const decisions: string[] = [];
+    let offered = false;
+    const client = await open({
+      createRecognizer: () => recognizer,
+      pendingFor: () => offered ? { kind: "approval", approvalId: "card", digest: "d", description: "Run tests" } : undefined,
+      decideApproval: async ({ decision }) => {
+        decisions.push(decision);
+        return { ok: true, message: "Recorded." };
+      },
+      answer: recordingAgent().answer,
+    }, new FakeLive());
+    recognizer.activity({ kind: "start", sample: 0 });
+    recognizer.activity({ kind: "start", sample: 16_000 });
+    recognizer.emit("voice-1:s0", "first", true);
+    await client.waitFor((m) => m["text"] === "ok 1", "first response");
+    offered = true;
+    recognizer.activity({ kind: "start", sample: 32_000 });
+    recognizer.emit("voice-1:s1", "yes", true);
+    const refused = () => client.received.filter((m) => String(m["text"]).includes("không xác định được")).length;
+    await expect.poll(refused).toBe(1);
+    recognizer.emit("voice-1:s2", "yes", true);
+    await expect.poll(refused).toBe(2);
+    expect(decisions).toEqual([]);
+    recognizer.activity({ kind: "start", sample: 48_000 });
+    recognizer.emit("voice-1:s3", "no", true);
+    await client.waitFor((m) => m["text"] === "Recorded.", "fresh refusal");
+    expect(decisions).toEqual(["denied"]);
   });
 
   it("never sends a carried interim to the agent when the reopened connection times out", async () => {

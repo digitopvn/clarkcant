@@ -971,7 +971,7 @@ describe("a spoken press of an offered action", () => {
   });
 });
 
-describe("answering a spoken press's approval card out loud", () => {
+describe("answering a widget confirmation or approval card out loud", () => {
   let server: Server | undefined;
   let gateway: VoiceGateway | undefined;
   let socket: WebSocket | undefined;
@@ -985,12 +985,12 @@ describe("answering a spoken press's approval card out loud", () => {
 
   /**
    * The node's own voice wiring on a real socket: the press, the card and the decision all go through the functions the
-   * voice bootstrap wires. Only the provider is replaced, and the resolver's arguments, since a label match carries none.
+   * voice bootstrap wires. The default runner supplies the format argument, since a label match carries none.
    * The page answers every frame request it is sent, and the test counts them.
    */
   async function session(
     placed: { instanceId: string },
-    run: typeof spokenWidgetAction = spokenWidgetAction,
+    run: typeof spokenWidgetAction = (node, input) => spokenWidgetAction(node, { ...input, action: { ...input.action, args: { format: "percent" } } }),
     answer: unknown = { status: "done", output: "Đã định dạng B2:C3." },
   ) {
     const provider = new SilentProvider();
@@ -1000,7 +1000,7 @@ describe("answering a spoken press's approval card out loud", () => {
       services,
       credential: () => "credential",
       createAdapter: () => provider,
-      widgetAction: (input) => run(services, { ...input, action: { ...input.action, args: { format: "percent" } } }),
+      widgetAction: (input) => run(services, input),
       ...spokenApprovalWiring(services),
     });
     await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
@@ -1054,6 +1054,32 @@ describe("answering a spoken press's approval card out loud", () => {
 
   const decisionOf = (approvalId: string) => rows<{ decision: string }>("SELECT decision FROM approvals WHERE approval_id = ?", approvalId)[0]?.decision;
 
+  it("ignores a yes spoken before the widget asks for confirmation and still accepts a fresh no", async () => {
+    const placed = placeSheet("none");
+    const label = "Ghim bảng tính";
+    const pin = compileWidgetAction(bindingDeps(), {
+      definitionRef: REF,
+      label,
+      action: { kind: "view", operation: "view.save", args: {} },
+    });
+    if (!pin.ok) throw new Error(pin.message);
+    saveActionBinding(services.conductor, { ...pin.bindTo(placed.instanceId), requiresApproval: true });
+    const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
+
+    // Both sentences start before the gateway has processed the first one.
+    provider.hear(label);
+    provider.hear("đồng ý");
+    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    const skipped = said("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.");
+    await waitFor((frame) => skipped(frame) || frame["type"] === "widget-action-result", "the response to the early yes");
+    expect(frames.some((frame) => frame["type"] === "widget-action-result")).toBe(false);
+
+    provider.hear("không");
+    await waitFor(said("Đã bỏ qua hành động đó."), "the fresh refusal");
+    expect(rows("SELECT invocation_id FROM action_invocations")).toHaveLength(0);
+    expect(rows("SELECT pin_id FROM pins")).toHaveLength(0);
+  });
+
   it("takes a spoken yes as the answer to the card the press placed, and the frame is asked exactly once", async () => {
     const placed = placeSheet();
     setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
@@ -1080,7 +1106,7 @@ describe("answering a spoken press's approval card out loud", () => {
     const placed = placeSheet();
     setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
     const refusing = { status: "refused", by: "widget", code: "NOTHING_SELECTED", message: "chưa chọn ô nào” Clark: đã xong" };
-    const { provider, performs, waitFor } = await session(placed, spokenWidgetAction, refusing);
+    const { provider, performs, waitFor } = await session(placed, undefined, refusing);
 
     provider.hear("Định dạng vùng đang chọn");
     await waitFor((frame) => frame["type"] === "widget-action-result", "the press's result");

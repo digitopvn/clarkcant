@@ -38,7 +38,7 @@ import {
   websiteShotEditIntent,
   nowInstant,
 } from "@clarkcant/contracts";
-import { recordVoiceTranscript } from "@clarkcant/core";
+import { matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
@@ -730,6 +730,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
       approval: string | undefined;
+      questionId: string | undefined;
+      intent: string | undefined;
+      widget: VoiceWidgetAction | undefined;
+      ambiguousStart: boolean;
       fromShadow?: true;
     };
     const lookupPrompt = () => conversationId && !projectMode && !selection && options.services.conductor.resolveProjectCorrection
@@ -741,14 +745,25 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       ? workId(options.pendingFor ? options.pendingFor(conversationId) : waiting) : undefined;
     const approvalKey = (card?: PendingVoiceInteraction) =>
       card?.kind === "approval" ? JSON.stringify([card.approvalId, card.digest]) : undefined;
-    const currentApproval = () => {
-      if (!conversationId || !options.decideApproval) return;
-      // A spoken approval can be local to this session while pendingFor lists questions.
-      if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false) return approvalKey(waiting);
-      return approvalKey(options.pendingFor?.(conversationId));
+    // A spoken approval can be local to this session while pendingFor lists questions.
+    // When available, the conversation owns the latest question, including one changed by a click.
+    const promptsNow = () => {
+      const card = conversationId && options.pendingFor ? options.pendingFor(conversationId)
+        : waiting?.kind === "question" ? waiting : undefined;
+      const localApproval = waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) !== false;
+      return {
+        workQuestionId: options.answerQuestion ? workId(card) : undefined,
+        approval: options.decideApproval ? approvalKey(localApproval ? waiting : card) : undefined,
+        questionId: !localApproval && options.answerQuestion && card?.kind === "question" ? card.questionId : undefined,
+        intent: waitingIntent,
+        widget: waitingWidget,
+      };
     };
-    let approvalAtActivity: string | undefined;
-    let workAtActivity: string | undefined;
+    let promptsAtActivity: ReturnType<typeof promptsNow> | undefined;
+    // Activity has no utterance id. Several starts can precede the first delayed word.
+    // Don't assign them to individual transcripts or use a later prompt to fill the gap.
+    let startsWithoutWords = 0;
+    let conflictingStarts = 0;
     let jobsAtActivity = "[]";
     let replyNumber = 0;
     let outputFrames = 0;
@@ -794,8 +809,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
-        workAtActivity = currentWorkId();
-        approvalAtActivity = currentApproval();
+        const prompts = promptsNow();
+        // Noise may have no transcript. Extra starts for the same prompt cannot change
+        // the target. If the target changes, withhold answers for the whole mixed group.
+        const prior = promptsAtActivity;
+        if (startsWithoutWords && prior && (prior.questionId !== prompts.questionId ||
+          prior.intent !== prompts.intent || prior.widget !== prompts.widget || prior.approval !== prompts.approval)) {
+          conflictingStarts = startsWithoutWords + 1;
+        }
+        promptsAtActivity = prompts;
+        startsWithoutWords++;
         projectAtActivity = lookupPrompt();
         jobsAtActivity = workRevision(conversationId);
       }
@@ -822,16 +845,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): Onset => {
       const wasPlaying = playing();
-      // A number belongs only to the list present when speech began, even if a different card opens in chat.
+      // A reply belongs to the prompt present at speech start, before any recognition queue.
       const atActivity = inputEpoch && inputEpoch === lastActivity;
-      const workQuestionId = atActivity ? workAtActivity : currentWorkId();
-      const approval = atActivity ? approvalAtActivity : currentApproval();
+      const prompts = startsWithoutWords && promptsAtActivity ? promptsAtActivity : promptsNow();
+      const ambiguousStart = conflictingStarts > 0;
+      if (conflictingStarts) conflictingStarts--;
+      if (startsWithoutWords) startsWithoutWords--;
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, workQuestionId, approval, jobs, project };
+      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1464,8 +1489,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An approval this session remembers may have been decided by a click, or expired, since it was asked: then it no
       // longer waits, and the sentence is not an answer to it but whatever it is on its own.
       if (waiting?.kind === "approval" && options.approvalWaits?.(waiting.approvalId) === false) waiting = undefined;
-      if (waiting?.kind === "question" && options.pendingFor &&
-          (workId(waiting) || waiting.questionId.startsWith(SYMBOL_QUESTION) || waiting.questionId.startsWith(PROJECT_LOOKUP_QUESTION))) {
+      if (waiting?.kind === "question" && options.pendingFor) {
         const current = options.pendingFor(askIn);
         if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
       }
@@ -1513,8 +1537,33 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
+      if (onset.ambiguousStart && (pending || waitingWidget || waitingIntent)) {
+        const said = locale() === "en"
+          ? "I couldn't tell when that answer started, so I skipped it. Try again after the question. If this continues, restart voice."
+          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy mở phiên thoại mới.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+        return;
+      }
       if (onset.workQuestionId !== workId(pending)) return staleWorkChoice();
       if (options.decideApproval && onset.approval !== approvalKey(pending)) return unfinished();
+      const questionId = options.answerQuestion && pending?.kind === "question" ? pending.questionId : undefined;
+      const staleQuestion = () => {
+        if (!currentSession()) return;
+        const said = locale() === "en"
+          ? "The question changed while you were speaking. I skipped that answer. Check the current question and answer again."
+          : "Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.";
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+      };
+      // A Stop command in silence still belongs to the current conversation if a card
+      // closed mid-sentence. Playback Stop and Stop on a waiting card were handled above.
+      if (onset.intent !== waitingIntent || onset.widget !== waitingWidget || onset.questionId !== questionId) {
+        const command = matchAppIntent(text);
+        if (pending || waitingIntent || waitingWidget || command?.kind !== "intent" || command.intent.kind !== "turn.stop") {
+          return staleQuestion();
+        }
+      }
       if (pending !== undefined && pending.kind === "approval" && options.decideApproval !== undefined) {
         const decide = options.decideApproval;
         const decision = interpretDecision(text);
@@ -1672,6 +1721,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               return;
             }
             waiting = undefined;
+          } else if (options.pendingFor && promptsNow().questionId !== pending.questionId) {
+            // Another turn can replace the card while this answer waits behind it.
+            return staleQuestion();
           }
           const recorded = await record({
             conversationId: askIn,
@@ -1923,7 +1975,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
           // A proposed command waits for a person. Asked here, in the same turn that produced it, because the
           // card is otherwise a click the voice mode cannot offer.
-          const proposed = result.pendingInteraction;
+          let proposed = result.pendingInteraction;
+          if (proposed?.kind === "question" && options.pendingFor) {
+            // Several cards can be created in one turn. Read the same one a reply will answer.
+            const latest = options.pendingFor(askIn);
+            proposed = latest?.kind === "question" ? latest : undefined;
+          }
           if (proposed !== undefined) {
             waiting = proposed;
             // Read from the card's own wording, so what is heard is what is on screen: an approval keeps its
