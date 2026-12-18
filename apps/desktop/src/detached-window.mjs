@@ -1082,10 +1082,18 @@ const performReportContract = z.fromJSONSchema(performReportSchema);
 const performIdContract = z.fromJSONSchema(performRequestSchema.properties.performId);
 
 /**
- * A perform the conversation hands over: the `widget-perform` request exactly as the node words it (`v`, `performId`,
- * `instanceId`, `actionBindingId`, `action`, `input`) and nothing else.
+ * @typedef {{ performId: string, action: string, input: Record<string, unknown>, approvalTarget?: { stateRevision: number, selectionRef: string | null } }} ForwardedPerform
+ */
+
+/** Only these fields reach the window. The host uses the instance id for routing. */
+function forwardedPerform({ performId, action, input, approvalTarget }) {
+  return { performId, action, input, ...(approvalTarget === undefined ? {} : { approvalTarget }) };
+}
+
+/**
+ * A perform the conversation hands over: the exact `widget-perform` contract, including any approval target.
  *
- * @returns {{ ok: true, request: { performId: string, instanceId: string, action: string, input: Record<string, unknown> } } | { ok: false, reason: string }}
+ * @returns {{ ok: true, request: ForwardedPerform & { instanceId: string } } | { ok: false, reason: string }}
  */
 export function reviewForwardedPerform(payload) {
   const bytes = jsonBytes(payload);
@@ -1094,8 +1102,7 @@ export function reviewForwardedPerform(payload) {
   }
   const checked = performRequestContract.safeParse(payload);
   if (!checked.success) return { ok: false, reason: "the perform does not match the widget-perform contract" };
-  const { performId, instanceId, action, input } = checked.data;
-  return { ok: true, request: { performId, instanceId, action, input } };
+  return { ok: true, request: { instanceId: checked.data.instanceId, ...forwardedPerform(checked.data) } };
 }
 
 /**
@@ -1131,7 +1138,7 @@ export function reviewPerformReport(payload) {
  *
  * `report(performId, report)` posts to the node; its failure is the node's to time out, and nothing here retries it.
  *
- * @param {{ send: (push: { performId: string, action: string, input: Record<string, unknown> }) => boolean, report: (performId: string, report: Record<string, unknown>) => Promise<unknown>, limits?: typeof DETACHED_PERFORM_LIMITS, timers?: { setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout } }} input
+ * @param {{ send: (push: ForwardedPerform) => boolean, report: (performId: string, report: Record<string, unknown>) => Promise<unknown>, limits?: typeof DETACHED_PERFORM_LIMITS, timers?: { setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout } }} input
  */
 export function detachedPerforms(input) {
   const limits = input.limits ?? DETACHED_PERFORM_LIMITS;
@@ -1162,7 +1169,7 @@ export function detachedPerforms(input) {
       pending.set(request.performId, timer);
       let sent;
       try {
-        sent = input.send({ performId: request.performId, action: request.action, input: request.input });
+        sent = input.send(forwardedPerform(request));
       } catch {
         sent = false;
       }

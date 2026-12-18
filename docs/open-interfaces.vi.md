@@ -100,9 +100,17 @@ và không được thử lại. Route báo cáo chỉ dành cho người dùng,
 Khi chính sách thực thi muốn hỏi trước, câu trả lời là một thẻ phê duyệt của host. Khi quyết định thẻ đó tại
 `POST /conversations/{id}/approvals/{approvalId}/decide` với cùng header, lần thực hiện đã được duyệt có thể được chuyển
 cho trang này. Khi đó câu trả lời của quyết định mang `perform` (yêu cầu), và trang báo cáo theo cùng cách. Một yêu cầu
-quyết định không có header thì phê duyệt mà không gửi gì, và biên nhận nói rõ điều đó. Cùng lần thực hiện đó được yêu
-cầu lại trong lúc thẻ của nó còn chờ thì được trả `202` với `approvalRequired.approvalId` của thẻ đó và
-`alreadyWaiting: true`, không có thẻ thứ hai. Một hội thoại giữ tối đa 8 thẻ perform đang chờ
+quyết định không có header thì phê duyệt mà không gửi gì, và biên nhận nói rõ điều đó. Nếu widget, trạng thái đã lưu
+và vùng chọn đã báo cho host vẫn giữ nguyên,
+yêu cầu lặp lại khi thẻ còn chờ trả về `202` với `approvalRequired.approvalId` của thẻ đó và `alreadyWaiting: true`.
+Nếu đích thay đổi, cần yêu cầu mới. Nếu đích hiện tại không còn khớp hoặc thẻ cũ chưa có thông tin kiểm tra đích,
+host ghi nhận quyết định duyệt nhưng không trả về `perform`. Yêu cầu `perform` đã duyệt mang `approvalTarget` gồm
+`stateRevision` và mã `selectionRef` do host của frame tạo (null khi chưa báo vùng chọn). Trang phải giữ nguyên
+đối tượng này khi chuyển lệnh sang cửa sổ tách riêng. Nếu phát hiện thay đổi muộn, trang báo `refused` với
+`by: "page"` và `WIDGET_TARGET_STALE` trước khi hỏi frame. Nếu thiếu xác nhận hỗ trợ `actions.approval@1`, host trả về
+`WIDGET_TARGET_UNSUPPORTED`. Trình đọc cũ kiểm tra chặt sẽ từ chối trường mới.
+Biên nhận hướng dẫn cách thử lại.
+Một hội thoại giữ tối đa 8 thẻ perform đang chờ
 (`429 PERFORM_CARDS_WAITING`), và input dài hơn 1.200 ký tự khi viết dạng JSON bị từ chối (`413 PERFORM_INPUT_TOO_LONG`)
 vì thẻ hiện toàn bộ input.
 

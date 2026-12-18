@@ -55,6 +55,8 @@ export const JOBS_LIST_EXTENSION = "jobs.list@1";
  * Advertised in `init.extensions`, so a runtime older than it never receives a perform it cannot answer.
  */
 export const ACTIONS_PERFORM_EXTENSION = "actions.perform@1";
+/** Only an acknowledging runtime may receive a guarded action from a host approval. */
+export const ACTIONS_APPROVAL_EXTENSION = "actions.approval@1";
 /** How long the answer to one perform may be. */
 export const PERFORM_OUTPUT_MAX_CHARS = 4_000;
 
@@ -344,6 +346,11 @@ export const hostToWidgetSchema = z.discriminatedUnion("kind", [
     performId: z.string().min(1).max(128),
     action: z.string().min(1).max(64),
     input: z.record(z.string(), z.unknown()),
+    /** Only for a host-approved action. These frame-local counters carry no selection ids. */
+    approvalTarget: z.strictObject({
+      stateRevision: z.int().nonnegative(),
+      semanticSequence: z.int().nonnegative(),
+    }).optional(),
   }),
   /** The answer to one `token.request`: a token, or the host's code and sentence, such as `TOKEN_PROVIDER_UNSCOPED`. */
   z.strictObject({
@@ -369,7 +376,7 @@ export const semanticValuesSchema = z.record(
 export type SemanticValues = z.infer<typeof semanticValuesSchema>;
 
 export const widgetToHostSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("ready"), nonce: z.string().min(16).max(200) }),
+  z.strictObject({ kind: z.literal("ready"), nonce: z.string().min(16).max(200), approvalTarget: z.literal(1).optional() }),
   z.strictObject({
     kind: z.literal("state.update"),
     nonce: z.string().min(16).max(200),
@@ -407,6 +414,8 @@ export const widgetToHostSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("semantic.publish"),
+    /** A later valid publication resynchronizes the host after a rejected message. */
+    semanticSequence: z.number().int().positive().optional(),
     nonce: z.string().min(16).max(200),
     summary: z.string().min(1).max(600),
     selectedIds: z.array(z.string().min(1).max(200)).max(64),

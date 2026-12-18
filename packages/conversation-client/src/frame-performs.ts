@@ -1,6 +1,7 @@
 import {
   DETACHED_PERFORM_REPORT_MAX_BYTES,
   PAGE_PERFORM_REFUSAL_CODES,
+  widgetPerformRequestSchema,
   type WidgetPerformReport,
   type WidgetPerformRequest,
 } from "@clarkcant/contracts";
@@ -121,7 +122,7 @@ function report(outcome: FramePerformOutcome): WidgetPerformReport {
  * person is looking at. A frame that cannot be asked is refused by its own session with nothing posted.
  */
 export async function performInMountedFrame(
-  request: Pick<WidgetPerformRequest, "instanceId" | "performId" | "action" | "input">,
+  request: Pick<WidgetPerformRequest, "instanceId" | "performId" | "action" | "input" | "approvalTarget">,
 ): Promise<WidgetPerformReport> {
   const sessions = mounted.get(request.instanceId) ?? [];
   const session = sessions[sessions.length - 1];
@@ -134,7 +135,12 @@ export async function performInMountedFrame(
     };
   }
   try {
-    return report(await session.perform({ performId: request.performId, action: request.action, input: request.input }));
+    return report(await session.perform({
+      performId: request.performId,
+      action: request.action,
+      input: request.input,
+      ...(request.approvalTarget === undefined ? {} : { approvalTarget: request.approvalTarget }),
+    }));
   } catch (cause) {
     return { status: "no-answer", message: (cause instanceof Error ? cause.message : String(cause)).slice(0, 600) || "the widget did not answer" };
   }
@@ -183,20 +189,13 @@ export async function answerWidgetPerform(
 }
 
 /** A perform the desktop host pushed to the detached window: what to ask its frame, under the node's id. */
-export interface ForwardedPerform {
-  performId: string;
-  action: string;
-  input: Record<string, unknown>;
-}
-
-function readForwardedPerform(value: unknown): ForwardedPerform | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const record = value as Record<string, unknown>;
-  const input = record["input"];
-  if (typeof record["performId"] !== "string" || typeof record["action"] !== "string") return undefined;
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
-  return { performId: record["performId"], action: record["action"], input: input as Record<string, unknown> };
-}
+const forwardedPerformSchema = widgetPerformRequestSchema.pick({
+  performId: true,
+  action: true,
+  input: true,
+  approvalTarget: true,
+});
+export type ForwardedPerform = ReturnType<typeof forwardedPerformSchema.parse>;
 
 const encoder = new TextEncoder();
 
@@ -255,7 +254,21 @@ export function answerForwardedPerforms(input: {
   onPerform(listener: (push: unknown) => void): () => void;
   reportPerform(answer: { performId: string; report: WidgetPerformReport }): Promise<unknown>;
 }): () => void {
-  const answer = async (perform: ForwardedPerform): Promise<void> => {
+  const answer = async (push: unknown): Promise<void> => {
+    const parsed = forwardedPerformSchema.safeParse(push);
+    if (!parsed.success) {
+      // Never strip a malformed target and run the action as if it needed no approval.
+      if (push === null || typeof push !== "object" || !("approvalTarget" in push) || !("performId" in push)) return;
+      const id = forwardedPerformSchema.shape.performId.safeParse(push.performId);
+      if (id.success) {
+        await input.reportPerform({
+          performId: id.data,
+          report: { status: "refused", by: "page", code: "PERFORM_UNREADABLE", message: "the window could not read the approved request, so nothing was sent" },
+        });
+      }
+      return;
+    }
+    const perform = parsed.data;
     const report = fitDetachedReport(perform.performId, await performInMountedFrame({ instanceId: input.instanceId, ...perform }));
     let refusal: { code: string | undefined; refused: string } | undefined;
     try {
@@ -273,9 +286,7 @@ export function answerForwardedPerforms(input: {
     });
   };
   return input.onPerform((push) => {
-    const perform = readForwardedPerform(push);
-    if (perform === undefined) return;
     // A follow-up the host could not take either is one it answers no-answer for when its own wait ends.
-    void answer(perform).catch(() => undefined);
+    void answer(push).catch(() => undefined);
   });
 }

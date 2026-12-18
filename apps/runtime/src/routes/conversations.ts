@@ -2010,7 +2010,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     // Strict: a proposal that names actions, or anything else a frame does not own, is refused whole.
     const proposal = semanticProposalSchema.safeParse(parsed.value.proposal);
     if (!proposal.success) {
-      return fail(400, "INVALID_SCHEMA", "a semantic proposal carries a summary, and optionally selectedIds and values, and nothing else");
+      return fail(400, "INVALID_SCHEMA", "a semantic proposal carries a summary and optionally selectedIds, values and the frame host selectionRef");
     }
     recordWidgetProposal(runtime.db, { instanceId, conversationId, proposal: proposal.data, at: nowInstant() });
     return json(200, { accepted: true });

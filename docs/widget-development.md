@@ -2232,12 +2232,28 @@ press one.
 puts a host-owned approval card in the conversation, and nothing is sent until the person approves it. The card shows
 the whole input: its description carries it for the inbox and a spoken question, and the card lays it out in full. An
 input longer than 1,200 characters as JSON is refused with `PERFORM_INPUT_TOO_LONG` instead of being shown in part.
-Asking again for the same action with the same input while its card waits returns that card's approval, not a second
-card, and a conversation holds at most 8 waiting perform cards (`PERFORM_CARDS_WAITING` after that). Approving asks
+Asking again for the same action and input while the widget, saved state and published selection are unchanged
+returns the waiting card. A conversation holds at most 8 waiting perform cards (`PERFORM_CARDS_WAITING` after that). Approving asks
 the frame then, but only if the screen you approve on still shows the widget; approving from the inbox, or from a page
 without the widget, is answered "approved, not performed", with nothing sent. The approval re-checks the card's payload
-against the decided digest (which covers the conversation, the widget, the binding, the action and the input), the
-binding, the input, the policy and the ledger. Neither the widget nor the model can approve.
+against the decided digest, the binding, the input, the policy and the ledger. The digest covers the conversation,
+widget, binding, action, input and a `targetDigest` covering the instance revision, saved state revision, all selected
+ids and the frame host's random `selectionRef`. The host renews the reference when the selection changes or the
+frame remounts. The card stores neither that reference nor additional selection ids. If the target has changed or an
+older card lacks this check, the node records the decision without sending the action. Check the selection and ask
+again. Reopen a widget that published selected ids from an older page without a reference. Only the person can approve.
+
+The host offers `actions.approval@1` alongside `actions.perform@1` in `init.extensions`. Only when offered, a
+supporting SDK replies with `approvalTarget: 1` in `ready` and includes `semanticSequence` in its publications.
+This keeps ordinary actions and publications compatible with older peers. Without that acknowledgement the host
+refuses an approved action before posting it (`WIDGET_TARGET_UNSUPPORTED`). Update the bundled SDK and reopen
+the widget before requesting a new card.
+
+An approved request includes `approvalTarget` so the frame host can check the reference and state before dispatch,
+even if the new selection has yet to reach the node. The SDK counts its semantic publications on this mount.
+The host sends the last accepted `semanticSequence` and the state revision back in `action.perform`. A later
+publication, changed state or pending write can stop the call before the handler runs. The widget must publish
+selection changes promptly and check its own target again before applying a change after an asynchronous wait.
 
 **The frame does it.** The node sends a versioned `widget-perform` event (`v: 1`) only to a caller that said it can run
 one:
@@ -2435,7 +2451,7 @@ one dialog open at a time. A widget gets the same answers and the same refusal c
 Clark's performs (`offeredActions`) reach a detached window too
 ([#617](https://github.com/digitopvn/clarkcant/issues/617)). The conversation's page hands the perform to the host
 (`desktop:forwardWidgetPerform`), and only for the instance the window shows. The host pushes the window the perform's
-id, action and input (`detached:perform`), the window asks its frame the same way the conversation would, and it
+id, action, input and any `approvalTarget` (`detached:perform`). The window asks its frame as the conversation would and
 answers through `detached:perform.report` with the id and the widget's report. The host posts that report to the node
 (`POST /app-intents/widget-perform/:performId`) with its own token, so the window never holds one. The host refuses:
 

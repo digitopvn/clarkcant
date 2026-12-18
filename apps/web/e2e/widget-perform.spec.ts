@@ -191,6 +191,140 @@ test("under Ask, Clark's perform waits on the host's card: refused, nothing chan
   }
 });
 
+async function checkStaleFormat(page: Page, request: APIRequestContext, change: "published" | "in-flight" | "saved"): Promise<void> {
+  test.setTimeout(180_000);
+  await install(request, SPREADSHEET.packageId, SPREADSHEET.digest);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const frame = await placeAndOpen(page, SPREADSHEET.widgetId, "#root[data-widget-ready='true']");
+  const cell = (name: string) => frame.locator(`.cell[data-cell='${name}']`);
+  await typeCell(page, frame, "B2", "0.25");
+  await typeCell(page, frame, "C3", "0.5");
+
+  // Cursor moves publish a selection without editing the sheet. The node must hold the
+  // exact range before it issues or checks a card, even on a fast browser.
+  const instanceId = await page.locator("[data-pin-live] [data-widget-frame]").getAttribute("data-widget-frame");
+  const waitForSelection = (range: string) =>
+    page.waitForResponse((response) => {
+      const sent = response.request();
+      const url = new URL(sent.url());
+      if (sent.method() !== "POST" || url.origin !== GATEWAY || !url.pathname.endsWith(`/widgets/${instanceId}/semantic`)) return false;
+      const { proposal } = sent.postDataJSON() as { proposal: { selectedIds?: string[] } };
+      return proposal.selectedIds?.length === 1 && proposal.selectedIds[0] === range && response.ok();
+    });
+  const selectRange = async (from: string, to: string) => {
+    const range = `${from}:${to}`;
+    const published = waitForSelection(range);
+    await cell(from).click();
+    await cell(to).click({ modifiers: ["Shift"] });
+    await expect(frame.locator("[data-sheet-address]")).toHaveText(`${to} · ${range}`);
+    return (await published).url();
+  };
+  const readSheet = async (semanticUrl: string) => {
+    const live = await request.get(semanticUrl.replace(/\/semantic$/u, "/live"), { headers: headers() });
+    expect(live.ok()).toBe(true);
+    const sheet = (await live.json()) as { revision: number; stateRevision: number; state: { edits: Record<string, string> } };
+    expect(sheet.revision).toEqual(expect.any(Number));
+    return sheet;
+  };
+
+  const previous = await storedPolicy(request);
+  try {
+    await writePolicy(request, { ...previous, rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const semanticUrl = await selectRange("B2", "B3");
+    const before = await readSheet(semanticUrl);
+    await say(page, "format this as a percentage");
+    const approve = page.locator("[data-host-card='approval'] [data-approve]");
+    await expect(approve).toBeEnabled({ timeout: 30_000 });
+    const original = await approve.getAttribute("data-approve");
+
+    if (change === "in-flight") {
+      // The node still holds B2:B3 when it returns the perform. The page knows the frame now shows C3.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      await page.route(semanticUrl, async (route) => {
+        await held;
+        await route.continue();
+      }, { times: 1 });
+      try {
+        const sent = page.waitForRequest(semanticUrl);
+        await cell("C3").click();
+        await expect(frame.locator("[data-sheet-address]")).toHaveText("C3");
+        const selection = await sent;
+        expect(selection.method()).toBe("POST");
+        expect(selection.postDataJSON()).toMatchObject({ proposal: { selectedIds: ["C3"] } });
+        const reported = page.waitForResponse((response) =>
+          response.url().startsWith(`${GATEWAY}/app-intents/widget-perform/`) && response.request().method() === "POST",
+        );
+        await approve.click();
+        const report = await reported;
+        expect(report.ok()).toBe(true);
+        expect(report.request().postDataJSON()).toMatchObject({ status: "refused" });
+      } finally {
+        release();
+      }
+      await selectRange("C2", "C3");
+    } else {
+      if (change === "saved") {
+        // Blur commits an ordinary edit without moving the cursor or changing the range.
+        const saved = page.waitForResponse((response) =>
+          response.url() === semanticUrl.replace(/\/semantic$/u, "/state") && response.request().method() === "POST",
+        );
+        const published = waitForSelection("B2:B3");
+        await frame.getByRole("grid").press("F2");
+        const editor = frame.locator("[data-sheet-editor]");
+        await editor.fill("0.75");
+        await editor.blur();
+        expect((await saved).ok()).toBe(true);
+        await published;
+        await expect(frame.locator("[data-sheet-address]")).toHaveText("B3 · B2:B3");
+        const after = await readSheet(semanticUrl);
+        expect(after.stateRevision).toBeGreaterThan(before.stateRevision);
+        expect(after.state.edits["B3"]).toBe("0.75");
+      } else {
+        expect((await readSheet(await selectRange("C2", "C3"))).revision).toBe(before.revision);
+      }
+      const decision = page.waitForResponse((response) =>
+        response.url().endsWith(`/approvals/${original}/decide`) && response.request().method() === "POST",
+      );
+      await approve.click();
+      const answer = await decision;
+      expect(answer.ok()).toBe(true);
+      expect(await answer.json()).not.toHaveProperty("perform");
+      const stale = /vùng chọn ban đầu\. Không có gì được gửi\. Hãy kiểm tra vùng chọn|original widget and selection\. Nothing was sent\. Check the selection/u;
+      await expect(page.getByText(stale)).toBeVisible();
+    }
+    await expect(approve).toHaveCount(0);
+    await expect(cell("B2")).toHaveText("0.25");
+    await expect(cell("C3")).toHaveText("0.5");
+    if (change === "saved") await expect(cell("B3")).toHaveText("0.75");
+
+    await say(page, "format this as a percentage");
+    await expect(approve).toBeEnabled({ timeout: 30_000 });
+    expect(await approve.getAttribute("data-approve")).not.toBe(original);
+    await approve.click();
+    await expect(page.getByText(/Đã duyệt: widget đã thực hiện|Approved: the widget performed/u)).toBeVisible({ timeout: 20_000 });
+    const range = change === "saved" ? "B2:B3" : "C2:C3";
+    await expect(frame.locator("[data-sheet-status]")).toHaveText(`Clark đã định dạng ${range} thành phần trăm.`);
+    await expect(cell("B2")).toHaveText(change === "saved" ? "25%" : "0.25");
+    await expect(cell("C3")).toHaveText(change === "saved" ? "0.5" : "50%");
+    if (change === "saved") await expect(cell("B3")).toHaveText("75%");
+  } finally {
+    await writePolicy(request, previous);
+  }
+}
+
+test("approving after a selection change formats neither range until a fresh request is approved", async ({ page, request }) => {
+  await checkStaleFormat(page, request, "published");
+});
+
+test("approving while a selection change is in flight cannot format the new selection", async ({ page, request }) => {
+  await checkStaleFormat(page, request, "in-flight");
+});
+
+test("approving after a saved cell edit cannot format the same range without a fresh request", async ({ page, request }) => {
+  await checkStaleFormat(page, request, "saved");
+});
+
 /**
  * The same request said out loud while the sheet is focused: "format this as a percentage", which names none of the
  * sheet's labels (its action's label is "Định dạng vùng đang chọn"). The voice session hands the sentence to Clark's
