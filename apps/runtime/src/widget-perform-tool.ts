@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { ModelTurnEvent } from "@clarkcant/core";
+import type { ModelTurnEvent, ModelTurnInput } from "@clarkcant/core";
 import { principalIdSchema, type TurnOrigin, type WidgetDefinition } from "@clarkcant/contracts";
 import {
   activeGenerations,
@@ -130,6 +130,7 @@ export interface PerformWidgetActionToolDeps {
   /** The live turn's event sink, read at call time; absent, no page is streaming this turn and nothing can be asked. */
   onEvent: () => ((event: ModelTurnEvent) => void) | undefined;
   channel: () => "voice" | "chat";
+  widgetTarget?: () => ModelTurnInput["widgetTarget"];
   /** Who asked for the turn, read at call time like `channel`, and handed to the execution policy. Absent is the person. */
   origin?: () => TurnOrigin | undefined;
 }
@@ -297,7 +298,13 @@ export function createPerformWidgetActionTool(deps: PerformWidgetActionToolDeps)
       const action = typeof params.action === "string" ? params.action : "";
       if (!(PERFORM_ACTIONS as readonly string[]).includes(action)) return { text: `"${action}" is not an action here; use list or perform.` };
       const services = deps.services();
-      const offered = conversationOfferedActions(services, deps.conversationId);
+      // A model can remember a binding even if the host withheld stale focus data from this prompt.
+      const focus = deps.widgetTarget?.();
+      if (focus && !focus.current()) {
+        return { text: "The focused widget or selection changed. Ask the person to reselect and repeat the request. Nothing was performed." };
+      }
+      const offered = conversationOfferedActions(services, deps.conversationId)
+        .filter((entry) => !focus || entry.instanceId === focus.instanceId);
       if (action === "list") return { text: describeOffered(offered) };
       const actionBindingId = typeof params.actionBindingId === "string" ? params.actionBindingId.trim() : "";
       const target = offered.find((entry) => entry.actionBindingId === actionBindingId);

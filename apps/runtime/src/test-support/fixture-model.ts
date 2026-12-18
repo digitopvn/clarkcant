@@ -13,6 +13,7 @@ import {
 import {
   HOST_API_VERSION,
   type ConductorDeps,
+  type ModelTurnInput,
   type ConductorEmit,
   type CoordinationDeps,
   advanceResolving,
@@ -396,6 +397,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     note?: string;
     data?: string;
     dataAtStart?: () => string | undefined;
+    widgetTarget?: ModelTurnInput["widgetTarget"];
     origin?: TurnOrigin;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
     locale?: AppIntentLocale;
@@ -2239,6 +2241,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       }
       const tool = createPerformWidgetActionTool({
         services: deps.services,
+        widgetTarget: () => input.widgetTarget,
         conversationId: input.conversationId,
         onEvent: () => input.emit,
         channel: () => input.channel ?? "chat",

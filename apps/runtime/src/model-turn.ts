@@ -439,6 +439,7 @@ interface Turn {
   plannedTools: readonly string[] | undefined;
   imageScope: ImageToolScope | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
+  widgetTarget: ModelTurnInput["widgetTarget"];
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
@@ -1222,6 +1223,7 @@ export async function createModelTurn(options: {
     onEvent: () => ((event: ModelTurnEvent) => void) | undefined;
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
+    widgetTarget: () => ModelTurnInput["widgetTarget"];
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
     /** The inbound message, distinct from the reply. A queued request owns its own selection. */
@@ -1423,6 +1425,7 @@ export async function createModelTurn(options: {
       conversationId: turn.conversationId,
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
+      widgetTarget: () => turn.widgetTarget,
       messageId: () => turn.messageId,
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
@@ -1984,6 +1987,7 @@ export async function createModelTurn(options: {
       plannedTools: undefined,
       imageScope: undefined,
       projectTimer: undefined,
+      widgetTarget: undefined,
       commandLimit: { forbidden: false },
       projectLookups: { unresolved: 0, lookupOnly: false },
       toolsUsed: new Set(),
@@ -2461,6 +2465,7 @@ export async function createModelTurn(options: {
           done = true;
           turn.inFlight = false;
           turn.streaming = false;
+          turn.widgetTarget = undefined;
           resolve();
         };
       });
@@ -2546,7 +2551,7 @@ export async function createModelTurn(options: {
      */
     const steerable =
       !projectLookups.lookupOnly && projectLookups.unresolved === 0 &&
-      !input.projectTimer && (input.note ?? "") === "" &&
+      !input.projectTimer && !input.widgetTarget && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
       input.attached !== true &&
@@ -2608,6 +2613,7 @@ export async function createModelTurn(options: {
       turn.commandLimit = commandLimit;
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
+      turn.widgetTarget = input.widgetTarget;
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;
       turn.toolSequence = 0;

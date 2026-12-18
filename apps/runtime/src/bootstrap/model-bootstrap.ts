@@ -646,6 +646,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           perform: {
             services: deps.services,
             conversationId: turn.conversationId,
+            widgetTarget: turn.widgetTarget,
             onEvent: turn.onEvent,
             channel: turn.channel,
             origin: turn.origin,

@@ -186,6 +186,34 @@ function placeSheet(
   return { instanceId: instance.instanceId, bindingId: binding?.actionBindingId ?? "" };
 }
 
+function selectSheetRange(instanceId: string, range: string): void {
+  // The frame can select more cells than fit in the bounded voice summary.
+  const firstTwenty = Array.from({ length: 20 }, (_, i) => `C${String(i + 1)}`);
+  recordWidgetProposal(services.runtime.db, {
+    instanceId,
+    conversationId,
+    proposal: { summary: "Spreadsheet", selectedIds: [...firstTwenty, range] },
+    at: AT,
+  });
+}
+
+/** A new package generation can offer the same label under the same binding id. */
+function replaceSheetBinding(placed: { instanceId: string; bindingId: string }): void {
+  const original = getActionBinding(services.conductor, placed.bindingId);
+  if (!original) throw new Error("the sheet should have a format binding");
+  const compiled = compileWidgetAction(bindingDeps(), {
+    definitionRef: REF,
+    label: original.label,
+    action: { kind: "perform", action: "format" },
+    offeredActions: DEFINITION.offeredActions ?? [],
+    widgetGeneration: "gen_sheet_next",
+  });
+  if (!compiled.ok) throw new Error(compiled.message);
+  const replacement = { ...compiled.bindTo(placed.instanceId), actionBindingId: placed.bindingId };
+  expect(replacement.bindingDigest).not.toBe(original.bindingDigest);
+  saveActionBinding(services.conductor, replacement);
+}
+
 async function perform(
   placed: { instanceId: string; bindingId: string },
   input: Record<string, unknown>,
@@ -779,6 +807,49 @@ describe("the perform_widget_action tool", () => {
     expect(effects()).toHaveLength(0);
   });
 
+  it("does not carry a spoken target into a later typed turn using the same tool", async () => {
+    const focused = placeSheet();
+    const other = placeSheet();
+    let focusedId = focused.instanceId;
+    let turn: Pick<ModelTurnInput, "channel" | "widgetTarget"> = {
+      channel: "voice",
+      widgetTarget: { instanceId: focused.instanceId, current: () => focusedId === focused.instanceId },
+    };
+    const sent: WidgetPerformRequest[] = [];
+    const tool = createPerformWidgetActionTool({
+      services: () => services,
+      conversationId,
+      channel: () => turn.channel ?? "chat",
+      widgetTarget: () => turn.widgetTarget,
+      onEvent: () => (event) => {
+        if (event.type !== "widget-perform") return;
+        sent.push(event.request);
+        services.widgetPerforms.expect(event.request.performId);
+        services.widgetPerforms.settle(event.request.performId, { status: "done" });
+      },
+    });
+    const spokenList = await tool.execute({ action: "list" });
+    expect(spokenList.text).toContain(focused.bindingId);
+    expect(spokenList.text).not.toContain(other.bindingId);
+
+    const request = { action: "perform", actionBindingId: other.bindingId, input: { format: "percent" } };
+    expect((await tool.execute(request)).text).toContain("Nothing was performed.");
+    expect(sent).toEqual([]);
+    expect(effects()).toEqual([]);
+
+    focusedId = other.instanceId;
+    const staleList = await tool.execute({ action: "list" });
+    expect(staleList.text).not.toContain(focused.bindingId);
+    expect(staleList.text).not.toContain(other.bindingId);
+
+    turn = { channel: "chat" };
+    const typedList = await tool.execute({ action: "list" });
+    expect(typedList.text).toContain(focused.bindingId);
+    expect(typedList.text).toContain(other.bindingId);
+    expect((await tool.execute(request)).text).toContain("Done");
+    expect(sent).toEqual([expect.objectContaining({ instanceId: other.instanceId, actionBindingId: other.bindingId })]);
+  });
+
   it("learns at once that nobody can ask a frame when the stream's caller never said it can run a perform", async () => {
     const placed = placeSheet();
     // What the stream route does for a caller without the perform header: the event is not sent and nothing expected.
@@ -1133,34 +1204,13 @@ describe("pressing a widget and answering its confirmation or approval card out 
     const { provider, performs, waitFor, focus } = voice;
     const label = "Định dạng vùng đang chọn";
     const revision = getInstance(services.conductor, original.instanceId)?.revision;
-    // The frame can select more cells than fit in the bounded voice summary.
-    const firstTwenty = Array.from({ length: 20 }, (_, i) => `C${String(i + 1)}`);
-    const select = (range: string) => recordWidgetProposal(services.runtime.db, {
-      instanceId: original.instanceId,
-      conversationId,
-      proposal: { summary: "Spreadsheet", selectedIds: [...firstTwenty, range] },
-      at: AT,
-    });
-    if (change === "selection") select("A1");
+    if (change === "selection") selectSheetRange(original.instanceId, "A1");
 
     provider.fragment(label, false);
     if (change === "focus") await focus(current.instanceId);
     if (change === "data") bumpRevision(services.conductor, current.instanceId, "data");
-    if (change === "selection") select("B2:C3");
-    if (change === "binding") {
-      // A new package generation can offer the same label under the same binding id.
-      const compiled = compileWidgetAction(bindingDeps(), {
-        definitionRef: REF,
-        label,
-        action: { kind: "perform", action: "format" },
-        offeredActions: DEFINITION.offeredActions ?? [],
-        widgetGeneration: "gen_sheet_next",
-      });
-      if (!compiled.ok) throw new Error(compiled.message);
-      const replacement = { ...compiled.bindTo(original.instanceId), actionBindingId: original.bindingId };
-      expect(replacement.bindingDigest).not.toBe(getActionBinding(services.conductor, original.bindingId)?.bindingDigest);
-      saveActionBinding(services.conductor, replacement);
-    }
+    if (change === "selection") selectSheetRange(original.instanceId, "B2:C3");
+    if (change === "binding") replaceSheetBinding(original);
     if (change === "selection" || change === "binding") {
       expect(getInstance(services.conductor, original.instanceId)?.revision).toBe(revision);
     }
@@ -1858,15 +1908,22 @@ describe("a spoken sentence that names none of the focused widget's offered acti
    * The node's voice wiring on a real socket, with only the provider and the model replaced.
    *
    * The model stands in for a provider's tool call: when its turn starts it reads the turn's data — `data`, then what is
-   * read at the start, as the model runner joins them — takes the binding id from there, and calls the real
-   * `perform_widget_action` tool with the turn's own event sink, channel and origin, exactly as the model runner wires
+   * read at the start, as the model runner joins them — takes a binding id from there or remembers one, and calls the real
+   * `perform_widget_action` tool with the turn's own event sink, channel, target and origin, exactly as the model runner wires
    * it. Everything after that — the policy, the card, the frame request on the socket — is the node's own.
    *
    * `beforeStart` runs before the turn reads its start-time data, standing in for the wait behind a running turn.
    */
   async function session(
     placed: { instanceId: string } | undefined,
-    options: { performs?: boolean; agent?: boolean; locale?: "vi" | "en"; beforeStart?: () => Promise<void>; onTurn?: (turn: ReceivedTurn) => void } = {},
+    options: {
+      performs?: boolean;
+      agent?: boolean;
+      locale?: "vi" | "en";
+      beforeStart?: () => void | Promise<void>;
+      onTurn?: (turn: ReceivedTurn) => void | Promise<void>;
+      remembered?: { actionBindingId: string; instanceId?: string };
+    } = {},
   ) {
     const provider = new SilentProvider();
     const turns: ReceivedTurn[] = [];
@@ -1878,9 +1935,10 @@ describe("a spoken sentence that names none of the focused widget's offered acti
           await options.beforeStart?.();
           const data = [input.data ?? "", input.dataAtStart?.() ?? ""].filter((part) => part !== "").join("\n\n");
           turns.push({ input, data });
-          options.onTurn?.({ input, data });
+          await options.onTurn?.({ input, data });
           const bindingId = new RegExp(`${OFFERED_BINDING_KEY}(\\S+),`, "u").exec(data)?.[1];
-          if (bindingId === undefined) {
+          const target = options.remembered ?? (bindingId === undefined ? undefined : { actionBindingId: bindingId });
+          if (target === undefined) {
             return { text: "Không có gì để làm.", segments: [{ kind: "text" as const, text: "Không có gì để làm." }], provider: "test", model: "test", elapsedMs: 1 };
           }
           const tool = createPerformWidgetActionTool({
@@ -1889,8 +1947,9 @@ describe("a spoken sentence that names none of the focused widget's offered acti
             onEvent: () => input.onEvent,
             channel: () => input.channel ?? "chat",
             origin: () => input.origin,
+            widgetTarget: () => input.widgetTarget,
           });
-          const result = (await tool.execute({ action: "perform", actionBindingId: bindingId, input: { format: "percent" } })) as {
+          const result = (await tool.execute({ action: "perform", ...target, input: { format: "percent" } })) as {
             text: string;
             hostCard?: Record<string, unknown>;
           };
@@ -1962,7 +2021,7 @@ describe("a spoken sentence that names none of the focused widget's offered acti
     await waitFor((frame) => frame["type"] === "ready", "ready");
     const focus = (instanceId: string | undefined) => focusWidget(ws, instanceId);
     if (placed !== undefined) await focus(placed.instanceId);
-    const assistantSaid = (part: string) => (frame: Record<string, unknown>) =>
+    const assistantSaid = (part = "") => (frame: Record<string, unknown>) =>
       frame["type"] === "transcript" && frame["role"] === "assistant" && frame["final"] === true && String(frame["text"]).includes(part);
     return { provider, frames, performs, turns, waitFor, assistantSaid, focus, ws };
   }
@@ -1999,6 +2058,51 @@ describe("a spoken sentence that names none of the focused widget's offered acti
       expect.objectContaining({ instanceId: placed.instanceId, actionBindingId: placed.bindingId, action: "format", input: { format: "percent" } }),
     ]);
     expect(effects()).toEqual([expect.objectContaining({ capability_ref: `widget:${DEFINITION.id}#format`, state: "confirmed" })]);
+  });
+
+  async function expectRefusedBinding({ provider, waitFor, assistantSaid, frames, performs, turns }: Awaited<ReturnType<typeof session>>) {
+    provider.hear(SENTENCE);
+    await waitFor(assistantSaid(), "the tool's answer");
+    expect(turns).toHaveLength(1);
+    expect(performs).toEqual([]);
+    expect(cardsOf()).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(rows("SELECT approval_id FROM approvals")).toEqual([]);
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
+    expect(frames.some(assistantSaid("Nothing was performed."))).toBe(true);
+  }
+
+  it.each(["before start", "focus", "selection", "revision", "binding"] as const)("refuses a remembered binding after a change to the spoken target (%s)", async (change) => {
+    const placed = placeSheet();
+    const other = change === "focus" ? placeSheet() : undefined;
+    if (change === "selection") selectSheetRange(placed.instanceId, "A1");
+    const voice = await session(placed, {
+      remembered: { actionBindingId: placed.bindingId },
+      beforeStart: () => {
+        if (change === "before start") bumpRevision(services.conductor, placed.instanceId, "data");
+      },
+      onTurn: async (): Promise<void> => {
+        if (other) await voice.focus(other.instanceId);
+        if (change === "revision") bumpRevision(services.conductor, placed.instanceId, "data");
+        if (change === "selection") selectSheetRange(placed.instanceId, "B2:C3");
+        if (change === "binding") replaceSheetBinding(placed);
+      },
+    });
+    await expectRefusedBinding(voice);
+    if (change === "before start") expect(voice.turns[0]?.data).toBe("");
+    else expect(voice.turns[0]?.data).toContain(placed.bindingId);
+  });
+
+  it.each(["omitted", "explicit"] as const)("refuses a remembered binding on another sheet with an %s instance id", async (id) => {
+    const placed = placeSheet();
+    const other = placeSheet();
+    if (id === "explicit") setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const voice = await session(placed, {
+      remembered: { actionBindingId: other.bindingId, ...(id === "explicit" ? { instanceId: other.instanceId } : {}) },
+    });
+    await expectRefusedBinding(voice);
+    expect(voice.turns[0]?.data).toContain(placed.bindingId);
+    expect(voice.turns[0]?.data).not.toContain(other.bindingId);
   });
 
   it("puts the policy's host card in the conversation, sends nothing, and runs it once on a spoken yes", async () => {
