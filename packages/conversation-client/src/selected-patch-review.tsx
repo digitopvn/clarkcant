@@ -15,7 +15,7 @@ export interface PatchReviewActions {
 
 type WorkState = NonNullable<Awaited<ReturnType<PatchReviewActions["read"]>>>;
 type Status = SelectedPatchReviewResponse["status"] | "idle" | "sending" | "unknown" | "reported" |
-  "stopping" | "requested" | "dequeued" | "already-ended" | "stopFailed" | "unconfirmed" | WorkState;
+  "stopping" | "requested" | "dequeued" | "already-ended" | "stopFailed" | "unconfirmed" | "checking" | WorkState;
 type Revision = Pick<GitObservationBinding, "headSha" | "digest">;
 type Attempt = { status: Status; workId?: string; revision?: Revision };
 
@@ -23,7 +23,7 @@ const PHASE = {
   idle: undefined, sending: "loading", unknown: "partial", changed: "partial", unavailable: "unavailable",
   busy: "unavailable", running: "pending", queued: "pending", reported: "partial", stopping: "loading",
   requested: "pending", stopped: "cancelled", dequeued: "cancelled", "already-ended": "partial", stopFailed: "error",
-  done: "partial", failed: "error", interrupted: "partial", unconfirmed: "partial",
+  done: "partial", failed: "error", interrupted: "partial", unconfirmed: "partial", checking: "loading",
 } as const;
 
 function ended(status: Status) {
@@ -78,7 +78,8 @@ export function usePatchReview(
     setState({ ...state, status: "reported" });
   }
   const { status, previous, showStop } = reviewForPreview(state, displayed, uncertain);
-  const canStop = status === "queued" || status === "running" || status === "stopFailed" || status === "unconfirmed";
+  const canStop = status === "queued" || status === "running" || status === "stopFailed" ||
+    status === "unconfirmed" || status === "checking";
   const watching = showStop && status !== "stopping" && status !== "unconfirmed" ? workId : undefined;
   // Timeline changes recreate the actions. Keep a single bounded poll for this work ID across those renders.
   const read = useEffectEvent((id: string, signal: AbortSignal) => actions?.read(id, signal) ?? Promise.resolve(undefined));
@@ -128,6 +129,8 @@ export function usePatchReview(
 
   return {
     status, previous, canStop, showStop, start, stop,
+    check: () => setState((current) => current.status === "unconfirmed" && current.workId
+      ? { ...current, status: "checking" } : current),
     clearRefusal: () => setState((current) =>
       current.status === "changed" || current.status === "busy" || current.status === "unavailable"
         ? { status: "idle" } : current),
@@ -152,6 +155,11 @@ export function PatchReviewRequest({ controls, canReview, t }: {
           {t(ended(status) ? "blocks.patchReview.again" : "blocks.patchReview.request")}
         </button>
       </>}
+      {(status === "unconfirmed" || status === "checking") && (
+        <button type="button" className="cc-action" aria-disabled={status === "checking"} onClick={controls.check}>
+          {t("blocks.patchReview.check")}
+        </button>
+      )}
       {(controls.showStop || stopFocused) && (
         <button type="button" className="cc-action" data-patch-review-stop="true"
           onFocus={() => setStopFocused(true)} onBlur={() => setStopFocused(false)}

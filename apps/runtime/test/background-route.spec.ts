@@ -3,8 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { nowInstant } from "@clarkcant/contracts";
+import { createConversation, getWorkRun, recordWorkRun, type WorkRunRecord } from "@clarkcant/storage";
+
+import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createWorkJournal } from "../src/work-journal.ts";
 import { configureNodeWork, createWorkSupervisor, nodeWork, type WorkSupervisor } from "../src/work-supervisor.ts";
 
 /**
@@ -111,6 +116,80 @@ describe("what is running, and stopping one piece of it", () => {
     const work = response.body.work as { workId: string }[];
     expect(work.map((entry) => entry.workId)).toEqual([mine]);
     expect(JSON.stringify(response.body)).not.toMatch(/"pid"|"cwd"/);
+  });
+
+  it("returns an interrupted review after restart only for its exact conversation and finished work id", async () => {
+    const { db, identity } = services.runtime;
+    const conversationId = "conv_review";
+    const startedAt = nowInstant();
+    createConversation(db, { conversationId, homeNodeId: identity.nodeId, at: startedAt });
+    const review = { workId: "bg-review", kind: "background" as const, conversationId, title: "Review selected change", startedAt };
+    createWorkJournal({ db, nodeId: identity.nodeId }).opened({
+      ...review, state: "running", effectful: false, attempt: 0,
+    });
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: dir, label: "test node" });
+    deps = { ...deps, services };
+    expect(recoverNodeTasks(services, services.conductor.newId("boot"))).toMatchObject({ interrupted: 1, rerun: 0 });
+    const endedAt = getWorkRun(services.runtime.db, review.workId)?.endedAt;
+    expect(endedAt).toBeDefined();
+
+    const query = { conversationId, includeFinished: "1", finishedWorkId: review.workId };
+    for (const missing of [
+      { conversationId, includeFinished: "1" },
+      { conversationId, finishedWorkId: review.workId },
+      { includeFinished: "1", finishedWorkId: review.workId },
+      { ...query, conversationId: "conv_other" },
+      { ...query, finishedWorkId: "bg-other" },
+    ] as const) {
+      expect((await call("GET", "/work", missing)).body.work).toEqual([]);
+    }
+    const active = held(conversationId);
+    const response = await call("GET", "/work", query);
+    expect(response.body.work).toEqual([
+      expect.objectContaining({ workId: active, state: "running" }),
+      { ...review, state: "interrupted", endedAt },
+    ]);
+    await nodeWork().drain(1_000);
+  });
+
+  it("adds only a local, ended background receipt and keeps the journal's private fields out of the list", async () => {
+    const { db, identity } = services.runtime;
+    const query = { conversationId: "c1", includeFinished: "1", finishedWorkId: "bg-receipt" };
+    const receipt = {
+      workId: query.finishedWorkId, kind: "background", conversationId: query.conversationId,
+      title: "Previous work", startedAt: nowInstant(), state: "done", endedAt: nowInstant(),
+    } as const;
+    const run: WorkRunRecord = {
+      ...receipt, nodeId: identity.nodeId, nodeBootId: "old", attempt: 0, effectful: false, requestText: "private request",
+    };
+    recordWorkRun(db, run);
+    expect((await call("GET", "/work", query)).body.work).toEqual([receipt]);
+    for (const override of [
+      { nodeId: "other-node" }, { kind: "command" }, { kind: "task" }, { state: "running" }, { state: "queued" },
+    ] as const) {
+      const workId = services.conductor.newId("work");
+      recordWorkRun(db, { ...run, ...override, workId });
+      expect((await call("GET", "/work", { ...query, finishedWorkId: workId })).body.work).toEqual([]);
+    }
+    delete run.endedAt;
+    recordWorkRun(db, run);
+    expect((await call("GET", "/work", query)).body.work).toEqual([]);
+  });
+
+  it("keeps a finished item already listed by the supervisor exactly once", async () => {
+    const { db, identity } = services.runtime;
+    const journal = createWorkJournal({ db, nodeId: identity.nodeId });
+    configureNodeWork(createWorkSupervisor({ backgroundLimit: () => 1, journal }));
+    held("c1");
+    const finishedWorkId = held("c1");
+    expect(nodeWork().cancel(finishedWorkId)).toBe("dequeued");
+    expect(getWorkRun(db, finishedWorkId)?.state).toBe("stopped");
+    const query = { conversationId: "c1", includeFinished: "1" };
+    const listed = await call("GET", "/work", query);
+    expect(listed.body.work).toContainEqual(expect.objectContaining({ workId: finishedWorkId, state: "stopped" }));
+    expect(await call("GET", "/work", { ...query, finishedWorkId })).toEqual(listed);
+    await nodeWork().drain(1_000);
   });
 
   it("distinguishes a signal from removing a queued request and rejects an unknown id", async () => {

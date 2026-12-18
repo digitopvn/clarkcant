@@ -360,7 +360,10 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(receipt("stopped")).toContain("The review stopped.");
     expect(receipt("already-ended")).toContain("had already ended");
     expect(receipt("stopFailed")).toContain("Couldn’t confirm the stop request");
-    for (const status of ["unknown", "unconfirmed", "requested", "running"] as const) {
+    expect(receipt("unconfirmed")).toContain('aria-disabled="false">Check review status</button>');
+    expect(receipt("checking")).toContain('aria-disabled="true">Check review status</button>');
+    expect(receipt("unknown")).not.toContain("Check review status");
+    for (const status of ["unknown", "unconfirmed", "checking", "requested", "running"] as const) {
       expect(receipt(status)).toContain('aria-disabled="true">Review this patch</button>');
     }
     for (const status of ["done", "failed", "interrupted", "reported", "stopped", "dequeued", "already-ended"] as const) {
@@ -396,7 +399,7 @@ describe("inspecting the selected file against its admitted base", () => {
     try {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(states).toEqual(["running"]);
-      expect(requests[0]!.url).toBe("http://127.0.0.1:8765/work?includeFinished=1&conversationId=conv_one");
+      expect(requests[0]!.url).toBe("http://127.0.0.1:8765/work?includeFinished=1&conversationId=conv_one&finishedWorkId=work_review");
       expect(requests[0]!.method).toBe("GET");
       expect(requests[0]!.cache).toBe("no-store");
       expect(requests[0]!.redirect).toBe("error");
@@ -418,7 +421,8 @@ describe("inspecting the selected file against its admitted base", () => {
       expect(await session({ work }).client.backgroundWorkState(binding.conversationId, entry.workId, new AbortController().signal)).toBeUndefined();
     }
     vi.useFakeTimers();
-    const { draw, requests } = session({ work: [] });
+    const recovered: (typeof entry)[] = [];
+    const { draw, requests } = session({ work: recovered });
     const states: string[] = [];
     const stop = watchPatchReview(entry.workId, draw(completed).action!.review!.read, (status) => states.push(status));
     try {
@@ -427,6 +431,16 @@ describe("inspecting the selected file against its admitted base", () => {
       expect(requests).toHaveLength(3);
       stop();
       expect(requests[0]!.signal.aborted).toBe(true);
+      recovered.push({ ...entry, state: "interrupted" });
+      const recheck = watchPatchReview(entry.workId, draw(completed).action!.review!.read, (status) => states.push(status));
+      try {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(states).toEqual(["unconfirmed", "interrupted"]);
+        expect(requests).toHaveLength(4);
+        expect(requests.every((request) => request.method === "GET" && request.url === requests[0]!.url)).toBe(true);
+      } finally {
+        recheck();
+      }
     } finally {
       stop();
       vi.useRealTimers();

@@ -3269,7 +3269,7 @@ export class GatewayClient {
     conversationId: string, workId: string, signal: AbortSignal,
   ): Promise<TerminalOverview["background"][number]["status"] | undefined> {
     if (!this.hasToken || !conversationId || !workId) return;
-    const path = `/work?includeFinished=1&conversationId=${encodeURIComponent(conversationId)}`;
+    const path = `/work?includeFinished=1&conversationId=${encodeURIComponent(conversationId)}&finishedWorkId=${encodeURIComponent(workId)}`;
     const body = await this.#call<{ work?: unknown }>("GET", path, undefined, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     });

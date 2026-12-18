@@ -926,6 +926,23 @@ export class RealPiAdapter implements PiAdapter {
     const sessionId = session.sessionId ?? `pi-session-${this.#counter}`;
     const listeners = new Set<(event: WorkerEvent) => void>();
 
+    if (textOnly) {
+      // Even with no tools, Pi would send an unknown-tool result back for another answer.
+      // Keep its turn bookkeeping, then end the loop before that second request.
+      const finishTurn = session.agent.finishTurn;
+      session.agent.finishTurn = async (turn, signal) => {
+        await finishTurn?.(turn, signal);
+        const { stopReason, content } = turn.message;
+        // Provider failures and host aborts already have their own error events.
+        if (stopReason !== "error" && !this.#aborted.has(sessionId) &&
+            (stopReason !== "stop" || content.some((part) => part.type === "toolCall"))) {
+          const message = "A text-only session requires a complete answer without tool calls.";
+          for (const listener of listeners) listener({ type: "error", sessionId, message });
+        }
+        return { action: "end" };
+      };
+    }
+
     const unsubscribe = session.subscribe((raw) => {
       const mapped = mapPiEvent(sessionId, raw);
       if (!mapped) return;

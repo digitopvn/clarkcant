@@ -975,6 +975,35 @@ describe("a brief confined to its approved project roots", () => {
     }
   });
 
+  it.each([
+    { reason: "toolUse", toolCall: true },
+    { reason: "stop", toolCall: true },
+    { reason: "length", toolCall: false },
+    { reason: "stop", toolCall: false },
+  ] as const)(
+    "sends once and counts the cost of a text-only response with stop reason $reason and tool call $toolCall",
+    async ({ reason, toolCall }) => {
+      const probe = await inspectWorkerPrompt(mkdtempSync(join(base, "scratch-")), mkdtempSync(join(base, "agent-")));
+      const { sessionId } = await probe.adapter.createWorkerSession({
+        goal: "Review the supplied patch", textOnly: true, projectRoots: [], allowedCapabilityRefs: [], contextGuard: () => false,
+      });
+      try {
+        const requests = await probe.respondLocally(reason, toolCall);
+        const events: WorkerEvent[] = [];
+        probe.adapter.subscribe(sessionId, (event) => events.push(event));
+        await probe.adapter.prompt(sessionId, "Checked patch");
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toContain("Checked patch");
+        expect(events).toContainEqual({ type: "text-delta", sessionId, delta: "Review feedback" });
+        expect(events).toContainEqual({ type: "turn-end", sessionId, hadToolCalls: toolCall });
+        expect(events.filter((event) => event.type === "error")).toHaveLength(reason === "stop" && !toolCall ? 0 : 1);
+        expect(probe.adapter.usage(sessionId)).toMatchObject({ turns: 1, inputTokens: 20, outputTokens: 5, costUsd: 0.03 });
+      } finally {
+        await probe.adapter.dispose(sessionId);
+      }
+    },
+  );
+
   it("refuses a text-only session configured to load local instructions, persist history or use tools", async () => {
     const brief = { goal: "Review the supplied patch", projectRoots: [], allowedCapabilityRefs: [], textOnly: true };
     for (const options of [

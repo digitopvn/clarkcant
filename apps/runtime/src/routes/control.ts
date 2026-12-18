@@ -2,6 +2,7 @@ import {
   gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal,
   readmeReviewBindingSchema, selectedPatchRequestSchema,
 } from "@clarkcant/contracts";
+import { getWorkRun } from "@clarkcant/storage";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
@@ -130,10 +131,20 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   if (segments.length === 1 && segments[0] === "work" && request.method === "GET") {
     const conversationId = request.query["conversationId"];
     const includeFinished = request.query["includeFinished"] === "1";
-    return json(200, {
-      limit: nodeWork().backgroundLimit(),
-      work: nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished }),
-    });
+    const finishedWorkId = request.query["finishedWorkId"];
+    const work = nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished });
+    // After a restart only the journal knows how a run ended. Never infer live work from it or return its retry text.
+    if (includeFinished && conversationId && finishedWorkId && !work.some((item) => item.workId === finishedWorkId)) {
+      const run = getWorkRun(runtime.db, finishedWorkId);
+      if (run?.workId === finishedWorkId && run.nodeId === runtime.identity.nodeId &&
+          run.conversationId === conversationId && run.kind === "background" && run.endedAt &&
+          (run.state === "done" || run.state === "failed" || run.state === "stopped" || run.state === "interrupted")) {
+        const { workId, kind, title, state, startedAt, endedAt } = run;
+        work.push({ workId, kind, title, state, conversationId, startedAt, endedAt });
+        work.sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+      }
+    }
+    return json(200, { limit: nodeWork().backgroundLimit(), work });
   }
 
   if (segments.length === 3 && segments[0] === "work" && segments[2] === "cancel" && request.method === "POST") {
