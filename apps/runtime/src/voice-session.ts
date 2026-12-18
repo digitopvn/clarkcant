@@ -79,7 +79,7 @@ import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./inter
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
-import { isSymbolEdit, requestedBranch, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
@@ -1084,19 +1084,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       model: options.model ?? DEFAULT_LIVE_MODEL,
     });
 
-    // A vocabulary correction or retry may improve the words, but cannot supply or change a Git branch.
+    // A project lookup binds the exact spoken identifier and branch. A glossary or retry must not replace either.
     const settledText = (original: string, { text, provenance }: SettledUtterance): string => {
-      const reference = projectOpening?.pinned.reference;
-      if (reference && text !== original) {
-        const requested = requestedBranch(original, reference);
-        if (!requested || requested.branch !== requestedBranch(text, reference)?.branch) {
-          const { retry } = provenance;
-          options.onRecognition?.({
-            ...provenance, normalization: [],
-            ...(retry?.outcome === "used-retry" && { retry: { ...retry, outcome: "kept-original" } }),
-          });
-          return original;
-        }
+      if (projectOpening && text !== original) {
+        const { retry } = provenance;
+        options.onRecognition?.({
+          ...provenance, normalization: [],
+          ...(retry?.outcome === "used-retry" && { retry: { ...retry, outcome: "kept-original" } }),
+        });
+        return original;
       }
       options.onRecognition?.(provenance);
       return text;

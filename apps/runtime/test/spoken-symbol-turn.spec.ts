@@ -209,16 +209,24 @@ function projectSelection() {
 }
 
 for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
-  "Live Kelvin sign", "dedicated Kelvin sign", "recased branch",
+  "Live Kelvin sign", "dedicated Kelvin sign", "recased branch", "rewritten symbol",
   "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
     const kelvin = scenario.endsWith("Kelvin sign");
     if (kelvin) git("branch", "feature/K", "dev");
     if (scenario === "recased branch") git("branch", "Playwright", "dev");
+    if (scenario === "rewritten symbol") {
+      git("checkout", "-q", "dev");
+      writeFileSync(join(path, "browser.ts"), "export const Playwright = 1, PlayWright = 2;\n");
+      git("add", "browser.ts");
+      git("commit", "-m", "include two spellings of another identifier");
+      git("checkout", "-q", "main");
+    }
     const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
       : kelvin ? "Sửa get user ID chi nhánh feature/\u212A."
       : scenario === "recased branch" ? "Sửa get user ID chi nhánh playwright."
+      : scenario === "rewritten symbol" ? "Sửa playwrigt chi nhánh dev."
       : scenario === "trên nhánh" ? "Sửa get user ID trên nhánh dev."
       : scenario === "chi nhánh" ? branchEdit
       : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
@@ -354,12 +362,12 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
         expect(questions()).toHaveLength(0);
         expect(JSON.stringify(frames)).not.toContain("legacy.ts");
         expect(JSON.stringify(frames)).toContain("mở lại Tra tên mã bằng giọng nói");
-        if (kelvin || scenario === "recased branch") {
+        if (kelvin || scenario === "recased branch" || scenario === "rewritten symbol") {
           expect(recognitions[0]?.normalization).toEqual([]);
           if (scenario === "dedicated Kelvin sign") expect(recognitions[0]?.provider).toBe("gemini-transcribe");
           const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
           expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
-          expect(stored.blocks[1]).not.toHaveProperty("note");
+          if (scenario !== "rewritten symbol") expect(stored.blocks[1]).not.toHaveProperty("note");
         }
       }
       expect(turns).toEqual([text]);
