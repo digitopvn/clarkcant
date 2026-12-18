@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
 /**
  * T66: voice and click reach the same widget action state.
  *
@@ -125,4 +127,63 @@ test("a spoken action and the same click reach the same state", async ({ page, r
   await scriptVoice(request, "xem theo tháng");
   await openVoice(page);
   await expect(period).toHaveValue("month", { timeout: 30_000 });
+});
+
+test("switching overviews mid-sentence skips the action until the person asks again", async ({ page, request }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  await openApp(page);
+  await ask(page, "cho tui xem tổng quan công việc tuần này");
+  await ask(page, "cho tui xem thêm một tổng quan công việc tuần này");
+  const open = page.locator("[data-open-live]");
+  await expect(open).toHaveCount(2);
+  const first = await open.first().getAttribute("data-open-live");
+  const second = await open.last().getAttribute("data-open-live");
+  expect(second).not.toBe(first);
+  await open.first().click();
+  const period = page.locator("[data-pin-live] [data-slot='filter'] select");
+  await expect(period).toHaveValue("week");
+
+  // The fixture repeats the same sentence. Keep the replies in order so a fast second
+  // sentence cannot hide a first one that acted on the wrong overview.
+  const replies: Record<string, unknown>[] = [];
+  let focus: unknown;
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/voice") return;
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      if (frame.type === "focus") focus = frame.instanceId;
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      if (frame.type === "widget-action-result" || (frame.type === "transcript" && frame.final)) replies.push(frame);
+    });
+  });
+  const words = "xem theo tháng";
+  await scriptVoice(request, words);
+  await openVoice(page);
+  await whilePaused(async () => {
+    await expect.poll(() => focus).toBe(first);
+    await page.locator("[data-voice-minimize]").click();
+    await page.locator("[data-close-live]").click();
+    await expect(period).toHaveCount(0);
+    await open.last().click();
+    await expect(period).toHaveValue("week");
+    await expect.poll(() => focus).toBe(second);
+    expect(replies).toEqual([]);
+  });
+
+  await expect.poll(() => replies.slice(0, 4)).toMatchObject([
+    { role: "user", text: words },
+    { role: "assistant", text: expect.stringContaining("Tiện ích hoặc vùng chọn đã thay đổi") },
+    { role: "user", text: words },
+    { type: "widget-action-result", instanceId: second, ok: true },
+  ]);
+  await expect(period).toHaveValue("month", { timeout: 30_000 });
+  await page.locator("[data-voice-end]").click();
+  await page.locator("[data-close-live]").click();
+  await expect(period).toHaveCount(0);
+  await open.first().click();
+  await expect(period).toHaveValue("week");
 });
