@@ -22,6 +22,7 @@ import {
   type VoiceActivity,
   type VoiceProviderAdapter,
   buildRecognitionContext,
+  recognizerRetry,
 } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1093,6 +1094,32 @@ describe("a session with a dedicated recognizer", () => {
     });
     return { sockets, recognizer };
   }
+
+  it.each(["interim", "final", "combined"])("discards all retry results after an oversized %s transcription", async (stage) => {
+    const primary = new FakeRecognizer();
+    const retry = reconnectingTranscriber();
+    const agent = recordingAgent();
+    const client = await open({
+      createRecognizer: () => primary,
+      recognitionContext: async () => CONTEXT,
+      utteranceRetry: recognizerRetry({ createRecognizer: () => retry.recognizer, tokenProvider: async () => "token", quietMs: 500 }),
+      answer: agent.answer,
+    }, new FakeLive());
+    client.sendAudio([1, 2]);
+    await until(() => primary.frames.length > 0);
+    primary.emit("s0", "đổi tên biến voice session cho rõ hơn", true);
+    await until(() => retry.sockets.length === 1 && retry.sockets[0]!.sent.length > 1);
+    const socket = retry.sockets[0]!;
+    socket.deliver({ serverContent: { inputTranscription: { text: "đổi tên biến voiceSession cho rõ hơn" } } });
+    const continuation = { text: "x".repeat(stage === "combined" ? 7999 : 8001) };
+    socket.deliver({ serverContent: stage === "interim"
+      ? { interimInputTranscription: continuation } : { inputTranscription: continuation } });
+    await settle(60);
+    expect(agent.asked).toEqual([]);
+    await client.waitFor((control) => control["code"] === "VOICE_INPUT_TOO_LONG", "retry refusal");
+    await until(() => client.ws.readyState === WebSocket.CLOSED);
+    expect(messagesSince(client.db, CONVERSATION, 0)).toHaveLength(0);
+  });
 
   it("does not dispatch the independent Live reading after an oversized dedicated correction", async () => {
     const { sockets, recognizer } = reconnectingTranscriber();

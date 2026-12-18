@@ -182,9 +182,9 @@ export function parseTranscribeMessage(raw: string): TranscribeEvent[] {
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
     const interim = asString(asRecord(server["interimInputTranscription"])?.["text"]);
-    if (interim !== undefined && interim.trim() !== "") events.push({ kind: "interim", text: interim });
+    if (interim !== undefined && (interim.length > 8000 || interim.trim() !== "")) events.push({ kind: "interim", text: interim });
     const final = asString(asRecord(server["inputTranscription"])?.["text"]);
-    if (final !== undefined && final.trim() !== "") events.push({ kind: "final", text: final });
+    if (final !== undefined && (final.length > 8000 || final.trim() !== "")) events.push({ kind: "final", text: final });
     // A model turn, `turnComplete` or `generationComplete` carries nothing a transcriber needs.
     if (events.length === 0 && server["turnComplete"] === undefined && server["generationComplete"] === undefined && server["modelTurn"] === undefined) {
       events.push({ kind: "unrecognised", keys: Object.keys(server).map((key) => `serverContent.${key}`) });
@@ -512,7 +512,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   #withCarry(text: string): string | undefined {
     const carry = this.#carry?.trim();
     const reading = carry === undefined || carry === "" ? text : `${carry} ${text.trim()}`;
-    if (reading.length <= 8000) return reading;
+    if (text.length <= 8000 && reading.length <= 8000) return reading;
     // A suffix can reverse the request. Do not retain the prefix for a later reconnect.
     this.#inputTooLong = true;
     this.#interim = undefined;

@@ -73,6 +73,7 @@ export {
   type SettledUtterance,
   type UtteranceRetry,
   UtteranceAudioBuffer,
+  VoiceInputTooLongError,
   focusContext,
   preferAlternative,
   recognizerRetry,

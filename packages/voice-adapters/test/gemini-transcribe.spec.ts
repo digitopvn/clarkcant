@@ -228,6 +228,15 @@ describe("a transcription session", () => {
     expect(sockets).toHaveLength(1);
   });
 
+  it("rejects an oversized blank interim before a final in the same frame", async () => {
+    const { socket, adapter, utterances } = await started();
+    socket.deliver({ serverContent: {
+      interimInputTranscription: { text: " ".repeat(8001) }, inputTranscription: { text: "undo" },
+    } });
+    expect(utterances).toEqual([]);
+    expect(adapter.state).toBe("failed");
+  });
+
   it("checks the whole reopened sentence before emitting the new final", async () => {
     const { socket, adapter, utterances, nextSocket } = await started({ carryTimeoutMs: 10 });
     socket.deliver({ serverContent: { interimInputTranscription: { text: "a".repeat(7996) } } });

@@ -46,6 +46,7 @@ import {
   type SpeechRecognitionAdapter,
   UtteranceAudioBuffer,
   type UtteranceRetry,
+  VoiceInputTooLongError,
   type VoiceProviderAdapter,
   settleUtterance,
   settleUtteranceNow,
@@ -1226,7 +1227,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               context,
               ...(audio === undefined ? {} : { audio }),
               ...(options.utteranceRetry === undefined ? {} : { retry: options.utteranceRetry }),
-            }).catch(() => undefined);
+            }).catch((cause: unknown) => cause instanceof VoiceInputTooLongError ? cause : undefined);
+            if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
             if (settled !== undefined) {
               text = settled.text;
               options.onRecognition?.(settled.provenance);
