@@ -58,10 +58,24 @@ function reviewTab() {
 }
 
 describe("website review edits after a tab reload", () => {
+  it("keeps a single and a pair from opening the shared store before the initial identity read", () => {
+    const { draw, requests } = page();
+    const reviews = { ...createWebsiteReviews(binding.conversationId), waitingForNode: true };
+    for (const block of [summary, pair]) {
+      const html = renderToStaticMarkup(createElement(WebsitePreview, {
+        block, actions: { ...draw(block).actions!, reviews }, t: (key) => CATALOGS.en[key], locale: "en",
+      }));
+      expect(html).toContain('data-website-preview="loading"');
+      expect(html).toContain("disabled");
+    }
+    expect(reviews.inUse()).toBe(false);
+    expect(requests).toHaveLength(0);
+  });
+
   it("allows a fresh exact pair from a node whose clock runs a minute ahead", () => {
     const tab = reviewTab();
     const expiresAt = new Date(Date.now() + 660_000).toISOString();
-    const shots = websiteShots.map(({ slot, preview }) => ({ slot, preview: { ...preview, expiresAt } }));
+    const shots = websiteShots.map(({ slot, preview }) => ({ slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt }) }));
     const history = editWebsiteShots([shots], "swap");
     createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, history);
     const reload = createWebsiteReviews(binding.conversationId, tab);

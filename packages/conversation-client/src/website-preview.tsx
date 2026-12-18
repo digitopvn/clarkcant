@@ -30,7 +30,8 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   if (websiteShots && (websitePreview || card.outcome !== "succeeded" || card.evidence !== "verified")) return null;
   const shots: WebsiteShot[] = websiteShots ?? (websitePreview ? [{ slot: "single", preview: websitePreview }] : []);
   if (!validWebsiteSelection(shots) || shots.some(({ preview }) => preview.conversationId !== actions.conversationId)) return null;
-  if (websiteShots && actions.reviews?.waitingForNode) {
+  // Singles and pairs share the registry. Opening either early would pin the unbound store.
+  if (actions.reviews?.waitingForNode) {
     return (
       <div className="cc-card-actions">
         <button type="button" className="cc-action" data-website-preview="loading" disabled>
@@ -41,7 +42,7 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   }
   return (
     <ScreenshotReview
-      key={`${websiteShots ? actions.reviews?.nodeId ?? "" : ""}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
+      key={`${actions.reviews?.nodeId ?? ""}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}
