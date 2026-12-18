@@ -43,6 +43,7 @@ import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
+  type SettledUtterance,
   type SpeechRecognitionAdapter,
   UtteranceAudioBuffer,
   type UtteranceRetry,
@@ -1083,6 +1084,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       model: options.model ?? DEFAULT_LIVE_MODEL,
     });
 
+    // A project lookup binds the exact spoken identifier and branch. A glossary or retry must not replace either.
+    const settledText = (original: string, { text, provenance }: SettledUtterance): string => {
+      if (projectOpening && text !== original) {
+        const { retry } = provenance;
+        options.onRecognition?.({
+          ...provenance, normalization: [],
+          ...(retry?.outcome === "used-retry" && { retry: { ...retry, outcome: "kept-original" } }),
+        });
+        return original;
+      }
+      options.onRecognition?.(provenance);
+      return text;
+    };
+
     /**
      * A transcript with no audio of its own to recognize again, made canonical: normalised against the session
      * vocabulary, its provenance reported, and the canonical text returned. As heard when there is no vocabulary yet.
@@ -1110,8 +1125,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         },
         context,
       });
-      options.onRecognition?.(settled.provenance);
-      return settled.text;
+      return settledText(text, settled);
     };
 
     /** How many live-transcribed utterances this session has dispatched, for their provenance ids. */
@@ -1277,10 +1291,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               ...(options.utteranceRetry === undefined ? {} : { retry: options.utteranceRetry }),
             }).catch((cause: unknown) => cause instanceof VoiceInputTooLongError ? cause : undefined);
             if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
-            if (settled !== undefined) {
-              text = settled.text;
-              options.onRecognition?.(settled.provenance);
-            }
+            if (settled !== undefined) text = settledText(text, settled);
           }
           dispatchSentence(text, utterance.at, playbackOnly, onset, retryId);
         })

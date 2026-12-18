@@ -79,7 +79,7 @@ export function symbolEditRequest(
       answer.name !== "ask_user_question" || answer.status !== "done" || answer.args.questionId !== questionId ||
       answer.args.decision !== "answered" || !Array.isArray(answer.args.optionIds) || answer.args.optionIds.length !== 1) return;
   const instruction = symbolEditInstruction(text.content);
-  const requested = requestedBranch(words.content);
+  const requested = requestedBranch(words.content, project.reference);
   const folded = requested && selectedIdentifier(requested.request);
   const optionId = answer.args.optionIds[0];
   const selected = card.options.findIndex((option) => option.id === optionId);

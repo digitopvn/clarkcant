@@ -289,6 +289,14 @@ async function limitMicrophoneToOneUtterance(page: Page) {
 }
 
 test("the project microphone checks the corrected branch and keeps the unsent draft through a spelling choice", async ({ page, request }) => {
+  await checkProjectBranch(page, request, "Giao Claude sửa get user ID trên main, à không, nhánh dev.");
+});
+
+test("the project microphone checks chi nhánh against the selected project and keeps the original words", async ({ page, request }) => {
+  await checkProjectBranch(page, request, "Sửa get user ID chi nhánh dev.");
+});
+
+async function checkProjectBranch(page: Page, request: APIRequestContext, words: string) {
   const created: string[] = [];
   try {
     // This node already indexed demo-app. Add only temporary directories, never replace an existing checkout.
@@ -322,7 +330,6 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
     await expect(projectMic).toHaveAccessibleDescription("@demo-app");
     await expect(page.locator('button[data-voice-open="true"]')).toBeVisible();
 
-    const words = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
     const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, { headers: authorized(), data: { words } });
     expect(scripted.status()).toBe(200);
     await projectMic.click();
@@ -362,7 +369,7 @@ test("the project microphone checks the corrected branch and keeps the unsent dr
   } finally {
     await Promise.all(created.map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
   }
-});
+}
 
 test("the pointer chooses a row and opens a folder, and removing a chip takes its token out", async ({ page }) => {
   await openApp(page);

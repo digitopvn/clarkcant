@@ -9,12 +9,12 @@ import { join } from "node:path";
 
 import {
   conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema, MACHINE_SURFACE_HEADER,
-  selectedPatchResponseSchema, taskIdSchema,
+  type RecognitionProvenance, selectedPatchResponseSchema, taskIdSchema,
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
 import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
-import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
+import { buildRecognitionContext, GeminiTranscribeLiveAdapter, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
 
@@ -136,6 +136,7 @@ it("does not substitute a project, a branch, an unverified correction or just th
     "Fix getUserId in project Atlas on branch main.",
     "Giao Claude sửa getUserId trong dự án Atlas trên main a0 nhánh dev.",
     "Fix getUserId in project Atlas on branch main or branch dev.",
+    "Trong dự án Atlas sửa get user ID chi nhánh dev.",
   ]) {
     const result = await ask(text);
     expect(result.pendingInteraction).toBeUndefined();
@@ -199,17 +200,35 @@ it("cancels the local Git inspection on Stop before offering any names", async (
 });
 
 const selectedEdit = "Giao Claude sửa get user ID trên main, à không, nhánh dev.";
+const branchEdit = "Sửa get user ID chi nhánh dev.";
 
 function projectSelection() {
-  const [project] = listProjects(services.runtime.db, services.runtime.identity.nodeId, -1);
-  return { version: 1 as const, conversationId, projectId: project!.projectId, label: "Atlas", revision: randomUUID() };
+  const project = listProjects(services.runtime.db, services.runtime.identity.nodeId, -1).find((entry) => entry.path === path);
+  if (!project) throw new Error("Missing indexed project");
+  return { version: 1 as const, conversationId, projectId: project.projectId, label: project.name, revision: randomUUID() };
 }
 
-for (const scenario of ["select", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
+for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
+  "Live Kelvin sign", "dedicated Kelvin sign", "recased branch", "rewritten symbol",
   "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
+    const kelvin = scenario.endsWith("Kelvin sign");
+    if (kelvin) git("branch", "feature/K", "dev");
+    if (scenario === "recased branch") git("branch", "Playwright", "dev");
+    if (scenario === "rewritten symbol") {
+      git("checkout", "-q", "dev");
+      writeFileSync(join(path, "browser.ts"), "export const Playwright = 1, PlayWright = 2;\n");
+      git("add", "browser.ts");
+      git("commit", "-m", "include two spellings of another identifier");
+      git("checkout", "-q", "main");
+    }
     const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
+      : kelvin ? "Sửa get user ID chi nhánh feature/\u212A."
+      : scenario === "recased branch" ? "Sửa get user ID chi nhánh playwright."
+      : scenario === "rewritten symbol" ? "Sửa playwrigt chi nhánh dev."
+      : scenario === "trên nhánh" ? "Sửa get user ID trên nhánh dev."
+      : scenario === "chi nhánh" ? branchEdit
       : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
       : scenario === "plain command" ? "Open settings." : selectedEdit;
     const words = [text, "chọn số hai", "Open settings."];
@@ -220,10 +239,25 @@ for (const scenario of ["select", "superseded", "expired", "stale", "wrong revis
     let selectedId: string | undefined;
     let appCommands = 0;
     const turns: string[] = [];
+    const recognitions: RecognitionProvenance[] = [];
+    let deliver: ((frame: string) => void) | undefined;
     if (scenario === "pending") await question();
     const gateway = attachVoiceGateway({
       services, server, credential: () => "fixture", now: () => instantSchema.parse(new Date(time).toISOString()),
       createAdapter: () => { connects++; return adapter; },
+      onRecognition: (entry) => recognitions.push(entry),
+      ...(scenario === "dedicated Kelvin sign" && {
+        createRecognizer: () => new GeminiTranscribeLiveAdapter({
+          createSocket: () => ({
+            onOpen: (listener) => queueMicrotask(listener),
+            onMessage: (listener) => {
+              deliver = listener;
+              queueMicrotask(() => listener(JSON.stringify({ setupComplete: {} })));
+            },
+            onClose() {}, onError() {}, close() {}, send() {},
+          }),
+        }),
+      }),
       recognitionContext: async ({ projectId }) => {
         selectedId = projectId;
         return buildRecognitionContext({ symbols: [] });
@@ -278,6 +312,7 @@ for (const scenario of ["select", "superseded", "expired", "stale", "wrong revis
         git("checkout", "-q", "main");
       }
       speak();
+      deliver?.(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
       await expect.poll(() => frame("check-voice-project")).toMatchObject({ revision: selection.revision });
       if (scenario === "expired") time += 120_000;
       if (scenario === "changed conversation") await ask("Fix getUserId in project Atlas on branch main.");
@@ -299,7 +334,7 @@ for (const scenario of ["select", "superseded", "expired", "stale", "wrong revis
         expect(JSON.stringify(frames)).not.toMatch(/account\.ts|legacy\.ts|private narration/u);
         return;
       }
-      if (scenario === "select" || scenario === "homophone" || scenario === "moved before answer") {
+      if (["select", "trên nhánh", "chi nhánh", "homophone", "moved before answer"].includes(scenario)) {
         expect(questions()[0]?.prompt).toContain("Atlas");
         expect(questions()[0]?.prompt).toContain("dev");
         await expect.poll(local, response).toContain("1. getUserId, account.ts. 2. getUserID, legacy.ts");
@@ -327,6 +362,13 @@ for (const scenario of ["select", "superseded", "expired", "stale", "wrong revis
         expect(questions()).toHaveLength(0);
         expect(JSON.stringify(frames)).not.toContain("legacy.ts");
         expect(JSON.stringify(frames)).toContain("mở lại Tra tên mã bằng giọng nói");
+        if (kelvin || scenario === "recased branch" || scenario === "rewritten symbol") {
+          expect(recognitions[0]?.normalization).toEqual([]);
+          if (scenario === "dedicated Kelvin sign") expect(recognitions[0]?.provider).toBe("gemini-transcribe");
+          const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
+          expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
+          if (scenario !== "rewritten symbol") expect(stored.blocks[1]).not.toHaveProperty("note");
+        }
       }
       expect(turns).toEqual([text]);
     } finally {
@@ -338,6 +380,62 @@ for (const scenario of ["select", "superseded", "expired", "stale", "wrong revis
     }
   });
 }
+
+it("does not normalize an unsupported symbol to an existing ASCII identifier on the same branch", async () => {
+  git("checkout", "-q", "dev");
+  writeFileSync(join(path, "key.ts"), "export const fetchKey = 1, fetchKEY = 2;\n");
+  git("add", "key.ts");
+  git("commit", "-m", "record exact key spellings");
+  git("checkout", "-q", "main");
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  const check = (text: string) => answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+  expect((await check("Sửa fetch \u212Aey chi nhánh dev.")).pendingInteraction).toBeUndefined();
+  expect((await check("Sửa fetch Key chi nhánh dev.".normalize("NFD"))).pendingInteraction).toMatchObject({ kind: "question" });
+  noWork();
+});
+
+it("keeps a literal pinned K distinct from a Kelvin sign in the spoken branch", async () => {
+  git("branch", "feature/K", "dev");
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  const check = (text: string) => answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+  expect((await check("Sửa get user ID chi nhánh feature/\u212A.")).pendingInteraction).toBeUndefined();
+  expect((await check("Sửa get user ID chi nhánh feature/K.")).pendingInteraction).toMatchObject({ kind: "question" });
+  noWork();
+});
+
+it("refuses ambiguous chi nhánh requests and branches absent from the opening snapshot", async () => {
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  git("branch", "later", "dev");
+  const check = (text: string) => answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+  for (const text of [
+    "Đừng sửa get user ID chi nhánh dev.",
+    "Sửa get user ID không chi nhánh dev.",
+    "Sửa get user ID trong dự án Borealis chi nhánh dev.",
+    "Sửa get user ID và get order ID chi nhánh dev.",
+    "Sửa get user ID trên main chi nhánh dev.",
+    "Sửa get user ID chi nhánh main hay chi nhánh dev.",
+    "Sửa get user ID chi nhánh dev rồi dừng.",
+    "Sửa get user ID chi nhánh Dev.",
+    "Sửa get user ID chi nhánh later.",
+    "Sửa get user IDs chi nhánh dev.",
+  ]) {
+    const result = await check(text);
+    expect(result.pendingInteraction, text).toBeUndefined();
+    expect(result.reply, text).toContain("Chưa chạy tác vụ");
+  }
+  const roots = services.projects.roots;
+  services.projects.roots = () => [];
+  expect((await check(branchEdit)).pendingInteraction).toBeUndefined();
+  services.projects.roots = roots;
+  git("checkout", "-q", "dev");
+  git("commit", "--allow-empty", "-m", "advance the requested branch without changing the names");
+  git("checkout", "-q", "main");
+  expect((await check(branchEdit)).pendingInteraction).toBeUndefined();
+  noWork();
+});
 
 it("accepts ordinary prepositions but declines another branch or project in an edit", () => {
   expect(symbolEditInstruction("Ask Pi to edit the selected file to return null on failure")).toMatchObject({
@@ -352,10 +450,10 @@ it("accepts ordinary prepositions but declines another branch or project in an e
 });
 
 const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
-async function selectForEdit(maxConcurrent = 1) {
+async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
   if (!voiceProject) throw new Error("Missing local project");
-  const result = await answerSpokenSentence(services, { conversationId, text: selectedEdit, voiceProject, at: services.conductor.now() });
+  const result = await answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
   const card = result.pendingInteraction;
   if (card?.kind !== "question") throw new Error("Expected a project choice");
   expect((await choose(card.questionId, card.options[1]!.id)).ok).toBe(true);
@@ -396,9 +494,9 @@ it("binds a separate Pi instruction to the exact selected spelling, file and oth
   expect(git("status", "--porcelain")).toBe("");
 });
 
-async function startSelectedEdit(worktreesDir: string) {
+async function startSelectedEdit(worktreesDir: string, text = selectedEdit) {
   // Admit the real request but hold the dispatcher so the test can make the edit without a model.
-  await selectForEdit(0);
+  await selectForEdit(0, text);
   await edit();
   services.taskDispatch!.close();
   const [row] = allRows<{ task_id: string }>(services.runtime.db, "SELECT task_id FROM tasks");
@@ -409,6 +507,35 @@ async function startSelectedEdit(worktreesDir: string) {
   if (!made.ok) throw new Error(made.message);
   return { task, tree: made.worktree, relativePath, file: join(made.worktree.path, relativePath) };
 }
+
+it("rechecks chi nhánh in another repository and isolates the separately requested edit on its exact branch", async () => {
+  path = join(dir, "projects", "Borealis");
+  mkdirSync(path);
+  git("init", "--initial-branch=main");
+  writeFileSync(join(path, "current.ts"), "export function loadOrderId() { return 1; }\n");
+  git("add", "current.ts");
+  git("commit", "-m", "initial");
+  const branch = "feature/Orders-V2";
+  git("checkout", "-qb", branch);
+  writeFileSync(join(path, "older.ts"), "export const loadOrderID = () => 2;\n");
+  git("add", "older.ts");
+  git("commit", "-m", "add a second spelling");
+  const head = git("rev-parse", branch);
+  git("checkout", "-q", "main");
+  expect(indexDirectoryPath(services.projects, path).ok).toBe(true);
+
+  const { task, tree, file } = await startSelectedEdit(join(dir, "worktrees"), "Sửa load order ID chi nhánh feature/Orders-V2.");
+  expect(task.origin).toMatchObject({ symbolEdit: {
+    symbol: "loadOrderID", path: "older.ts", head, pinnedBranch: { branch, sourceBranch: "main" },
+  } });
+  expect(tree.repoPath).toBe(path);
+  expect(tree.baseSha).toBe(head);
+  writeFileSync(file, "export const loadOrderID = () => 3;\n");
+  expect(git("-C", tree.path, "diff", "--name-only")).toBe("older.ts");
+  expect(git("branch", "--show-current")).toBe("main");
+  expect(git("rev-parse", branch)).toBe(head);
+  expect(git("status", "--porcelain")).toBe("");
+});
 
 async function completedSelectedEdit() {
   const { conductor, runtime } = services;
