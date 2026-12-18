@@ -92,6 +92,10 @@ Sau khi chọn cách viết qua **Tra tên mã bằng giọng nói**, hãy đón
 
 Pi cần mô hình đã cấu hình cho tác vụ và quyền làm việc với dự án. Pi có thể đọc bản sao riêng của dự án và chỉ được ghi vào tệp đã chọn. Công cụ tệp từ chối đường dẫn qua liên kết, siêu dữ liệu Git và tệp lớn hơn 256 KiB. Mô hình có thể nhận mục tiêu cùng dữ liệu dự án được phép gửi. Trong chế độ này, Pi không thể chạy lệnh, tạo tệp, commit hay đẩy mã. Nếu Clark không xác minh được lựa chọn hoặc nhánh, hãy chọn lại. Nếu tác vụ thất bại, hãy xem báo cáo để biết có bản sao nào được giữ lại trước khi thử lại. Clark giữ bản sao ngay cả khi Git không báo thay đổi vì Git có thể bỏ qua khác biệt về ký tự xuống dòng.
 
+Trên thẻ kết quả sửa tệp, chọn **Đối chiếu phiên bản Git**, rồi **Xem bản vá hiện tại**. Bản vá có thời điểm ghi nhận và cho thấy tệp đã chọn khác gì so với commit gốc của tác vụ, kể cả phần bạn sửa sau đó trong bản sao. Hãy đối chiếu lại sau mỗi lần sửa hoặc commit. Chọn **Ẩn bản vá** để đóng. Việc mở bản vá không gửi mã cho mô hình và không ghi nhận xét hay phê duyệt.
+
+Clark có thể hiện thay đổi văn bản của một tệp chưa đưa vào vùng chờ ở commit gốc. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Toàn bộ bản vá phải vừa trong 32 KiB. Nếu không mở được, hãy kiểm tra bản sao đã giữ lại. Kết quả gốc vẫn còn trong hội thoại.
+
 Sau khi khởi động lại, Clark kiểm tra lại quyền sở hữu trước khi báo vị trí bản sao còn thiếu trong hội thoại. Nếu chưa rõ kết quả vì bị gián đoạn, Clark giữ nguyên bản sao và không tự sửa lại. Nếu câu nói tiếp theo làm gián đoạn bước chuẩn bị, hãy kiểm tra xem Pi đã bắt đầu chưa trước khi chọn lại.
 
 Khi Pi trả về số liệu, mục **Thay đổi trong Git** hiển thị số token và chi phí mô hình ước tính của lần chạy đó nếu có. Tải lại hội thoại hay đối chiếu lại không chạy Pi lần nữa. Số liệu chưa gồm chi phí nhận dạng và phát giọng nói. Nếu thiếu ước tính thì chưa rõ chi phí. Hãy kiểm tra số tiền thực tế với nhà cung cấp.

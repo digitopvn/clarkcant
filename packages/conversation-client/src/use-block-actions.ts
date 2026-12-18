@@ -1067,8 +1067,11 @@ export function useBlockActions({
             // Host replies arrive on the authenticated timeline. A block's owner field alone is insufficient.
             contains: (block) => timeline.messages.some((message) =>
               message.role === "assistant" && message.blocks.includes(block)),
-            read: (taskId, binding, signal) => binding.conversationId === conversationId
-              ? client.checkGitObservation(taskId, binding, signal)
+            read: (taskId, binding, signal, options) => binding.conversationId === conversationId
+              ? client.checkGitObservation(taskId, binding, signal, options)
+              : Promise.resolve({ status: "unavailable" }),
+            preview: (taskId, request, signal) => request.binding.conversationId === conversationId
+              ? client.previewSelectedPatch(taskId, request, signal)
               : Promise.resolve({ status: "unavailable" }),
           },
         }),

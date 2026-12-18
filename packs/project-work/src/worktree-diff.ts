@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
@@ -18,6 +19,8 @@ import { checkReadmeFile, readmeFiles, type ReadmePatch } from "./readme-patch.t
 
 const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"];
 type ExpectedEdit = { relativePath: string; output: { path: string; sha256: string } };
+type SelectedPatch = { selectedFile: string; patch?: string };
+type PatchRequest = ReadmePatch | SelectedPatch;
 type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "path" | "baseSha"> & {
   /** A single-file draft requires one unstaged content change, not just a readable Git diff. */
   expectedEdit?: ExpectedEdit;
@@ -41,7 +44,7 @@ const sha256 = (bytes: Buffer): Buffer => createHash("sha256").update(bytes).dig
 const decode = (bytes: Buffer): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** Only the host's selected path is opened. The worker's report must match its name and exact bytes. */
-async function fileDigest(root: string, relativePath: string, signal: AbortSignal, output?: ExpectedEdit["output"]) {
+async function fileDigest(root: string, relativePath: string, signal: AbortSignal, output?: ExpectedEdit["output"], textOnly = false) {
   const mismatch = new Error("The selected file no longer matches the worker's output.");
   let file = await realpath(root);
   for (const part of projectRelativePathSchema.parse(relativePath).split("/")) {
@@ -59,6 +62,7 @@ async function fileDigest(root: string, relativePath: string, signal: AbortSigna
     signal.throwIfAborted();
     const bytes = Buffer.alloc(Number(before.size));
     if ((await handle.read(bytes)).bytesRead !== bytes.length) throw mismatch;
+    if (textOnly && (bytes.includes(0) || !isUtf8(bytes))) throw mismatch;
     const digest = sha256(bytes);
     if (output && digest.toString("hex") !== output.sha256) throw mismatch;
     const after = await lstat(file, { bigint: true });
@@ -69,15 +73,38 @@ async function fileDigest(root: string, relativePath: string, signal: AbortSigna
   }
 }
 
+/** --raw -z --patch prefixes the same patch we hash with exact, unquoted names and modes.
+ * Check the whole list, including committed changes that a clean porcelain status cannot see. */
+function selectedBytes(bytes: Buffer, preview: SelectedPatch): Buffer {
+  const end = bytes.indexOf("\0\0");
+  const invalid = new Error("Expected a single text modification.");
+  if (end < 0 || bytes.length - end - 2 > 32 * 1024) throw invalid;
+  const change = /^:(100644|100755) \1 [0-9a-f]+ [0-9a-f]+ M\0([^\0]+)$/u.exec(decode(bytes.subarray(0, end)));
+  if (!change || change[2] !== preview.selectedFile) throw invalid;
+  const patch = bytes.subarray(end + 2);
+  const text = decode(patch);
+  const [header, index, before, after, hunk] = text.split("\n", 5);
+  if (patch.includes(0) || !text.endsWith("\n") || !header?.startsWith("diff --git ") ||
+    !/^index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)$/.test(index ?? "") ||
+    !before?.startsWith("--- ") || !after?.startsWith("+++ ") || !hunk?.startsWith("@@ -")) throw invalid;
+  preview.patch = text;
+  return patch;
+}
+
 /** In a kept checkout include what is staged separately, even when an unstaged edit undoes it. */
 async function diffDigest(
-  tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal, review?: ReadmePatch,
+  tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal, request?: PatchRequest,
 ): Promise<string> {
+  const review = request && "assets" in request ? request : undefined;
+  const preview = request && "selectedFile" in request ? request : undefined;
+  if (preview && !present) throw new Error("Expected the task checkout.");
   if (tree.expectedEdit !== undefined && (!present || head !== base)) throw new Error("Expected an uncommitted draft");
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
   if (review && present) await checkReadmeFile(cwd, "README.md");
-  const tracked = await git(cwd, ["diff", ...diff, "--ignore-submodules=none", base, ...(present ? [] : [head]), "--"], signal);
+  const output = await git(cwd, ["diff", ...diff, "--ignore-submodules=none",
+    ...(preview ? ["--raw", "-z", "--patch"] : []), base, ...(present ? [] : [head]), "--"], signal);
+  const tracked = preview ? selectedBytes(output, preview) : output;
   const staged = present
     ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
     : Buffer.alloc(0);
@@ -93,14 +120,15 @@ async function diffDigest(
     const selected = tree.expectedEdit?.relativePath ?? tree.selectedFile;
     const status = decode(await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames",
       "--untracked-files=all", "--ignore-submodules=none", ...(selected === undefined ? [] : ["--ignored=matching"])], signal));
-    if (tree.expectedEdit !== undefined) {
-      // One porcelain-v2 record, modified only in the working tree, with the same regular-file mode.
+    if (tree.expectedEdit || preview) {
+      // The edit is either wholly committed or one unstaged change at the admitted base.
       const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
-      if (!tracked.length || staged.length || modified?.[2] !== tree.expectedEdit.relativePath) throw new Error("Unexpected draft changes");
+      const matches = head === base ? modified?.[2] === selected : status === "";
+      if (!tracked.length || staged.length || !matches) throw new Error("Unexpected draft changes");
     }
     // Git may normalize line endings. Include the physical bytes for drafts that verified a worker write.
     if (selected !== undefined) {
-      hash.update(sha256(Buffer.from(selected))).update(await fileDigest(cwd, selected, signal, tree.expectedEdit?.output));
+      hash.update(sha256(Buffer.from(selected))).update(await fileDigest(cwd, selected, signal, tree.expectedEdit?.output, !!preview));
     }
     for (const entry of status.split("\0")) {
       if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
@@ -145,14 +173,14 @@ export async function captureManagedDiff(tree: DiffTree, now: () => Instant, sig
   return observeDiff(tree, now, signal);
 }
 
-async function observeDiff(tree: DiffTree, now: () => Instant, signal: AbortSignal, review?: ReadmePatch): Promise<Evidence> {
+async function observeDiff(tree: DiffTree, now: () => Instant, signal: AbortSignal, request?: PatchRequest): Promise<Evidence> {
   try {
     if (!tree.baseSha || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) throw new Error("Unknown repository");
     const present = existsSync(tree.path);
     const head = await taskHead(tree, present, signal);
-    const digest = await diffDigest(tree, tree.baseSha, head, present, signal, review);
+    const digest = await diffDigest(tree, tree.baseSha, head, present, signal, request);
     // HEAD alone does not detect an index or file edit between two reads. Refuse a mixed observation.
-    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal, review)) throw new Error("Task edits changed");
+    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal, request)) throw new Error("Task edits changed");
     if (head !== await taskHead(tree, present, signal) || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) {
       throw new Error("Task checkout changed");
     }
@@ -179,6 +207,24 @@ export async function checkManagedDiff(runRecord: RunRecord, input: DiffInput, n
   return checkRun(runRecord, input, now);
 }
 
+/** The caller names a live comparison, which may be newer than the worker's original edit. */
+export async function checkSelectedFileDiff(
+  runRecord: RunRecord, input: DiffInput & { selectedFile: string; headSha: string; digest: string }, now: () => Instant,
+  signal?: AbortSignal,
+): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } | { status: "changed" } | { status: "unavailable" }> {
+  const preview: SelectedPatch = { selectedFile: input.selectedFile };
+  try {
+    signal?.throwIfAborted();
+    const checked = await checkRun(runRecord, input, now, preview, signal);
+    if (checked.status === "unavailable" || !preview.patch || signal?.aborted) return { status: "unavailable" };
+    const { live, recorded } = checked;
+    if (live.ref?.split(":").at(-1) !== input.headSha || live.digest !== input.digest) return { status: "changed" };
+    return { status: "available", patch: preview.patch, recorded, live };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
 /** A stale or incomplete observation must never disclose lines from a different revision. */
 export async function checkReadmeDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant) {
   const review: ReadmePatch = { assets: [] };
@@ -191,7 +237,7 @@ export async function checkReadmeDiff(runRecord: RunRecord, input: DiffInput, no
 }
 
 async function checkRun(
-  runRecord: RunRecord, input: DiffInput, now: () => Instant, review?: ReadmePatch,
+  runRecord: RunRecord, input: DiffInput, now: () => Instant, request?: PatchRequest, signal?: AbortSignal,
 ): Promise<ManagedDiffStatus> {
   const { taskId, runId, taskRevision, repoPath, worktreesDir } = input;
   if (runRecord.taskId !== taskId || runRecord.runId !== runId || runRecord.taskRevision !== taskRevision) {
@@ -204,14 +250,21 @@ async function checkRun(
     return { status: "unavailable" };
   }
   const prefix = referencePrefix(repositoryId);
-  const recorded = runRecord.evidence.find((entry) =>
-    entry.kind === "file-diff" && entry.verdict === "verified" && entry.ref?.startsWith(prefix) && entry.digest);
-  if (!recorded) return { status: "unavailable" };
+  const observations = runRecord.evidence.filter((entry) => entry.kind === "file-diff" && entry.verdict === "verified");
+  const recorded = observations.find((entry) => entry.ref?.startsWith(prefix) && entry.digest);
+  if (!recorded?.digest) return { status: "unavailable" };
+  const baseSha = await managedBaseSha(worktreesDir, taskId, repoPath);
+  // A verified worker edit was an unstaged change at the admitted base. Never adopt a replacement base.
+  if (request && "selectedFile" in request && (observations.length !== 1 || !baseSha ||
+    recorded.ref !== `${prefix}${baseSha}:${baseSha}` || !/^sha256:[0-9a-f]{64}$/.test(recorded.digest))) {
+    return { status: "unavailable" };
+  }
+  const timeout = AbortSignal.timeout(15_000);
   const live = await observeDiff({
     taskId, repositoryId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, taskId, repoPath),
-    baseSha: await managedBaseSha(worktreesDir, taskId, repoPath),
+    baseSha,
     ...(input.selectedFile === undefined ? {} : { selectedFile: input.selectedFile }),
-  }, now, AbortSignal.timeout(15_000), review);
+  }, now, signal ? AbortSignal.any([timeout, signal]) : timeout, request);
   if (live.verdict !== "verified") return { status: "unavailable" };
   const current = recorded.ref === live.ref && recorded.digest === live.digest;
   return { status: current ? "current" : "stale", recorded, live };

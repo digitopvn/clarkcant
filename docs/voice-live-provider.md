@@ -92,6 +92,10 @@ After choosing a spelling through **Check code name by voice**, end that session
 
 Pi needs a configured worker model and permission to work on the project. It can read the isolated project copy and write only the selected file. The file tools reject linked paths, Git metadata and files over 256 KiB. Its model can receive the goal and permitted project data. The worker cannot run commands, create files, commit or push in this mode. If Clark cannot verify the selection or the branch, select again. If the task fails, check its report for a retained copy before retrying. Clark keeps the copy even if Git reports no changes, since line ending differences can be invisible to Git.
 
+On the completed edit, choose **Compare Git revisions**, then **Show current patch**. The timestamped patch compares the selected file with the task’s base commit. It can include a later edit you made in the copy. Compare again after any edit or commit. **Hide patch** closes the preview. Opening it sends no code to a model and records no review or approval.
+
+Clark can show one unstaged text change at the base or a clean commit changing only that file. The complete patch must fit in 32 KiB. If the preview is unavailable, inspect the retained copy. The original result stays in the conversation.
+
 After a restart, Clark checks ownership before reporting a copy missing from the conversation. An interrupted edit may have an unknown outcome. Clark leaves the copy in place and does not repeat the edit. If a second sentence interrupts preparation, check whether Pi already started before selecting again.
 
 When Pi reports usage, **Git changes** shows the token count and estimated model cost available for that run. Reloading the conversation or checking the change again does not start another run. These figures exclude speech recognition and playback. A missing estimate means the cost is unknown. Check your provider for billed amounts.

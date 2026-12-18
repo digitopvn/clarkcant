@@ -26,6 +26,8 @@ import type {
   ReadmeReviewBinding,
   ReadmeReviewResponse,
   ReadmeUndoResponse,
+  SelectedPatchRequest,
+  SelectedPatchResponse,
   SseEvent,
   TableFilterValue,
   TableSort,
@@ -104,6 +106,8 @@ import {
   readmeReviewResponseSchema,
   readmeGalleryResponseSchema,
   readmeUndoResponseSchema,
+  selectedPatchRequestSchema,
+  selectedPatchResponseSchema,
   websiteReviewSchema,
   websiteReviewIntent,
   semverSchema,
@@ -2162,16 +2166,34 @@ export class GatewayClient {
   }
 
   /** Compare both identifiers. Edits in a checkout can change the diff without moving HEAD. */
-  async checkGitObservation(taskId: string, binding: GitObservationBinding, signal: AbortSignal): Promise<GitObservationResponse> {
+  async checkGitObservation(
+    taskId: string, binding: GitObservationBinding, signal: AbortSignal, options?: { includeSelectedPatch: true },
+  ): Promise<GitObservationResponse> {
     if (!this.hasToken) return { status: "unavailable" };
     const recorded = gitObservationBindingSchema.parse(binding);
-    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/diff-status`;
+    const query = options?.includeSelectedPatch ? "?includeSelectedPatch=1" : "";
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/diff-status${query}`;
     const answer = gitObservationResponseSchema.parse(await this.#call("POST", path, recorded, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     }));
     if (answer.status === "unavailable") return answer;
+    if (answer.canPreviewPatch && !options?.includeSelectedPatch) throw new Error("Unexpected patch capability");
     const matches = answer.headSha === recorded.headSha && answer.digest === recorded.digest;
     return matches === (answer.status === "current") ? answer : { status: "unavailable" };
+  }
+
+  /** Read the compared revision only. The saved binding may describe an earlier edit. */
+  async previewSelectedPatch(taskId: string, request: SelectedPatchRequest, signal: AbortSignal): Promise<SelectedPatchResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const selected = selectedPatchRequestSchema.parse(request);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/selected-patch`;
+    const answer = selectedPatchResponseSchema.parse(await this.#call("POST", path, selected, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    }));
+    if (answer.status === "available" && (answer.headSha !== selected.headSha || answer.digest !== selected.digest)) {
+      return { status: "unavailable" };
+    }
+    return answer;
   }
 
   /** Read only the draft the host recorded on this task. A different digest cannot stand in for it. */

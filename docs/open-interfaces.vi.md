@@ -379,6 +379,16 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đã có quyền gộp. Với bản nháp có ảnh, tùy chọn này xuất hiện khi việc kiểm tra README báo có thay đổi.
   Tác vụ lập trình tự động trên máy chỉ có kết quả đối chiếu khi đã chạy và lưu được bằng chứng.
   [Giới hạn hẹn giờ trên máy mới](https://github.com/digitopvn/clarkcant/issues/857) vẫn còn.
+- Sau khi Pi sửa thành công một tệp đã chọn trên máy, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
+  có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
+  gửi `{version: 1, binding, headSha, digest}` đến API dành riêng cho người dùng `POST /tasks/{taskId}/selected-patch`.
+  Dùng nguyên mốc Git trên thẻ gốc làm `binding`, lấy HEAD và mã băm từ lần đối chiếu mới nhất.
+  Clark tự xác định tệp rồi kiểm tra lại quyền và Git. Trường thừa như đường dẫn sẽ trả `400`.
+  Phản hồi dùng `no-store`. Chỉ `available` kèm `headSha`, `digest`, `observedAt` và bản vá UTF-8 đầy đủ
+  trong `patch` so với commit gốc (tối đa 32 KiB). Ở commit gốc, bản sao chỉ được có một tệp sửa chưa đưa
+  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Hãy đối chiếu lại khi nhận
+  `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
+  Cả hai trường hợp đều không trả nội dung bản vá.
 - Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
   trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
   đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,

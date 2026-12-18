@@ -2,7 +2,9 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { gitObservationBindingSchema, gitObservationResponseSchema } from "@clarkcant/contracts";
+import {
+  gitObservationBindingSchema, gitObservationResponseSchema, selectedPatchRequestSchema, selectedPatchResponseSchema,
+} from "@clarkcant/contracts";
 import { GatewayClient, type TimelineMessage } from "../src/api.ts";
 import { renderBlock, type BlockActions } from "../src/blocks.tsx";
 import { GitObservations, GitObservationView } from "../src/git-observations.tsx";
@@ -59,10 +61,12 @@ function session(answer: unknown = current, token = "test") {
   return { draw, requests, client };
 }
 
-function view(result: ComponentProps<typeof GitObservationView>["result"], locale: "en" | "vi" = "en") {
+type View = ComponentProps<typeof GitObservationView>;
+function view(result: View["result"], locale: "en" | "vi" = "en", patch?: NonNullable<View["patch"]>["state"]) {
   return renderToStaticMarkup(createElement(GitObservationView, {
     binding, ordinal: 1, multiple: false, result, locale, t: (key) => CATALOGS[locale][key],
     onCheck: () => { throw new Error("render must not act"); },
+    ...(patch && { patch: { state: patch, toggle: () => { throw new Error("render must not act"); }, compare: null } }),
   }));
 }
 
@@ -76,7 +80,7 @@ describe("checking a task’s recorded Git changes", () => {
     expect(html).toContain(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(binding.observedAt)));
     expect(html).toContain('data-diff-status="idle" aria-disabled="false">Compare Git revisions</button>');
     expect(html).toContain('role="status" aria-live="polite"');
-    expect(html).not.toMatch(/data-git-comparison|sha256:|run_code|\/tasks\/|href=|data-readme|data-diff-keyboard/u);
+    expect(html).not.toMatch(/data-git-comparison|sha256:|run_code|\/tasks\/|href=|data-readme|data-diff-keyboard|data-selected-patch/u);
     expect(draw(summary, { locale: "vi" }).html).toContain("Đối chiếu phiên bản Git");
     expect(requests).toHaveLength(0);
   });
@@ -193,6 +197,107 @@ describe("checking a task’s recorded Git changes", () => {
       expect(html).toContain("Diff digest cccccccccccc");
       expect(html).toContain(`aria-disabled="${status === "pending"}">Compare Git revisions</button>`);
       expect(html).not.toMatch(/matched|HEAD had changed|New diff digest|data-git-comparison="current"/u);
+    }
+  });
+});
+
+describe("inspecting the selected file against its admitted base", () => {
+  const completed = { ...summary, outcome: "succeeded", evidence: "verified" };
+  const observed = gitObservationResponseSchema.parse({ ...committed, digest: edited.digest, canPreviewPatch: true });
+  const selected = selectedPatchRequestSchema.parse({ version: 1, binding, headSha: committed.headSha, digest: edited.digest });
+  const available = {
+    status: "available", headSha: selected.headSha, digest: selected.digest, observedAt: "2026-12-16T08:06:15.000Z",
+    patch: "diff --git a/page.html b/page.html\n--- a/page.html\n+++ b/page.html\n@@ -1 +1 @@\n-Old\n+<img src=x onerror=alert(1)>\n",
+  };
+
+  it("explicitly opts in on a host comparison without fetching a patch or changing the original request body", async () => {
+    const { draw, requests } = session(observed);
+    const action = draw(completed).action!;
+    function previewOf(block: Record<string, unknown>) {
+      const actions = draw(block).action!;
+      return findAll(GitObservations({ block, actions, t, locale: "en" }), "binding")[0]?.props.preview;
+    }
+    expect(previewOf(completed)).toBeTypeOf("function");
+    expect(previewOf(summary)).toBeUndefined();
+    expect(previewOf({ ...completed, gitObservations: [binding, { ...binding, repositoryId: "0".repeat(64) }] })).toBeUndefined();
+    const signal = new AbortController().signal;
+    expect(await action.read(summary.taskId, binding, signal, { includeSelectedPatch: true })).toEqual(observed);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("http://127.0.0.1:8765/tasks/task_code/diff-status?includeSelectedPatch=1");
+    expect(await requests[0]!.json()).toEqual(binding);
+    await expect(action.read(summary.taskId, binding, signal)).rejects.toThrow();
+    const closed = { status: "closed" } as const;
+    expect(view(observed)).not.toContain("data-selected-patch");
+    expect(view(gitObservationResponseSchema.parse(edited), "en", closed)).not.toContain("data-selected-patch");
+    for (const comparison of [observed, gitObservationResponseSchema.parse({ ...current, canPreviewPatch: true })]) {
+      expect(view(comparison, "en", closed)).toContain('aria-expanded="false">Show current patch</button>');
+      expect(view(comparison, "vi", closed)).toContain("Xem bản vá hiện tại");
+      expect(view(comparison, "en", closed)).not.toContain("<pre");
+    }
+  });
+
+  it("posts the original binding and both compared identifiers on an authenticated, cancelable, uncached read", async () => {
+    const { draw, requests, client } = session(available);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const preview = draw(completed).action!.preview!;
+    expect(await preview(summary.taskId, selected, signal)).toEqual(available);
+    const request = requests[0]!;
+    expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_code/selected-patch");
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("authorization")).toBe("Bearer test");
+    expect(request.cache).toBe("no-store");
+    expect(request.redirect).toBe("error");
+    expect(await request.json()).toEqual(selected);
+    expect(request.signal.aborted).toBe(false);
+    controller.abort();
+    expect(request.signal.aborted).toBe(true);
+
+    const fresh = new AbortController().signal;
+    const other = draw(completed, { active: "conv_two" }).action!;
+    expect(await other.preview!(summary.taskId, selected, fresh)).toEqual({ status: "unavailable" });
+    const extra = { ...selected, path: "page.html" };
+    await expect(preview(summary.taskId, extra, fresh)).rejects.toThrow();
+    await expect(client.previewSelectedPatch("../other", selected, fresh)).rejects.toThrow();
+    expect(requests).toHaveLength(1);
+    const anonymous = session(available, "");
+    expect(await anonymous.client.previewSelectedPatch(summary.taskId, selected, fresh)).toEqual({ status: "unavailable" });
+    expect(anonymous.requests).toHaveLength(0);
+  });
+
+  it("withholds text on a changed revision, lost access, a mismatched HEAD or digest, and malformed responses", async () => {
+    const read = (answer: unknown) => session(answer).client.previewSelectedPatch(summary.taskId, selected, new AbortController().signal);
+    for (const status of ["changed", "unavailable"] as const) {
+      expect(await read({ status })).toEqual({ status });
+      const html = view(observed, "en", { status });
+      expect(html).toContain(`data-selected-patch-status="${status}"`);
+      expect(html).toContain(status === "changed" ? "Compare again." : "inspect the task’s working copy.");
+      expect(html).toContain("Diff digest cccccccccccc");
+      expect(html).not.toMatch(/<pre|data-selected-patch-open|data-selected-patch-close/u);
+      expect(view(observed, "vi", { status })).toContain(status === "changed" ? "Hãy đối chiếu lại." : "kiểm tra bản sao của tác vụ.");
+    }
+    for (const change of [{ headSha: binding.headSha }, { digest: binding.digest }]) {
+      expect(await read({ ...available, ...change })).toEqual({ status: "unavailable" });
+    }
+    for (const change of [{ status: "changed" }, { path: "/private" }, { patch: "" }, { patch: "ế".repeat(12_000) }]) {
+      await expect(read({ ...available, ...change })).rejects.toThrow();
+    }
+  });
+
+  it("offers cancellation while checking and shows only escaped, keyboard-scrollable text with the base and fresh time", () => {
+    const pending = view(observed, "en", { status: "pending" });
+    expect(pending).toContain('data-selected-patch-close="true" aria-expanded="true">Hide patch</button>');
+    expect(pending).not.toContain("<pre");
+    const patch = selectedPatchResponseSchema.parse(available);
+    const html = view(observed, "en", patch);
+    expect(html).toContain("Selected file against base aaaaaaaaaaaa");
+    expect(html).toContain(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(available.observedAt)));
+    expect(html).toContain('tabindex="0" data-selected-patch="true"');
+    expect(html).toContain("+&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).not.toMatch(/<img|href=|approved|reviewed|data-diff-keyboard/u);
+    expect(view(observed, "vi", patch)).toContain("Tệp đã chọn so với commit gốc aaaaaaaaaaaa");
+    for (const status of ["pending", "failed", "unavailable"] as const) {
+      expect(view({ status }, "en", patch)).not.toContain("data-selected-patch");
     }
   });
 });
