@@ -194,8 +194,10 @@ export function buildQuestionCard(
   return { ok: true, card };
 }
 
+type StoredQuestion = QuestionInteraction & { voicePrompt?: string };
+
 /** A question card back into the interaction it stands for, so a surface reads one shape. */
-export function interactionFromBlock(block: MessageBlock, conversationId: string): QuestionInteraction | undefined {
+export function interactionFromBlock(block: MessageBlock, conversationId: string): StoredQuestion | undefined {
   if (block.type !== "question-card") return undefined;
   return {
     kind: "question",
@@ -204,6 +206,8 @@ export function interactionFromBlock(block: MessageBlock, conversationId: string
     questionId: block.questionId,
     questionType: block.questionType,
     prompt: block.prompt,
+    // Only the host's symbol prompt includes bounded file names for the local transcript.
+    ...(block.questionId.startsWith(SYMBOL_QUESTION) && { voicePrompt: block.voicePrompt }),
     options: block.options,
     allowOther: block.allowOther,
     status: block.status,
@@ -231,11 +235,11 @@ function answeredIds(blocks: readonly MessageBlock[]): Set<string> {
  * and removes the failure mode that matters — a status row that disagrees with the timeline a person is
  * looking at.
  */
-export function pendingForConversation(deps: InteractionDeps): QuestionInteraction[] {
+export function pendingForConversation(deps: InteractionDeps): StoredQuestion[] {
   const blocks = deps.blocks();
   const answered = answeredIds(blocks);
   const now = deps.now();
-  const pending: QuestionInteraction[] = [];
+  const pending: StoredQuestion[] = [];
   for (const block of blocks) {
     const interaction = interactionFromBlock(block, deps.conversationId);
     if (interaction === undefined || answered.has(interaction.questionId)) continue;

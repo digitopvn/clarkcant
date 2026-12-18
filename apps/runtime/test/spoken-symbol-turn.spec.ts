@@ -19,11 +19,11 @@ import { attachVoiceGateway } from "../src/voice-session.ts";
 import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { answerQuestionForNode, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { askQuestionAgain, pendingForConversation } from "../src/interactions.ts";
+import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
 import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
 import { prepareVoiceProject } from "../src/voice-project.ts";
 import { recoverUnfinishedWork } from "../src/work-recovery.ts";
@@ -153,6 +153,23 @@ it("reads only the case differences, requires a whole number and never sends pat
   }
 });
 
+it("keeps the short local question when eight file descriptions would overflow the card", async () => {
+  git("checkout", "-q", "dev");
+  for (let index = 0; index < 6; index++) {
+    const name = `another-reference-to-the-same-account-identifier-in-module-${index}.ts`;
+    writeFileSync(join(path, name), "getUserId();\n");
+    git("add", name);
+  }
+  git("commit", "-m", "add matching files");
+  git("checkout", "-q", "main");
+  await ask();
+  const [stored] = pendingForConversation(interactionDepsFor(services, conversationId));
+  expect(stored?.options).toHaveLength(8);
+  expect(voiceQuestion(stored!).voicePrompt).toBe(stored!.prompt);
+  expect(symbolSpeech(stored!.options, true)).toBe("Check the files on the card and choose a number.");
+  noWork();
+});
+
 it("rejects a forged option, cancellation replay, and a stale reissue after expiry", async () => {
   const card = await question(en);
   const deps = interactionDepsFor(services, conversationId);
@@ -181,7 +198,7 @@ function projectSelection() {
   return { version: 1 as const, conversationId, projectId: project!.projectId, label: "Atlas", revision: randomUUID() };
 }
 
-for (const scenario of ["select", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
+for (const scenario of ["select", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
   "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
@@ -189,6 +206,7 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
       : scenario === "plain command" ? "Open settings." : selectedEdit;
     const words = [text, "chọn số hai", "Open settings."];
+    const adapter = new FixtureLiveAdapter({ words: () => words.shift() });
     const server = createServer();
     let time = Date.now();
     let connects = 0;
@@ -198,7 +216,7 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
     if (scenario === "pending") await question();
     const gateway = attachVoiceGateway({
       services, server, credential: () => "fixture", now: () => instantSchema.parse(new Date(time).toISOString()),
-      createAdapter: () => { connects++; return new FixtureLiveAdapter({ words: () => words.shift() }); },
+      createAdapter: () => { connects++; return adapter; },
       recognitionContext: async ({ projectId }) => {
         selectedId = projectId;
         return buildRecognitionContext({ symbols: [] });
@@ -206,11 +224,17 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       resolveAppIntent: () => { appCommands++; return { kind: "none" }; },
       pendingFor: (id) => {
         const pending = pendingForConversation(interactionDepsFor(services, id)).at(-1);
-        return pending && { ...pending, voicePrompt: pending.prompt };
+        return pending && voiceQuestion(pending);
       },
       answer: async (input) => {
         turns.push(input.text);
-        return answerSpokenSentence(services, input);
+        const result = await answerSpokenSentence(services, input);
+        if (scenario === "superseded") {
+          createQuestion(interactionDepsFor(services, conversationId), {
+            kind: "confirm", question: "Tiếp tục?", voicePrompt: "private narration",
+          });
+        }
+        return result;
       },
       answerQuestion: (input) => answerSpokenQuestion(services, input),
     });
@@ -259,9 +283,20 @@ for (const scenario of ["select", "expired", "stale", "wrong revision", "moved b
       }
       await expect.poll(() => frames.some((row) => row["role"] === "assistant" && row["final"]), response).toBe(true);
       const questions = () => pendingForConversation(interactionDepsFor(services, conversationId));
+      const local = () => frames.findLast((row) => row["type"] === "transcript" && row["role"] === "assistant" && row["final"])?.["text"];
+      if (scenario === "superseded") {
+        expect(questions()).toHaveLength(2);
+        const expected = "Tiếp tục? Đồng ý hay không?";
+        await expect.poll(local, response).toBe(expected);
+        expect(adapter.spoken).toEqual([expected]);
+        expect(JSON.stringify(frames)).not.toMatch(/account\.ts|legacy\.ts|private narration/u);
+        return;
+      }
       if (scenario === "select" || scenario === "homophone" || scenario === "moved before answer") {
         expect(questions()[0]?.prompt).toContain("Atlas");
         expect(questions()[0]?.prompt).toContain("dev");
+        await expect.poll(local, response).toContain("1. getUserId, account.ts. 2. getUserID, legacy.ts");
+        expect(adapter.spoken).toEqual([symbolSpeech(questions()[0]!.options, false)]);
         const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
         expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
         expect(stored.blocks[1]).toEqual({ type: "reference", note: git("rev-parse", "dev"), reference: {
@@ -497,7 +532,7 @@ for (const phase of ["lookup", "selection"]) {
       recognitionContext: async () => buildRecognitionContext({ symbols: ["getUserId", "getUserID"] }),
       pendingFor: (id) => {
         const pending = pendingForConversation(interactionDepsFor(services, id)).at(-1);
-        return pending && { ...pending, voicePrompt: pending.prompt };
+        return pending && voiceQuestion(pending);
       },
       answer: async (input) => {
         turnTexts.push(input.text);
