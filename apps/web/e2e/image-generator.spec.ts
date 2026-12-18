@@ -143,8 +143,8 @@ async function saveDraft(page: Page, widget: FrameLocator, prompt: string): Prom
   return draft.stateRevision;
 }
 
-async function startSpokenRequest(page: Page): Promise<void> {
-  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words: "tạo ảnh" } });
+async function startSpokenRequest(page: Page, words = "tạo ảnh"): Promise<void> {
+  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words } });
   expect(scripted.status()).toBe(200);
   await page.locator('[data-voice-open="true"]').click();
 }
@@ -522,17 +522,47 @@ test("Clark and a spoken request start the same job through the widget, which fo
   await expectKeyNowhere(page, widget, request);
 });
 
+async function readJobIds(page: Page): Promise<string[]> {
+  const response = await page.request.get(`${await widgetUrl(page)}/jobs`, { headers: auth() });
+  expect(response.ok()).toBe(true);
+  const { jobs } = (await response.json()) as { jobs: { jobId: string }[] };
+  return jobs.map((job) => job.jobId);
+}
+
+test("withdrawing a spoken image request starts no job until a fresh request", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const widget = await reopen(page);
+  const prompt = "a red sailboat at sunset";
+  await saveDraft(page, widget, prompt);
+  const before = await readJobIds(page);
+  const asked = fake().requests.length;
+  const answer = page.locator("[data-voice-transcript-agent]");
+  for (const words of ["Đừng tạo ảnh.", "Tạo ảnh, à không, thôi.", "Tạo ảnh, à không, Tạo ảnh là gì?"]) {
+    await startSpokenRequest(page, words);
+    const reply = await answer.textContent({ timeout: 30_000 });
+    await page.locator("[data-voice-end]").click();
+    expect(await readJobIds(page)).toEqual(before);
+    expect(fake().requests).toHaveLength(asked);
+    expect(reply).toContain("Mình chưa làm gì");
+    await expect(widget.locator("[data-image-prompt]")).toHaveValue(prompt);
+  }
+
+  await startSpokenRequest(page);
+  await expect(answer).toContainText("Đã bắt đầu “Tạo ảnh”", { timeout: 30_000 });
+  await page.locator("[data-voice-end]").click();
+  const image = widget.locator("[data-image-item]").filter({ hasText: prompt }).locator("img[data-image-loaded]");
+  await expect(image).toHaveAttribute("src", `data:image/png;base64,${renderImage(prompt).toString("base64")}`, { timeout: 60_000 });
+  expect(await readJobIds(page)).toHaveLength(before.length + 1);
+  expect(fake().requests.slice(asked).filter((entry) => entry.method === "POST")).toHaveLength(1);
+  expectProviderRequestsSigned();
+  await expectKeyNowhere(page, widget, request);
+});
+
 test("a spoken request cannot start a replacement draft until the person asks again", async ({ page, request }) => {
   test.setTimeout(300_000);
   const whilePaused = await holdVoiceAudio(page);
   const widget = await reopen(page);
-  const jobsUrl = `${await widgetUrl(page)}/jobs`;
-  const jobIds = async () => {
-    const response = await request.get(jobsUrl, { headers: auth() });
-    expect(response.ok()).toBe(true);
-    const { jobs } = (await response.json()) as { jobs: { jobId: string }[] };
-    return jobs.map((job) => job.jobId);
-  };
+  const jobIds = () => readJobIds(page);
   const before = await jobIds();
   const asked = fake().requests.length;
   const original = await saveDraft(page, widget, "a goldfish in a bowl");
