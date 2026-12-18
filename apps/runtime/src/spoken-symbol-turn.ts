@@ -19,7 +19,10 @@ type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 // Only an explicit branch or an explicit correction at the end of the sentence is unambiguous.
 // In particular, an ASR fragment between two names cannot turn the last one into a correction.
 export function requestedBranch(text: string, reference?: VoiceProject["reference"]) {
-  const words = text.normalize().trim().replace(/[.!?]$/u, "");
+  const raw = text.trim().replace(/[.!?]$/u, "");
+  // Check the literal Git name before NFC can turn a non-ASCII character such as K into K.
+  if (reference && !/(?:^|\s)[\w./-]+$/u.test(raw)) return;
+  const words = raw.normalize();
   // “Chi nhánh” can also name a business location. Only the project microphone pins Git branches before speech.
   const ending = (reference && /(?:^|\s)chi\s+nhánh\s+([\w./-]+)$/iu.exec(words)) ??
     /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);

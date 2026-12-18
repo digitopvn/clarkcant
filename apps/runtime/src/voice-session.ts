@@ -43,6 +43,7 @@ import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
+  type SettledUtterance,
   type SpeechRecognitionAdapter,
   UtteranceAudioBuffer,
   type UtteranceRetry,
@@ -78,7 +79,7 @@ import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./inter
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
-import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { isSymbolEdit, requestedBranch, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
@@ -1083,6 +1084,24 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       model: options.model ?? DEFAULT_LIVE_MODEL,
     });
 
+    // A vocabulary correction or retry may improve the words, but cannot supply or change a Git branch.
+    const settledText = (original: string, { text, provenance }: SettledUtterance): string => {
+      const reference = projectOpening?.pinned.reference;
+      if (reference && text !== original) {
+        const requested = requestedBranch(original, reference);
+        if (!requested || requested.branch !== requestedBranch(text, reference)?.branch) {
+          const { retry } = provenance;
+          options.onRecognition?.({
+            ...provenance, normalization: [],
+            ...(retry?.outcome === "used-retry" && { retry: { ...retry, outcome: "kept-original" } }),
+          });
+          return original;
+        }
+      }
+      options.onRecognition?.(provenance);
+      return text;
+    };
+
     /**
      * A transcript with no audio of its own to recognize again, made canonical: normalised against the session
      * vocabulary, its provenance reported, and the canonical text returned. As heard when there is no vocabulary yet.
@@ -1110,8 +1129,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         },
         context,
       });
-      options.onRecognition?.(settled.provenance);
-      return settled.text;
+      return settledText(text, settled);
     };
 
     /** How many live-transcribed utterances this session has dispatched, for their provenance ids. */
@@ -1277,10 +1295,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               ...(options.utteranceRetry === undefined ? {} : { retry: options.utteranceRetry }),
             }).catch((cause: unknown) => cause instanceof VoiceInputTooLongError ? cause : undefined);
             if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
-            if (settled !== undefined) {
-              text = settled.text;
-              options.onRecognition?.(settled.provenance);
-            }
+            if (settled !== undefined) text = settledText(text, settled);
           }
           dispatchSentence(text, utterance.at, playbackOnly, onset, retryId);
         })

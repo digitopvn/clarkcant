@@ -9,12 +9,12 @@ import { join } from "node:path";
 
 import {
   conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema, MACHINE_SURFACE_HEADER,
-  selectedPatchResponseSchema, taskIdSchema,
+  type RecognitionProvenance, selectedPatchResponseSchema, taskIdSchema,
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
 import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
-import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
+import { buildRecognitionContext, GeminiTranscribeLiveAdapter, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
 
@@ -209,10 +209,16 @@ function projectSelection() {
 }
 
 for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
+  "Live Kelvin sign", "dedicated Kelvin sign", "recased branch",
   "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
+    const kelvin = scenario.endsWith("Kelvin sign");
+    if (kelvin) git("branch", "feature/K", "dev");
+    if (scenario === "recased branch") git("branch", "Playwright", "dev");
     const text = scenario === "conflict" ? "Fix getUserId in project Other on branch dev."
+      : kelvin ? "Sửa get user ID chi nhánh feature/\u212A."
+      : scenario === "recased branch" ? "Sửa get user ID chi nhánh playwright."
       : scenario === "trên nhánh" ? "Sửa get user ID trên nhánh dev."
       : scenario === "chi nhánh" ? branchEdit
       : scenario === "homophone" ? "dao Morgan sửa get user ID trên main a không nhánh dev"
@@ -225,10 +231,25 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
     let selectedId: string | undefined;
     let appCommands = 0;
     const turns: string[] = [];
+    const recognitions: RecognitionProvenance[] = [];
+    let deliver: ((frame: string) => void) | undefined;
     if (scenario === "pending") await question();
     const gateway = attachVoiceGateway({
       services, server, credential: () => "fixture", now: () => instantSchema.parse(new Date(time).toISOString()),
       createAdapter: () => { connects++; return adapter; },
+      onRecognition: (entry) => recognitions.push(entry),
+      ...(scenario === "dedicated Kelvin sign" && {
+        createRecognizer: () => new GeminiTranscribeLiveAdapter({
+          createSocket: () => ({
+            onOpen: (listener) => queueMicrotask(listener),
+            onMessage: (listener) => {
+              deliver = listener;
+              queueMicrotask(() => listener(JSON.stringify({ setupComplete: {} })));
+            },
+            onClose() {}, onError() {}, close() {}, send() {},
+          }),
+        }),
+      }),
       recognitionContext: async ({ projectId }) => {
         selectedId = projectId;
         return buildRecognitionContext({ symbols: [] });
@@ -283,6 +304,7 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
         git("checkout", "-q", "main");
       }
       speak();
+      deliver?.(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
       await expect.poll(() => frame("check-voice-project")).toMatchObject({ revision: selection.revision });
       if (scenario === "expired") time += 120_000;
       if (scenario === "changed conversation") await ask("Fix getUserId in project Atlas on branch main.");
@@ -332,6 +354,13 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
         expect(questions()).toHaveLength(0);
         expect(JSON.stringify(frames)).not.toContain("legacy.ts");
         expect(JSON.stringify(frames)).toContain("mở lại Tra tên mã bằng giọng nói");
+        if (kelvin || scenario === "recased branch") {
+          expect(recognitions[0]?.normalization).toEqual([]);
+          if (scenario === "dedicated Kelvin sign") expect(recognitions[0]?.provider).toBe("gemini-transcribe");
+          const stored = messagesSince(services.runtime.db, conversationId, 0)[0]!;
+          expect(stored.blocks[0]).toMatchObject({ type: "text", content: text });
+          expect(stored.blocks[1]).not.toHaveProperty("note");
+        }
       }
       expect(turns).toEqual([text]);
     } finally {
@@ -343,6 +372,16 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
     }
   });
 }
+
+it("keeps a literal pinned K distinct from a Kelvin sign in the spoken branch", async () => {
+  git("branch", "feature/K", "dev");
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  const check = (text: string) => answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+  expect((await check("Sửa get user ID chi nhánh feature/\u212A.")).pendingInteraction).toBeUndefined();
+  expect((await check("Sửa get user ID chi nhánh feature/K.")).pendingInteraction).toMatchObject({ kind: "question" });
+  noWork();
+});
 
 it("refuses ambiguous chi nhánh requests and branches absent from the opening snapshot", async () => {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
