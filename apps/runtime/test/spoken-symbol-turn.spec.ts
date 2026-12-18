@@ -381,6 +381,20 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
   });
 }
 
+it("does not normalize an unsupported symbol to an existing ASCII identifier on the same branch", async () => {
+  git("checkout", "-q", "dev");
+  writeFileSync(join(path, "key.ts"), "export const fetchKey = 1, fetchKEY = 2;\n");
+  git("add", "key.ts");
+  git("commit", "-m", "record exact key spellings");
+  git("checkout", "-q", "main");
+  const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
+  if (!voiceProject) throw new Error("Missing local project");
+  const check = (text: string) => answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
+  expect((await check("Sửa fetch \u212Aey chi nhánh dev.")).pendingInteraction).toBeUndefined();
+  expect((await check("Sửa fetch Key chi nhánh dev.".normalize("NFD"))).pendingInteraction).toMatchObject({ kind: "question" });
+  noWork();
+});
+
 it("keeps a literal pinned K distinct from a Kelvin sign in the spoken branch", async () => {
   git("branch", "feature/K", "dev");
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);

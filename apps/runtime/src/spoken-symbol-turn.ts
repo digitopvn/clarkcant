@@ -20,9 +20,10 @@ type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 // In particular, an ASR fragment between two names cannot turn the last one into a correction.
 export function requestedBranch(text: string, reference?: VoiceProject["reference"]) {
   const raw = text.trim().replace(/[.!?]$/u, "");
-  // Check the literal Git name before NFC can turn a non-ASCII character such as K into K.
-  if (reference && !/(?:^|\s)[\w./-]+$/u.test(raw)) return;
   const words = raw.normalize();
+  // Allow decomposed Vietnamese grammar, but never turn a non-ASCII symbol or ref letter into ASCII (K → K).
+  if (reference && raw !== words && [...raw].some((char) => !/^\w$/u.test(char) && /^\w$/u.test(char.normalize()))) return;
+  if (reference && !/(?:^|\s)[\w./-]+$/u.test(raw)) return;
   // “Chi nhánh” can also name a business location. Only the project microphone pins Git branches before speech.
   const ending = (reference && /(?:^|\s)chi\s+nhánh\s+([\w./-]+)$/iu.exec(words)) ??
     /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
@@ -39,7 +40,7 @@ export function selectedIdentifier(request: string) {
     .replace(/^(?:giao|dao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
   const match = /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct);
   const name = match?.[1];
-  if (!name || !/^[a-z_][a-z0-9_]*(?:\s+[a-z0-9_]+){0,7}$/iu.test(name) ||
+  if (!name || !/^[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z0-9_]+){0,7}$/u.test(name) ||
       /(?:^|\s)(?:project|repository|repo|in|inside|within|from|for|under|at|of|trong|cua|tai|and|then|va|roi)(?:\s|$)/iu.test(name)) return;
   return name.toLowerCase().replace(/\s+/gu, "");
 }
@@ -123,7 +124,7 @@ export function spokenSymbolTurn(
       const unclear = { text: voiceProject ? voiceProjectRetry(en) : en
         ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
         : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };
-      if (!isSymbolEdit(text) || (voiceProject ? !note : collisions?.length !== 1) ||
+      if (!isSymbolEdit(requested?.request ?? text) || (voiceProject ? !note : collisions?.length !== 1) ||
           message.blocks[0]?.type !== "text" || message.blocks[0].content !== text) return unclear;
       const spellings = voiceProject ? [] : collisions![0]!.candidates;
       const found = await inspect(services, message.conversationId, message.messageId, spellings, signal, voiceProject);
