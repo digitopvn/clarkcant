@@ -160,13 +160,11 @@ test("a range selected in the spreadsheet is formatted as a percentage when the 
 });
 
 test("under Ask, Clark's perform waits on the host's card: refused, nothing changes; approved, the range is formatted", async ({ page, request }) => {
-  test.setTimeout(180_000);
-  await install(request, SPREADSHEET.packageId, SPREADSHEET.digest);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const frame = await placeAndOpen(page, SPREADSHEET.widgetId, "#root[data-widget-ready='true']");
-  await typeCell(page, frame, "B2", "0.25");
-  await frame.locator(".cell[data-cell='B2']").click();
-  await expect(frame.locator(".cell[data-cell='B2']").first()).toHaveText("0.25");
+  const { cell, waitForSelection } = await openSheetForSelectionChange(page, request);
+  const published = waitForSelection("B2");
+  await cell("B2").click();
+  await published;
+  await expect(cell("B2")).toHaveText("0.25");
 
   const previous = await storedPolicy(request);
   try {
@@ -179,14 +177,16 @@ test("under Ask, Clark's perform waits on the host's card: refused, nothing chan
     await expect(refused).toContainText('"format": "percent"');
     await refused.locator("[data-deny]").click();
     await expect(page.getByText(/Đã từ chối: widget không được yêu cầu|Refused: the widget was not asked/u).last()).toBeVisible({ timeout: 20_000 });
-    await expect(frame.locator(".cell[data-cell='B2']").first()).toHaveText("0.25");
+    await expect(cell("B2")).toHaveText("0.25");
+    await expect(cell("C3")).toHaveText("0.5");
 
     // Asked again, a new card; approved on this screen, which shows the widget, the frame does it.
     await say(page, "format this as a percentage");
     const approved = page.locator("[data-host-card='approval']").last();
     await expect(approved.locator("[data-approve]")).toBeEnabled({ timeout: 30_000 });
     await approved.locator("[data-approve]").click();
-    await expect(frame.locator(".cell[data-cell='B2']").first()).toHaveText("25%", { timeout: 30_000 });
+    await expect(cell("B2")).toHaveText("25%", { timeout: 30_000 });
+    await expect(cell("C3")).toHaveText("0.5");
     await expect(page.getByText(/Đã duyệt: widget đã thực hiện|Approved: the widget performed/u).last()).toBeVisible({ timeout: 20_000 });
   } finally {
     await writePolicy(request, previous);
@@ -200,7 +200,7 @@ async function openSheetForSelectionChange(page: Page, request: APIRequestContex
   const frame = await placeAndOpen(page, SPREADSHEET.widgetId, "#root[data-widget-ready='true']");
   const cell = (name: string) => frame.locator(`.cell[data-cell='${name}']`);
   const instanceId = await page.locator("[data-pin-live] [data-widget-frame]").getAttribute("data-widget-frame");
-  // The editor closes before the save finishes. Start speech only after both values reach the node.
+  // The editor closes before the save finishes. Ask only after both values reach the node.
   const saved = page.waitForResponse(async (response) => {
     const url = new URL(response.url());
     if (url.origin !== GATEWAY || !url.pathname.endsWith(`/widgets/${instanceId}/state`) ||
