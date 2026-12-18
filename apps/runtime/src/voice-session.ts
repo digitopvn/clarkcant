@@ -1820,8 +1820,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * was focused as it was said offers actions Clark can perform on a page that can reach its frame, the turn is given
        * those actions as data — read when the turn starts, so a widget closed or unfocused while it waited is not
        * described as on screen. No host heuristic guesses which action was meant, and the agent can only perform one
-       * through the typed tool path. Only with no agent wired is the sentence refused: by naming what the widget offers,
-       * or by saying that none is open.
+       * through the typed tool path. A withdrawn or ambiguous press ends here, even with an agent wired.
        */
       let focusedAtSentence: WidgetTarget | undefined;
       const stopWork = isWorkStopRequest(text);
@@ -1846,8 +1845,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           runWidgetAction(press, say);
           return;
         }
-        // With no agent to answer, the refusal is the answer, whether or not a widget is focused.
-        if (answer === undefined) {
+        // Never let the model turn a withdrawn or ambiguous press back into a tool call.
+        if (resolved.reason !== undefined || answer === undefined) {
           send({ type: "transcript", role: "assistant", text: resolved.say, final: true });
           say(resolved.say);
           return;

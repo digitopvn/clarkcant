@@ -209,6 +209,11 @@ The origin stays with the work it started:
   any words, the gateway skips ambiguous answers. Wait for the prompt and speak again. If the
   problem continues, start a new voice session. These checks cannot detect a provider that
   reports a wrong word as final.
+- For a direct spoken widget action, the [resolver](../apps/runtime/src/widget-voice-action.ts)
+  checks the focused widget's offered labels. A recognized withdrawal or an unresolved choice
+  ends the request without invoking the widget, asking for approval or handing it to the agent.
+  Ask again with one choice. A clear correction such as “Xem theo tuần, à không, xem theo tháng”
+  selects the month. An unrelated question can still reach the agent.
 - A Gemini Live input fragment or dedicated reading (including carried words) may contain up to
   8,000 UTF-16 code units. If either exceeds this limit, the ordinary voice gateway sends
   `denied` with `VOICE_INPUT_TOO_LONG` and closes the session. Reopen voice and use a shorter

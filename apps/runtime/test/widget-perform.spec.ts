@@ -1423,6 +1423,26 @@ describe("pressing a widget and answering its confirmation or approval card out 
     return { placed, label };
   }
 
+  it("only asks to confirm a guarded press on a fresh request after a withdrawal", async () => {
+    const { placed, label } = placeSheetWithPin();
+    const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
+    provider.fragment(label, false);
+    provider.fragment(", à không, thôi", true);
+    const confirmation = said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`);
+    await waitFor((frame) => frame["type"] === "transcript" && frame["role"] === "assistant", "the withdrawal");
+    expect(provider.spoken).toEqual([expect.stringContaining("Mình chưa làm gì")]);
+    expect(frames.some(confirmation)).toBe(false);
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
+    expect(rows("SELECT pin_id FROM pins")).toEqual([]);
+
+    provider.hear(label);
+    await waitFor(confirmation, "the fresh confirmation");
+    expect(rows("SELECT pin_id FROM pins")).toEqual([]);
+    provider.hear("không");
+    await waitFor(said("Đã bỏ qua hành động đó."), "the refusal");
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
+  });
+
   it("skips a spoken widget confirmation when the sheet data changed before the yes", async () => {
     const { placed, label } = placeSheetWithPin();
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
@@ -2452,6 +2472,39 @@ describe("a spoken sentence that names none of the focused widget's offered acti
     provider.hear("make these percentages");
     await waitFor(assistantSaid("I'm not sure what you want to do with the open widget. It offers: Định dạng vùng đang chọn."), "the English refusal");
     expect(turns).toHaveLength(0);
+  });
+
+  it.each([
+    ["vi", "Đừng định dạng vùng đang chọn", "Mình chưa làm gì. Bạn có thể nói lại"],
+    ["en", "Don't định dạng vùng đang chọn", "I didn't make any changes. Ask again"],
+    ["en", "Định dạng vùng đang chọn, actually, something else", "I didn't make any changes. Ask again"],
+    ["vi", "Định dạng vùng đang chọn hay ghi chú vào ô", "Mình chưa làm gì. Bạn muốn chọn mục nào?"],
+    ["en", "Ghi chú vào ô or định dạng vùng đang chọn", "I didn't make any changes. Which one"],
+  ] as const)("ends %s request “%s” without a press, approval or agent turn", async (locale, words, reply) => {
+    const placed = placeSheet();
+    const note = compileWidgetAction(bindingDeps(), {
+      definitionRef: REF,
+      label: "Ghi chú vào ô",
+      action: { kind: "perform", action: "note" },
+      offeredActions: DEFINITION.offeredActions ?? [],
+      widgetGeneration: SHEET_GENERATION,
+    });
+    if (!note.ok) throw new Error(note.message);
+    saveActionBinding(services.conductor, note.bindTo(placed.instanceId));
+    setPolicy({ rules: [{ effectCategory: "local-write", decision: "ask" }] });
+    const { provider, frames, performs, turns, waitFor, assistantSaid } = await session(placed, { locale });
+
+    provider.hear(words);
+    await waitFor(assistantSaid(), "the response to the withdrawn or ambiguous request");
+    expect(frames.some(assistantSaid(reply))).toBe(true);
+    expect(provider.spoken).toEqual([expect.stringContaining(reply)]);
+    expect(frames.some((frame) => frame["type"] === "widget-action-result")).toBe(false);
+    expect(turns).toEqual([]);
+    expect(performs).toEqual([]);
+    expect(cardsOf()).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(rows("SELECT approval_id FROM approvals")).toEqual([]);
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
   });
 
   it("keeps a sentence that says the label on the direct spoken press, without a turn", async () => {

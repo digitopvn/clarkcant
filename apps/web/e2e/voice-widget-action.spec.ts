@@ -129,6 +129,25 @@ test("a spoken action and the same click reach the same state", async ({ page, r
   await expect(period).toHaveValue("month", { timeout: 30_000 });
 });
 
+test("a spoken correction changes the period only to the final choice", async ({ page, request }) => {
+  await openApp(page);
+  await ask(page, "cho tui xem tổng quan công việc tuần này");
+  await page.locator("[data-open-live]").first().click();
+  const period = page.locator("[data-pin-live] [data-slot='filter'] select");
+  await expect(period).toHaveValue("week");
+
+  await scriptVoice(request, "Xem theo tuần, à không, xem theo tháng.");
+  await openVoice(page);
+  await expect(period).toHaveValue("month", { timeout: 20_000 });
+  await page.locator("[data-voice-end]").click();
+
+  await scriptVoice(request, "Xem theo tuần hoặc xem theo tháng.");
+  await openVoice(page);
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Mình chưa làm gì", { timeout: 20_000 });
+  await page.locator("[data-voice-end]").click();
+  await expect(period).toHaveValue("month");
+});
+
 test("switching overviews mid-sentence skips the action until the person asks again", async ({ page, request }) => {
   const whilePaused = await holdVoiceAudio(page);
   await openApp(page);

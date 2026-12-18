@@ -38,6 +38,113 @@ const CALENDAR = view([
   { actionBindingId: "act_this", label: "Tháng này" },
 ]);
 
+const OVERVIEW = view([{ actionBindingId: "act_period", label: "Đổi khoảng thời gian" }]);
+
+describe("the final choice in one spoken request", () => {
+  it.each([
+    "Đừng tạo ảnh", "Không tạo ảnh", "dung tao anh", "Tạo ảnh, à không, thôi",
+    "Tạo ảnh... hủy đi!", "Tạo ảnh, à không, ý mình là cái khác", "Tạo ảnh, à không, đừng tạo ảnh",
+    "Don't generate image", "Please don’t generate image", "Do not generate image", "Generate image, never mind",
+    "Generate image — actually, don't", "Generate image, scratch that", "Generate image, no, cancel that",
+    "Generate image, don't actually generate image", "Generate image, no, no, generate image",
+  ])("withholds even an approval request for %s", (utterance) => {
+    const focused = view([
+      { actionBindingId: "act_image", label: "Tạo ảnh", requiresApproval: true },
+      { actionBindingId: "act_generate", label: "Generate image", requiresApproval: true },
+    ]);
+    expect(resolveVoiceWidgetAction({ utterance, focused })).toMatchObject({
+      ok: false, reason: "withdrawn", focused: true, say: expect.stringContaining("chưa làm gì"),
+    });
+  });
+
+  it.each(["Đừng tạo ảnh", "Don't generate image", "Stop timer, never mind", "Tạo ảnh, thôi"])(
+    "does not let an offered label hide the speaker's withdrawal in %s", (label) => {
+      const focused = view([{ actionBindingId: "press", label }]);
+      expect(resolveVoiceWidgetAction({ utterance: label, focused })).toMatchObject({ ok: false, reason: "withdrawn" });
+    },
+  );
+
+  it.each(["Stop timer", "Cancel order", "Dừng đồng hồ", "Hủy đơn"])("still accepts the control label %s", (label) => {
+    const focused = view([{ actionBindingId: "press", label }]);
+    expect(resolveVoiceWidgetAction({ utterance: label, focused }).ok).toBe(true);
+    expect(resolveVoiceWidgetAction({ utterance: "Don't " + label, focused }).ok).toBe(false);
+    expect(resolveVoiceWidgetAction({ utterance: label + ", actually, something else", focused })).toMatchObject({
+      ok: false, reason: "withdrawn",
+    });
+  });
+
+  it.each(["show the month, no thanks", "Xem theo tuần, à không, tháng mười hai"])(
+    "does not revive a choice or guess an unsupported correction in %s", (utterance) => {
+      expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toMatchObject({ ok: false, reason: "withdrawn" });
+    },
+  );
+
+  it.each([
+    ["Xem theo tuần, à không, xem theo tháng", "month"],
+    ["xem theo thang a khong theo tuan", "week"],
+    ["xem theo tuần, ý tôi là tháng", "month"],
+    ["show the week, no, show the month", "month"],
+    ["week, no, I mean month.", "month"],
+    ["Xem theo tuần, à không, ý mình là xem theo tháng.", "month"],
+    ["Show the month — actually, this week", "week"],
+    ["Show the week. I mean the month.", "month"],
+    ["Đổi khoảng thời gian theo tuần", "week"],
+    ["this week, this week", "week"],
+  ])("takes only the unambiguous period in %s", (utterance, period) => {
+    for (const label of ["Đổi khoảng thời gian", "Change the period"]) {
+      const focused = view([{ actionBindingId: "act_period", label }]);
+      expect(resolveVoiceWidgetAction({ utterance, focused })).toMatchObject({
+        ok: true, action: { actionBindingId: "act_period", args: { period } },
+      });
+    }
+  });
+
+  it("takes the corrected label with its own approval requirement", () => {
+    const focused = view([
+      { actionBindingId: "first", label: "Kỳ trước" },
+      { actionBindingId: "last", label: "Kỳ sau", requiresApproval: true },
+    ]);
+    expect(resolveVoiceWidgetAction({ utterance: "Kỳ trước, à không, kỳ sau", focused })).toMatchObject({
+      ok: true, action: { actionBindingId: "last", requiresApproval: true },
+    });
+  });
+
+  it.each(["week or month", "xem theo tuần hay tháng", "xem theo tháng và theo tuần",
+    "Đổi khoảng thời gian theo tuần hoặc theo tháng", "week, actually week or month"])(
+    "asks for one period when given %s", (utterance) => {
+      expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW, locale: "en" })).toMatchObject({
+        ok: false, reason: "ambiguous", say: expect.stringContaining("Which one"),
+      });
+    },
+  );
+
+  it.each([
+    ["Kỳ trước", "Kỳ sau", "Kỳ trước hoặc kỳ sau"],
+    ["Kỳ trước", "Ky truoc", "Xem kỳ trước"],
+    ["Đổi khoảng thời gian", "This week", "This week"],
+    ["Save", "Save draft", "Save draft"],
+  ])("never breaks ties between %s and %s by length or view order", (one, two, utterance) => {
+    const actions = [{ actionBindingId: "first", label: one }, { actionBindingId: "second", label: two }];
+    for (const offered of [actions, actions.toReversed()]) {
+      expect(resolveVoiceWidgetAction({ utterance, focused: view(offered) })).toMatchObject({ ok: false, reason: "ambiguous" });
+    }
+  });
+
+  it.each(["What's happening this weekend?", "monthly report", "xem theo tuầntrước", "a weeké", "đừng quên buổi họp"])(
+    "leaves unrelated words in %s to the ordinary turn", (utterance) => {
+      expect(resolveVoiceWidgetAction({ utterance, focused: OVERVIEW })).toEqual({
+        ok: false, focused: true, say: expect.any(String),
+      });
+    },
+  );
+
+  it("matches punctuation around a label but never part of a longer word", () => {
+    const focused = view([{ actionBindingId: "pin", label: "Pin" }]);
+    expect(resolveVoiceWidgetAction({ utterance: "Please, pin!", focused }).ok).toBe(true);
+    expect(resolveVoiceWidgetAction({ utterance: "unpin this", focused }).ok).toBe(false);
+  });
+});
+
 describe("a spoken action", () => {
   it("names an action the focused instance actually offers", () => {
     const resolved = resolveVoiceWidgetAction({ utterance: "cho tôi xem kỳ trước", focused: CALENDAR });

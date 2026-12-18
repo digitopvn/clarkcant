@@ -216,6 +216,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   trả lời có thời điểm bắt đầu không rõ. Hãy chờ Clark hỏi xong rồi trả lời lại. Nếu vẫn
   gặp lỗi, hãy mở phiên thoại mới. Cơ chế này không phát hiện được từ mà nhà cung cấp đã
   nghe sai và chốt.
+- Với lệnh thoại trực tiếp trên widget, [bộ xử lý](../apps/runtime/src/widget-voice-action.ts)
+  đối chiếu câu nói với nhãn thao tác của widget đang được chọn. Nếu nhận ra bạn rút lại lệnh
+  hoặc chưa chọn rõ một thao tác, Clark dừng ở đó, không gọi widget, yêu cầu phê duyệt hay
+  chuyển lệnh cho agent. Hãy nói lại một lựa chọn. Câu “Xem theo tuần, à không, xem theo tháng”
+  chọn tháng. Câu hỏi không liên quan vẫn có thể chuyển cho agent.
 - Mỗi đoạn nhận dạng đầu vào của Gemini Live hoặc bản chép của bộ nhận dạng riêng (kể cả
   phần nối từ phiên trước) có thể dài tối đa 8.000 đơn vị mã UTF-16. Nếu vượt giới hạn này,
   cổng thoại thông thường gửi `denied` với mã `VOICE_INPUT_TOO_LONG` và kết thúc phiên.
