@@ -1383,6 +1383,37 @@ describe("a session with a dedicated recognizer", () => {
     expect(recorded).toEqual([kind === "jobs" ? "q_work_later" : "approval_later"]);
   });
 
+  it.each(["partial", "complete"])("does not hand a %s buffered voice request to another widget after failover", async (state) => {
+    const live = new FakeLive();
+    const recognizer = new FakeRecognizer();
+    const agent = recordingAgent();
+    const client = await open({
+      createRecognizer: () => recognizer,
+      answer: agent.answer,
+      widgetAction: async () => { throw new Error("unexpected widget press"); },
+    }, live);
+    const focus = async (instanceId: string) => {
+      client.send({ type: "focus", instanceId });
+      await new Promise<void>((resolve) => {
+        client.ws.once("pong", () => resolve());
+        client.ws.ping();
+      });
+    };
+
+    await focus("first_sheet");
+    if (state === "partial") live.hearPartial("Format ");
+    else live.hear("Format the selection.");
+    await focus("second_sheet");
+    recognizer.fail();
+    if (state === "partial") live.hear("the selection.");
+    await client.waitFor((control) => control["type"] === "error" || control["text"] === "ok 1", "the buffered request");
+    expect(agent.asked).toEqual([]);
+    expect(client.received).toContainEqual(expect.objectContaining({ code: "VOICE_ANSWER_FAILED" }));
+    live.hear("Describe the project.");
+    await client.waitFor((control) => control["text"] === "ok 1", "the next live sentence");
+    expect(agent.asked).toEqual(["Describe the project."]);
+  });
+
   it("keeps a completed fallback separate from the next interrupted sentence", async () => {
     const live = new FakeLive();
     const recognizer = new FakeRecognizer();

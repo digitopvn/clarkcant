@@ -2314,12 +2314,20 @@ answers, after a direct press or a spoken yes, is read out as the widget's words
 the person's language, with its quotes neutralised and bidi or zero-width controls removed. A press that fails on the
 node is said as failed, in the person's language, and the session goes on.
 
+The host remembers the focused widget when the speech provider reports a start, or at the first words if no start
+was reported. It checks the instance, revision, selection and offered bindings again before matching an action
+and when a queued press runs. A direct action that asks for a spoken confirmation keeps its original target.
+If the target has changed, Clark skips the press and asks the person to select again and repeat the request.
+When recognition switches providers, buffered words can span several requests. If a widget was in focus, Clark
+may skip those words and ask for the whole request again. The client still sends only the instance id for focus.
+Approval cards follow their own decision path.
+
 The voice resolver matches labels only. A sentence that names none of the focused widget's labels, such as `format this
 as a percentage`, goes to Clark's voice turn like any other sentence, whatever the widget offers. When that widget
 offers actions Clark can perform and the session's page sent `widgetPerform: 1`, the turn's data also lists the widget
 and each offered action: its binding id, label, description and input schema. The list is read when the turn starts,
-so a turn that waited behind another one gets none if the widget was closed or another one focused meanwhile. A
-description is listed only from the exact package generation its binding was placed from, while that generation runs:
+so a turn that waited behind another one gets no focused actions if the widget was closed, lost focus or changed
+meanwhile. A description is listed only from the exact package generation its binding was placed from, while that generation runs:
 `place_widget` records it on each offered action's binding (`packageGeneration`), and the definition must still have
 the instance's version and digest and declare the action with the label and input schema the binding recorded. A
 look-alike package that copies the widget id, version, schemas and label runs as another generation and supplies no

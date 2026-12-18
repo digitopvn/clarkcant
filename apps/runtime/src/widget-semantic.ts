@@ -422,6 +422,25 @@ export function focusedSemanticView(deps: SemanticDeps, instanceId: string): Sem
   return withSemanticState(deps, { ...view, availableActions });
 }
 
+/**
+ * What a spoken request could address when it began. Selection proposals can
+ * change without a data revision, and a replacement binding can keep its id.
+ * Keep this on the host, separate from the semantic view sent to a caller.
+ */
+export function voiceWidgetTarget(deps: SemanticDeps, instanceId: string) {
+  const instance = getInstance(deps, instanceId);
+  if (!instance) return undefined;
+  const view = focusedSemanticView(deps, instanceId);
+  if (!view) return undefined;
+  return {
+    view,
+    revision: instance.revision,
+    // The spoken summary clips long ids and shows only the first 20 selections.
+    selectedIds: getWidgetSemantic(deps.db, instanceId)?.proposal?.selectedIds,
+    bindingDigests: view.availableActions.map(({ actionBindingId }) => getActionBinding(deps, actionBindingId)?.bindingDigest),
+  };
+}
+
 /** The widgets a person changed in a conversation, newest first, each as it means now. */
 export function conversationUiContext(
   deps: SemanticDeps,

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import type { VoiceActivity, VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,6 +23,7 @@ import {
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
   type ModelTurnInput,
+  bumpRevision,
   captureSnapshot,
   createInstance,
   getActionBinding,
@@ -31,7 +32,7 @@ import {
   saveActionBinding,
   writeRegisteredPreference,
 } from "@clarkcant/core";
-import { appendMessage } from "@clarkcant/storage";
+import { appendMessage, recordWidgetProposal } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
 import { bindingAvailability, compileWidgetAction } from "../src/application/action-bindings.ts";
@@ -137,7 +138,7 @@ const SHEET_GENERATION = "gen_sheet";
  * recorded one.
  */
 function placeSheet(
-  action: "format" | "note" | "none" = "format",
+  action: "format" | "note" | "stopTimer" | "none" = "format",
   definition: WidgetDefinition = DEFINITION,
   generation: string | null = SHEET_GENERATION,
 ): { instanceId: string; bindingId: string } {
@@ -284,6 +285,7 @@ class SilentProvider implements VoiceProviderAdapter {
   readonly capabilities = { provider: "fake-live", supportsVoiceSelection: false, voices: [], supportsPreview: false };
   readonly spoken: string[] = [];
   #onTranscript: Parameters<VoiceProviderAdapter["onTranscript"]>[0] | undefined;
+  #onActivity: ((event: VoiceActivity) => void) | undefined;
   #onState: ((state: VoiceState) => void) | undefined;
   async connect(): Promise<void> {
     this.#onState?.("listening");
@@ -293,6 +295,13 @@ class SilentProvider implements VoiceProviderAdapter {
   onTranscript(listener: Parameters<VoiceProviderAdapter["onTranscript"]>[0]): () => void {
     this.#onTranscript = listener;
     return () => undefined;
+  }
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.#onActivity = listener;
+    return () => { this.#onActivity = undefined; };
+  }
+  activity(event: VoiceActivity): void {
+    this.#onActivity?.(event);
   }
   onAudio(): () => void {
     return () => undefined;
@@ -306,22 +315,35 @@ class SilentProvider implements VoiceProviderAdapter {
     this.spoken.push(text);
   }
   #utterance = 0;
+  fragment(text: string, isFinal: boolean): void {
+    this.#onTranscript?.({
+      voiceSessionId: "session",
+      utteranceId: "session:u" + this.#utterance,
+      fragmentIndex: isFinal ? 1 : 0,
+      isFinal,
+      text,
+      role: "user",
+      at: AT,
+      sequence: this.#utterance * 2 + (isFinal ? 1 : 0),
+    });
+    if (isFinal) this.#utterance++;
+  }
   /** A finished sentence, as the provider reports one: the words, then an empty closing fragment. */
   hear(text: string): void {
-    for (const [words, isFinal] of [[text, false], ["", true]] as const) {
-      this.#onTranscript?.({
-        voiceSessionId: "session",
-        utteranceId: "session:u" + this.#utterance,
-        fragmentIndex: isFinal ? 1 : 0,
-        isFinal,
-        text: words,
-        role: "user",
-        at: AT,
-        sequence: this.#utterance * 2 + (isFinal ? 1 : 0),
-      });
-    }
-    this.#utterance++;
+    this.fragment(text, false);
+    this.fragment("", true);
   }
+}
+
+const WIDGET_CHANGED = "Tiện ích hoặc vùng chọn đã thay đổi. Mình chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
+
+/** A pong after the focus frame means the gateway has read it. */
+async function focusWidget(ws: WebSocket, instanceId: string | undefined): Promise<void> {
+  ws.send(JSON.stringify({ type: "focus", instanceId }));
+  await new Promise<void>((resolve) => {
+    ws.once("pong", () => resolve());
+    ws.ping();
+  });
 }
 
 beforeEach(() => {
@@ -971,7 +993,7 @@ describe("a spoken press of an offered action", () => {
   });
 });
 
-describe("answering a widget confirmation or approval card out loud", () => {
+describe("pressing a widget and answering its confirmation or approval card out loud", () => {
   let server: Server | undefined;
   let gateway: VoiceGateway | undefined;
   let socket: WebSocket | undefined;
@@ -983,6 +1005,9 @@ describe("answering a widget confirmation or approval card out loud", () => {
     server = gateway = socket = undefined;
   });
 
+  const formatSelection: typeof spokenWidgetAction = (node, input) =>
+    spokenWidgetAction(node, { ...input, action: { ...input.action, args: { format: "percent" } } });
+
   /**
    * The node's own voice wiring on a real socket: the press, the card and the decision all go through the functions the
    * voice bootstrap wires. The default runner supplies the format argument, since a label match carries none.
@@ -990,7 +1015,7 @@ describe("answering a widget confirmation or approval card out loud", () => {
    */
   async function session(
     placed: { instanceId: string },
-    run: typeof spokenWidgetAction = (node, input) => spokenWidgetAction(node, { ...input, action: { ...input.action, args: { format: "percent" } } }),
+    run: typeof spokenWidgetAction = formatSelection,
     answer: unknown = { status: "done", output: "Đã định dạng B2:C3." },
   ) {
     const provider = new SilentProvider();
@@ -1036,14 +1061,10 @@ describe("answering a widget confirmation or approval card out loud", () => {
     await new Promise<void>((resolve) => ws.on("open", () => resolve()));
     ws.send(JSON.stringify({ type: "auth", token: services.runtime.identity.localToken, conversationId, widgetPerform: WIDGET_PERFORM_VERSION }));
     await waitFor((frame) => frame["type"] === "ready", "ready");
-    ws.send(JSON.stringify({ type: "focus", instanceId: placed.instanceId }));
-    // The focus frame has no answer; a ping sent after it is answered once the node has read it.
-    await new Promise<void>((resolve) => {
-      ws.once("pong", () => resolve());
-      ws.ping();
-    });
+    const focus = (instanceId: string) => focusWidget(ws, instanceId);
+    await focus(placed.instanceId);
     const said = (text: string) => (frame: Record<string, unknown>) => frame["type"] === "transcript" && frame["text"] === text;
-    return { provider, frames, performs, waitFor, said };
+    return { provider, frames, performs, waitFor, said, focus };
   }
 
   /** The approval cards in the conversation, oldest first. */
@@ -1054,7 +1075,133 @@ describe("answering a widget confirmation or approval card out loud", () => {
 
   const decisionOf = (approvalId: string) => rows<{ decision: string }>("SELECT decision FROM approvals WHERE approval_id = ?", approvalId)[0]?.decision;
 
-  it("ignores a yes spoken before the widget asks for confirmation and still accepts a fresh no", async () => {
+  async function expectSkippedPress({ said, waitFor, performs, frames }: Awaited<ReturnType<typeof session>>) {
+    const skipped = said(WIDGET_CHANGED);
+    await waitFor((frame) => skipped(frame) || frame["type"] === "widget-action-result", "the interrupted press");
+    expect(performs).toEqual([]);
+    expect(cardsOf()).toEqual([]);
+    expect(effects()).toEqual([]);
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
+    expect(frames.some(skipped)).toBe(true);
+  }
+
+  it("presses the focused widget's exact Stop timer label even though the words also name a stop request", async () => {
+    const label = "Stop timer";
+    const placed = placeSheet("stopTimer", {
+      ...DEFINITION,
+      offeredActions: [{
+        name: "stopTimer",
+        label,
+        description: "Stop the sheet's timer.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      }],
+    });
+    const { provider, performs, waitFor } = await session(placed, spokenWidgetAction, { status: "done" });
+    provider.hear(label);
+    await waitFor((frame) => frame["type"] === "widget-action-result", "the timer press");
+    expect(performs).toEqual([expect.objectContaining({ instanceId: placed.instanceId, actionBindingId: placed.bindingId, action: "stopTimer", input: {} })]);
+    expect(effects()).toEqual([expect.objectContaining({ state: "confirmed" })]);
+  });
+
+  it("skips a spoken widget press when focus leaves and returns to the same widget mid-sentence", async () => {
+    const original = placeSheet();
+    const other = placeSheet();
+    const voice = await session(original);
+
+    voice.provider.fragment("Định dạng vùng đang chọn", false);
+    await voice.focus(other.instanceId);
+    await voice.focus(original.instanceId);
+    voice.provider.fragment("", true);
+    await expectSkippedPress(voice);
+  });
+
+  it("skips a spoken widget press when focus changes between speech activity and the first words", async () => {
+    const original = placeSheet();
+    const other = placeSheet();
+    const voice = await session(original);
+
+    voice.provider.activity({ kind: "start", sample: 0 });
+    await voice.focus(other.instanceId);
+    voice.provider.hear("Định dạng vùng đang chọn");
+    await expectSkippedPress(voice);
+  });
+
+  it.each(["focus", "data", "selection", "binding"] as const)("skips a spoken widget press when %s changes mid-sentence and accepts a fresh press", async (change) => {
+    const original = placeSheet();
+    const current = change === "focus" ? placeSheet() : original;
+    const voice = await session(original);
+    const { provider, performs, waitFor, focus } = voice;
+    const label = "Định dạng vùng đang chọn";
+    const revision = getInstance(services.conductor, original.instanceId)?.revision;
+    // The frame can select more cells than fit in the bounded voice summary.
+    const firstTwenty = Array.from({ length: 20 }, (_, i) => `C${String(i + 1)}`);
+    const select = (range: string) => recordWidgetProposal(services.runtime.db, {
+      instanceId: original.instanceId,
+      conversationId,
+      proposal: { summary: "Spreadsheet", selectedIds: [...firstTwenty, range] },
+      at: AT,
+    });
+    if (change === "selection") select("A1");
+
+    provider.fragment(label, false);
+    if (change === "focus") await focus(current.instanceId);
+    if (change === "data") bumpRevision(services.conductor, current.instanceId, "data");
+    if (change === "selection") select("B2:C3");
+    if (change === "binding") {
+      // A new package generation can offer the same label under the same binding id.
+      const compiled = compileWidgetAction(bindingDeps(), {
+        definitionRef: REF,
+        label,
+        action: { kind: "perform", action: "format" },
+        offeredActions: DEFINITION.offeredActions ?? [],
+        widgetGeneration: "gen_sheet_next",
+      });
+      if (!compiled.ok) throw new Error(compiled.message);
+      const replacement = { ...compiled.bindTo(original.instanceId), actionBindingId: original.bindingId };
+      expect(replacement.bindingDigest).not.toBe(getActionBinding(services.conductor, original.bindingId)?.bindingDigest);
+      saveActionBinding(services.conductor, replacement);
+    }
+    if (change === "selection" || change === "binding") {
+      expect(getInstance(services.conductor, original.instanceId)?.revision).toBe(revision);
+    }
+    provider.fragment("", true);
+    await expectSkippedPress(voice);
+
+    provider.hear(label);
+    await waitFor((frame) => frame["type"] === "widget-action-result" && frame["ok"] === true, "the fresh press");
+    expect(performs).toEqual([expect.objectContaining({ instanceId: current.instanceId, actionBindingId: current.bindingId, action: "format" })]);
+  });
+
+  it("skips a spoken widget press when the data changes while the press waits behind another action", async () => {
+    const placed = placeSheet();
+    const label = "Định dạng vùng đang chọn";
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const { provider, performs, frames, waitFor, said } = await session(placed, async (node, input) => {
+      const result = await formatSelection(node, input);
+      await held;
+      return result;
+    });
+    try {
+      provider.hear(label);
+      await waitFor((frame) => frame["type"] === "widget-perform", "the first press");
+      provider.hear(label);
+      const final = (frame: Record<string, unknown>) => said(label)(frame) && frame["final"] === true;
+      await waitFor(() => frames.filter(final).length === 2, "the queued press");
+      bumpRevision(services.conductor, placed.instanceId, "data");
+    } finally {
+      release();
+    }
+
+    const skipped = said(WIDGET_CHANGED);
+    await waitFor((frame) => skipped(frame) || performs.length > 1, "the response to the queued press");
+    expect(performs).toHaveLength(1);
+    expect(effects()).toEqual([expect.objectContaining({ state: "confirmed" })]);
+    expect(cardsOf()).toEqual([]);
+    expect(frames.some(skipped)).toBe(true);
+  });
+
+  function placeSheetWithPin() {
     const placed = placeSheet("none");
     const label = "Ghim bảng tính";
     const pin = compileWidgetAction(bindingDeps(), {
@@ -1064,6 +1211,27 @@ describe("answering a widget confirmation or approval card out loud", () => {
     });
     if (!pin.ok) throw new Error(pin.message);
     saveActionBinding(services.conductor, { ...pin.bindTo(placed.instanceId), requiresApproval: true });
+    return { placed, label };
+  }
+
+  it("skips a spoken widget confirmation when the sheet data changed before the yes", async () => {
+    const { placed, label } = placeSheetWithPin();
+    const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
+    provider.hear(label);
+    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    bumpRevision(services.conductor, placed.instanceId, "data");
+    provider.hear("đồng ý");
+
+    const skipped = said(WIDGET_CHANGED);
+    await waitFor((frame) => skipped(frame) || frame["type"] === "widget-action-result", "the outdated confirmation");
+    expect(rows("SELECT pin_id FROM pins")).toEqual([]);
+    expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
+    expect(cardsOf()).toEqual([]);
+    expect(frames.some(skipped)).toBe(true);
+  });
+
+  it("ignores a yes spoken before the widget asks for confirmation and still accepts a fresh no", async () => {
+    const { placed, label } = placeSheetWithPin();
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
 
     // Both sentences start before the gateway has processed the first one.
@@ -1792,14 +1960,7 @@ describe("a spoken sentence that names none of the focused widget's offered acti
       }),
     );
     await waitFor((frame) => frame["type"] === "ready", "ready");
-    /** Focuses a widget on the page (or none), and waits until the session has read the frame. */
-    const focus = async (instanceId: string | undefined): Promise<void> => {
-      ws.send(JSON.stringify({ type: "focus", ...(instanceId === undefined ? {} : { instanceId }) }));
-      await new Promise<void>((resolve) => {
-        ws.once("pong", () => resolve());
-        ws.ping();
-      });
-    };
+    const focus = (instanceId: string | undefined) => focusWidget(ws, instanceId);
     if (placed !== undefined) await focus(placed.instanceId);
     const assistantSaid = (part: string) => (frame: Record<string, unknown>) =>
       frame["type"] === "transcript" && frame["role"] === "assistant" && frame["final"] === true && String(frame["text"]).includes(part);
@@ -1905,20 +2066,45 @@ describe("a spoken sentence that names none of the focused widget's offered acti
     expect(performs).toHaveLength(0);
   });
 
-  it("drops the widget's actions from a turn that starts after the widget was unfocused while it waited", async () => {
+  it("skips a spoken widget request when focus changes mid-sentence instead of handing the new sheet to the agent", async () => {
+    const original = placeSheet();
+    const other = placeSheet();
+    const { provider, turns, performs, waitFor, assistantSaid, focus } = await session(original);
+
+    provider.fragment(SENTENCE, false);
+    await focus(other.instanceId);
+    provider.fragment("", true);
+    await waitFor((frame) => assistantSaid(WIDGET_CHANGED)(frame) || frame["type"] === "widget-perform", "the interrupted request");
+    expect(turns).toHaveLength(0);
+    expect(performs).toEqual([]);
+    expect(cardsOf()).toEqual([]);
+  });
+
+  async function expectNoActionsAfterChange(change: "focus" | "data") {
     const placed = placeSheet();
     const meanwhile: { run?: () => Promise<void> } = {};
     const { provider, performs, turns, waitFor, assistantSaid, focus } = await session(placed, {
-      // The turn waits behind another one, and the person unfocuses the widget meanwhile.
+      // The turn waits behind another one before collecting its start-time data.
       beforeStart: () => meanwhile.run?.() ?? Promise.resolve(),
     });
-    meanwhile.run = () => focus(undefined);
+    meanwhile.run = async () => {
+      if (change === "focus") await focus(undefined);
+      else bumpRevision(services.conductor, placed.instanceId, "data");
+    };
 
     provider.hear(SENTENCE);
     await waitFor(assistantSaid("Không có gì để làm."), "the turn's answer");
     expect(turns).toHaveLength(1);
     expect(turns[0]?.data).toBe("");
     expect(performs).toHaveLength(0);
+  }
+
+  it("drops the widget's actions from a turn that starts after the widget was unfocused while it waited", async () => {
+    await expectNoActionsAfterChange("focus");
+  });
+
+  it("drops the widget's actions from a turn that starts after the widget's data changed while it waited", async () => {
+    await expectNoActionsAfterChange("data");
   });
 
   it("drops the widget's actions from a turn that starts after another widget was focused while it waited", async () => {
