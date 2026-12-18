@@ -166,7 +166,7 @@ export const MESSAGES_TIMELINE_VI = {
   "blocks.readmeReview.unknown": "Chưa xác nhận được kết quả hoàn tác. Hãy kiểm tra lại README.",
   "blocks.readmeReview.pending": "Đang kiểm tra bản nháp README…",
   "blocks.readmeReview.snapshot": "Bản chụp lúc {at} · Mã thay đổi {digest} · Commit gốc {base}",
-  "blocks.readmeReview.stale": "Bản nháp không còn khớp với bản đã ghi nhận ({digest}). Hãy kiểm tra lại trước khi dùng.",
+  "blocks.readmeReview.stale": "Lần kiểm tra README gần nhất cho thấy bản nháp không khớp với bản đã ghi nhận ({digest}). Đối chiếu Git không cập nhật kết quả này. Kiểm tra lại README để biết có thể xem trước ảnh hoặc hoàn tác hay không.",
   "blocks.readmeReview.unavailable": "Chưa thể xác minh bản nháp README. Bạn có thể kiểm tra lại sau.",
   "blocks.readmeReview.failed": "Không kiểm tra được README. Hãy thử lại.",
 
@@ -1266,7 +1266,7 @@ export const MESSAGES_TIMELINE_EN = {
   "blocks.readmeReview.unknown": "Couldn’t confirm the undo. Check the README again to see the result.",
   "blocks.readmeReview.pending": "Checking the README draft…",
   "blocks.readmeReview.snapshot": "Snapshot taken {at} · Diff digest {digest} · Base commit {base}",
-  "blocks.readmeReview.stale": "The draft no longer matches the recorded changes ({digest}). Check again before using it.",
+  "blocks.readmeReview.stale": "The draft didn’t match the recorded version ({digest}) at the last README check. Comparing Git revisions doesn’t update this result. Check README again to see if preview and Undo are available.",
   "blocks.readmeReview.unavailable": "The README draft could not be verified. You can check again later.",
   "blocks.readmeReview.failed": "Couldn’t check the README. Try again.",
 
