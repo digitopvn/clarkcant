@@ -5,6 +5,7 @@ import {
   type NoticeOperationSource,
   type OrbProfileName,
   attachmentRefSchema,
+  nodeIdSchema,
   readNodeView,
 } from "@clarkcant/contracts";
 
@@ -158,7 +159,9 @@ export function Conversation({
   const appearance = useAppearance(client);
   const localeState = useLocale();
   const { modelAlias, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
-  const activeModel = useActiveModel(client);
+  const active = useActiveModel(client);
+  const activeModel = active?.model;
+  const nodeId = active?.nodeId;
 
   const {
     conversationId,
@@ -186,7 +189,18 @@ export function Conversation({
   });
   /** The view state of this conversation's transcript surfaces, for the session (`surface-view-state.tsx`). */
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
-  const websiteReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
+  const pendingReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
+  const websiteReviews = useMemo(() => {
+    // A late node response must not replace a preview or upload already started in memory.
+    if (!pendingReviews.inUse() && conversationId && nodeId && nodeIdSchema.safeParse(nodeId).success) {
+      try {
+        return createWebsiteReviews(conversationId, { nodeId, storage: window.sessionStorage });
+      } catch {
+        // Some webviews deny access to session storage itself.
+      }
+    }
+    return pendingReviews;
+  }, [pendingReviews, conversationId, nodeId]);
 
   const blocks = timeline?.messages ?? [];
   const pins = timeline?.pins ?? [];

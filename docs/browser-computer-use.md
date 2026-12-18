@@ -164,6 +164,11 @@ Choose **Preview screenshot** or **Preview 2 screenshots** in the task report. C
 
 If you scroll away in a long conversation, reopen the same report to see your order, omissions and Undo history. Clark checks the selected images again. Images already attached to the current draft remain linked. These choices last only in the current conversation while the preview is available.
 
+If you reload the same tab before attaching, reopen the report. When tab storage is available, Clark can restore
+the order, omission and Undo history for that exact pair on the same node. Clark checks the images again as you
+open them. The tab saves only the preview identifiers and edits. Reloading never attaches a file, repeats a capture
+or restores permission. Check the order before using a number. If the images have expired, ask for a new capture.
+
 With exactly one public pair open and loaded, type “Swap the screenshots” or “Omit the first screenshot”.
 Numbers follow the order on screen. “Undo the screenshot edit” restores the previous selection, even with one
 image left. You can also start voice with the preview visible and say one of these commands as the first sentence.
@@ -209,7 +214,7 @@ corepack pnpm build
 node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
 ```
 
-The flag allows a temporary public clone, observation, capture, attachment, a local draft and Undo for this run. The disposable node disables Jev and allows local writes only in this isolated test setup. The script uses the web composer to request two pictures, swap them, retake the second without the sidebar, attach the pair and send a separate README request. It compares the draft files with the capture digests and checks the rendered images at 1280 and 390 pixels, including after reload. After Undo it rechecks both Git directories and the original README bytes. The script removes the clone and node, leaving two public gallery screenshots in the temporary evidence directory it prints. Inspect those images for framing and legibility. This check does not use a chat model, voice or a signed-in dashboard.
+The flag allows a temporary public clone, observation, capture, attachment, a local draft and Undo for this run. The disposable node disables Jev and allows local writes only in this isolated test setup. The script uses the web composer to request two pictures, swap them, omit one, reload, reopen, undo the omission, retake the second without the sidebar, attach the pair and send a separate README request. It compares the draft files with the capture digests and checks the rendered images at 1280 and 390 pixels, including after reload. After Undo it rechecks both Git directories and the original README bytes. The script removes the clone and node, leaving the restored order and both public gallery screenshots in the temporary evidence directory it prints. Inspect those images for framing and legibility. This check does not use a chat model, voice or a signed-in dashboard.
 
 To repeat the same check by voice, use an existing Gemini account. Set `CC_LIVE_PROVIDER_TEST=1` and supply `GEMINI_API_KEY` privately in the environment. This sends audio to Gemini Live and configures Gemini Transcribe Live for recognition. Calls can consume paid quota. Check the recognizer log for each clip because Gemini Live can take over transcription. Use only recordings cleared for this purpose. Keep credentials, personal data and private dashboards out of the recordings and the checkout.
 

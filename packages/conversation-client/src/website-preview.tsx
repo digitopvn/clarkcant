@@ -32,7 +32,7 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   if (!validWebsiteSelection(shots) || shots.some(({ preview }) => preview.conversationId !== actions.conversationId)) return null;
   return (
     <ScreenshotReview
-      key={websiteReviewKey(card.taskId, card.cardId, shots)}
+      key={`${actions.reviews?.nodeId ?? ""}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}

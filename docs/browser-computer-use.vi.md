@@ -164,6 +164,11 @@ Trong báo cáo tác vụ, chọn **Xem trước ảnh chụp** hoặc **Xem tr�
 
 Nếu đã cuộn ra xa trong cuộc trò chuyện dài, hãy mở lại báo cáo đó để xem thứ tự, các ảnh đã bỏ và lịch sử hoàn tác. Clark kiểm tra lại ảnh đã chọn và nhận ra những ảnh đã đính kèm vào bản nháp hiện tại. Các lựa chọn này chỉ được giữ trong cuộc trò chuyện hiện tại khi ảnh còn xem được.
 
+Nếu tải lại cùng thẻ trình duyệt trước khi đính kèm, hãy mở lại báo cáo. Khi trình duyệt cho phép lưu theo thẻ,
+Clark có thể khôi phục thứ tự, ảnh đã bỏ và lịch sử hoàn tác cho đúng cặp ảnh trên cùng máy chạy Clark. Clark kiểm tra
+lại ảnh khi bạn mở xem. Thẻ chỉ lưu thông tin nhận diện ảnh xem trước và thao tác chỉnh sửa. Tải lại không tự đính kèm,
+chụp lại hay khôi phục quyền. Hãy kiểm tra thứ tự trước khi nói số ảnh. Nếu ảnh đã hết hạn, hãy yêu cầu chụp mới.
+
 Khi chỉ mở một cặp ảnh công khai đã tải xong, gõ “Đổi chỗ hai ảnh chụp màn hình” hoặc “Bỏ ảnh chụp màn hình
 thứ hai”. Thứ tự tính theo vị trí trên màn hình. “Khôi phục danh sách ảnh chụp màn hình trước đó” hoàn tác
 thay đổi gần nhất, kể cả khi chỉ còn một ảnh. Bạn cũng có thể bật mic trong lúc xem ảnh và nói một trong các câu trên
@@ -209,7 +214,7 @@ corepack pnpm build
 node tools/probe-public-readme.mjs <owner/repo> --capture-and-undo
 ```
 
-Cờ này cho phép sao chép kho công khai vào thư mục tạm, quan sát, chụp ảnh, đính kèm, tạo bản nháp cục bộ và hoàn tác trong lần thử này. Nút tạm tắt Jev và cho phép ghi cục bộ trong môi trường kiểm tra riêng. Lệnh dùng ô soạn tin trên web để yêu cầu hai ảnh, đổi chỗ, chụp lại ảnh thứ hai không có thanh bên, đính kèm cả hai rồi gửi yêu cầu sửa README riêng. Lệnh đối chiếu mã băm của tệp trong bản nháp với ảnh chụp và kiểm tra ảnh hiển thị ở chiều rộng 1280 và 390 pixel, kể cả sau khi tải lại. Sau khi hoàn tác, lệnh kiểm tra lại cả hai thư mục Git và từng byte của README gốc. Kho sao chép và nút tạm được xóa. Lệnh in đường dẫn tới thư mục tạm chứa hai ảnh chụp phần xem trước công khai. Hãy mở ảnh để kiểm tra bố cục và độ rõ của chữ. Bước này chưa kiểm tra mô hình trò chuyện, giọng nói hay dashboard sau đăng nhập.
+Cờ này cho phép sao chép kho công khai vào thư mục tạm, quan sát, chụp ảnh, đính kèm, tạo bản nháp cục bộ và hoàn tác trong lần thử này. Nút tạm tắt Jev và cho phép ghi cục bộ trong môi trường kiểm tra riêng. Lệnh dùng ô soạn tin trên web để yêu cầu hai ảnh, đổi chỗ, bỏ một ảnh, tải lại, mở lại, hoàn tác việc bỏ ảnh, chụp lại ảnh thứ hai không có thanh bên, đính kèm cả hai rồi gửi yêu cầu sửa README riêng. Lệnh đối chiếu mã băm của tệp trong bản nháp với ảnh chụp và kiểm tra ảnh hiển thị ở chiều rộng 1280 và 390 pixel, kể cả sau khi tải lại. Sau khi hoàn tác, lệnh kiểm tra lại cả hai thư mục Git và từng byte của README gốc. Kho sao chép và nút tạm được xóa. Lệnh in đường dẫn tới thư mục tạm chứa ảnh chụp thứ tự đã khôi phục và hai ảnh chụp phần xem trước công khai. Hãy mở ảnh để kiểm tra bố cục và độ rõ của chữ. Bước này chưa kiểm tra mô hình trò chuyện, giọng nói hay dashboard sau đăng nhập.
 
 Để thử cùng quy trình bằng giọng nói, dùng tài khoản Gemini hiện có. Đặt `CC_LIVE_PROVIDER_TEST=1` và cung cấp riêng `GEMINI_API_KEY` qua biến môi trường. Phép thử gửi âm thanh đến Gemini Live và dùng Gemini Transcribe Live để nhận dạng. Các lệnh gọi có thể phát sinh phí. Kiểm tra nhật ký nhận dạng từng đoạn vì Gemini Live có thể tiếp quản việc chép lời. Chỉ dùng bản ghi được phép sử dụng cho mục đích này. Giữ thông tin đăng nhập, dữ liệu cá nhân và dashboard riêng tư ngoài bản ghi và kho thử.
 

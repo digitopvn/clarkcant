@@ -15,11 +15,11 @@ export interface ActiveModel {
  *
  * Read from the node rather than remembered from Settings, because the node is what decides: a pick, the pool hotkey
  * and the environment all end there. Read again whenever this page changes the model and when the window comes back
- * into focus, since another surface (the CLI, a phone) may have changed it meanwhile. `undefined` is "not read yet",
- * `null` is a node with no model, and neither draws a model on the statusline.
+ * into focus, since another surface (the CLI, a phone) may have changed it meanwhile. `undefined` is "not read yet".
+ * A null model also leaves the statusline blank, but the node identity is available.
  */
-export function useActiveModel(client: GatewayClient): ActiveModel | null | undefined {
-  const [model, setModel] = useState<ActiveModel | null | undefined>(undefined);
+export function useActiveModel(client: GatewayClient) {
+  const [active, setActive] = useState<{ client: GatewayClient; nodeId: string; model: ActiveModel | null }>();
 
   useEffect(() => {
     let live = true;
@@ -28,15 +28,7 @@ export function useActiveModel(client: GatewayClient): ActiveModel | null | unde
         .node()
         .then((node) => {
           if (!live) return;
-          setModel(
-            node.model === null
-              ? null
-              : {
-                  provider: node.model.provider,
-                  id: node.model.id,
-                  ...(node.model.thinkingLevel === undefined ? {} : { thinkingLevel: node.model.thinkingLevel }),
-                },
-          );
+          setActive({ client, nodeId: node.nodeId, model: node.model });
         })
         // A statusline that cannot be read keeps what it last showed; the conversation itself is unaffected.
         .catch(() => undefined);
@@ -51,5 +43,6 @@ export function useActiveModel(client: GatewayClient): ActiveModel | null | unde
     };
   }, [client]);
 
-  return model;
+  // Never reuse the previous gateway’s identity during a reconnect.
+  return active?.client === client ? active : undefined;
 }

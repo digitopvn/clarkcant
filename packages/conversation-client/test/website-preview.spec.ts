@@ -47,6 +47,143 @@ function reviewList() {
   return { list, bounds, ownerDocument };
 }
 
+function reviewTab() {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  return { nodeId: "node_home", storage, values };
+}
+
+describe("website review edits after a tab reload", () => {
+  it("keeps open readers and saved choices in use if the node identity arrives late", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const { taskId, cardId, websiteShots } = pair;
+    expect(reviews.inUse()).toBe(false);
+    const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, false);
+    expect(reviews.inUse()).toBe(true);
+    reviews.save(taskId, cardId, editWebsiteShots([websiteShots], "swap"));
+    close();
+    expect(reviews.inUse()).toBe(true);
+    reviews.save(taskId, cardId, [websiteShots]);
+    expect(reviews.inUse()).toBe(false);
+  });
+
+  const { taskId, cardId, websiteShots } = pair;
+  const swapped = editWebsiteShots([websiteShots], "swap");
+  const omitted = editWebsiteShots(swapped, "omit-second");
+
+  it("rebuilds Undo from the current card, without re-opening, reading or targeting it", () => {
+    const tab = reviewTab();
+    const reload = () => createWebsiteReviews(binding.conversationId, tab);
+    reload().save(taskId, cardId, omitted);
+    const reviews = reload();
+    const fresh = structuredClone(websiteShots);
+    const restored = reviews.resume(taskId, cardId, fresh)!;
+    expect(restored.history).toEqual(omitted);
+    expect(restored.history.at(-1)![0]).toBe(fresh[1]);
+    expect(restored.submitted).toBeUndefined();
+    expect(reviews.capture()).toBeUndefined();
+    expect(reviews.captureEdit()).toBeUndefined();
+    const { draw, requests } = page();
+    const html = renderToStaticMarkup(createElement(WebsitePreview, {
+      block: pair, actions: { ...draw(pair).actions!, reviews }, t: (key) => CATALOGS.en[key], locale: "en",
+    }));
+    expect(html).toContain('data-website-preview="closed" aria-expanded="false"');
+    expect(html).toContain("Preview screenshot");
+    expect(requests).toHaveLength(0);
+    reviews.save(taskId, cardId, editWebsiteShots(restored.history, "undo"));
+    const back = reload();
+    expect(back.resume(taskId, cardId, fresh)?.history).toEqual(swapped);
+    back.save(taskId, cardId, editWebsiteShots(swapped, "undo"));
+    expect(reload().resume(taskId, cardId, fresh)).toBeUndefined();
+    expect(tab.values.size).toBe(0);
+  });
+
+  it("keeps a live upload in memory only, without changing the saved choice", async () => {
+    const tab = reviewTab();
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    const { draw } = page(guideImage);
+    const actions = draw(pair).actions!;
+    reviews.save(taskId, cardId, omitted);
+    const initial = [...tab.values];
+    const files = await attachWebsiteShots(taskId, omitted.at(-1)!, () => actions, new AbortController().signal,
+      undefined, (submitted) => reviews.save(taskId, cardId, omitted, submitted));
+    expect(reviews.resume(taskId, cardId, websiteShots)?.submitted?.files[0]?.has(files![0]!)).toBe(true);
+    expect([...tab.values]).toEqual(initial);
+    const after = createWebsiteReviews(binding.conversationId, tab);
+    expect(after.resume(taskId, cardId, websiteShots)).toEqual({ history: omitted, submitted: undefined });
+  });
+
+  it("isolates nodes and conversations, even if another store was created before the first edit", () => {
+    const tab = reviewTab();
+    const other = { ...tab, nodeId: "node_other" };
+    const home = createWebsiteReviews(binding.conversationId, tab);
+    const away = createWebsiteReviews(binding.conversationId, other);
+    home.save(taskId, cardId, swapped);
+    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, websiteShots)).toBeUndefined();
+    expect(createWebsiteReviews("conv_two", tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
+    away.save(taskId, cardId, omitted);
+    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)?.history).toEqual(swapped);
+    home.save(taskId, cardId, [websiteShots]);
+    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, websiteShots)?.history).toEqual(omitted);
+  });
+
+  it("ignores corrupt and oversized data without writing during initialization or resume", () => {
+    const tab = reviewTab();
+    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, omitted);
+    const [key, raw] = [...tab.values][0]!;
+    const choice = { nodeId: tab.nodeId, taskId, cardId, shots: websiteShots, swaps: 1, omit: "omit-second" };
+    expect(JSON.parse(raw)).toEqual([choice]);
+    let writes = 0;
+    tab.storage.setItem = tab.storage.removeItem = () => { writes += 1; };
+    for (const bad of [
+      "[", "null", " ".repeat(16_384) + raw, JSON.stringify(Array(9).fill(choice)),
+      ...[{ swaps: -1 }, { swaps: 0.5 }, { swaps: 10_000 }, { omit: "undo" }, { revision: "old" },
+        { shots: [guideShot] }, { shots: [overviewShot, overviewShot] },
+      ].map((change) => JSON.stringify([{ ...choice, ...change }])),
+    ]) {
+      tab.values.set(key, bad);
+      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
+    }
+    expect(writes).toBe(0);
+  });
+
+  it("keeps live edits and Undo usable when tab reads, writes or removal fail", () => {
+    const tab = reviewTab();
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    reviews.save(taskId, cardId, swapped);
+    const unavailable = () => { throw new Error("Storage unavailable"); };
+    tab.storage.setItem = unavailable;
+    reviews.save(taskId, cardId, omitted);
+    expect(reviews.resume(taskId, cardId, websiteShots)?.history).toEqual(omitted);
+    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
+    tab.storage.getItem = tab.storage.removeItem = unavailable;
+    const blocked = createWebsiteReviews(binding.conversationId, tab);
+    blocked.save(taskId, cardId, swapped);
+    expect(blocked.resume(taskId, cardId, websiteShots)?.history).toEqual(swapped);
+    blocked.save(taskId, cardId, [websiteShots]);
+    expect(blocked.resume(taskId, cardId, websiteShots)).toBeUndefined();
+  });
+
+  it("bounds the saved edits while retaining the displayed order through repeated swaps and an omission", () => {
+    const tab = reviewTab();
+    let history: readonly WebsiteShot[][] = [websiteShots];
+    for (let i = 0; i < 131; i++) history = editWebsiteShots(history, "swap");
+    history = editWebsiteShots(history, "omit-first");
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    for (let i = 0; i < 9; i++) reviews.save(`task_${i}`, cardId, history);
+    expect(reviews.resume("task_8", cardId, websiteShots)?.history).toEqual(history);
+    const after = createWebsiteReviews(binding.conversationId, tab);
+    expect(after.resume("task_0", cardId, websiteShots)).toBeUndefined();
+    const restored = after.resume("task_8", cardId, websiteShots)!.history;
+    expect(restored.length).toBeLessThanOrEqual(130);
+    expect(restored.slice(-3)).toEqual(history.slice(-3));
+  });
+});
+
 describe("the numbered website review on screen", () => {
   it("binds a local edit once to the displayed revision and allows only Undo after a remounted omission", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
@@ -168,10 +305,12 @@ describe("the numbered website review on screen", () => {
     expect(reviews.resume(pair.taskId, pair.cardId, fresh)).toBeUndefined();
   });
 
-  it("limits edits to the original task, card, ordered bindings, conversation and preview lifetime", () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
+  it.each([false, true])("limits edits to the original task, card, ordered bindings, conversation and preview lifetime (reload: %s)", (reload) => {
+    const tab = reload ? reviewTab() : undefined;
+    const initial = createWebsiteReviews(binding.conversationId, tab);
     const edited = editWebsiteShots([pair.websiteShots], "omit-second");
-    reviews.save(pair.taskId, pair.cardId, edited);
+    initial.save(pair.taskId, pair.cardId, edited);
+    const reviews = reload ? createWebsiteReviews(binding.conversationId, tab) : initial;
     const { taskId, cardId, websiteShots } = pair;
     expect(reviews.resume("task_other", cardId, websiteShots)).toBeUndefined();
     expect(reviews.resume(taskId, "run_other", websiteShots)).toBeUndefined();
@@ -194,6 +333,7 @@ describe("the numbered website review on screen", () => {
       expect(reviews.resume(taskId, cardId, websiteShots)?.history).toEqual(edited);
       vi.advanceTimersByTime(1);
       expect(reviews.resume(taskId, cardId, websiteShots)).toBeUndefined();
+      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
