@@ -162,6 +162,7 @@ export function Conversation({
   const active = useActiveModel(client);
   const activeModel = active?.model;
   const nodeId = active?.nodeId;
+  const waitingForNode = active === undefined;
 
   const {
     conversationId,
@@ -191,7 +192,8 @@ export function Conversation({
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
   const pendingReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
   const websiteReviews = useMemo(() => {
-    // A late node response must not replace a preview or upload already started in memory.
+    if (waitingForNode) return { ...pendingReviews, waitingForNode };
+    // A retry after an outage must not replace an active in-memory preview or upload.
     if (!pendingReviews.inUse() && conversationId && nodeId && nodeIdSchema.safeParse(nodeId).success) {
       try {
         return createWebsiteReviews(conversationId, { nodeId, storage: window.sessionStorage });
@@ -200,7 +202,7 @@ export function Conversation({
       }
     }
     return pendingReviews;
-  }, [pendingReviews, conversationId, nodeId]);
+  }, [pendingReviews, conversationId, nodeId, waitingForNode]);
 
   const blocks = timeline?.messages ?? [];
   const pins = timeline?.pins ?? [];

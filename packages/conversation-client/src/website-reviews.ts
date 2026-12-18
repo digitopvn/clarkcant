@@ -151,4 +151,4 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
   return { nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit } as const;
 }
 
-export type WebsiteReviews = ReturnType<typeof createWebsiteReviews>;
+export type WebsiteReviews = ReturnType<typeof createWebsiteReviews> & { waitingForNode?: boolean };

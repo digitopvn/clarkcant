@@ -23,7 +23,8 @@ const entrySchema = websiteReviewSchema.pick({ taskId: true }).extend({
 }).refine(({ shots, swaps, omit }) => {
   const remaining = Date.parse(shots[0].preview.expiresAt) - Date.now();
   return (swaps > 0 || !!omit) && validWebsiteSelection(shots) &&
-    shots[0].preview.conversationId === shots[1].preview.conversationId && remaining > 0 && remaining <= 10 * 60_000;
+    // The node sets expiry on its own clock and enforces it again on every authenticated read.
+    shots[0].preview.conversationId === shots[1].preview.conversationId && remaining > 0;
 });
 type Entry = ReturnType<typeof entrySchema.parse>;
 

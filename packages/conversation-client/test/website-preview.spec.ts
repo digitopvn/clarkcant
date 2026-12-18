@@ -58,6 +58,17 @@ function reviewTab() {
 }
 
 describe("website review edits after a tab reload", () => {
+  it("allows a fresh exact pair from a node whose clock runs a minute ahead", () => {
+    const tab = reviewTab();
+    const expiresAt = new Date(Date.now() + 660_000).toISOString();
+    const shots = websiteShots.map(({ slot, preview }) => ({ slot, preview: { ...preview, expiresAt } }));
+    const history = editWebsiteShots([shots], "swap");
+    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, history);
+    const reload = createWebsiteReviews(binding.conversationId, tab);
+    expect(reload.resume(taskId, cardId, shots)?.history).toEqual(history);
+    expect(reload.resume(taskId, cardId, websiteShots)).toBeUndefined();
+  });
+
   it("keeps open readers and saved choices in use if the node identity arrives late", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
     const { taskId, cardId, websiteShots } = pair;

@@ -273,10 +273,30 @@ try {
   const visibleImages = page.locator("[data-website-preview-image]");
   await expect(selected).toHaveCount(1);
   await expect(selected).toHaveAttribute("data-website-shot", guide.slot);
+  // Hold the real identity read behind the transcript. Never let a default order take a press.
+  const identity = /\/node(?:\?.*)?$/u;
+  let delayed = false;
+  const gate = Promise.withResolvers();
+  const holdNode = async (route) => {
+    if (route.request().method() === "GET") {
+      delayed = true;
+      await gate.promise;
+    }
+    await route.continue();
+  };
+  await page.route(identity, holdNode);
   await page.reload();
   const reopen = page.locator("[data-website-preview]").last();
-  await expect(reopen).toBeVisible({ timeout: 15_000 });
-  await expect(visibleImages).toHaveCount(0);
+  try {
+    await expect(reopen).toBeVisible({ timeout: 15_000 });
+    assert(delayed, "The identity response must still be pending.");
+    await expect(reopen).toBeDisabled();
+    await expect(visibleImages).toHaveCount(0);
+  } finally {
+    gate.resolve();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await expect(reopen).toBeEnabled();
   await reopen.click();
   await expect(selected).toHaveCount(1);
   await expect(selected).toHaveAttribute("data-website-shot", guide.slot);
