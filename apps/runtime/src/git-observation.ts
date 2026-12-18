@@ -3,10 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
   gitObservationBindingSchema, gitObservationResponseSchema, runRecordSchema, taskSummaryCardSchema,
-  type GitObservationBinding, type GitObservationResponse, type TaskRecord,
+  selectedPatchResponseSchema, type SelectedPatchRequest, type SelectedPatchResponse,
+  type GitObservationBinding, type GitObservationResponse, type RunRecord, type TaskRecord,
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
-import { managedRepositoryId } from "@clarkcant/project-work";
+import { checkSelectedFileDiff, managedRepositoryId } from "@clarkcant/project-work";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
 import { ownerHostText } from "./host-text.ts";
@@ -75,10 +76,18 @@ export function gitObservationCard(services: Services, task: TaskRecord, convers
   }).data;
 }
 
-function authorizedRepository(services: Services, taskId: string, binding: GitObservationBinding) {
+interface AuthorizedRepository {
+  repoPath: string;
+  selected?: { file: string; run: RunRecord };
+}
+
+function authorizedRepository(services: Services, taskId: string, binding: GitObservationBinding): AuthorizedRepository | undefined {
   const { runtime, projects, conductor } = services;
   const task = getTask(runtime.db, taskId);
-  if (task?.origin?.kind === "interactive" && !task.origin.symbolEdit) return readableDraftRepository(services, taskId, binding);
+  if (task?.origin?.kind === "interactive" && !task.origin.symbolEdit) {
+    const repoPath = readableDraftRepository(services, taskId, binding);
+    return repoPath ? { repoPath } : undefined;
+  }
   const run = task && recordedRun(services, task, binding.conversationId);
   if (!task || !run?.bindings.some((item) => isDeepStrictEqual(binding, item))) return;
   const decision = decideExecution({
@@ -91,7 +100,13 @@ function authorizedRepository(services: Services, taskId: string, binding: GitOb
     if (resource.kind !== "repository") continue;
     try {
       if (ownsReadmeProject(projects, resource.path) &&
-          managedRepositoryId(taskId, resource.path) === binding.repositoryId) return resource.path;
+          managedRepositoryId(taskId, resource.path) === binding.repositoryId) {
+        const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+        return {
+          repoPath: resource.path,
+          ...(edit && task.state === "succeeded" ? { selected: { file: edit.path, run: run.record } } : {}),
+        };
+      }
     } catch {
       // A different repository from the same run may no longer be present.
     }
@@ -101,25 +116,54 @@ function authorizedRepository(services: Services, taskId: string, binding: GitOb
 
 /** A comparison is a point-in-time read. It never grants review, approval or permission to merge. */
 export async function checkGitObservation(
-  services: Services, taskId: string, binding: GitObservationBinding,
+  services: Services, taskId: string, binding: GitObservationBinding, includeSelectedPatch = false,
 ): Promise<GitObservationResponse> {
   const unavailable = { status: "unavailable" } as const;
   try {
-    const repoPath = authorizedRepository(services, taskId, binding);
-    if (!repoPath) return unavailable;
+    const repo = authorizedRepository(services, taskId, binding);
+    if (!repo) return unavailable;
+    const { repoPath } = repo;
     const result = await readTaskDiff({
       conductor: services.conductor, ownedRoots: () => services.projects.roots(),
       worktreesDir: () => join(services.runtime.dataDir, "worktrees"),
     }, { taskId, runId: binding.runId, taskRevision: binding.taskRevision, repoPath });
     if (result.status === "unavailable" || result.recorded.digest !== binding.digest ||
-        authorizedRepository(services, taskId, binding) !== repoPath) return unavailable;
+        !isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return unavailable;
     const prefix = `git-diff:v1:${binding.repositoryId}:${binding.baseSha}:`;
     if (!result.live.ref?.startsWith(prefix)) return unavailable;
     return gitObservationResponseSchema.parse({
       status: result.status, headSha: result.live.ref.slice(prefix.length),
       digest: result.live.digest, observedAt: result.live.observedAt,
+      ...(includeSelectedPatch && repo.selected ? { canPreviewPatch: true } : {}),
     });
   } catch {
+    return unavailable;
+  }
+}
+
+/** Open only the revision the person just compared. No patch in history, logs or model context. */
+export async function previewSelectedPatch(
+  services: Services, taskId: string, request: SelectedPatchRequest,
+): Promise<SelectedPatchResponse> {
+  const unavailable = { status: "unavailable" } as const;
+  const { binding, headSha, digest } = request;
+  try {
+    const repo = authorizedRepository(services, taskId, binding);
+    if (!repo?.selected) return unavailable;
+    const result = await checkSelectedFileDiff(repo.selected.run, {
+      taskId, runId: binding.runId, taskRevision: binding.taskRevision,
+      repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"),
+      selectedFile: repo.selected.file, headSha, digest,
+    }, services.conductor.now);
+    if (!isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return unavailable;
+    if (result.status !== "available") return { status: result.status };
+    if (result.recorded.digest !== binding.digest || result.live.digest !== digest ||
+        result.live.ref !== `git-diff:v1:${binding.repositoryId}:${binding.baseSha}:${headSha}`) return unavailable;
+    return selectedPatchResponseSchema.parse({
+      status: "available", headSha, digest, observedAt: result.live.observedAt, patch: result.patch,
+    });
+  } catch {
+    // Git errors, including paths and file fragments, stay inside the host.
     return unavailable;
   }
 }

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -7,10 +7,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, MACHINE_SURFACE_HEADER } from "@clarkcant/contracts";
-import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
-import { ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, getTask, listProjects, messagesSince } from "@clarkcant/storage";
+import {
+  conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema, MACHINE_SURFACE_HEADER,
+  selectedPatchResponseSchema, taskIdSchema,
+} from "@clarkcant/contracts";
+import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
+import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
+import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, recordRun } from "@clarkcant/storage";
 import { buildRecognitionContext, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -20,6 +23,7 @@ import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { answerQuestionForNode, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -389,25 +393,115 @@ it("binds a separate Pi instruction to the exact selected spelling, file and oth
   expect(git("status", "--porcelain")).toBe("");
 });
 
-it("recovers the pinned checkout once after a restart without deleting normalized edits or claiming another branch", async () => {
-  git("checkout", "-q", "dev");
-  writeFileSync(join(path, ".gitattributes"), "*.ts text eol=lf\n");
-  git("add", ".gitattributes");
-  git("commit", "-qm", "normalize TypeScript");
-  git("checkout", "-q", "main");
-  // Keep the admitted task running while preparing the checkout left by an interrupted worker.
+async function startSelectedEdit(worktreesDir: string) {
+  // Admit the real request but hold the dispatcher so the test can make the edit without a model.
   await selectForEdit(0);
   await edit();
   services.taskDispatch!.close();
   const [row] = allRows<{ task_id: string }>(services.runtime.db, "SELECT task_id FROM tasks");
   const task = getTask(services.runtime.db, row!.task_id)!;
   if (task.state !== "running" || task.origin?.kind !== "interactive" || !task.origin.symbolEdit) throw new Error("Missing edit");
-  const { pinnedBranch, head } = task.origin.symbolEdit;
-  const worktreesDir = join(dir, "worktrees");
+  const { pinnedBranch, head, path: relativePath } = task.origin.symbolEdit;
   const made = await ensureManagedWorktree({ repoPath: path, taskId: task.taskId, worktreesDir, pinnedBranch, freshAt: head });
   if (!made.ok) throw new Error(made.message);
-  const tree = made.worktree;
-  const file = join(tree.path, "legacy.ts");
+  return { task, tree: made.worktree, relativePath, file: join(made.worktree.path, relativePath) };
+}
+
+async function completedSelectedEdit() {
+  const { conductor, runtime } = services;
+  const { db, now, nodeId, newId } = conductor;
+  const { task, tree, relativePath, file } = await startSelectedEdit(join(runtime.dataDir, "worktrees"));
+  const taskId = taskIdSchema.parse(task.taskId);
+  const held = acquireLease(conductor, {
+    resourceNodeId: nodeId, resourceKind: "capability", resourceId: CONTROLLED_CODE_TASK.ref, holderTaskId: taskId, ttlMs: 30_000,
+  });
+  if (!held.ok) throw new Error(held.code);
+  try {
+    const content = "export const getUserID = () => 3;\n";
+    writeFileSync(file, content);
+    const output = { path: file, sha256: createHash("sha256").update(content).digest("hex") };
+    const observation = await captureManagedDiff({ ...tree, expectedEdit: { relativePath, output } }, now);
+    recordRun(db, {
+      runId: newId("run"), taskId, taskRevision: task.revision, executionNodeId: nodeId,
+      leaseEpoch: held.lease.epoch, startedAt: held.lease.acquiredAt, endedAt: now(), evidence: [observation],
+    });
+    const { outcome, message } = settleDispatchedTask(conductor, taskId, {
+      kind: "file-diff", summary: observation.summary, verified: observation.verdict === "verified",
+    });
+    expect(outcome).toBe("succeeded");
+    taskDispatchReports(services).onSettled({ taskId, conversationId, outcome, message, ran: true });
+  } finally {
+    releaseLease(conductor, held.lease.leaseId);
+  }
+  const card = messagesSince(db, conversationId, 0).flatMap((message) => message.blocks)
+    .find((block) => block.type === "task-summary-card");
+  const binding = card?.gitObservations?.[0];
+  if (!binding) throw new Error("Missing selected-file observation");
+  return { taskId, tree, file, binding };
+}
+
+it("opens only the selected patch just compared by the owner and preserves the recorded edit", async () => {
+  const { taskId, tree, file, binding } = await completedSelectedEdit();
+  const { db, identity } = services.runtime;
+  const journal = () => ({
+    task: getTask(db, taskId), runs: allRows(db, "SELECT document FROM runs WHERE task_id = ?", taskId),
+    messages: messagesSince(db, conversationId, 0), events: eventsSince(db, { afterSequence: 0 }),
+  });
+  const recorded = journal();
+  const post = (route: string, body: unknown, query: Record<string, string> = {}, surface?: string) => handleRequest({ services }, {
+    method: "POST", path: `/tasks/${taskId}/${route}`, query, body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
+  });
+  expect((await post("diff-status", binding)).body).toEqual({
+    status: "current", headSha: binding.headSha, digest: binding.digest, observedAt: expect.any(String),
+  });
+
+  // A second edit on the same commit is inspectable only under the newly compared digest.
+  writeFileSync(file, "export const getUserID = () => 4;\n");
+  const comparison = await post("diff-status", binding, { includeSelectedPatch: "1" });
+  expect(comparison).toMatchObject({ status: 200, cache: "no-store" });
+  const live = gitObservationResponseSchema.parse(comparison.body);
+  if (live.status !== "stale") throw new Error("Expected a changed file");
+  expect(live).toMatchObject({ headSha: binding.headSha, canPreviewPatch: true });
+  expect(live.digest).not.toBe(binding.digest);
+  const request = { version: 1, binding, headSha: live.headSha, digest: live.digest };
+  const preview = async (body: unknown = request) => {
+    const response = await post("selected-patch", body);
+    expect(response).toMatchObject({ status: 200, cache: "no-store" });
+    return selectedPatchResponseSchema.parse(response.body);
+  };
+  const patch = git("-C", tree.path, "diff", "--full-index", binding.baseSha, "--") + "\n";
+  expect(await preview()).toEqual({
+    status: "available", headSha: live.headSha, digest: live.digest, observedAt: expect.any(String), patch,
+  });
+  for (const surface of ["mcp", "cli-api", "relay"]) {
+    expect(await post("selected-patch", request, {}, surface)).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+  }
+  expect(await post("selected-patch", { ...request, path: "account.ts" }))
+    .toMatchObject({ status: 400, body: { code: "INVALID_SCHEMA" } });
+  for (const change of [{ runId: "run_other" }, { conversationId: "conv_other" }, { digest: live.digest }]) {
+    expect(await preview({ ...request, binding: { ...binding, ...change } })).toEqual({ status: "unavailable" });
+  }
+  const roots = services.projects.roots;
+  services.projects.roots = () => [];
+  expect(await preview()).toEqual({ status: "unavailable" });
+  services.projects.roots = roots;
+  writeFileSync(file, "export const getUserID = () => 5;\n");
+  expect(await preview()).toEqual({ status: "changed" });
+  expect(journal()).toEqual(recorded);
+  expect(git("branch", "--show-current")).toBe("main");
+  expect(git("status", "--porcelain")).toBe("");
+  expect(git("rev-parse", "dev")).toBe(binding.baseSha);
+});
+
+it("recovers the pinned checkout once after a restart without deleting normalized edits or claiming another branch", async () => {
+  git("checkout", "-q", "dev");
+  writeFileSync(join(path, ".gitattributes"), "*.ts text eol=lf\n");
+  git("add", ".gitattributes");
+  git("commit", "-qm", "normalize TypeScript");
+  git("checkout", "-q", "main");
+  const worktreesDir = join(dir, "worktrees");
+  const { task, tree, file } = await startSelectedEdit(worktreesDir);
   const bytes = readFileSync(file, "utf8").replaceAll(/\r?\n/g, "\r\n");
   writeFileSync(file, bytes);
   // Refresh the stat cache after conversion. Git still has exactly the original LF blob.

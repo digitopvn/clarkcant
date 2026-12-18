@@ -641,9 +641,29 @@ export const gitObservationResponseSchema = z.union([
   z.strictObject({
     status: z.enum(["current", "stale"]), headSha: gitObjectIdSchema,
     digest: digestSchema, observedAt: instantSchema,
+    /** Opt-in hint only. Opening the observed patch checks access and both Git identifiers again. */
+    canPreviewPatch: z.literal(true).optional(),
   }),
 ]);
 export type GitObservationResponse = z.infer<typeof gitObservationResponseSchema>;
+
+export const selectedPatchRequestSchema = z.strictObject({
+  version: z.literal(1),
+  binding: gitObservationBindingSchema,
+  headSha: gitObjectIdSchema,
+  digest: digestSchema,
+});
+export type SelectedPatchRequest = z.infer<typeof selectedPatchRequestSchema>;
+
+export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({ status: z.literal("changed") }),
+  z.strictObject({
+    status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
+    patch: z.string().min(1).max(32 * 1024).refine((text) => new TextEncoder().encode(text).length <= 32 * 1024),
+  }),
+]);
+export type SelectedPatchResponse = z.infer<typeof selectedPatchResponseSchema>;
 
 /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
 const websitePreviewBinding = z.strictObject({

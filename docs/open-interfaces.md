@@ -365,6 +365,15 @@ The origin stays with the work it started:
   An image draft offers the comparison after the README review reports a change. A local coding automation
   can provide the same comparison only if its worker ran and recorded evidence. This does not enable a
   runner or remove the [fresh-node scheduling limitation](https://github.com/digitopvn/clarkcant/issues/857).
+- On a successful local Pi edit of a selected file, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
+  can return `canPreviewPatch: true`. Omitting the query keeps the original response. Only on request,
+  send `{version: 1, binding, headSha, digest}` to the person-only `POST /tasks/{taskId}/selected-patch`.
+  Use the original card's Git observation as `binding` and the HEAD and digest from the latest comparison.
+  The host resolves the file and rechecks access and Git. A path or other extra field returns `400`.
+  The response uses `no-store`. Only `available` includes `headSha`, `digest`, `observedAt` and a complete
+  UTF-8 `patch` against the admitted base (up to 32 KiB). The copy must have one unstaged modification
+  at the base or a clean commit changing only that file. Compare again on `changed`. Missing access,
+  incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).

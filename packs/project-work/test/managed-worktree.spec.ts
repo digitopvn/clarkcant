@@ -22,7 +22,7 @@ import {
   removeEmptyTaskFolder,
   removeManagedWorktree,
 } from "../src/managed-worktree.ts";
-import { captureManagedDiff, checkManagedDiff } from "../src/worktree-diff.ts";
+import { captureManagedDiff, checkManagedDiff, checkSelectedFileDiff } from "../src/worktree-diff.ts";
 
 /**
  * A task's own worktree.
@@ -572,6 +572,8 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     writeFileSync(file, contents.replace("\n", "\r\n"));
     expect(git(made.worktree.path, ["diff", "--binary"])).toBe(patch);
     expect((await checkManagedDiff(run, input, now)).status).toBe("stale");
+    const original = { ...input, headSha: made.worktree.baseSha!, digest: evidence.digest! };
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "changed" });
   });
 
   it("admits a repository with an unused local filter setting while inspection stays conservative", async () => {
@@ -708,6 +710,127 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     expect(made.ok).toBe(false);
     if (made.ok) return;
     expect(made.code).toBe("NOT_A_REPOSITORY");
+  });
+});
+
+describe("the patch for one observed file edit", () => {
+  async function edit() {
+    const repoPath = makeRepo();
+    const selectedFile = "Tổng cộng.ts";
+    writeFileSync(join(repoPath, selectedFile), "export const sum = 1;\n");
+    git(repoPath, ["add", selectedFile]);
+    git(repoPath, ["commit", "-m", "add selected source"]);
+    const id = { taskId: "task_edit", runId: "run_edit", taskRevision: 3 };
+    const input = { ...id, repoPath, worktreesDir: tempDir("managed-worktrees"), selectedFile };
+    const made = await ensureManagedWorktree(input);
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const file = join(realpathSync.native(tree.path), selectedFile);
+    const contents = "export const sum = 2;\n";
+    writeFileSync(file, contents);
+    const output = { path: file, sha256: createHash("sha256").update(contents).digest("hex") };
+    const recorded = await captureManagedDiff({ ...tree, expectedEdit: { relativePath: selectedFile, output } }, now);
+    if (!recorded.digest || !tree.baseSha) throw new Error("Could not verify the original worker edit");
+    const run = { ...id, executionNodeId: "local", leaseEpoch: 1, startedAt: recorded.observedAt, evidence: [recorded] };
+    const original = { ...input, headSha: tree.baseSha, digest: recorded.digest };
+    async function compare() {
+      const checked = await checkManagedDiff(run, input, now);
+      if (checked.status === "unavailable" || !checked.live.digest) throw new Error("Missing live comparison");
+      return { ...input, headSha: git(tree.path, ["rev-parse", "HEAD"]), digest: checked.live.digest };
+    }
+    return { run, original, compare, file, tree, recorded };
+  }
+
+  it("opens exactly the compared Git bytes and keeps the original evidence after same-HEAD and committed edits", async () => {
+    const { run, original, compare, file, tree, recorded } = await edit();
+    const patch = async () => (await managedGitBytes(tree.path, ["diff", "--binary", "--full-index", original.headSha, "--"])).toString();
+    expect(await checkSelectedFileDiff(run, original, now)).toMatchObject({ status: "available", recorded, patch: await patch() });
+    writeFileSync(file, "export const sum = 3; // đã đổi");
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "changed" });
+    const edited = await compare();
+    expect(edited.headSha).toBe(original.headSha);
+    const expected = await patch();
+    expect(expected).toContain("+export const sum = 3; // đã đổi\n\\ No newline at end of file\n");
+    expect(await checkSelectedFileDiff(run, edited, now)).toMatchObject({
+      status: "available", patch: expected, recorded, live: { digest: edited.digest },
+    });
+    git(tree.path, ["commit", "-am", "save the edit"]);
+    const committed = await compare();
+    expect(committed.digest).toBe(edited.digest);
+    expect(committed.headSha).not.toBe(edited.headSha);
+    expect(await checkSelectedFileDiff(run, edited, now)).toEqual({ status: "changed" });
+    expect(await checkSelectedFileDiff(run, committed, now)).toMatchObject({
+      status: "available", patch: expected, recorded, live: { digest: committed.digest },
+    });
+    expect(git(tree.path, ["status", "--porcelain"])).toBe("");
+    expect(readFileSync(join(tree.repoPath, original.selectedFile), "utf8")).toBe("export const sum = 1;\n");
+    expect(await removeManagedWorktree(tree)).toEqual({ removed: true });
+    expect(await checkSelectedFileDiff(run, committed, now)).toEqual({ status: "unavailable" });
+  });
+
+  it("withholds the patch on cancellation, an ambiguous record, or the wrong revision, repository, base or path", async () => {
+    const { run, original, recorded, tree } = await edit();
+    const unavailable = { status: "unavailable" };
+    expect(await checkSelectedFileDiff(run, original, now, AbortSignal.abort())).toEqual(unavailable);
+    const stop = new AbortController();
+    expect(await checkSelectedFileDiff(run, original, () => {
+      stop.abort();
+      return now();
+    }, stop.signal)).toEqual(unavailable);
+    for (const changed of [{ taskRevision: 4 }, { runId: "run_other" }, { repoPath: makeRepo() }, { selectedFile: "readme.txt" }]) {
+      expect(await checkSelectedFileDiff(run, { ...original, ...changed }, now)).toEqual(unavailable);
+    }
+    expect(await checkSelectedFileDiff({ ...run, evidence: [recorded, recorded] }, original, now)).toEqual(unavailable);
+    const baseFile = join(original.worktreesDir, ".base-" + tree.repositoryId);
+    writeFileSync(baseFile, git(tree.path, ["rev-parse", "HEAD^"]));
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual(unavailable);
+  });
+
+  it("refuses staged and mixed changes and extra committed files even with a clean Git status", async () => {
+    const { run, original, compare, tree, file } = await edit();
+    git(tree.path, ["add", original.selectedFile]);
+    expect(await checkSelectedFileDiff(run, await compare(), now)).toEqual({ status: "unavailable" });
+    writeFileSync(file, "unstaged\n");
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+    git(tree.path, ["commit", "-m", "commit the staged part"]);
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+    writeFileSync(join(tree.path, "readme.txt"), "private second file\n");
+    git(tree.path, ["commit", "-am", "edit another file"]);
+    expect(git(tree.path, ["status", "--porcelain"])).toBe("");
+    expect(await checkSelectedFileDiff(run, await compare(), now)).toEqual({ status: "unavailable" });
+  });
+
+  it("rejects untracked and ignored additions, mode-only changes and tracked links", async () => {
+    const { run, original, tree, file } = await edit();
+    const extra = join(tree.path, "private.txt");
+    writeFileSync(extra, "unrelated\n");
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+    writeFileSync(join(tree.repoPath, ".git", "info", "exclude"), "private.txt\n");
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+    renameSync(extra, join(original.worktreesDir, "saved.txt"));
+    writeFileSync(file, readFileSync(join(tree.repoPath, original.selectedFile)));
+    git(tree.path, ["update-index", "--chmod=+x", original.selectedFile]);
+    git(tree.path, ["commit", "-m", "make executable"]);
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+    stageLink(tree.path, original.selectedFile, "readme.txt");
+    git(tree.path, ["commit", "-m", "replace source with a link"]);
+    expect(await checkSelectedFileDiff(run, original, now)).toEqual({ status: "unavailable" });
+  });
+
+  it("returns a complete UTF-8 patch up to 32 KiB and no bytes for larger, binary or malformed changes", async () => {
+    const { run, original, compare, file, tree } = await edit();
+    const limit = 32 * 1024;
+    const room = limit - (await managedGitBytes(tree.path, ["diff", "--binary", "--full-index", original.headSha, "--"])).length;
+    const exact = "é".repeat(Math.floor(room / 2)) + "x".repeat(room % 2) + readFileSync(file, "utf8");
+    writeFileSync(file, exact);
+    const target = await compare();
+    const result = await checkSelectedFileDiff(run, target, now);
+    expect(result.status).toBe("available");
+    if (result.status === "available") expect(Buffer.byteLength(result.patch)).toBe(limit);
+    for (const bytes of ["x" + exact, Buffer.from([0, 1, 2]), Buffer.from([0xff, 10])]) {
+      writeFileSync(file, bytes);
+      expect(await checkSelectedFileDiff(run, target, now)).toEqual({ status: "unavailable" });
+    }
   });
 });
 

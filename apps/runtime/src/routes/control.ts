@@ -1,7 +1,10 @@
-import { gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal, readmeReviewBindingSchema } from "@clarkcant/contracts";
+import {
+  gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal,
+  readmeReviewBindingSchema, selectedPatchRequestSchema,
+} from "@clarkcant/contracts";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
-import { checkGitObservation } from "../git-observation.ts";
+import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { ownerHostText } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
@@ -169,7 +172,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   }
 
   if (segments.length === 3 && segments[0] === "tasks" && request.method === "POST" &&
-    (segments[2] === "diff-status" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
+    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
     const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     if (surface !== undefined) {
       const refusal = personOnlyRefusal(surface, request.method, request.path);
@@ -180,7 +183,13 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (segments[2] === "diff-status") {
       const binding = gitObservationBindingSchema.safeParse(body.value);
       if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
-      return { status: 200, cache: "no-store", body: await checkGitObservation(services, segments[1] ?? "", binding.data) };
+      const result = await checkGitObservation(services, segments[1] ?? "", binding.data, request.query.includeSelectedPatch === "1");
+      return { status: 200, cache: "no-store", body: result };
+    }
+    if (segments[2] === "selected-patch") {
+      const target = selectedPatchRequestSchema.safeParse(body.value);
+      if (!target.success) return fail(400, "INVALID_SCHEMA", "Compare the task's Git revisions before opening the patch.");
+      return { status: 200, cache: "no-store", body: await previewSelectedPatch(services, segments[1] ?? "", target.data) };
     }
     const binding = readmeReviewBindingSchema.safeParse(body.value);
     if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
