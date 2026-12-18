@@ -2246,10 +2246,10 @@ again. Reopen a widget that published selected ids from an older page without a 
 The host offers `actions.approval@1` alongside `actions.perform@1` in `init.extensions`. Only when offered, a
 supporting SDK replies with `approvalTarget: 1` in `ready` and includes `semanticSequence` in its publications.
 This keeps ordinary actions and publications compatible with older peers. Without that acknowledgement the host
-refuses an approved action before posting it (`WIDGET_TARGET_UNSUPPORTED`). Update the bundled SDK and reopen
-the widget before requesting a new card.
+refuses a host-approved or spoken perform before posting it (`WIDGET_TARGET_UNSUPPORTED`). Update the bundled
+SDK and reopen the widget before asking again.
 
-An approved request includes `approvalTarget` so the frame host can check the reference and state before dispatch,
+Host-approved and immediate voice requests include `approvalTarget` for the frame host to check before dispatch,
 even if the new selection has yet to reach the node. The SDK counts its semantic publications on this mount.
 The host sends the last accepted `semanticSequence` and the state revision back in `action.perform`. A later
 publication, changed state or pending write can stop the call before the handler runs. The widget must publish
@@ -2336,6 +2336,10 @@ and when a queued press runs. A direct action that asks for a spoken confirmatio
 If the target has changed, Clark skips the press and asks the person to select again and repeat the request.
 When recognition switches providers, buffered words can span several requests. If a widget was in focus, Clark
 may skip those words and ask for the whole request again. The client still sends only the instance id for focus.
+The check includes the saved state revision and the frame’s selection reference. For example, saving a different
+image prompt after starting to say “Tạo ảnh” (generate image) invalidates that press even if the summary is unchanged. An unsaved
+draft is visible only to its editor. For an offered action that runs in the frame, the host and SDK check the
+selection again at delivery, including for an immediate voice request routed through the model.
 Approval cards follow their own decision path.
 
 For a spoken turn addressed to a focused widget, the host limits `perform_widget_action` to that widget.

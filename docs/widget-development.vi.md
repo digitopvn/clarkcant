@@ -2246,10 +2246,10 @@ chọn mà thiếu mã tham chiếu, hãy mở lại widget. Chỉ người dùn
 Host công bố `actions.approval@1` cùng `actions.perform@1` trong `init.extensions`. Chỉ khi có phần mở rộng này,
 SDK hỗ trợ mới trả về `approvalTarget: 1` trong `ready` và kèm `semanticSequence` trong mỗi lần báo thông tin.
 Nhờ vậy, thao tác thông thường và việc báo thông tin vẫn tương thích với bản cũ. Nếu thiếu tín hiệu xác nhận hỗ trợ,
-host từ chối lệnh đã duyệt trước khi chuyển lệnh (`WIDGET_TARGET_UNSUPPORTED`). Hãy cập nhật SDK đóng gói cùng
-widget và mở lại widget trước khi yêu cầu thẻ mới.
+host từ chối lệnh đã duyệt hoặc lệnh bằng giọng nói trước khi chuyển lệnh (`WIDGET_TARGET_UNSUPPORTED`).
+Hãy cập nhật SDK đóng gói cùng widget và mở lại widget trước khi yêu cầu lại.
 
-Yêu cầu đã duyệt mang `approvalTarget` để host của frame kiểm tra mã tham chiếu và trạng thái trước khi chuyển
+Yêu cầu đã duyệt và lệnh nói chạy ngay đều mang `approvalTarget` để host của frame kiểm tra trước khi chuyển
 lệnh, kể cả khi vùng chọn mới chưa tới node. SDK đếm số lần báo thông tin trong lần mở frame này. Host gửi lại
 `semanticSequence` gần nhất đã nhận hợp lệ và phiên bản trạng thái trong `action.perform`. SDK có thể chặn lệnh
 trước khi gọi hàm xử lý nếu có lần báo mới, trạng thái thay đổi hoặc đang ghi dữ liệu. Widget cần báo ngay khi
@@ -2335,8 +2335,12 @@ thời điểm nhận những từ đầu tiên. Trước khi khớp hành độ
 widget, phiên bản, vùng chọn và các liên kết hành động. Thao tác trực tiếp cần xác nhận bằng lời vẫn giữ đích
 ban đầu. Nếu đích thay đổi, Clark bỏ qua thao tác và đề nghị người dùng chọn lại rồi nói lại yêu cầu. Khi chuyển bộ
 nhận dạng, phần lời đã lưu tạm có thể thuộc nhiều yêu cầu. Nếu có widget được chọn, Clark có thể bỏ qua phần
-đó và đề nghị nói lại cả câu. Khi báo widget đang được chọn, ứng dụng vẫn chỉ gửi `instanceId`. Thẻ phê duyệt
-có quy trình riêng.
+đó và đề nghị nói lại cả câu. Khi báo widget đang được chọn, ứng dụng vẫn chỉ gửi `instanceId`.
+
+Host kiểm tra cả phiên bản trạng thái đã lưu và mã tham chiếu vùng chọn của frame. Ví dụ, nếu bạn bắt đầu
+nói “Tạo ảnh” rồi lưu mô tả khác, Clark bỏ qua lệnh đó ngay cả khi phần tóm tắt không đổi. Chỉ trình soạn thảo
+thấy bản nháp chưa lưu. Với thao tác chạy trong frame, host và SDK kiểm tra lại vùng chọn khi chuyển lệnh,
+kể cả khi mô hình chuyển yêu cầu bằng giọng nói để chạy ngay. Thẻ phê duyệt có quy trình riêng.
 
 Khi người dùng nói với widget đang được chọn, host giới hạn `perform_widget_action` trong widget đó.
 Host kiểm tra đích ban đầu cả khi liệt kê lẫn thực hiện thao tác, kể cả khi mô hình nhớ một mã hành động

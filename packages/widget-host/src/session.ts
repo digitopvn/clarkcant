@@ -1053,7 +1053,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       }
       const guard = request.approvalTarget;
       if (guard !== undefined && !supportsApprovalTarget) {
-        return refused("WIDGET_TARGET_UNSUPPORTED", "the widget runtime cannot verify an approved target");
+        return refused("WIDGET_TARGET_UNSUPPORTED", "update and reopen the widget to verify the original selection");
       }
       if (guard !== undefined && (writeInFlight || guard.stateRevision !== stateRevision || guard.selectionRef !== selectionRef)) {
         return refused("WIDGET_TARGET_STALE", "the selection or saved state changed before the frame was asked");

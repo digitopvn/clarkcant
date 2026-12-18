@@ -103,7 +103,7 @@ request without the header approves without sending anything, and the receipt sa
 and published selection are unchanged and its card waits returns `202`
 with that card's `approvalRequired.approvalId` and `alreadyWaiting: true`. A changed target needs a new request.
 If the current target no longer matches or a card predates the target check, approving records the decision
-but returns no `perform`. An approved `perform` carries `approvalTarget` with `stateRevision` and the frame host’s
+but returns no `perform`. Both a host-approved `perform` and an immediate voice `perform` carry `approvalTarget` with `stateRevision` and the frame host’s
 opaque `selectionRef` (null before a selection is published). Pages must preserve this object through detached
 forwarding. A page that sees a late change reports `refused` with `by: "page"` and `WIDGET_TARGET_STALE` before
 asking the frame. Without an acknowledgement of `actions.approval@1` the host returns `WIDGET_TARGET_UNSUPPORTED`.

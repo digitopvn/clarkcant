@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
 
+import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
 /**
  * Clark performing an action an isolated widget offers, from what the person types in the composer.
  *
@@ -191,18 +193,27 @@ test("under Ask, Clark's perform waits on the host's card: refused, nothing chan
   }
 });
 
-async function checkStaleFormat(page: Page, request: APIRequestContext, change: "published" | "in-flight" | "saved"): Promise<void> {
+async function openSheetForSelectionChange(page: Page, request: APIRequestContext) {
   test.setTimeout(180_000);
   await install(request, SPREADSHEET.packageId, SPREADSHEET.digest);
   await page.setViewportSize({ width: 1280, height: 900 });
   const frame = await placeAndOpen(page, SPREADSHEET.widgetId, "#root[data-widget-ready='true']");
   const cell = (name: string) => frame.locator(`.cell[data-cell='${name}']`);
+  const instanceId = await page.locator("[data-pin-live] [data-widget-frame]").getAttribute("data-widget-frame");
+  // The editor closes before the save finishes. Start speech only after both values reach the node.
+  const saved = page.waitForResponse(async (response) => {
+    const url = new URL(response.url());
+    if (url.origin !== GATEWAY || !url.pathname.endsWith(`/widgets/${instanceId}/state`) ||
+        response.request().method() !== "POST" || !response.ok()) return false;
+    const { state } = await response.json() as { state: { edits: Record<string, string> } };
+    return state.edits["B2"] === "0.25" && state.edits["C3"] === "0.5";
+  });
   await typeCell(page, frame, "B2", "0.25");
   await typeCell(page, frame, "C3", "0.5");
+  await saved;
 
   // Cursor moves publish a selection without editing the sheet. The node must hold the
-  // exact range before it issues or checks a card, even on a fast browser.
-  const instanceId = await page.locator("[data-pin-live] [data-widget-frame]").getAttribute("data-widget-frame");
+  // exact range before a request, even on a fast browser.
   const waitForSelection = (range: string) =>
     page.waitForResponse((response) => {
       const sent = response.request();
@@ -211,6 +222,46 @@ async function checkStaleFormat(page: Page, request: APIRequestContext, change: 
       const { proposal } = sent.postDataJSON() as { proposal: { selectedIds?: string[] } };
       return proposal.selectedIds?.length === 1 && proposal.selectedIds[0] === range && response.ok();
     });
+  return { frame, cell, waitForSelection };
+}
+
+// Hold C3's publication until the page answers the perform. Only the frame host knows
+// the selection has moved while the node still sees the original range.
+async function checkPendingSelection(
+  page: Page,
+  frame: FrameLocator,
+  semanticUrl: string,
+  perform: (selectC3: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(semanticUrl, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const sent = page.waitForRequest(semanticUrl);
+  try {
+    const reported = page.waitForResponse((response) =>
+      response.url().startsWith(`${GATEWAY}/app-intents/widget-perform/`) && response.request().method() === "POST",
+    );
+    await perform(async () => {
+      await frame.locator(".cell[data-cell='C3']").click();
+      await expect(frame.locator("[data-sheet-address]")).toHaveText("C3");
+      const selection = await sent;
+      expect(selection.method()).toBe("POST");
+      expect(selection.postDataJSON()).toMatchObject({ proposal: { selectedIds: ["C3"] } });
+    });
+    const report = await reported;
+    expect(report.ok()).toBe(true);
+    expect(report.request().postDataJSON()).toMatchObject({ status: "refused", by: "page", code: "WIDGET_TARGET_STALE" });
+  } finally {
+    release();
+  }
+  expect((await (await sent).response())?.ok()).toBe(true);
+}
+
+async function checkStaleFormat(page: Page, request: APIRequestContext, change: "published" | "in-flight" | "saved"): Promise<void> {
+  const { frame, cell, waitForSelection } = await openSheetForSelectionChange(page, request);
   const selectRange = async (from: string, to: string) => {
     const range = `${from}:${to}`;
     const published = waitForSelection(range);
@@ -238,30 +289,10 @@ async function checkStaleFormat(page: Page, request: APIRequestContext, change: 
     const original = await approve.getAttribute("data-approve");
 
     if (change === "in-flight") {
-      // The node still holds B2:B3 when it returns the perform. The page knows the frame now shows C3.
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => { release = resolve; });
-      await page.route(semanticUrl, async (route) => {
-        await held;
-        await route.continue();
-      }, { times: 1 });
-      try {
-        const sent = page.waitForRequest(semanticUrl);
-        await cell("C3").click();
-        await expect(frame.locator("[data-sheet-address]")).toHaveText("C3");
-        const selection = await sent;
-        expect(selection.method()).toBe("POST");
-        expect(selection.postDataJSON()).toMatchObject({ proposal: { selectedIds: ["C3"] } });
-        const reported = page.waitForResponse((response) =>
-          response.url().startsWith(`${GATEWAY}/app-intents/widget-perform/`) && response.request().method() === "POST",
-        );
+      await checkPendingSelection(page, frame, semanticUrl, async (selectC3) => {
+        await selectC3();
         await approve.click();
-        const report = await reported;
-        expect(report.ok()).toBe(true);
-        expect(report.request().postDataJSON()).toMatchObject({ status: "refused" });
-      } finally {
-        release();
-      }
+      });
       await selectRange("C2", "C3");
     } else {
       if (change === "saved") {
@@ -325,6 +356,42 @@ test("approving after a saved cell edit cannot format the same range without a f
   await checkStaleFormat(page, request, "saved");
 });
 
+async function askForPercentByVoice(page: Page, request: APIRequestContext): Promise<void> {
+  const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, { headers: headers(), data: { words: "format this as a percentage" } });
+  expect(scripted.status()).toBe(200);
+  await page.locator('[data-voice-open="true"]').click();
+}
+
+test("a spoken format while a selection change is in flight leaves both cells untouched until a fresh request", async ({ page, request }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  const { frame, cell, waitForSelection } = await openSheetForSelectionChange(page, request);
+  const published = waitForSelection("B2");
+  await cell("B2").click();
+  const semanticUrl = (await published).url();
+
+  await askForPercentByVoice(page, request);
+  await checkPendingSelection(page, frame, semanticUrl, (selectC3) => whilePaused(async () => {
+    await page.locator("[data-voice-minimize]").click();
+    await selectC3();
+  }));
+  // The fixture repeats its sentence. Start a new session for the deliberate retry.
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-host-card='approval']")).toHaveCount(0);
+  await expect(cell("B2")).toHaveText("0.25");
+  await expect(cell("C3")).toHaveText("0.5");
+
+  await askForPercentByVoice(page, request);
+  await expect(cell("C3")).toHaveText("50%", { timeout: 30_000 });
+  await page.locator("[data-voice-end]").click();
+  await expect(cell("B2")).toHaveText("0.25");
+  await expect(page.locator("[data-host-card='approval']")).toHaveCount(0);
+  // Each format creates an undo entry, even if it repeats the same format.
+  const undo = frame.locator("[data-sheet-undo-format]");
+  await undo.click();
+  await expect(cell("C3")).toHaveText("0.5");
+  await expect(undo).toBeHidden();
+});
+
 /**
  * The same request said out loud while the sheet is focused: "format this as a percentage", which names none of the
  * sheet's labels (its action's label is "Định dạng vùng đang chọn"). The voice session hands the sentence to Clark's
@@ -334,18 +401,15 @@ test("approving after a saved cell edit cannot format the same range without a f
  * are real.
  */
 test("a range is formatted when the person says so out loud without naming the action's label", async ({ page, request }) => {
-  test.setTimeout(180_000);
-  await install(request, SPREADSHEET.packageId, SPREADSHEET.digest);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const frame = await placeAndOpen(page, SPREADSHEET.widgetId, "#root[data-widget-ready='true']");
-  await typeCell(page, frame, "B2", "0.25");
-  await frame.locator(".cell[data-cell='B2']").click();
-  await expect(frame.locator(".cell[data-cell='B2']").first()).toHaveText("0.25");
+  const { cell, waitForSelection } = await openSheetForSelectionChange(page, request);
+  const published = waitForSelection("B2");
+  await cell("B2").click();
+  await published;
+  await expect(cell("B2")).toHaveText("0.25");
 
-  const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, { headers: headers(), data: { words: "format this as a percentage" } });
-  expect(scripted.status()).toBe(200);
-  await page.locator('[data-voice-open="true"]').click();
-  await expect(frame.locator(".cell[data-cell='B2']").first()).toHaveText("25%", { timeout: 30_000 });
+  await askForPercentByVoice(page, request);
+  await expect(cell("B2")).toHaveText("25%", { timeout: 30_000 });
+  await expect(cell("C3")).toHaveText("0.5");
   await expect(page.getByText("Fixture: tui gọi perform_widget_action").last()).toContainText("Done", { timeout: 30_000 });
 });
 
