@@ -727,11 +727,13 @@ describe("the model turn applies the plan through the adapter", () => {
     for (const text of [
       "Clark ơi, tìm giúp mình dự án Đông Á.", "Tìm cho tôi kho Git Atlas.",
       "Tìm hộ anh repo Pine.", "Tìm lại dự án Pine", "Tìm kiếm giúp em project Alpha.",
+      "Find project Tim Ho on all drives.",
       "Tim lai giup minh repository Pine", "Tìm giúp mình dự án Atlas, đừng tìm trên mọi ổ đĩa.",
     ]) expect(localProjectRequest(text), text).toBe("lookup");
     for (const text of [
       "Tìm giúp mình thư về dự án Atlas", "Tìm cho tôi tin nhắn về dự án Pine",
       "Tìm giúp mình repo Atlas trên GitHub.", "Tìm dự án Pine trên tất cả các ổ đĩa.",
+      "Tìm giúp mình dự án Pine trên tất cả các ổ đĩa.", "Tìm lại giúp mình repo Pine trên mọi ổ đĩa.",
     ]) expect(localProjectRequest(text), text).toBeUndefined();
   });
 
