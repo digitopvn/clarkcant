@@ -167,7 +167,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       answering: () => modelTurn.answering(),
       watchAnswer: (conversationId) => modelTurn.watchAnswer(conversationId),
       interrupt: (conversationId) => modelTurn.interrupt(conversationId),
-      steer: (conversationId, text, origin) => modelTurn.steer(conversationId, text, origin),
+      steer: (conversationId, text, origin, voice) => modelTurn.steer(conversationId, text, origin, voice),
       runInBackground: (input) => modelTurn.runInBackground(input),
       stopBackgroundSessions: (reason) => modelTurn.stopBackgroundSessions(reason),
       runningMs: (conversationId) => modelTurn.runningMs(conversationId),
