@@ -14,6 +14,7 @@ type Input = DashboardScope & {
   taskId: string;
   conversationId: string;
   language: "en" | "vi";
+  preferWithoutSidebar?: true;
 };
 type Start = Input & { type: "start"; session: string };
 type Reviewed = { bytes: Uint8Array; digest: string; width: number; height: number; maskCount: number };
@@ -97,9 +98,9 @@ export function validReviewSession(session: unknown): session is string {
 export function checkedDashboardStart(message: unknown): Start | undefined {
   if (!message || typeof message !== "object") return;
   const { session, nodeId, projectName, taskId, conversationId, language,
-    signInUrl, documentUrl, accountSelector, signedOutSelector } = message as Start;
+    signInUrl, documentUrl, accountSelector, signedOutSelector, preferWithoutSidebar } = message as Start;
   const start: Start = { type: "start", session, nodeId, projectName, taskId, conversationId, language,
-    signInUrl, documentUrl, accountSelector, signedOutSelector };
+    signInUrl, documentUrl, accountSelector, signedOutSelector, ...(preferWithoutSidebar === true ? { preferWithoutSidebar } : {}) };
   if (!isDeepStrictEqual(message, start) || !validReviewSession(session) ||
     !approvedDashboardScope(start) || !nodeIdSchema.safeParse(nodeId).success ||
     !taskIdSchema.safeParse(taskId).success || !conversationIdSchema.safeParse(conversationId).success ||

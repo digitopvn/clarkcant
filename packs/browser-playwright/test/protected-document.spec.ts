@@ -292,10 +292,26 @@ it("offers an editable crop without the sidebar only for the same masked dashboa
     const page = await browser.newPage({ offline: true, serviceWorkers: "block", deviceScaleFactor: 1.25 });
     page.setDefaultTimeout(8_000);
     const options = { signal: AbortSignal.timeout(30_000), language: "vi", destination: "Local review" };
-    const review = reviewDashboardCapture(page, artifact, options);
     const suggest = page.getByRole("button", { name: "Bỏ thanh bên", exact: true });
     const apply = page.getByRole("button", { name: "Áp dụng cắt ảnh" });
     const fields = () => page.locator("form input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+    const preferred = reviewDashboardCapture(page, artifact, { ...options, preferWithoutSidebar: true });
+    await suggest.waitFor();
+    expect(await fields()).toEqual(["248", "80", "992", "560"]);
+    expect(await page.locator("#selection").isVisible()).toBe(true);
+    expect(await page.locator("#share, #save").count()).toBe(0);
+    await page.locator("#width").fill("980");
+    await apply.press("Enter");
+    await page.getByText(/980 × 560 px.*x 248, y 80/).waitFor();
+    expect(await page.locator("#share, #save").count()).toBe(0);
+    await page.getByRole("button", { name: "Hoàn tác cắt ảnh" }).press("Enter");
+    await suggest.waitFor();
+    expect(await fields()).toEqual(["", "", "", ""]);
+    expect(await suggest.isEnabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await preferred).toBeUndefined();
+
+    const review = reviewDashboardCapture(page, artifact, options);
     await suggest.waitFor();
     await suggest.evaluate((button) => (button as HTMLButtonElement).click());
     expect(await fields()).toEqual(["", "", "", ""]);

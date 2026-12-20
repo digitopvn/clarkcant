@@ -52,7 +52,7 @@ beforeAll(async () => {
 
 // Use an actual JSON IPC channel, including queued messages, disconnection and process exit.
 // The offline PNG travels through stdin so it appears in neither a file nor the process arguments.
-function operator(script: string) {
+function operator(script: string, request = input) {
   const child = spawn(process.execPath, ["--input-type=module"], {
     env: protectedWorkerEnvironment(), stdio: ["pipe", "ignore", "ignore", "ipc"], serialization: "json",
     detached: process.platform !== "win32", windowsHide: true,
@@ -61,7 +61,7 @@ function operator(script: string) {
     import assert from "node:assert/strict";
     process.once("message", (start) => {
       const { session } = start;
-      assert.deepEqual(start, { type: "start", session, ...${JSON.stringify(input)} });
+      assert.deepEqual(start, { type: "start", session, ...${JSON.stringify(request)} });
       const back = { type: "handback", session };
       const image = { type: "reviewed", session, ...${JSON.stringify(frame)} };
       const finish = (value) => process.send(value, () => process.disconnect());
@@ -97,6 +97,17 @@ it("returns only one exact masked revision after clean shutdown and three succes
   expect(checks).toBe(3);
   const { png, ...metadata } = frame;
   expect(result).toEqual({ ...metadata, bytes: Buffer.from(png, "base64") });
+});
+
+it("passes a sidebar preference only to the operator and still requires fresh handback", async () => {
+  const request = { ...input, preferWithoutSidebar: true as const };
+  const launch = () => operator("handback(() => finish(image));", request);
+  let checks = 0;
+  expect(await reviewInProcess(request, AbortSignal.timeout(10_000), async () => ++checks !== 2, launch)).toBeUndefined();
+  expect(checks).toBe(2);
+  const { png, ...metadata } = frame;
+  expect(await reviewInProcess(request, AbortSignal.timeout(10_000), current, launch))
+    .toEqual({ ...metadata, bytes: Buffer.from(png, "base64") });
 });
 
 it("keeps operator selection private and refuses a piped terminal before asking for authority", async () => {

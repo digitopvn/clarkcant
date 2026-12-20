@@ -125,7 +125,9 @@ function dashboardPrompt(vi: boolean) {
 }
 
 /** Only the original live pair gets one explicit retry. A new message ID cannot reset that budget. */
-export function prepareDashboardRetry(services: ReviewServices, review: WebsiteReview, language: "en" | "vi") {
+export function prepareDashboardRetry(
+  services: ReviewServices, review: WebsiteReview, language: "en" | "vi", preferWithoutSidebar?: true,
+) {
   const { conductor, projects, runtime } = services;
   const state = reviews.get(runtime.db);
   if (!state || state.active) return;
@@ -137,7 +139,7 @@ export function prepareDashboardRetry(services: ReviewServices, review: WebsiteR
     text: dashboardPrompt(language === "vi"),
     afterReply() {
       if (reviews.get(runtime.db) !== state || state.active || state.attempts.get(source) !== "retryable") return;
-      void runDashboardReview(services, state, source, language, "retry").catch(() => {
+      void runDashboardReview(services, state, source, language, "retry", preferWithoutSidebar).catch(() => {
         process.stderr.write("The dashboard retry could not be reported.\n");
       });
     },
@@ -168,6 +170,7 @@ export async function offerDashboardReview(
 
 async function runDashboardReview(
   services: ReviewServices, state: Review, source: Source, language: "en" | "vi", attempt: Attempt,
+  preferWithoutSidebar?: true,
 ) {
   const { conductor, projects, runtime } = services;
   const { taskId } = source.card;
@@ -192,6 +195,7 @@ async function runDashboardReview(
     const image = await requestDashboardReview({
       nodeId: conductor.nodeId, projectName: name, taskId, conversationId, language,
       signInUrl, documentUrl, accountSelector, signedOutSelector,
+      ...(attempt === "retry" && preferWithoutSidebar ? { preferWithoutSidebar } : {}),
     }, signal, current);
     if (!image || !same()) return;
     const { width, height, digest, bytes } = image;

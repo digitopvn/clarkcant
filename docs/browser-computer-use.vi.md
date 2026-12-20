@@ -146,6 +146,8 @@ Bỏ `--vi` để dùng tiếng Anh và gõ `READY` khi trả quyền. Nhấn Ct
 
 Nếu máy đang bận duyệt ảnh khác hoặc bạn kết thúc mà chưa chia sẻ, hãy mở cả hai ảnh trong báo cáo công khai ban đầu. Khi chỉ cặp ảnh đó hiện trên màn hình, hãy gõ “Thử lại ảnh dashboard” hoặc bật mic và nói ngay câu này. Yêu cầu ban đầu phải bao gồm dashboard. Bạn có thể thử lại một lần khi cặp ảnh còn hiệu lực. Kiểm tra lại cửa sổ dòng lệnh và quyết định có cho phép chụp hay không. Clark giữ nguyên ảnh công khai và hạn xem ban đầu. Lần thử lại không thể thay thế ảnh dashboard đã chia sẻ.
 
+Để bỏ thanh bên, hãy nói “Thử lại ảnh dashboard, bỏ sidebar.” Nếu nhận diện được vùng chính, Clark chọn sẵn vùng cắt trên khung hình đầu tiên để bạn điều chỉnh ngay tại máy. Nếu không, bạn có thể tự chọn vùng. Hãy kiểm tra khung hình, chỉnh vùng cắt và che chi tiết riêng tư trước khi chia sẻ. Mỗi khung hình mới cần được duyệt lại. Yêu cầu chụp lại theo số thứ tự chỉ áp dụng cho ảnh công khai.
+
 Phạm vi thử nghiệm là dịch vụ cục bộ đã cấu hình. Chưa xác minh khả năng tự tìm trang riêng tư từ tên dự án hoặc đăng nhập bằng tài khoản thật trên hệ thống đang vận hành.
 
 ### Kiểm tra trang chủ công khai của dự án

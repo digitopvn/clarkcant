@@ -192,6 +192,38 @@ it("uses source pixels for a reverse drag at fractional scale and saves only the
   }
 }, 40_000);
 
+it("returns to manual crop instructions after clearing a suggested sidebar crop", async () => {
+  const browser = await chromium.launch({ chromiumSandbox: true });
+  try {
+    const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
+    page.setDefaultTimeout(8_000);
+    const { bytes, digest, width, height } = await localFrame(page);
+    for (const [language, suggested, manual] of [
+      ["vi", "Kiểm tra khung gợi ý", "Kéo hoặc nhập tọa độ từ góc trên bên trái của ảnh gốc"],
+      ["en", "Check the suggested crop", "Drag or enter coordinates from the top left of the source image"],
+    ] as const) {
+      const decision = reviewFrame(page, {
+        dataUrl: "data:image/png;base64," + bytes.toString("base64"), digest, width, height,
+        action: "share", destination: "Local review", language, maskCount: 0, preferWithoutSidebar: true,
+        withoutSidebar: { x: 240, y: 0, width: 1040, height: 720 },
+      });
+      await page.locator("#selection").waitFor();
+      const instructions = page.locator("#instructions");
+      expect(await instructions.textContent()).toContain(suggested);
+      await page.locator("#clear").press("Enter");
+      expect(await page.locator("#selection").isVisible()).toBe(false);
+      expect(await page.locator("#apply").isDisabled()).toBe(true);
+      expect.soft(await instructions.textContent()).toContain(manual);
+      const rectangle = { x: 20, y: 10, width: 420, height: 200 };
+      await enterArea(page, rectangle);
+      await page.locator("#apply").press("Enter");
+      expect(await decision).toEqual({ type: "crop", digest, rectangle });
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 it("releases only the final masked PNG after a trusted share for the displayed conversation", async () => {
   const browser = await chromium.launch({ chromiumSandbox: true });
   try {
@@ -259,8 +291,11 @@ it("releases only the final masked PNG after a trusted share for the displayed c
       maskCount: 1, action: "share", destination, language: "en",
     })).toEqual({ type: "cancel" });
 
-    const canceled = reviewDashboardCapture(page, frame, { signal, language: "vi", destination });
+    const canceled = reviewDashboardCapture(page, frame, { signal, language: "vi", destination, preferWithoutSidebar: true });
     await page.getByText(/Ứng dụng có quyền truy cập/).waitFor();
+    expect(await page.locator("#instructions").textContent()).toContain("Chưa xác định được thanh bên");
+    expect(await page.locator("#sidebar, #share, #save").count()).toBe(0);
+    expect(await page.locator("#selection").isVisible()).toBe(false);
     const crop = page.getByRole("button", { name: "Cắt ảnh", exact: true });
     await crop.press("Enter");
     const apply = page.getByRole("button", { name: "Áp dụng cắt ảnh" });

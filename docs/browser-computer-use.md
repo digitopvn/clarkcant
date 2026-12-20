@@ -146,6 +146,8 @@ For a local test, start the runtime or desktop from an interactive terminal with
 
 If the terminal was busy or the review ended without sharing, open both images in the original public report. With only that pair visible, type “Retry the dashboard screenshot” or start voice and say it first. The original request must have included the dashboard. One retry is available while that pair remains valid. Check the terminal again and decide whether to allow capture. A retry keeps the public images and their original expiry. It cannot replace a shared dashboard preview.
 
+To leave the sidebar out, say “Retry the dashboard screenshot without the sidebar.” If Clark can locate the main area, the first local preview starts with an editable crop. Otherwise, select the area yourself. Check the frame, adjust the crop and mask private details before sharing. A new frame needs a new review. Numbered retakes refer to the public images.
+
 This tests a preconfigured local service. Discovery of a protected site from its name alone and production account sign-in remain unverified.
 
 ### Check a public project homepage
