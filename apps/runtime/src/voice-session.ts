@@ -667,6 +667,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let reviewReply: { type: string; settle: (reply?: Record<string, unknown>) => void } | undefined;
     let previousImages: PreviousImages | undefined;
     let sentence = 0;
+    // A settled progress question has its own playback but doesn't replace the request it checks.
+    let requestTurn = 0;
+    let progressTurn = 0;
     let selectionFailed = false;
     const selectionLifetime = new AbortController();
     const selectedRefs = (id: string, ids: string[]) => resolveAttachmentRefs({
@@ -803,10 +806,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
       const busy = reader ? reader.busy() : providerState === "speaking" || adapter?.pendingOutput !== undefined;
-      // Completed requests can still be read in order on an idle provider. Never borrow
-      // permission from an utterance still being recognised or from a fresh voice onset.
-      const ordered = !busy && turn < sentence && dispatchedEpoch === inputEpoch && epoch >= lastActivity;
-      if (!ordered && (epoch !== inputEpoch || turn !== sentence)) return;
+      // A status check can finish before its original reply. Only that request may follow
+      // it across a speech start, and only once all newer speech has settled.
+      const earlier = turn < sentence && dispatchedEpoch === inputEpoch &&
+        (turn === requestTurn ? !muted : turn > progressTurn && !busy && epoch >= lastActivity);
+      if (!earlier && (epoch !== inputEpoch || turn !== sentence)) return;
       replyNumber += 1;
       interruptedAt = undefined;
       // Sending text into an active turn interrupts it. Keep only the latest reply,
@@ -1169,6 +1173,21 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       sentence++;
       dispatchedEpoch = onset.epoch;
       if (sentence !== 1 || playbackOnly) forgetReview();
+      // A read-only check can't consume a card, a selection receipt or an image correction.
+      // Keep the original expiry and revalidate the files when the correction itself arrives.
+      if (conversationId && !playbackOnly && !projectMode && !selection && !pickContextCurrent &&
+          !retryId && asksWorkProgress(text) && !projectRetryId(text, onset.project)) {
+        progressTurn = sentence;
+        if (!currentSession() || muted) return;
+        const status = spokenWorkProgress(options.services, conversationId, locale(), {
+          approval: promptsNow().approval !== undefined || hasPendingApproval(options.services, conversationId, now()),
+          reply: outstandingAnswers.size > 0,
+        });
+        send({ type: "transcript", role: "assistant", text: status, final: true });
+        speakerFor(sentence, onset.epoch)(status);
+        return;
+      }
+      requestTurn = sentence;
       if (playbackOnly) previousImages = undefined;
       else ask(text, at, onset, retryId);
     };
@@ -1499,18 +1518,6 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       } else if (retryId && retryId !== projectRetryId()) return staleCorrection();
       if (correctionId && (correctionId !== onset.project?.messageId || correctionId !== projectRetryId())) {
         return staleCorrection();
-      }
-      // A status check neither answers a card nor supersedes a pending edit. Like a direct app
-      // command, keep it off the model queue and don't displace a selection receipt in history.
-      if (!projectMode && !selection && !pickContextCurrent && !correctionId && !retryId && asksWorkProgress(text)) {
-        if (!currentSession() || muted) return;
-        const status = spokenWorkProgress(options.services, askIn, locale(), {
-          approval: promptsNow().approval !== undefined || hasPendingApproval(options.services, askIn, now()),
-          reply: outstandingAnswers.size > 0,
-        });
-        send({ type: "transcript", role: "assistant", text: status, final: true });
-        say(status);
-        return;
       }
       if (checkingSymbol) {
         checkingSymbol.controller.abort();
@@ -2017,8 +2024,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             return;
           }
           if (result === undefined || check?.signal.aborted) return;
-          // A late reply must never re-arm an older selection after a newer utterance or Stop.
-          if (reserved && originalId && turn === sentence && !closing && !result.pendingInteraction &&
+          // A late reply must never re-arm an older selection after a newer request or Stop.
+          if (reserved && originalId && turn === requestTurn && !closing && !result.pendingInteraction &&
             reserved.refs.every((ref) => ref.mime === "image/png")) {
             previousImages = { ...reserved, messageId: originalId, text };
           }

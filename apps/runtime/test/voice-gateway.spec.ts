@@ -787,14 +787,14 @@ describe("one spoken turn with selected files", () => {
     expect(rejected.message).toMatch(/thư mục được phép|approved folder/u);
   }
 
-  function delayReply() {
+  function delayReply(replyFor: (text: string) => string = () => "Done.") {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const requests: string[] = [];
     services.conductor.respondWithModel = async ({ text }) => {
       requests.push(text);
       await held;
-      const reply = "Done.";
+      const reply = replyFor(text);
       return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
     };
     return { requests, release };
@@ -803,7 +803,7 @@ describe("one spoken turn with selected files", () => {
   it("reports foreground progress without steering, and sends a compound request through normally", async () => {
     gatewayOptions.speechLocale = () => "en";
     const { client } = await openLookup("initial");
-    const { requests, release } = delayReply();
+    const { requests, release } = delayReply((text) => text === "Explain recursion." ? "First reply." : "Done.");
     try {
       sayFor(adapter, "Explain recursion.");
       await expect.poll(() => requests).toEqual(["Explain recursion."]);
@@ -814,6 +814,7 @@ describe("one spoken turn with selected files", () => {
       release();
       await expect.poll(() => requests).toEqual(["Explain recursion.", next]);
       await expect.poll(() => adapter.spoken.at(-1)).toMatch(/^Done\./u);
+      expect(adapter.spoken).toHaveLength(2);
     } finally {
       release();
       client.ws.close();
@@ -870,6 +871,88 @@ describe("one spoken turn with selected files", () => {
       })),
     };
   }
+
+  it.each(["idle", "speaking again", "muted", "new request"] as const)(
+    "plays a delayed answer after a dedicated progress check only while still idle (%s)", async (state) => {
+      const { start, transcript } = transcriptSource("dedicated");
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply((text) => text === "Explain recursion." ? "Done." : "Second reply.");
+      try {
+        start();
+        transcript("Explain recursion.", true);
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        start();
+        transcript("Đang làm tới đâu rồi?", true);
+        await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        adapter.startSpeaking(new Uint8Array([1, 2]));
+        adapter.finishSpeaking();
+        await client.waitFor((m) => m.binary, "spoken progress");
+        client.send({ type: "playback-drained", version: 1, through: 1 });
+        if (state === "speaking again") start();
+        if (state === "muted") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => adapter.muted).toBe(true);
+        }
+        if (state === "new request") {
+          start();
+          transcript("Explain iteration.", true);
+          await client.waitFor((m) => !m.binary && m.control["text"] === "Explain iteration." && m.control["final"] === true, "next request");
+        }
+        release();
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Done."), "original reply");
+        if (state === "new request") {
+          await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Second reply."), "next reply");
+          expect(requests).toEqual(["Explain recursion.", "Explain iteration."]);
+        }
+        const speak = state === "idle" || state === "new request";
+        const expected = state === "new request" ? /^Second reply\./u : /^Done\./u;
+        expect(adapter.spoken.slice(1)).toEqual(speak ? [expect.stringMatching(expected)] : []);
+        adapter.startSpeaking(new Uint8Array([3, 4]));
+        adapter.finishSpeaking();
+        client.send({ type: "end" });
+        await client.control("ended");
+        expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual(speak ? [[1, 2], [3, 4]] : [[1, 2]]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("reads the current question once the dedicated progress check finishes speaking", async () => {
+    const { start, transcript } = transcriptSource("dedicated");
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    const answer = gatewayOptions.answer!;
+    gatewayOptions.answer = async (input) => {
+      const result = await answer(input);
+      if (!result) return;
+      const asked = createQuestion(questions, { kind: "text", question: "Which branch?" });
+      if (!asked.ok) throw new Error(asked.message);
+      return { ...result, pendingInteraction: voiceQuestion(asked.interaction) };
+    };
+    try {
+      start();
+      transcript("Explain recursion.", true);
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      start();
+      transcript("Any progress?", true);
+      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      release();
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("Which branch?"), "current question");
+      expect(adapter.spoken).toHaveLength(1);
+      adapter.finishSpeaking();
+      expect(adapter.spoken[1]).toContain("Which branch?");
+      expect(pendingForConversation(questions)).toMatchObject([{ status: "waiting" }]);
+      expect(requests).toEqual(["Explain recursion."]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
 
   async function verifyPine(questions: ReturnType<typeof interactionDepsFor>) {
     services.projects.roots = () => [dir];
@@ -1527,7 +1610,7 @@ describe("one spoken turn with selected files", () => {
     expect(spokenTurns()).toEqual([{ text: "Retake screenshot 1.", refs: [] }]);
   });
 
-  async function askWithImages(text = incomplete) {
+  async function openWithImages() {
     for (const name of ["Atlas", "Research and Development"]) {
       const path = join(dir, name);
       mkdirSync(path);
@@ -1540,6 +1623,11 @@ describe("one spoken turn with selected files", () => {
     const client = await openSelection(ids);
     await client.control("ready");
     clock = instantSchema.parse("2026-09-17T03:01:00.000Z");
+    return { client, refs, ids };
+  }
+
+  async function askWithImages(text = incomplete) {
+    const { client, refs, ids } = await openWithImages();
     await sayAndWait(client, text);
     await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
     expect(spokenTurns()).toEqual([{ text, refs }]);
@@ -1548,6 +1636,33 @@ describe("one spoken turn with selected files", () => {
     const taskId = readmeTaskId(identity.nodeId, identity.ownerPrincipalId, CONVERSATION, original!.messageId);
     return { client, refs, taskId };
   }
+
+  it.each(["during", "after"])("keeps one image correction across a progress check %s the original reply", async (when) => {
+    const { client, refs } = await openWithImages();
+    const answer = gatewayOptions.answer!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    gatewayOptions.answer = async (input) => {
+      const reply = await answer(input);
+      await held;
+      return reply;
+    };
+    try {
+      sayFor(adapter, incomplete);
+      await client.control("attachments-used");
+      if (when === "during") await sayAndWait(client, "Any progress?");
+      release();
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("2 ảnh vào đâu?"), "image clarification");
+      adapter.finishSpeaking();
+      if (when === "after") await sayAndWait(client, "Any progress?");
+      await sayAndWait(client, correction);
+      await sayAndWait(client, correction);
+      expect(spokenTurns()).toEqual([{ text: incomplete, refs }, { text: correction, refs }, { text: correction, refs: [] }]);
+      expect(receipts(client)).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
 
   it.each([
     { request: incomplete, prompt: /2 ảnh vào đâu\?.*mấy ảnh vừa rồi.*tên dự án/u, text: correction },
@@ -1624,6 +1739,14 @@ describe("one spoken turn with selected files", () => {
     expect(effectsForTask(db, taskId)).toEqual([]);
     expect(receipts(client)).toHaveLength(1);
   }
+
+  it("does not extend the original image expiry across a progress check", async () => {
+    const request = await askWithImages();
+    clock = instantSchema.parse("2026-09-17T03:01:59.000Z");
+    await sayAndWait(request.client, "Any progress?");
+    clock = instantSchema.parse("2026-09-17T03:02:00.000Z");
+    await expectRejectedCorrection(request);
+  });
 
   it.each(["expired", "revoked", "modified"])("rejects a correction when the original selection is %s", async (reason) => {
     const request = await askWithImages();
