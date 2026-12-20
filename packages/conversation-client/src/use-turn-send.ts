@@ -421,12 +421,6 @@ export function useTurnSend({
               applyTimeline(result.timeline);
               setPendingUser(undefined);
               setLive([]);
-              // A command is answered by the host and not by a model, so the node sends the
-              // decision along with the record. `none` means the text was not a command at all and
-              // the turn above was the real answer.
-              if (result.appIntent !== undefined && result.appIntent.kind !== "none") {
-                setPendingIntent(result.appIntent);
-              }
               // `/thinking high` changed what the next turn runs with; the statusline names it, so it reads it again.
               if (parseSlashCommand(trimmed)?.command === "thinking") client.notifyModelChange();
             },
@@ -442,7 +436,8 @@ export function useTurnSend({
         // A reply from a session the person already restarted away from touches nothing here: the restart dropped that
         // session's chips, and the ones on screen now belong to the new conversation. Only the files this message
         // carried leave: one attached while the reply was being written belongs to the next message.
-        if (!standalone && sessionGeneration.current === generation) {
+        if (sessionGeneration.current !== generation) return;
+        if (!standalone) {
           const keep = attachmentIds.length > 0 && answered !== undefined && chipsAfterAnswer(answered) === "kept";
           if (keep) setChipsKept(true);
           else dispatchChips({ type: "sent", chipIds: sentChipIds });
@@ -458,11 +453,17 @@ export function useTurnSend({
         // The first message of a conversation took the start screen with it; refused, it leaves nothing in its place,
         // so the start screen comes back with the text, rather than an empty page with the composer at its foot.
         if ((timeline?.messages.length ?? 0) === 0) resetHero();
+        return;
       } finally {
         // A send from a session the person already left has no say over this one: the restart ended its busy state,
         // and a newer send may be running in the new conversation.
         if (sessionGeneration.current === generation) setBusy(false);
       }
+
+      // The done frame can arrive a render before the stream closes. Publish its command only after
+      // clearing busy so a follow-up such as "Ask Clark" can send its own message.
+      const decision = answered?.appIntent;
+      if (decision !== undefined && decision.kind !== "none") setPendingIntent(decision);
     },
     [
       applyTimeline,

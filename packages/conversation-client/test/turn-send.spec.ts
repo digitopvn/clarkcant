@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { websiteReviewSchema } from "@clarkcant/contracts";
-import type { MessageOptions } from "../src/api.ts";
+import type { MessageOptions, ReplyStreamEvent } from "../src/api.ts";
 
 /**
  * The send lifecycle, without a browser.
@@ -50,12 +50,13 @@ vi.mock("react", () => ({
 const { useTurnSend } = await import("../src/use-turn-send.ts");
 type Deps = Parameters<typeof useTurnSend>[0];
 type Chip = Deps["chips"][number];
+type StreamHandlers = { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: unknown) => void };
 
 /** Each stream waits until the test ends it, so a send can be held in flight across a restart. */
 function harness(
   chips: readonly Chip[],
   appIntent: (request: { text: string }) => Promise<unknown> = async () => ({ kind: "none" }),
-  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean } = {},
+  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean; stream?: (handlers: StreamHandlers) => Promise<void> } = {},
 ) {
   /**
    * What the page shows. A first message has no conversation yet: the page learns its id only once the node made it.
@@ -86,8 +87,9 @@ function harness(
     },
     // A live page's next conversation is a new one; the fixed harness only ever shows one.
     createConversation: async () => ({ conversationId: options.live === true ? "conv_2" : "conv_1" }),
-    streamMessage: async (_target: string, _text: string, handlers: { onDone: (result: unknown) => void }, message: MessageOptions) => {
+    streamMessage: async (_target: string, _text: string, handlers: StreamHandlers, message: MessageOptions) => {
       messages.push(message);
+      if (options.stream !== undefined) return options.stream(handlers);
       await new Promise<void>((done) => streams.push(done));
       handlers.onDone({ resolution: "model", timeline: { messages: [] } });
     },
@@ -243,6 +245,71 @@ describe("sending a website review request", () => {
 });
 
 describe("when a send ends", () => {
+  /** The node's done frame can arrive a render before the response body closes. */
+  function noticeCommand() {
+    const decision = { kind: "intent", intent: { kind: "inbox.ask" }, requiresConfirmation: false, readBack: "hỏi" };
+    let close!: () => void;
+    let fail!: (error: Error) => void;
+    const body = new Promise<void>((resolve, reject) => {
+      close = resolve;
+      fail = reject;
+    });
+    const page = harness([], undefined, {
+      stream: ({ onDone }) => {
+        onDone({ resolution: "command", appIntent: decision, timeline: { messages: [] } });
+        return body;
+      },
+    });
+    const sending = page.render().send("hỏi Clark về thông báo mới nhất");
+    return { ...page, sending, decision, close, fail };
+  }
+
+  it("hands the notice command to the host once, when the turn can send its reference", async () => {
+    const { render, pending, sending, decision, close } = noticeCommand();
+    expect(render().busy).toBe(true);
+    expect(render().pendingUser).toBeUndefined();
+    expect(pending).toEqual([]);
+
+    close();
+    await sending;
+    expect(render().busy).toBe(false);
+    expect(pending).toEqual([decision]);
+  });
+
+  it("discards the finished command if the person restarts before the body closes", async () => {
+    const { render, pending, sending, close } = noticeCommand();
+    render().restartSession();
+    close();
+    await sending;
+    expect(pending).toEqual([]);
+  });
+
+  it("does not run the command when reading the rest of the body fails", async () => {
+    const { render, pending, sending, fail } = noticeCommand();
+    fail(new Error("stream interrupted"));
+    await sending;
+    expect(render().error).toBe("stream interrupted");
+    expect(pending).toEqual([]);
+  });
+
+  it("hands live host controls to the executor immediately without repeating them at the end", async () => {
+    const decision = { kind: "intent", intent: { kind: "inbox.open" }, requiresConfirmation: false, readBack: "mở", controlId: "ctrl_1" } as const;
+    let finish!: () => void;
+    const { render, pending } = harness([], undefined, {
+      stream: async ({ onEvent, onDone }) => {
+        onEvent({ type: "host-control", decision });
+        await new Promise<void>((resolve) => (finish = resolve));
+        onDone({ resolution: "model", appIntent: { kind: "none" }, timeline: { messages: [] } });
+      },
+    });
+    const sending = render().send("mở hộp thư cho tôi");
+    expect(render().busy).toBe(true);
+    expect(pending).toEqual([decision]);
+    finish();
+    await sending;
+    expect(pending).toEqual([decision]);
+  });
+
   it("hands back exactly the chips it carried, so chips added meanwhile stay", async () => {
     const { render, dispatched, streams } = harness([READY]);
     const sending = render().send("xem ảnh này");
