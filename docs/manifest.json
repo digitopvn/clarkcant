@@ -120,23 +120,23 @@
     },
     {
       "path": "scope-lock.md",
-      "bytes": 10657,
-      "sha256": "b948bd5af3d6ea75db3733449398259814740a66d255aae3a842f78ddb1072b1"
+      "bytes": 10655,
+      "sha256": "48dce12962add6a788a3cdeebdf2dbdaea0d386065899722f5b71286eeb8f926"
     },
     {
       "path": "scope-lock.vi.md",
-      "bytes": 11788,
-      "sha256": "dfae8ea3ade14fccf1fed8f20823a11e93cfc3dc96f86b5e13e786b550d94ad2"
+      "bytes": 11786,
+      "sha256": "70afaad31dd33016bf948ed4c84d6eca342ff809905dd443120bc23c1801a9ce"
     },
     {
       "path": "system-architecture.md",
-      "bytes": 173449,
-      "sha256": "d7d37cdd296d9c4dffb9a4b4f97569f69570df488f8ed0d14280e18c6dc16dad"
+      "bytes": 173445,
+      "sha256": "3e5755af3666465b47687eb8f5da5fd46da6f050976fe45830315849efcd6aa2"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 209472,
-      "sha256": "392c770ba8fb8afd73e78f6737d268cb434a8227b28488364c8f7c229a5da59f"
+      "bytes": 209468,
+      "sha256": "cf6401dcc254c22c43ca3ab3e957d8b0d1b2a1fe1eaae4e9bf521dd8cccc4ebd"
     },
     {
       "path": "widget-development.md",
@@ -170,13 +170,13 @@
     },
     {
       "path": "voice-live-provider.md",
-      "bytes": 20987,
-      "sha256": "141452f631436069acfe0cb0b7889a69faa86041dd40bc5a4a8e63d3176847cf"
+      "bytes": 21944,
+      "sha256": "0a922e5baf19ad236a9a7cf00f47458c50f6bdb6d076fed44d2c0d4b9536f1aa"
     },
     {
       "path": "voice-live-provider.vi.md",
-      "bytes": 27526,
-      "sha256": "eaf2e32989e66560e8a1cadd4bfe11b1246e12c12011b48dc9f0417ecbbad92b"
+      "bytes": 28712,
+      "sha256": "36685674d694cd8afe8c33bfaa976b68eed7c053465cc5d2b3f78d1febe4b4d9"
     }
   ]
 }

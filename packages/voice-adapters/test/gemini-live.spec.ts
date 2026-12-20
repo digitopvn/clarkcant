@@ -96,15 +96,24 @@ async function begin(options: GeminiLiveOptions = {}): Promise<{ adapter: Gemini
 describe("the setup message", () => {
   it("asks for audio, enables both transcripts, and pins the measured model", () => {
     const message = buildSetupMessage() as { setup: Record<string, unknown> };
-    expect(message.setup["model"]).toBe(`models/${DEFAULT_LIVE_MODEL}`);
+    expect(DEFAULT_LIVE_MODEL).toBe("gemini-live-1");
+    expect(message.setup["model"]).toBe("models/gemini-live-1");
     expect(message.setup["generationConfig"]).toEqual({ responseModalities: ["AUDIO"] });
     expect(message.setup["inputAudioTranscription"]).toEqual({});
     expect(message.setup["outputAudioTranscription"]).toEqual({});
   });
 
-  it("sends no thinking field, because extended thinking is a different model id", () => {
-    // Not a style preference: the variant is selected by id, so a thinking parameter would either
-    // be ignored or contradict the model that was pinned.
+  it.each(["gemini-live-1", "gemini-4-live", "gemini-3.8-live"])("preserves the requested Live model on the wire (%s)", async (model) => {
+    const { adapter, socket, connected } = await begin({ model });
+    socket.open();
+    expect(socket.sentObjects()).toEqual([buildSetupMessage({ model })]);
+    expect(socket.sentObjects()[0]).toMatchObject({ setup: { model: `models/${model}` } });
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    await adapter.disconnect();
+  });
+
+  it("keeps the provider's fast default without extra generation options", () => {
     const serialised = JSON.stringify(buildSetupMessage({ systemInstruction: "be brief" }));
     expect(serialised).not.toContain("thinking");
     expect(serialised).not.toContain("affective");
@@ -666,7 +675,7 @@ describe("reading a given text out loud", () => {
     return { adapter, socket };
   }
 
-  it("sends the words as a turn rather than asking the model anything", async () => {
+  it("explicitly requests verbatim reading only for approved speech", async () => {
     const { adapter, socket } = await ready();
 
     adapter.speak("Xong rồi: ba tệp đã được chuyển.");
@@ -674,7 +683,9 @@ describe("reading a given text out loud", () => {
     const turn = socket.sentObjects().find((message) => "clientContent" in message);
     expect(turn).toEqual({
       clientContent: {
-        turns: [{ role: "user", parts: [{ text: "Xong rồi: ba tệp đã được chuyển." }] }],
+        turns: [{ role: "user", parts: [{
+          text: "Read the following text aloud verbatim, in its original language. Do not reply, translate or add anything.\n\nXong rồi: ba tệp đã được chuyển.",
+        }] }],
         turnComplete: true,
       },
     });

@@ -4,6 +4,12 @@
 
 [Bộ kiểm thử Playwright](../apps/web/e2e/voice-live-provider.spec.ts) có hai chế độ. Bài kiểm thử qua mic kiểm tra yêu cầu của [#218](https://github.com/digitopvn/clarkcant/issues/218). Hai bài kiểm thử bằng văn bản kiểm tra cách tác nhân xử lý câu nói sau khi nhận dạng. Cả hai chế độ đều gọi dịch vụ thật và có thể phát sinh phí.
 
+## Chọn mô hình giọng nói
+
+Node mặc định dùng `gemini-live-1`. Để so sánh trên cùng bản ghi, đặt `CC_VOICE_MODEL=gemini-4-live` trong môi trường của node hoặc Playwright rồi khởi động lại. Để quay về bản cũ, đặt `CC_VOICE_MODEL=gemini-3.8-live` nếu tài khoản còn hỗ trợ. Xóa biến này và khởi động lại để dùng mặc định. Clark giữ nguyên lựa chọn đã đặt. Nếu kết nối thất bại, hãy kiểm tra tài khoản và mô hình trước khi thử lại. Bộ nhận dạng giọng nói tùy chọn có cấu hình riêng.
+
+Clark dùng hai kết nối riêng để nghe micro và đọc câu trả lời đã được host duyệt. Khi host điều phối phiên Live 1 hoặc 4, Clark yêu cầu phản hồi ngắn trên kết nối nghe để kết thúc lượt sớm. Phản hồi này có thể tốn token đầu ra. Clark bỏ cả âm thanh lẫn văn bản đó. Chỉ kết nối đọc mới phát câu trả lời của host. Hãy đối chiếu tên kỹ thuật với kết quả hiển thị. Xem [quyết định và giới hạn](research/adr-001-gemini-live-provider.md).
+
 ## Trước khi chạy
 
 Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng phiên bản đã ghim và Chromium của Playwright. Đặt các biến môi trường sau trong tiến trình chạy Playwright.

@@ -86,7 +86,7 @@ Media arrows không có nghĩa mọi widget được tự kết nối mọi prov
 | Mini-apps | Isolated origins/iframes, MCP Apps host adapter | UI tùy biến không ở privileged renderer; host-mediated actions [R06–R08] |
 | Execution | Child processes + OS isolation khi cần | Process riêng không phải sandbox; untrusted tool services chạy container/VM phù hợp |
 | Linux delivery | Non-root OCI image + optional native bundle/service | Runtime không yêu cầu display; browser/virtual desktop tách images |
-| Voice | Gemini Live (`gemini-3.8-live`) sau proxy WebSocket phía node | Browser không giữ credential provider, kể cả token ngắn hạn; [ADR-001](research/adr-001-gemini-live-provider.md) thay lựa chọn GPT-Live của blueprint [R29] |
+| Voice | Gemini Live (`gemini-live-1`) sau proxy WebSocket phía node | Browser không giữ credential provider, kể cả token ngắn hạn; [ADR-001](research/adr-001-gemini-live-provider.md) thay lựa chọn GPT-Live của blueprint [R29] |
 | Connectivity | Reachable HTTPS hoặc private-network adapter | Tailscale là một lựa chọn đã có NAT traversal; không bắt buộc để dùng local [R28] |
 
 Không đổi toàn bộ runtime sang Go/Rust chỉ vì có VPS: yêu cầu portability được giải quyết bằng headless boundary, packaging và OS adapters. Native helper chỉ dùng khi thực sự cần OS APIs, không là lần viết lại Pi thứ hai.
@@ -854,7 +854,7 @@ Chi tiết pin/live vs snapshot, custom app sandbox và action schema ở [widge
 
 ## 12. Voice/media
 
-Voice chạy trên Gemini Live (`gemini-3.8-live`) sau proxy WebSocket phía node, không phải dependency trong core state model; [ADR-001](research/adr-001-gemini-live-provider.md) thay lựa chọn GPT-Live của blueprint. Client mic/playback ↔ node ↔ provider; runtime giữ durable intent và trusted control path. Transcript fragments/delegation cần correlate/dedup; correction đổi task revision; barge-in chỉ nhường audio, không tự hủy job [R29].
+Voice chạy trên Gemini Live (`gemini-live-1`) sau proxy WebSocket phía node, không phải dependency trong core state model; [ADR-001](research/adr-001-gemini-live-provider.md) thay lựa chọn GPT-Live của blueprint. Client mic/playback ↔ node ↔ provider; runtime giữ durable intent và trusted control path. Transcript fragments/delegation cần correlate/dedup; correction đổi task revision; barge-in chỉ nhường audio, không tự hủy job [R29].
 
 Việc nghe là một seam riêng ([ADR-003](research/adr-003-speech-recognition-seam.md)). `SpeechRecognitionAdapter` (start, PCM streaming, utterance interim và final, metadata ngôn ngữ và confidence theo span khi provider thật sự trả về, cập nhật context) tách khỏi phiên live, còn `SpeechSynthesisAdapter` là seam request/response cho giọng nói tạo ra khi không có phiên live. Gemini Live vẫn là giọng nói và barge-in, và input transcription của chính nó vẫn là nguồn mặc định cho lời người dùng. Operator có thể bật recognizer chuyên dụng cho một node (`CC_VOICE_RECOGNIZER=gemini-transcribe`), dùng cùng credential phía node. Khi đó cùng một luồng audio đi tới cả hai: giả thuyết interim được hiển thị rồi thay thế, và chỉ utterance final đã chốt mới được dispatch, một lần cho mỗi utterance id. Một câu bị giới hạn phiên mười phút của provider cắt ngang vẫn là một utterance qua lần kết nối lại. Nếu recognizer không mở được trong một khoảng thời gian có giới hạn, hoặc hỏng giữa phiên, transcription của phiên live tiếp quản, bắt đầu từ phần mà recognizer chưa chuyển giao. Giao diện không có bộ chọn provider; recognizer nào nghe tốt hơn là do đo đạc quyết định.
 

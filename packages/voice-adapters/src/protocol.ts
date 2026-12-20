@@ -19,14 +19,8 @@ import type { VoiceActivity } from "./provider.ts";
 export const GEMINI_LIVE_ENDPOINT =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-/**
- * The model this repository pins.
- *
- * Measured, not remembered: `plans/reports/verification-260917-0957-gemini-live-handshake.md`
- * resolves it from the provider catalogue. Its extended-thinking sibling is a *different model
- * id* rather than a parameter, which is why no thinking field is ever sent.
- */
-export const DEFAULT_LIVE_MODEL = "gemini-3.8-live";
+/** Verified on BidiGenerateContent. An explicit model always wins, including on reconnect. */
+export const DEFAULT_LIVE_MODEL = "gemini-live-1";
 
 /** What the provider accepts as input: raw PCM16, 16 kHz, mono, little-endian. */
 export const LIVE_INPUT_MIME = "audio/pcm;rate=16000";
@@ -90,8 +84,7 @@ export interface LiveSetupOptions {
  *   text answers in text, and the surface then looks broken rather than misconfigured.
  * - Both transcription configs are on, because the contract's intent routing consumes a
  *   transcript, and a transcript produced anywhere else would be a second, less accurate source.
- * - No thinking field. Extended thinking is chosen by model id, so a thinking parameter would
- *   either be ignored or contradict the pinned model.
+ * - Omit the thinking level to use fast turns on Gemini Live 1 and Gemini 4 Live.
  *
  * Automatic activity detection is left at its default, which is the measured-good configuration:
  * turn boundaries are the provider's job and the client streams continuously.

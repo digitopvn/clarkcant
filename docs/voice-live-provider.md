@@ -4,6 +4,12 @@
 
 The [Playwright suite](../apps/web/e2e/voice-live-provider.spec.ts) has two modes. The microphone test covers [#218](https://github.com/digitopvn/clarkcant/issues/218). The two text tests cover agent routing after recognition. Both use real services and may incur charges.
 
+## Choose the voice model
+
+The node defaults to `gemini-live-1`. To compare the same recording, set `CC_VOICE_MODEL=gemini-4-live` in the node or Playwright environment and restart it. To roll back, set `CC_VOICE_MODEL=gemini-3.8-live` while your account supports it. Unset the variable and restart to restore the default. An explicit choice is preserved. If connection fails, check the account and model before retrying. The optional speech recognizer is a separate setting.
+
+The microphone stream and approved spoken reply use separate provider connections. In host-managed sessions with Live 1 or 4, Clark requests a short response on the input connection to finish the turn promptly. This response may consume output tokens. Clark discards its audio and text. Only the reader speaks the host reply. Confirm the visible result before relying on spoken technical identifiers. See the [decision and limitations](research/adr-001-gemini-live-provider.md).
+
 ## Before running
 
 Run from the repository root with the pinned dependencies and Playwright Chromium installed. Export these settings in the process that runs Playwright.

@@ -37,7 +37,7 @@ Mỗi nút thực thi tự quản lý thông tin xác thực, tài nguyên và q
 | Computer Use | Optional first-party driver packs: macOS desktop + Linux virtual desktop; core giữ lease, permissions, cancellation |
 | Xác thực | Mở phần thiết lập đáng tin cậy từ vùng làm việc hoặc chat và quay lại đó sau khi cấp quyền qua trình duyệt hoặc hệ điều hành |
 | Onboarding | Hai đường: quick play bằng sample rõ nhãn, hoặc setup theo nhu cầu; không questionnaire dài |
-| Voice | Gemini Live (`gemini-3.8-live`) sau proxy WebSocket phía node theo tài khoản kiểm chứng; cùng command gateway; không restart voice khi reload Pi. Provider đã đổi khỏi GPT-Live theo [ADR-001](research/adr-001-gemini-live-provider.md) |
+| Voice | Gemini Live (`gemini-live-1`) sau proxy WebSocket phía node theo tài khoản kiểm chứng; cùng command gateway; không restart voice khi reload Pi. Provider đã đổi khỏi GPT-Live theo [ADR-001](research/adr-001-gemini-live-provider.md) |
 | Personalization | Preferences/skills/recipes/widgets/extensions; scope/source/undo; không hidden memory |
 
 ## 4. Trong phạm vi — mục tiêu nghiệm thu bản beta nền tảng
