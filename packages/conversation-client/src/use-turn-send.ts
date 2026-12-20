@@ -63,8 +63,8 @@ export interface TurnSendState {
    */
   restartSession: () => void;
   /**
-   * Called right after a restart: the check it returns answers, later, whether the page is still on the new
-   * conversation that restart started, with nothing sent in it yet (`RunAtOnceDeps.watchStart`).
+   * Captures the current conversation and turn. The check expires on a restart, a conversation change or a send,
+   * so neither a late restart remark nor a notice lookup can interrupt newer work.
    */
   watchNewStart: () => () => boolean;
   /** The scroll container, and the reader's own decision to follow the bottom or not. */

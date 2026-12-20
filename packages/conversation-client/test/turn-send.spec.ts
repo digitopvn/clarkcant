@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { websiteReviewSchema } from "@clarkcant/contracts";
-import type { MessageOptions, ReplyStreamEvent } from "../src/api.ts";
+import { GatewayClient, type MessageOptions, type ReplyStreamEvent } from "../src/api.ts";
 
 /**
  * The send lifecycle, without a browser.
@@ -23,6 +23,7 @@ const hooks = {
   ref: 0,
   effect: 0,
   runEffects: false,
+  unmount: () => {},
 };
 
 vi.mock("react", () => ({
@@ -37,6 +38,7 @@ vi.mock("react", () => ({
     return ref;
   },
   useCallback: (fn: unknown) => fn,
+  useLayoutEffect: (effect: () => () => void) => { hooks.unmount = effect(); },
   useEffect: (effect: () => unknown, deps?: readonly unknown[]) => {
     const slot = hooks.effects[hooks.effect];
     hooks.effect += 1;
@@ -48,6 +50,7 @@ vi.mock("react", () => ({
 }));
 
 const { useTurnSend } = await import("../src/use-turn-send.ts");
+const { useInboxNoticeActions } = await import("../src/inbox/use-inbox-notice-actions.ts");
 type Deps = Parameters<typeof useTurnSend>[0];
 type Chip = Deps["chips"][number];
 type StreamHandlers = { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: unknown) => void };
@@ -338,6 +341,87 @@ describe("when a send ends", () => {
     streams[1]?.();
     await newer;
     expect(render().busy).toBe(false);
+  });
+});
+
+describe("while Ask Clark is reading the inbox", () => {
+  function heldInbox() {
+    const page = harness([], undefined, { live: true });
+    const reads: ((id: string) => void)[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://127.0.0.1:8765",
+      token: "tok",
+      fetchImpl: () => new Promise<Response>((resolve) => {
+        reads.push((noticeId) => {
+          const readAt = "2026-09-24T07:00:00.000Z";
+          const notice = { noticeId, title: noticeId, createdAt: readAt, sourceKind: "background", category: "result", severity: "success" };
+          resolve(Response.json({ waiting: [], notices: [notice], unread: 1, readAt }));
+        });
+      }),
+    });
+    const closeInbox = vi.fn();
+    const noop = () => undefined;
+    function render() {
+      const turn = page.render();
+      const { askAboutLatestNotice } = useInboxNoticeActions({
+        client, busy: turn.busy, send: turn.send, watchTurn: turn.watchNewStart,
+        inboxOpen: false, closeInbox, insertReference: () => "added", composerInput: { current: null },
+        t: (key) => key, refreshTimeline: noop, onInboxChanged: noop, refreshInboxPanel: noop, locale: "en",
+      });
+      return { ...turn, askAboutLatestNotice };
+    }
+    return { ...page, render, reads, closeInbox };
+  }
+
+  it("does not send into the conversation left by a restart", async () => {
+    const { render, reads, messages, closeInbox } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    render().restartSession();
+    reads[0]?.("ntc_1");
+    const result = await question.catch((cause: unknown) => cause);
+    expect(messages).toEqual([]);
+    expect(closeInbox).not.toHaveBeenCalled();
+    expect(result).toEqual(new Error("inbox.ask.changed"));
+  });
+
+  it("drops the lookup when switching hosts unmounts the conversation", async () => {
+    const { render, reads, messages } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    hooks.unmount();
+    reads[0]?.("ntc_1");
+    await expect(question).rejects.toThrow("inbox.ask.changed");
+    expect(messages).toEqual([]);
+  });
+
+  it.each([true, false])("never overlaps or follows a newer send (still replying: %s)", async (replying) => {
+    const { render, reads, messages, streams } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    const sending = render().send("Tin nhắn mới");
+    if (!replying) {
+      streams[0]?.();
+      await sending;
+    }
+    expect(render().busy).toBe(replying);
+    reads[0]?.("ntc_1");
+    const result = await question.catch((cause: unknown) => cause);
+    expect(messages).toHaveLength(1);
+    expect(result).toEqual(new Error(replying ? "inbox.ask.busy" : "inbox.ask.changed"));
+    if (replying) {
+      streams[0]?.();
+      await sending;
+    }
+  });
+
+  it("sends only the most recent request's notice even when the earlier read answers first", async () => {
+    const { render, reads, messages, streams } = heldInbox();
+    const first = render().askAboutLatestNotice();
+    const second = render().askAboutLatestNotice();
+    reads[0]?.("ntc_1");
+    await expect(first).rejects.toThrow("inbox.ask.changed");
+    reads[1]?.("ntc_2");
+    await second;
+    expect(messages).toEqual([{ attachmentIds: [], references: [{ kind: "notice", noticeId: "ntc_2", label: "ntc_2" }] }]);
+    streams[0]?.();
   });
 });
 

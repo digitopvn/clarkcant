@@ -29,6 +29,7 @@ function noticeActions(client: GatewayClient, t: (key: MessageKey) => string): I
     actions = useInboxNoticeActions({
       client,
       busy: false,
+      watchTurn: () => () => true,
       inboxOpen: true,
       closeInbox: () => undefined,
       send: async () => undefined,
