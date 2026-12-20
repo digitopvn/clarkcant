@@ -2683,10 +2683,11 @@ export async function createModelTurn(options: {
         // its id, never the newest one: a turn that waited may start after a later message was stored.
         const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
         turn.imageScope = imageToolScope(input.text, turn.channel, refs);
-        // A file or @ reference adds context to a lookup, never permission to search the machine.
+        // Without a host binding even a named timer can only look up the project.
+        // A file or @ reference adds context, never permission to search the machine.
         // Pin the accepted message's file ids before the first provider call, including on fallback.
         if (!projectLookups.lookupOnly && !turn.projectTimer && turn.imageScope !== "website" &&
-          !(turn.imageScope === "readme" && readmePlacement(input.text)) && localProjectRequest(input.text) === "lookup") {
+          !(turn.imageScope === "readme" && readmePlacement(input.text)) && localProjectRequest(input.text)) {
           projectLookups.lookupOnly = true;
           if (input.attached || refs.length) projectLookups.attachmentIds = new Set(refs.map((ref) => ref.attachmentId));
         }

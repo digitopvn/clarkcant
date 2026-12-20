@@ -123,9 +123,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * Answers a turn with a model, when this node has one.
    *
    * Absent means the node has no model, and the conductor then says so rather than inventing
-   * an answer. It is consulted only after a scripted recipe has declined and no installed
-   * capability can do the work, so a model never displaces something that could have done it
-   * for real.
+   * an answer. General turns consult it after installed capabilities and scripted recipes.
+   * Scoped project requests bypass both so that only the restricted tools can answer.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
   /** Read a correction against the preceding host reply before a private path can enter the transcript. */
@@ -133,7 +132,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     { text: string; messageId?: string; userText?: string } | undefined;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
-    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
+    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]>; lookupOnly?: true } | undefined;
   /**
    * A deterministic composer the host may provide.
    *
@@ -806,7 +805,9 @@ export async function handleUserMessage(
     return { messages: [message], taskId: undefined, resolution: "clarification" };
   }
   const local = input.resolveAccepted || correction ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
-  if (local?.timer && deps.respondWithModel) {
+  // A fresh lookup carries its own files. Only a clarification above uses the
+  // stricter projectLookupOnly flag, which cannot open attachments.
+  if ((local?.timer || local?.lookupOnly) && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
   const accepted = input.resolveAccepted?.(userMessage);

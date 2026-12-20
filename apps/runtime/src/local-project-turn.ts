@@ -153,12 +153,18 @@ export function resolveProjectCorrection(
 export function resolveLocalProject(
   projects: ProjectFinderDeps, owner: string, input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale,
 ) {
-  if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
-      (input.surface !== "composer" && input.surface !== "voice")) return;
   const kind = localProjectRequest(input.text);
   if (!kind) return;
   const images = imageToolScope(input.text, input.channel ?? "chat", input.attachmentRefs ?? []);
   if (images === "website") return;
+  // Only the person's composer and voice can bind a checkout or a timer. Other
+  // requests still need a scoped model turn, never an installed task runner.
+  if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
+      (input.surface !== "composer" && input.surface !== "voice")) {
+    return { lookupOnly: true as const, text: locale === "vi"
+      ? "Chưa có mô hình để tìm dự án. Hãy gửi lại yêu cầu trong ứng dụng kèm tên chính xác của dự án trong thư mục được phép. Chưa chạy tác vụ."
+      : "No model is available to find the project. Ask again in the app with the exact project name in an approved folder. No work started." };
+  }
   // Count explicit time expressions, not words such as "again" in a file name or a task description.
   const delays = input.text.match(/\b(?:in|after|and) (?:\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b|(?:sau [\p{L}\d]+ (?:phút|giờ)|(?:phút|giờ) nữa)/giu);
   const slots = Math.max(1, delays?.length ?? 0);

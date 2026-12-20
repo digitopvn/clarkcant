@@ -61,6 +61,13 @@ curl -N -X POST localhost:8765/conversations/$ID/messages/stream \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"hello"}'
 ```
 
+On both message routes, a recognized local project lookup such as “Find the local Git project Atlas”
+stays in approved locations. A plain API request cannot bind a scheduled edit to that name. Without a
+host-verified target, a model can help locate the project, ask a question, stop or read a file attached
+to this message. The runtime checks this before choosing a task runner. If no model is available, it
+returns instructions for trying again in the app and leaves no queued task. Ask separately for a wider
+search and specify its scope. The usual permission checks still apply.
+
 A `host-control` event is the agent asking the page to change something (open Settings on a tab, switch the model,
 open voice mode). When the agent asked for it, the event's decision carries a `controlId`, and the page answers with
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` once it has carried the action out or failed to. The agent
