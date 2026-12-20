@@ -725,8 +725,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      * speaker over and over.
      */
     let providerState: VoiceState = "idle";
-    let speech: { deferred: string; expiresAt: number } | "requested" | "playing" | "suppressed" | undefined;
-    const activeSpeech = () => typeof speech === "object" && performance.now() >= speech.expiresAt ? undefined : speech;
+    let speech: "requested" | "playing" | "suppressed" | undefined;
+    let deferred: { text: string; expiresAt: number } | undefined;
+    const pendingSpeech = () => deferred && performance.now() < deferred.expiresAt ? deferred.text : undefined;
+    const activeSpeech = () => speech !== undefined || pendingSpeech() !== undefined;
     // Detection can precede any words, and a final can wait in the recognition queue.
     // Neither a provider state change nor a late answer ends the new input.
     let inputEpoch = 0;
@@ -793,6 +795,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let interruptedAt: number | undefined;
     const requestSpeech = (text: string): void => {
       // The first PCM frame can arrive before the provider reports "speaking".
+      deferred = undefined;
       speech = "requested";
       try {
         if (reader) reader.read(text);
@@ -803,26 +806,35 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
       }
     };
+    const settleSpeech = (completed: boolean): void => {
+      const next = pendingSpeech();
+      speech = undefined;
+      deferred = undefined;
+      if (completed && next) requestSpeech(next);
+    };
     const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
       const busy = reader ? reader.busy() : providerState === "speaking" || adapter?.pendingOutput !== undefined;
       // A status check can finish before its original reply. Only that request may follow
       // it across a speech start, and only once all newer speech has settled.
+      const followsProgress = turn === requestTurn && turn < sentence;
       const earlier = turn < sentence && dispatchedEpoch === inputEpoch &&
-        (turn === requestTurn ? !muted : turn > progressTurn && !busy && epoch >= lastActivity);
+        (followsProgress ? !muted : turn > progressTurn && !busy && epoch >= lastActivity);
       if (!earlier && (epoch !== inputEpoch || turn !== sentence)) return;
       replyNumber += 1;
       interruptedAt = undefined;
-      // Sending text into an active turn interrupts it. Keep only the latest reply,
-      // with playback closed to the rest of that turn, until the provider is quiet.
-      if (busy) speech = { deferred: text, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
-      else requestSpeech(text);
+      // The original reply can arrive mid-progress. Queue it without truncating that
+      // authorized stream. A newer request still closes playback to the previous turn.
+      if (busy) {
+        if (!followsProgress) speech = undefined;
+        deferred = { text, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
+      } else requestSpeech(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
-    const playing = (): boolean => activeSpeech() !== undefined || performance.now() < queuedUntil;
+    const playing = (): boolean => activeSpeech() || performance.now() < queuedUntil;
     const interruptPlayback = (): void => {
-      speech = undefined;
+      settleSpeech(false);
       void reader?.stop();
       queuedUntil = 0;
       if (!closing) send({ type: "playback-interrupted" });
@@ -860,10 +872,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (source === "words" && speech === "requested") {
         void reader?.stop();
         // The disconnected reader will never report another listening boundary.
+        deferred = undefined;
         speech = reader ? undefined : "suppressed";
         return;
       }
-      if (typeof activeSpeech() !== "object" && speech !== "requested") return;
+      if (!pendingSpeech() && speech !== "requested") return;
       interruptedAt = performance.now();
       interruptPlayback();
     };
@@ -2254,7 +2267,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // Mute is applied at the adapter as well as at the client's track. Two layers on purpose:
         // a mute that depends on one is a mute that fails silently when that one is broken.
         muted = control["muted"] === true;
-        if (muted) forgetReview();
+        if (muted) {
+          forgetReview();
+          if (progressTurn === sentence) deferred = undefined;
+        }
         adapter?.setMuted(muted);
         // A mute ends what was being said: the recognizer is told the audio stopped, so the sentence before the mute is
         // finalized now rather than left open until the person speaks again and joined to whatever they say then.
@@ -2441,7 +2457,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (state === "speaking" || (state === "listening" && providerState === "listening")) return;
           if (state !== "listening") {
             void reader.stop();
-            speech = undefined;
+            settleSpeech(false);
           }
           providerState = state;
           send({ type: "state", state });
@@ -2450,9 +2466,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         providerState = state;
         send({ type: "state", state });
         if (state === "speaking" || (state === "listening" && adapter?.pendingOutput !== undefined)) return;
-        const pending = activeSpeech();
-        speech = undefined;
-        if (state === "listening" && typeof pending === "object") requestSpeech(pending.deferred);
+        settleSpeech(state === "listening");
       });
       if (!currentSession()) return;
       adapter.onPlaybackInterrupted?.(() => {
@@ -2481,11 +2495,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           create: createReader, sessionId, tokenProvider: async () => credential, timeoutMs: MAX_DEFERRED_SPEECH_MS, play,
           settled: (completed) => {
             if (!currentSession()) return;
-            const pending = activeSpeech();
-            speech = undefined;
             send({ type: "state", state: "listening" });
+            settleSpeech(completed);
             if (!completed) send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
-            else if (typeof pending === "object") requestSpeech(pending.deferred);
           },
         });
       } else {

@@ -943,8 +943,13 @@ describe("one spoken turn with selected files", () => {
       release();
       await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("Which branch?"), "current question");
       expect(adapter.spoken).toHaveLength(1);
+      adapter.sendAudioBack(new Uint8Array([3, 4]));
       adapter.finishSpeaking();
       expect(adapter.spoken[1]).toContain("Which branch?");
+      adapter.startSpeaking(new Uint8Array([5, 6]));
+      adapter.finishSpeaking();
+      await client.waitFor((m) => m.binary && m.bytes[0] === 5, "spoken question");
+      expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual([[1, 2], [3, 4], [5, 6]]);
       expect(pendingForConversation(questions)).toMatchObject([{ status: "waiting" }]);
       expect(requests).toEqual(["Explain recursion."]);
     } finally {
@@ -2733,6 +2738,75 @@ describe("a spoken sentence the agent answers", () => {
     adapter.emitTranscript(text, "user", false);
     adapter.emitTranscript("", "user", true);
   };
+
+  describe.each(["shared", "isolated"])("a foreground reply during progress with %s playback", (path) => {
+    class Reader extends FakeAdapter {
+      pendingOutput: "speech" | undefined;
+      override speak(text: string) {
+        this.pendingOutput = "speech";
+        super.speak(text);
+      }
+      override finishSpeaking() {
+        this.pendingOutput = undefined;
+        super.finishSpeaking();
+      }
+    }
+
+    it.each(["complete", "barge-in", "stop", "mute"])("respects the active audio boundary on %s", async (event) => {
+      const mic = new FakeAdapter();
+      const progress = path === "isolated" ? new Reader() : mic;
+      const result = path === "isolated" ? new Reader() : mic;
+      let reads = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const requests: string[] = [];
+      const client = await opened({
+        ...(path === "isolated" && { createReader: () => reads++ === 0 ? progress : result }),
+        answer: async ({ text }) => {
+          requests.push(text);
+          await held;
+          return { reply: "Finished.", recordedMessages: 1 };
+        },
+      }, mic);
+      try {
+        say(mic, "Explain recursion.");
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        say(mic, "Any progress?");
+        await expect.poll(() => progress.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        progress.startSpeaking(new Uint8Array([1, 2]));
+        await client.waitFor((m) => m.binary, "first progress frame");
+        release();
+        await client.waitFor((m) => !m.binary && m.control["text"] === "Finished.", "foreground reply");
+        expect(result.spoken).not.toContain("Finished.");
+        if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
+        if (event === "stop") say(mic, "Stop");
+        const interrupted = event === "barge-in" || event === "stop";
+        if (interrupted) await client.control("playback-interrupted");
+        if (event === "mute") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => mic.muted).toBe(true);
+        }
+        progress.sendAudioBack(new Uint8Array([3, 4]));
+        progress.finishSpeaking();
+        if (event === "complete") {
+          await expect.poll(() => result.spoken.at(-1)).toBe("Finished.");
+          result.startSpeaking(new Uint8Array([5, 6]));
+          result.finishSpeaking();
+        }
+        client.send({ type: "end" });
+        await client.control("ended");
+        const frames = client.received.filter((m) => m.binary).map((m) => [...m.bytes]);
+        const expected = interrupted ? [[1, 2]] : [[1, 2], [3, 4]];
+        if (event === "complete") expected.push([5, 6]);
+        expect(frames).toEqual(expected);
+        expect(result.spoken.filter((text) => text === "Finished.")).toHaveLength(event === "complete" ? 1 : 0);
+        expect(requests).toEqual(["Explain recursion."]);
+        if (path === "isolated") expect(mic.spoken).toEqual([]);
+      } finally {
+        release();
+      }
+    });
+  });
 
   async function answerDuringProviderSpeech() {
     const adapter = new FakeAdapter();
