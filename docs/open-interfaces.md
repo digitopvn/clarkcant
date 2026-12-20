@@ -61,6 +61,18 @@ curl -N -X POST localhost:8765/conversations/$ID/messages/stream \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"hello"}'
 ```
 
+On both message routes, a recognized local project lookup such as “Find the local Git project Atlas”
+stays in approved locations. A plain API request cannot bind a scheduled edit to that name. Without a
+host-verified target, a model can help locate the project, ask a question, stop or read a file attached
+to this message. The runtime checks this before choosing a task runner. If no model is available, it
+returns instructions for trying again in the app and leaves no queued task. Ask separately for a wider
+search and specify its scope. The usual permission checks still apply.
+
+After the local owner answers a project question in the app, an immediate “I meant Atlas” in the
+composer or by voice checks the approved index again. If the model failed to answer, the owner can
+also say “Try again” and give the name. Neither correction starts a task. After a model reply, a
+greeting starts a new turn. A later conversation turn can supersede the question.
+
 A `host-control` event is the agent asking the page to change something (open Settings on a tab, switch the model,
 open voice mode). When the agent asked for it, the event's decision carries a `controlId`, and the page answers with
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` once it has carried the action out or failed to. The agent
@@ -221,7 +233,10 @@ The origin stays with the work it started:
   session keeps its existing `VOICE_PHOTO_UNAVAILABLE` refusal and leaves the preview unchanged.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
-  at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.
+  at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.
+  **Mute replies** stops local playback, discards pending sound and keeps counting discarded frames.
+  A drain only reports an empty queue. The microphone and captions remain independent.
+  Turning sound back on only plays new frames. The voice view remembers the choice in the same window.
   Keep counting across interruptions. Drop queued sound on `playback-interrupted`, including late decodes.
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
   on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates

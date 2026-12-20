@@ -15,6 +15,7 @@ import { createModelTurn } from "../src/model-turn.ts";
 import { createReadAttachmentTool, createSearchFilesTool } from "../src/node-tools.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { installTaskRunner } from "./fixtures/project-task-runner.ts";
 
 /**
  * A message with files on the plain and streaming message routes: while a turn is answering, and when its words are a
@@ -143,6 +144,7 @@ describe("named local project lookups sent through the API", () => {
     });
     earlier.attachmentId = await upload("old-file-only");
     await send({ text: "Read this file", attachmentIds: [earlier.attachmentId] });
+    installTaskRunner(services.conductor);
     current.attachmentId = await upload("current-file-only");
     const result = await send({ text: "Find the Atlas project in this attachment", attachmentIds: [current.attachmentId] });
     expect(result.status).toBe(200);

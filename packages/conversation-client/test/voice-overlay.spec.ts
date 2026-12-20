@@ -29,6 +29,16 @@ it.each(["en", "vi"] as const)("shows the selected project and describes one rea
   expect(markup).not.toContain("data-voice-attachments");
 });
 
+it("does not offer to change reply sound before the audio session can apply it", () => {
+  const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+    client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+    conversationId: "conv_sound",
+    onClose: () => undefined,
+  }));
+  const toggle = /<button\b[^>]*data-voice-reply-sound="true"[^>]*>/u.exec(markup)?.[0];
+  expect(toggle).toContain("disabled");
+});
+
 it("keeps the visible screenshot in view when only an edit can be undone", () => {
   const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
     client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),

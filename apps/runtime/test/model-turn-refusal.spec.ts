@@ -264,6 +264,8 @@ describe("a named local project request that reaches the model", () => {
     ["voice", "Tìm dự án Atlas trên máy", "Atlas", true],
     ["voice", "Tìm dự án Atlas trên máy", "Atlas", false],
     ["chat", "Locate the Atlas project", "Atlas", false],
+    ["chat", "In one minute fix the bug in the Atlas project", "Atlas", false],
+    ["voice", "Một phút nữa, sửa lỗi trong dự án Atlas trên máy này.", "Atlas", true],
     ["voice", "Find the Tools-for-Teams project.", "Tools-for-Teams", false],
     ["chat", "Locate the North-East-Regional-Analytics-SDK-v2 project.", "North-East-Regional-Analytics-SDK-v2", false],
   ] as const)("blocks a first scan and a scan after a match on a %s provider retry for %s (%s, attached %s)", async (channel, text, project, attached) => {
@@ -372,7 +374,7 @@ describe("a named local project request that reaches the model", () => {
   });
 
   it("keeps named projects on the existing website, attachment and timer paths", async () => {
-    const adapter = new FakePiAdapter({ script: ["OK", "OK", "OK"] });
+    const adapter = new FakePiAdapter({ script: ["OK", "OK", "OK", "OK"] });
     const turn = await createModelTurn({
       env: BOOT, cwd: process.cwd(), adapter,
       extraTools: () => ["find_project", ...recovery, "search_files", ...otherTools].map(tool),
@@ -385,6 +387,8 @@ describe("a named local project request that reaches the model", () => {
     await turn!.answer({ ...message, text: "In one minute fix the bug in the Atlas project", messageId: "m3",
       projectTimer: { name: "Atlas", current: () => true } });
     expect(offered()).toEqual(["create_automation"]);
+    await turn!.answer({ ...message, text: "In one minute fix the bug in the Atlas project", messageId: "m4" });
+    expect(offered()).toEqual(["find_project", ...recovery]);
   });
 });
 

@@ -550,7 +550,13 @@ test("asking the Orb for Settings opens usable tabs and returns to the same voic
   await page.setViewportSize({ width: 1100, height: 760 });
   await expect(tab).toBeInViewport({ ratio: 1 });
   const mute = page.locator("[data-voice-mute]");
+  const sound = page.locator("[data-modal] [data-voice-reply-sound]");
+  await expect(sound).toBeInViewport({ ratio: 1 });
+  await sound.press("Space");
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(mute).toHaveAttribute("data-muted", "false");
   await page.locator("[data-modal] [data-voice-mute]").click();
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
   await expect(mute).toHaveAttribute("data-muted", "true");
   await expect(page.locator("[data-composer]")).toBeHidden();
   await page.locator("#cc-tab-control").click();

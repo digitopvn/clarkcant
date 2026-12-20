@@ -30,6 +30,7 @@ import {
   type Database,
   appendMessage,
   getTask,
+  latestMessages,
   nextMessageSequence,
   touchConversation,
 } from "@clarkcant/storage";
@@ -123,9 +124,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * Answers a turn with a model, when this node has one.
    *
    * Absent means the node has no model, and the conductor then says so rather than inventing
-   * an answer. It is consulted only after a scripted recipe has declined and no installed
-   * capability can do the work, so a model never displaces something that could have done it
-   * for real.
+   * an answer. General turns consult it after installed capabilities and scripted recipes.
+   * Scoped project requests bypass both so that only the restricted tools can answer.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
   /** Read a correction against the preceding host reply before a private path can enter the transcript. */
@@ -133,7 +133,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     { text: string; messageId?: string; userText?: string } | undefined;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
-    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]> } | undefined;
+    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]>; scopedModel?: true } | undefined;
   /**
    * A deterministic composer the host may provide.
    *
@@ -433,7 +433,7 @@ interface AcceptedReply {
 export interface UserMessageInput {
   /** Only the host sets this, after validating an answer to a scoped project question. */
   projectLookupOnly?: true;
-  /** Keeps the host question attached to a local retry if the model is unavailable. */
+  /** Binds a local correction to the owner's original host question, including after a provider failure. */
   projectLookupRetryId?: string;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
@@ -806,7 +806,9 @@ export async function handleUserMessage(
     return { messages: [message], taskId: undefined, resolution: "clarification" };
   }
   const local = input.resolveAccepted || correction ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
-  if (local?.timer && deps.respondWithModel) {
+  // A fresh lookup carries its own files. Only a clarification above uses the
+  // stricter projectLookupOnly flag, which cannot open attachments.
+  if ((local?.timer || local?.scopedModel) && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
   const accepted = input.resolveAccepted?.(userMessage);
@@ -1050,7 +1052,12 @@ async function runModelTurn(
   const say = conductorText(locale);
   let reply: Awaited<ReturnType<typeof answer>>;
   // Allocated here so a view captured during the turn can name the message it will live in.
-  const messageId = deps.newId("msg");
+  const retryId = input.projectLookupOnly && input.origin === "person" ? input.projectLookupRetryId : undefined;
+  const messageId = retryId ?? deps.newId("msg");
+  // A scoped clarification cannot capture views. Preserve a late reply in the
+  // conversation, but don't let it reopen a question superseded while awaiting the model.
+  const receiptId = () => retryId && latestMessages(deps.db, input.conversationId, 1)[0]?.messageId !== userMessageId
+    ? deps.newId("msg") : messageId;
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1097,7 +1104,7 @@ async function runModelTurn(
           updatedAt: input.at,
         },
       ],
-      { at: input.at },
+      { at: input.at, ...(retryId ? { messageId: receiptId() } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
@@ -1106,6 +1113,7 @@ async function runModelTurn(
   // assistant having nothing to say.
   if (reply.steered === true) return { messages: [], taskId: undefined, resolution: "steered" };
 
+  const savedId = receiptId();
   const message = appendAssistant(
     deps,
     input.conversationId,
@@ -1120,7 +1128,7 @@ async function runModelTurn(
         // cost the person the reply it was reporting on.
         try {
           deps.reportRejectedHostCard?.(
-            rejectedHostCardDiagnostic({ conversationId: input.conversationId, messageId }, block, issues),
+            rejectedHostCardDiagnostic({ conversationId: input.conversationId, messageId: savedId }, block, issues),
           );
         } catch {
           // Nothing to fall back to: reporting is what failed.
@@ -1128,7 +1136,7 @@ async function runModelTurn(
       }),
       modelReplyCard(deps, reply, input.at, locale),
     ],
-    { at: input.at, messageId },
+    { at: input.at, messageId: savedId },
   );
 
   return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
