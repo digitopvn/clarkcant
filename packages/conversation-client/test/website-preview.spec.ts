@@ -547,7 +547,8 @@ describe("attaching a shared dashboard as the second screenshot", () => {
     expect(Buffer.from(await files![0]!.arrayBuffer())).toEqual(swap ? guidePng : png);
     expect(Buffer.from(await files![1]!.arrayBuffer()).equals(bytes)).toBe(true);
     expect(requests.map((request) => new URL(request.url).pathname.split("/").at(-1)))
-      .toEqual(["website-preview", "website-preview", "attachments", "attachments"]);
+      .toEqual(["website-preview", "website-preview", "attachments", "website-preview", "attachments"]);
+    expect(await requests[3]!.json()).toEqual(dashboard.preview);
     expect(reviews.forDashboard(taskId, dashboard.preview)).toBe(source);
   });
 
@@ -568,6 +569,50 @@ describe("attaching a shared dashboard as the second screenshot", () => {
     expect(chips).toHaveLength(1);
     expect(requests).toHaveLength(0);
   });
+
+  it.each(["revoked", "digest", "expired", "refused", "abort", "draft", "chips", "conversation", "review", "during-read"])(
+    "does not store the dashboard if the first upload stalls and the selection becomes invalid (%s)", async (change) => {
+      const reviews = createWebsiteReviews(binding.conversationId);
+      const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
+      const source = reviews.forDashboard(taskId, dashboard.preview)!;
+      const controller = new AbortController();
+      let start!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((resolve) => { start = resolve; });
+      const stalled = new Promise<void>((resolve) => { release = resolve; });
+      let reads = 0;
+      const { draw, requests } = page(() => {
+        if (++reads === 1) return image();
+        if (reads === 3) {
+          if (change === "revoked") return new Response(null, { status: 410 });
+          if (change === "digest") return guideImage();
+          if (change === "during-read") reviews.composerChanged();
+        }
+        return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+      }, change === "refused", () => { start(); return stalled; });
+      let active: WebsitePreviewActions = { ...draw().actions!, reviews };
+      const batch = attachWebsiteShots(taskId, [dashboard], () => active, controller.signal,
+        undefined, undefined, source);
+      await started;
+      expect(reads).toBe(2);
+      if (change === "draft") reviews.composerChanged();
+      if (change === "chips") active = { ...active, chips: [] };
+      if (change === "conversation") active = { ...active, conversationId: "conv_other" };
+      if (change === "review") close();
+      if (change === "abort") controller.abort();
+      const clock = change === "expired" ? vi.spyOn(Date, "now").mockReturnValue(Date.parse(binding.expiresAt)) : undefined;
+      try {
+        release();
+        await batch;
+      } finally {
+        clock?.mockRestore();
+      }
+      const uploads = requests.filter((request) => new URL(request.url).pathname === "/attachments");
+      expect(uploads).toHaveLength(1);
+      expect(await uploads[0]!.json()).toMatchObject({ filename: "website-homepage.png", conversationId: binding.conversationId });
+      expect(reads).toBe(["revoked", "digest", "during-read"].includes(change) ? 3 : 2);
+    },
+  );
 
   it.each(["draft", "chips", "reply", "conversation", "pair", "node", "revoked", "digest"])(
     "stops before either upload on a late change to %s", async (change) => {

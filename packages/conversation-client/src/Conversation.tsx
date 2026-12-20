@@ -273,8 +273,8 @@ export function Conversation({
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
   const chipsNow = useRef(chips);
   chipsNow.current = chips;
-  // Invalidate selections while previews are being rechecked, without copying the draft into a card.
-  useLayoutEffect(() => { websiteReviews.composerChanged(); }, [websiteReviews, draft, chips]);
+  // Text edits invalidate the selection. Uploads separately check their exact chips in order.
+  useLayoutEffect(() => { websiteReviews.composerChanged(); }, [websiteReviews, draft]);
 
   const references = useComposerReferences({ client, conversationId, draft, setDraft, input: composerInput });
 

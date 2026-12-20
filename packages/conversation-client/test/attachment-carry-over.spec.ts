@@ -70,6 +70,23 @@ function page(
 const readable = async () => new Blob(["xin chào"], { type: "text/plain" });
 
 describe("carrying files into a new conversation", () => {
+  it("never carries a file awaiting a fresh grant while an earlier upload is pending", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const { render, uploads } = page(readable, held);
+    const files = ["first.txt", "restricted.txt"].map((name) => new File([name], name, { type: "text/plain" }));
+    const adding = render().addFiles(files, async () => true);
+    const pending = render().chips;
+    expect(pending).toHaveLength(2);
+    render().dispatchChips({ type: "cleared" });
+    render().carryOver(pending);
+    expect(render().chips.map(({ filename }) => filename)).toEqual(["first.txt"]);
+    release();
+    await adding;
+    await vi.waitFor(() => expect(render().chips[0]?.state).toBe("ready"));
+    expect(uploads.map(({ filename }) => filename)).toEqual(["first.txt", "first.txt"]);
+  });
+
   it("stores each ready file again in a new conversation, never the one left behind", async () => {
     const { render, created, uploads } = page(async () => new Blob(["xin chào"], { type: "text/plain" }));
     // A failed one already said why, and stays behind.
