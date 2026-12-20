@@ -30,6 +30,7 @@ import {
   initialWindowMode,
   nextWindowMode,
 } from "./window-mode.mjs";
+import { sameBounds } from "./window-placement.mjs";
 import { FULL_GEOMETRY } from "./window-session.mjs";
 
 /**
@@ -168,6 +169,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
   const backend = "electron-geometry";
   /** `undefined` until the first request or resize, when it is learned from the window rather than assumed. */
   let model;
+  let lastNormal;
 
   /** What a geometry change asks for in this session. */
   const geometryParts = support.position
@@ -178,8 +180,33 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     if (model === undefined) model = initialWindowMode({ bounds: window.getBounds(), workArea: workAreaFor(window) });
   }
 
+  function rememberNormalBounds(window) {
+    if (model.mode !== "normal" || window.isFullScreen()) return;
+    // Keep each unedited coordinate's original request. Reusing the rounded size from getBounds would grow
+    // the window on every restore, even when someone only moved it or changed a single dimension.
+    const bounds = { ...window.getBounds() };
+    if (lastNormal !== undefined) {
+      for (const key of ["x", "y", "width", "height"]) {
+        if (bounds[key] === lastNormal.actual[key]) bounds[key] = lastNormal.requested[key];
+      }
+    }
+    model = { ...model, bounds, normalBounds: bounds };
+  }
+
   function step(window, action) {
-    model = nextWindowMode({ ...model, workArea: workAreaFor(window) }, action);
+    const workArea = workAreaFor(window);
+    if (model.mode === "normal") {
+      // Moving the window need not fire a resize event.
+      rememberNormalBounds(window);
+    } else if (support.position && !sameBounds(model.workArea, workArea)) {
+      // The display that held the conversation may have disappeared while the bar or Orb was open.
+      model = { ...model, normalBounds: fitIntoWorkArea(model.normalBounds, workArea) };
+    }
+    model = nextWindowMode({ ...model, workArea }, action);
+    // A resize event can run inside setBounds or arrive later. Keep the request separate from either event.
+    const requested = model.bounds;
+    window.setBounds(requested);
+    if (model.mode === "normal" && !window.isFullScreen()) lastNormal = { requested, actual: window.getBounds() };
   }
 
   function state(window, parts = { applied: [], unsupported: [] }) {
@@ -206,9 +233,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (exitFullScreen) await applyFullScreen(window, false, settleMs);
       ensureModel(window);
       step(window, action);
-      // Full bounds on every platform. Under native Wayland Electron applies only the size and ignores x/y, which is
-      // why `geometryParts` then lists position as unsupported rather than applied.
-      window.setBounds(model.bounds);
       if (reassertPin && support.alwaysOnTop) window.setAlwaysOnTop(model.alwaysOnTop);
       return state(window, geometryParts);
     },
@@ -219,8 +243,8 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (typeof value !== "boolean") return refuse("pinned must be true or false");
       if (!support.alwaysOnTop) return refuse(`${PIN_UNSUPPORTED.reason}; the window was left as it was`);
       ensureModel(window);
-      step(window, { type: "set-always-on-top", value });
-      window.setBounds(model.bounds);
+      // Pinning changes stacking only. Reapplying the mode's bounds would undo a drag of the Orb or bar.
+      model = nextWindowMode(model, { type: "set-always-on-top", value });
       window.setAlwaysOnTop(model.alwaysOnTop);
       return state(window, { applied: ["pin"], unsupported: [] });
     },
@@ -252,7 +276,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (!window.isFullScreenable()) return refuse("this window cannot go full screen");
       if (value && model !== undefined && model.mode !== "normal") {
         step(window, { type: "expand" });
-        window.setBounds(model.bounds);
       }
       await applyFullScreen(window, value, settleMs);
       return state(window, { applied: ["fullscreen"], unsupported: [] });
@@ -266,7 +289,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
         return refuse("this window has not been moved by the shell yet, so there is nothing to restore");
       }
       step(window, { type: "expand" });
-      window.setBounds(model.bounds);
       return state(window, geometryParts);
     },
 
@@ -279,7 +301,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (window === undefined) return refuse("there is no window to restore");
       if (model === undefined || (model.mode !== "compact" && model.mode !== "orb")) return state(window);
       step(window, { type: "expand" });
-      window.setBounds(model.bounds);
       return state(window, geometryParts);
     },
 
@@ -325,10 +346,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
      */
     noteResize(window) {
       ensureModel(window);
-      if (model.mode !== "normal") return;
-      if (window.isFullScreen()) return;
-      const bounds = window.getBounds();
-      model = { ...model, bounds, normalBounds: bounds };
+      rememberNormalBounds(window);
     },
   };
 }
