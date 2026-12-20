@@ -79,7 +79,7 @@ import {
 } from "./jev-decider.ts";
 import type { RuntimeCandidate } from "./runtime-candidates.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
-import type { BackgroundRunInput } from "./model-turn.ts";
+import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
@@ -235,7 +235,7 @@ export interface NodeServices {
     watchAnswer?(conversationId: string): () => boolean;
     interrupt(conversationId: string): boolean;
     /** Answers false, without adding it, when the message's origin differs from the running turn's (absent is the person). */
-    steer(conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean>;
+    steer(conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget): Promise<boolean>;
     /** Runs one request in a worker of its own, answering with what it said. Honours `input.signal`. */
     runInBackground(input: BackgroundRunInput): Promise<string>;
     /** Stop workers the supervisor did not already signal. */

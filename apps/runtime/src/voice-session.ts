@@ -76,6 +76,7 @@ import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voi
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
+import { additiveVoiceInstruction } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -745,7 +746,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type WidgetTarget = NonNullable<ReturnType<typeof focusedTarget>>;
     type WidgetPress = { action: VoiceWidgetAction; target: WidgetTarget };
     const stillFocused = (target: WidgetTarget | undefined) => isDeepStrictEqual(target, focusedTarget());
+    type AnswerTarget = { commandLimit: { forbidden: boolean }; current: () => boolean };
     type Onset = {
+      // null means work existed but could not be bound to one authorized spoken reply.
+      answerTarget?: AnswerTarget | null;
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
       project: ProjectPrompt;
       approval: string | undefined;
@@ -788,6 +792,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let conflictingStarts = 0;
     let conflictingFocus = 0;
     let jobsAtActivity = "[]";
+    let answerAtActivity: AnswerTarget | null | undefined;
     let replyNumber = 0;
     let outputFrames = 0;
     let reportsPlayback = false;
@@ -854,6 +859,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (startsWithoutWords && prior && !isDeepStrictEqual(prior.focus, prompts.focus)) {
           conflictingFocus = startsWithoutWords + 1;
         }
+        // A second activity start before words arrive cannot select a replacement run.
+        answerAtActivity = startsWithoutWords ? null : captureAnswer();
         promptsAtActivity = prompts;
         startsWithoutWords++;
         projectAtActivity = lookupPrompt();
@@ -891,12 +898,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (conflictingFocus) conflictingFocus--;
       if (conflictingStarts) conflictingStarts--;
       if (startsWithoutWords) startsWithoutWords--;
+      const answerTarget = atActivity ? answerAtActivity : captureAnswer();
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
+      return { ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
@@ -1006,6 +1014,26 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const original = lastMessage();
       return () => !waiting && !waitingWidget && !waitingIntent && !options.pendingFor?.(id) &&
         !hasPendingApproval(options.services, id, now()) && lastMessage() === original;
+    };
+
+    // Capture the identity before recognition can wait. A new reply in the same
+    // conversation, even on a reused Pi session, must not inherit the follow-up.
+    const captureAnswer = (): AnswerTarget | null | undefined => {
+      const id = conversationId;
+      if (!id) return;
+      const control = options.services.turnControl;
+      if (!outstandingAnswers.size) return control?.running().includes(id) ? null : undefined;
+      const [commandLimit] = outstandingAnswers;
+      if (!commandLimit || outstandingAnswers.size !== 1 || !control?.watchAnswer || !currentSession() || muted ||
+          waiting || waitingWidget || waitingIntent || options.pendingFor?.(id) || hasPendingApproval(options.services, id, now())) return null;
+      const answering = control.watchAnswer(id);
+      if (!answering()) return null;
+      const unchanged = unchangedConversation(id);
+      return {
+        commandLimit,
+        current: () => currentSession() && !muted && conversationId === id && options.services.turnControl === control &&
+          outstandingAnswers.size === 1 && outstandingAnswers.has(commandLimit) && answering() && unchanged(),
+      };
     };
 
     const forgetReview = (): void => {
@@ -1167,7 +1195,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string, heard = text): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
         if (!playbackOnly && !retryId) keepUnanswered(text, onset);
@@ -1198,6 +1226,39 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
         send({ type: "transcript", role: "assistant", text: status, final: true });
         speakerFor(sentence, onset.epoch)(status);
+        return;
+      }
+      const addition = !playbackOnly && !projectMode && !selection && !pickContextCurrent && !retryId &&
+        !onset.questionId && !onset.intent && !onset.approval && !onset.widget && additiveVoiceInstruction(heard);
+      if (conversationId && addition && (onset.jobs !== "[]" || workRevision(conversationId) !== "[]" ||
+          onset.answerTarget !== undefined || outstandingAnswers.size > 0 ||
+          options.services.turnControl?.running().includes(conversationId))) {
+        progressTurn = sentence;
+        const turn = sentence;
+        const say = speakerFor(turn, onset.epoch);
+        const id = conversationId;
+        const target = onset.answerTarget;
+        // A detached job cannot receive a Pi steer. Even one beside a foreground reply makes "too" ambiguous.
+        const current = () => !!target && target.current() && onset.jobs === "[]" && workRevision(id) === "[]" &&
+          !onset.fromShadow && !onset.ambiguousStart &&
+          !onset.ambiguousFocus && !onset.focus && !focusedTarget() && !previousImages &&
+          onset.epoch === inputEpoch && turn === sentence && !target.commandLimit.forbidden;
+        const feedback = (result: "queued" | "skipped" | "unknown") => {
+          if (!currentSession() || muted || turn !== sentence || onset.epoch !== inputEpoch) return;
+          const en = locale() === "en";
+          const message = result === "queued"
+            ? en ? "I queued that addition for the current task." : "Mình đã gửi yêu cầu bổ sung vào hàng đợi của việc đang làm."
+            : result === "skipped"
+              ? en ? "I couldn't verify the same task, so I skipped that addition." : "Mình chưa xác minh được đúng việc nên đã bỏ qua yêu cầu bổ sung."
+              : en ? "I couldn't verify delivery. Check the task before trying again." : "Mình chưa xác minh được việc gửi. Hãy kiểm tra tác vụ trước khi thử lại.";
+          send({ type: "transcript", role: "assistant", text: message, final: true });
+          say(message);
+        };
+        const control = options.services.turnControl;
+        if (!target || !control || !current()) return feedback("skipped");
+        void control.steer(id, addition, "person", { commandLimit: target.commandLimit, current }).then(
+          (joined) => feedback(joined ? "queued" : "skipped"), () => feedback("unknown"),
+        );
         return;
       }
       requestTurn = sentence;
@@ -1242,7 +1303,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       freezePicks();
       if (!playbackOnly && queueWorkChoice(heard, at, onset, retryId)) return;
       recognitionQueue = recognitionQueue.then(() => {
-        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset, retryId);
+        dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset, retryId, heard);
       }).catch(dispatchFailed);
     };
 
@@ -1327,7 +1388,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
             if (settled !== undefined) text = settledText(text, settled);
           }
-          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId);
+          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId, utterance.text);
         })
         .catch(dispatchFailed);
     };

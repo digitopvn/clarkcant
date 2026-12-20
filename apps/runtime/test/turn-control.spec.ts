@@ -4,6 +4,7 @@ import type { ConversationId, Principal } from "@clarkcant/contracts";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
 
 import { createModelTurn } from "../src/model-turn.ts";
+import { additiveVoiceInstruction } from "../src/voice-steering.ts";
 
 /**
  * A turn that stays open until it is released, so "is anything running" can be asked while something is.
@@ -44,6 +45,179 @@ const PRINCIPAL: Principal = {
 };
 const CONVERSATION = "c1" as ConversationId;
 const ENV = { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" } satisfies NodeJS.ProcessEnv;
+
+describe("adding a spoken requirement to one running answer", () => {
+  const input = {
+    conversationId: CONVERSATION, principal: PRINCIPAL, text: "Fix the parser", messageId: "msg_1",
+    channel: "voice" as const, origin: "person" as const,
+  };
+  const words = "À thêm unit test luôn nhé";
+
+  it("only recognizes standalone additions and sends fixed words in the speaker's language", () => {
+    for (const [said, expected] of [
+      ["Clark ơi, à, thêm unit test luôn nhé!", "Thêm unit test luôn nhé."],
+      ["Kiểm tra thêm các trường hợp biên nhé", "Kiểm tra cả các trường hợp biên nhé."],
+      ["Please include unit tests too.", "Add unit tests too."],
+      ["Also cover the edge cases, please.", "Cover edge cases too."],
+    ] as const) {
+      expect(additiveVoiceInstruction(said)).toBe(expected);
+      expect(additiveVoiceInstruction(expected)).toBe(expected);
+    }
+    for (const other of [
+      "Đang làm tới đâu rồi?", "Dừng", "Đừng thêm unit test", "Thêm unit test cho Atlas",
+      "Add unit tests?", "Add unit tests and push", "Cover edge cases. Cancel it.", "Run unit tests",
+    ]) expect(additiveVoiceInstruction(other)).toBeUndefined();
+  });
+
+  it("uses the same steering queue for an exact spoken continuation, once per requirement", async () => {
+    const adapter = new HangingAdapter({ script: ["Done"] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const commandLimit = { forbidden: false };
+    const answer = turn.answer({ ...input, commandLimit });
+    await adapter.promptsReached(1);
+    const target = { commandLimit, current: turn.watchAnswer(CONVERSATION) };
+    try {
+      expect(await turn.steer(CONVERSATION, words, "person")).toBe(false);
+      expect(await turn.steer(CONVERSATION, words, "mcp", target)).toBe(false);
+      expect(await turn.steer(CONVERSATION, words, "person", { ...target, commandLimit: { ...commandLimit } })).toBe(false);
+      expect(await turn.steer(CONVERSATION, words, "person", { ...target, current: () => false })).toBe(false);
+      await expect(turn.steer(CONVERSATION, words, "person", {
+        ...target, current: () => { throw new Error("Target unavailable"); },
+      })).rejects.toThrow("Target unavailable");
+      expect(await turn.steer(CONVERSATION, "Add unit tests and push to main", "person", target)).toBe(false);
+      expect(await turn.steer(CONVERSATION, words, "person", target)).toBe(true);
+      expect(await turn.steer(CONVERSATION, "Nhớ thêm unit test", "person", target)).toBe(false);
+      expect(await turn.steer(CONVERSATION, "Add unit tests too.", "person", target)).toBe(false);
+      expect(await turn.steer(CONVERSATION, "Also cover edge cases", "person", target)).toBe(true);
+      expect(adapter.steered).toEqual([
+        { sessionId: "fake-session-1", text: "Thêm unit test luôn nhé." },
+        { sessionId: "fake-session-1", text: "Cover edge cases too." },
+      ]);
+      expect(adapter.prompts).toHaveLength(1);
+    } finally {
+      adapter.release?.();
+      await answer;
+    }
+  });
+
+  it("drains a late addition once on the same session and includes it in the original answer", async () => {
+    const adapter = new FakePiAdapter({ script: ["First part.", "Second part."] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const commandLimit = { forbidden: false };
+    const late = adapter.holdAfterLastCheck("fake-session-1");
+    const answer = turn.answer({ ...input, commandLimit });
+    await late.reached;
+    try {
+      const target = { commandLimit, current: turn.watchAnswer(CONVERSATION) };
+      expect(await turn.steer(CONVERSATION, "Include unit tests too", "person", target)).toBe(true);
+      expect(await turn.steer(CONVERSATION, words, "person", target)).toBe(false);
+      expect(adapter.hasQueuedMessages("fake-session-1")).toBe(true);
+    } finally {
+      late.release();
+    }
+    expect((await answer).text).toMatch(/First part\..*\[steered: Add unit tests too\.\].*Second part\./su);
+    expect(adapter.hasQueuedMessages("fake-session-1")).toBe(false);
+    expect(adapter.promptsFor("fake-session-1")).toHaveLength(2);
+    expect(turn.running()).toEqual([]);
+  });
+
+  it.each(["expired", "restricted", "stopped"])("rechecks a target that became %s while preparing", async (change) => {
+    const commandLimit = { forbidden: false };
+    const adapter = new FakePiAdapter({ script: ["Done"] });
+    let joined!: Promise<boolean>;
+    const turn = (await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      memoryBrief: () => {
+        const active = turn.watchAnswer(CONVERSATION);
+        let current = true;
+        joined = turn.steer(CONVERSATION, words, "person", { commandLimit, current: () => current && active() });
+        if (change === "expired") current = false;
+        if (change === "restricted") commandLimit.forbidden = true;
+        if (change === "stopped") turn.interrupt(CONVERSATION);
+        return "";
+      },
+    }))!;
+    const answer = await turn.answer({ ...input, commandLimit });
+    expect(await joined).toBe(false);
+    expect(answer.text).not.toContain("unit test");
+    expect(answer.stopped === true).toBe(change === "stopped");
+  });
+
+  it("does not replay or report success if Stop races an acknowledgement", async () => {
+    const adapter = new HangingAdapter({ script: ["Done"] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const commandLimit = { forbidden: false };
+    const answer = turn.answer({ ...input, commandLimit });
+    await adapter.promptsReached(1);
+    let acknowledge!: () => void;
+    const held = new Promise<void>((resolve) => { acknowledge = resolve; });
+    const submit = adapter.steer.bind(adapter);
+    adapter.steer = async (id, text) => { await submit(id, text); await held; };
+    const target = { commandLimit, current: turn.watchAnswer(CONVERSATION) };
+    try {
+      const joined = turn.steer(CONVERSATION, words, "person", target);
+      expect(adapter.steered).toHaveLength(1);
+      expect(await turn.steer(CONVERSATION, words, "person", target)).toBe(false);
+      expect(turn.interrupt(CONVERSATION)).toBe(true);
+      acknowledge();
+      await expect(joined).rejects.toThrow(/delivery/i);
+      expect(adapter.steered).toHaveLength(1);
+      expect(adapter.prompts).toHaveLength(1);
+    } finally {
+      acknowledge();
+      adapter.release?.();
+      await answer;
+    }
+  });
+
+  it("never redirects a late addition to a new answer on the same Pi session", async () => {
+    const adapter = new HangingAdapter({ script: ["One", "Two"] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const commandLimit = { forbidden: false };
+    const first = turn.answer({ ...input, commandLimit });
+    await adapter.promptsReached(1);
+    const current = turn.watchAnswer(CONVERSATION);
+    adapter.release?.();
+    await first;
+    const next = { forbidden: false };
+    const second = turn.answer({ ...input, messageId: "msg_2", commandLimit: next });
+    await adapter.promptsReached(2);
+    try {
+      expect(await turn.steer(CONVERSATION, words, "person", { commandLimit, current })).toBe(false);
+      expect(await turn.steer(CONVERSATION, words, "person", { commandLimit: next, current })).toBe(false);
+      expect(adapter.steered).toEqual([]);
+      expect(await turn.steer(CONVERSATION, words, "person", {
+        commandLimit: next, current: turn.watchAnswer(CONVERSATION),
+      })).toBe(true);
+      expect(adapter.steered).toEqual([{ sessionId: "fake-session-1", text: "Thêm unit test luôn nhé." }]);
+    } finally {
+      adapter.release?.();
+      await second;
+    }
+  });
+
+  it.each([
+    { channel: "chat" }, { origin: "relay" }, { attached: true }, { projectLookupOnly: true },
+    { widgetTarget: { instanceId: "table", current: () => true } },
+    { channelAuthority: { standing: "participant", bindingId: "channel", grants: [] } },
+    { text: "Capture a screenshot of the Atlas website" },
+  ] as const)("keeps scoped and unrelated runs out of spoken steering: %j", async (scope) => {
+    const adapter = new HangingAdapter({ script: ["Done"] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const commandLimit = { forbidden: false };
+    const answer = turn.answer({ ...input, ...scope, commandLimit });
+    await adapter.promptsReached(1);
+    try {
+      expect(await turn.steer(CONVERSATION, words, "person", {
+        commandLimit, current: turn.watchAnswer(CONVERSATION),
+      })).toBe(false);
+      expect(adapter.steered).toEqual([]);
+    } finally {
+      adapter.release?.();
+      await answer;
+    }
+  });
+});
 
 describe("what is running while a message arrives", () => {
   it("applies a steer waiting for preparation before the provider's very first tool call", async () => {

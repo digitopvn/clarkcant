@@ -70,6 +70,7 @@ import {
 import { attachmentBrief } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
 import { workStopTarget } from "./work-stop-target.ts";
+import { type VoiceAddition, voiceAddition } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
 import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
 import { readmePlacement } from "./readme-images-tool.ts";
@@ -207,6 +208,12 @@ export type BackgroundRoute = { provider: string; id: string } | { fallback: Bac
 export const TURN_IDLE_MS = 30 * 60_000;
 export const MAX_IDLE_TURNS = 16;
 
+/** Host-only. Keep the original session's command limit by identity and the live answer observed at speech onset. */
+export interface VoiceSteerTarget {
+  commandLimit: NonNullable<ModelTurnInput["commandLimit"]>;
+  current: () => boolean;
+}
+
 export interface ModelTurn {
   /** What the node is configured to run on, recorded on the card for each reply. */
   selection: ModelSelection;
@@ -230,9 +237,10 @@ export interface ModelTurn {
   interrupt: (conversationId: string) => boolean;
   /**
    * Adds a sentence to the running turn, answering whether it was added. A message whose origin differs from the
-   * running turn's is never added (absent is the person).
+   * running turn's is never added (absent is the person). True means accepted by Pi, not completed.
+   * An uncertain submission rejects. A spoken addition must never fall back to a fresh turn.
    */
-  steer: (conversationId: string, text: string, origin?: TurnOrigin) => Promise<boolean>;
+  steer: (conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget) => Promise<boolean>;
   /**
    * Runs one request in a worker of its own, answering with what that worker said.
    *
@@ -446,6 +454,8 @@ interface Turn {
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
+  /** Only an unscoped spoken run can take additions. A retry must not submit a requirement twice. */
+  voiceAdditions: Set<VoiceAddition["kind"]> | undefined;
   projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps; attachmentIds?: ReadonlySet<string> };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
@@ -2000,6 +2010,7 @@ export async function createModelTurn(options: {
       projectTimer: undefined,
       widgetTarget: undefined,
       commandLimit: { forbidden: false },
+      voiceAdditions: undefined,
       projectLookups: { unresolved: 0, lookupOnly: false },
       toolsUsed: new Set(),
       preparing: undefined,
@@ -2363,17 +2374,25 @@ export async function createModelTurn(options: {
    * meanwhile or its run has already settled. A steer on its way is recorded on the turn, so the turn does not end until
    * it has landed and been answered.
    */
-  async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined, restrict = forbidsCommands(text)): Promise<boolean> {
+  async function steerInto(
+    turn: Turn, text: string, origin: TurnOrigin | undefined, restrict: boolean, voice?: VoiceSteerTarget,
+  ): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
+    if (voice && (origin !== "person" || voice.current() !== true)) return false;
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
     if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
     const run = turn.ended;
     if (turn.preparing) await turn.preparing;
     if (turn.ended !== run || !turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.projectLookups.lookupOnly) return false;
-    // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
-    // preparation, which is when the turn's channel is set.
-    if (turn.channel === "voice") return false;
+    // Preparation binds the channel, command limit and tool scope. Typed and spoken words cannot cross channels.
+    const addition = voice && voiceAddition(text);
+    if (voice) {
+      if (!addition || !turn.voiceAdditions || turn.voiceAdditions.has(addition.kind) ||
+        turn.channel !== "voice" || turn.commandLimit !== voice.commandLimit || turn.commandLimit.forbidden ||
+        turn.imageScope || turn.projectLookups.unresolved || voice.current() !== true) return false;
+      text = addition.instruction;
+    } else if (turn.channel === "voice") return false;
     // A sentence the running model may not receive does not join its run: it becomes a turn of its own, which refuses it
     // with the reason rather than sending it. `turn.allowed` is the ceiling this turn's preparation read for the model it
     // runs, and it still holds: a session's model cannot change mid-turn, only at the next turn boundary.
@@ -2384,6 +2403,8 @@ export async function createModelTurn(options: {
     // never reopen it, even while the adapter is draining queued prompts.
     turn.workStop?.revoke();
     turn.commandLimit.forbidden ||= restrict;
+    // Reserve before submission. Losing the adapter's response is not permission to send it again.
+    if (addition) turn.voiceAdditions?.add(addition.kind);
     // Recorded in the same tick as the check above, so the turn's last look for queued steers cannot miss it.
     const sending = adapter.steer(turn.sessionId, sentence);
     turn.steersPending.add(sending);
@@ -2391,6 +2412,9 @@ export async function createModelTurn(options: {
       await sending;
     } finally {
       turn.steersPending.delete(sending);
+    }
+    if (voice && (voice.current() !== true || turn.ended !== run || !turn.inFlight || turn.stopped)) {
+      throw new Error("Could not verify delivery to the original voice turn.");
     }
     return true;
   }
@@ -2478,6 +2502,7 @@ export async function createModelTurn(options: {
           turn.inFlight = false;
           turn.streaming = false;
           turn.widgetTarget = undefined;
+          turn.voiceAdditions = undefined;
           resolve();
         };
       });
@@ -2685,6 +2710,9 @@ export async function createModelTurn(options: {
         // Read once, before the prompt, from the message the conductor has already stored — this turn's own message by
         // its id, never the newest one: a turn that waited may start after a later message was stored.
         const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
+        turn.voiceAdditions = input.channel === "voice" && input.origin === "person" && input.principal.kind === "user" &&
+          input.commandLimit && !input.attached && !refs.length && !input.widgetTarget && !input.data && !input.dataAtStart &&
+          !input.channelAuthority && !turn.workStop ? new Set() : undefined;
         turn.imageScope = imageToolScope(input.text, turn.channel, refs);
         // Without a host binding even a named timer can only look up the project.
         // A file or @ reference adds context, never permission to search the machine.
@@ -3123,9 +3151,9 @@ export async function createModelTurn(options: {
      * person, past "Ask me first", and would be recorded as the person's. A message of another origin answers false,
      * so the caller makes it a turn of its own with its own origin.
      */
-    steer: async (conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean> => {
+    steer: async (conversationId, text, origin, voice) => {
       const turn = turns.get(conversationId);
-      return turn === undefined ? false : await steerInto(turn, text, origin);
+      return turn === undefined ? false : await steerInto(turn, text, origin, forbidsCommands(text), voice);
     },
 
     runningMs: (conversationId: string): number | undefined => {

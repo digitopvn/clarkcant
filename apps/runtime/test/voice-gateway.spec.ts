@@ -457,6 +457,47 @@ describe("one spoken turn with selected files", () => {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
     });
 
+    it.each(["detached", "ended", "new job", "alongside Pi"] as const)(
+      "never starts or steers a different task for an unsupported addition (%s)", async (mode) => {
+        await nodeWork().drain(1_000);
+        configureNodeWork(createWorkSupervisor());
+        gatewayOptions.speechLocale = () => "en";
+        const { client } = await openLookup("initial");
+        const { requests, release } = delayReply();
+        const finish = mode === "new job" ? undefined : startJob("Detached report");
+        const joined: string[] = [];
+        const active = mode === "alongside Pi";
+        services.turnControl = {
+          running: () => active ? [CONVERSATION] : [],
+          watchAnswer: () => () => active,
+          interrupt: () => { throw new Error("An addition cannot cancel work"); },
+          runInBackground: async () => { throw new Error("An addition cannot start work"); },
+          steer: async (_, text) => { joined.push(text); return true; },
+        };
+        try {
+          if (active) {
+            sayFor(adapter, "Review this function.");
+            await expect.poll(() => requests).toEqual(["Review this function."]);
+          }
+          adapter.activity({ kind: "start", sample: 0 });
+          if (mode === "ended") {
+            await finish!();
+            await expect.poll(() => nodeWork().list()).toEqual([]);
+          }
+          if (mode === "new job") startJob("Replacement report");
+          sayFor(adapter, "Add unit tests too.");
+          await expect.poll(() => adapter.spoken.length + requests.length + joined.length).toBeGreaterThan(active ? 1 : 0);
+          expect(requests).toEqual(active ? ["Review this function."] : []);
+          expect(joined).toEqual([]);
+          expect(adapter.spoken[0]).toMatch(/skipped/i);
+        } finally {
+          release();
+          client.ws.close();
+          await client.closed;
+        }
+      },
+    );
+
     it("answers spoken progress before a pending reply, once and only for this conversation", async () => {
       startJob("Private finance", "another-conversation");
       const { client } = await openLookup("initial");
@@ -799,6 +840,88 @@ describe("one spoken turn with selected files", () => {
     };
     return { requests, release };
   }
+
+  it.each(["on connect", "while speaking"])("does not fork or steer another voice session's task %s", async (when) => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    let active = when === "on connect";
+    const calls: string[] = [];
+    services.turnControl = {
+      running: () => active ? [CONVERSATION] : [],
+      watchAnswer: () => () => true,
+      interrupt: () => { calls.push("interrupt"); return false; },
+      runInBackground: async () => { throw new Error("A follow-up cannot create a new job"); },
+      steer: async () => { calls.push("steer"); return true; },
+    };
+    try {
+      adapter.emitTranscript("À thêm unit test", "user", false);
+      active = true;
+      adapter.emitTranscript(" luôn nhé.", "user", true);
+      await expect.poll(() => adapter.spoken[0]).toMatch(/skipped/i);
+      expect(requests).toEqual([]);
+      expect(calls).toEqual([]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it.each(["accepted", "refused", "replaced", "unavailable", "unknown outcome"] as const)(
+    "keeps an additive request on the same spoken Pi turn (%s)", async (mode) => {
+      gatewayOptions.speechLocale = () => "en";
+      const { client } = await openLookup("initial");
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const requests: string[] = [];
+      let limit: { forbidden: boolean } | undefined;
+      services.conductor.respondWithModel = async ({ text, commandLimit }) => {
+        requests.push(text);
+        limit = commandLimit;
+        await held;
+        return { text: "Finished.", segments: [{ kind: "text", text: "Finished." }], provider: "test", model: "test", elapsedMs: 1 };
+      };
+      let revision = 0;
+      const joined: string[] = [];
+      let verified = false;
+      if (mode !== "unavailable") services.turnControl = {
+        running: () => [CONVERSATION],
+        watchAnswer: () => {
+          const observed = revision;
+          return () => revision === observed;
+        },
+        interrupt: () => { throw new Error("An addition cannot cancel work"); },
+        runInBackground: async () => { throw new Error("An addition cannot fork work"); },
+        steer: async (id, text, origin, target) => {
+          joined.push(text);
+          verified = id === CONVERSATION && origin === "person" && !!target &&
+            target.commandLimit === limit && target.current();
+          if (mode === "unknown outcome") throw new Error("Disconnected");
+          return mode === "accepted";
+        },
+      };
+      try {
+        sayFor(adapter, "Review this function.");
+        await expect.poll(() => requests).toEqual(["Review this function."]);
+        adapter.emitTranscript("Please include unit", "user", false);
+        if (mode === "replaced") revision++;
+        adapter.emitTranscript(" tests too.", "user", true);
+        await expect.poll(() => adapter.spoken).toHaveLength(1);
+        expect(verified).toBe(mode !== "replaced" && mode !== "unavailable");
+        expect(joined).toEqual(mode === "replaced" || mode === "unavailable" ? [] : ["Add unit tests too."]);
+        expect(adapter.spoken[0]).toMatch(mode === "accepted" ? /queued/i : mode === "unknown outcome" ? /verify/i : /skipped/i);
+        release();
+        await expect.poll(() => adapter.spoken.at(-1)).toMatch(/^Finished/u);
+        expect(requests).toEqual(["Review this function."]);
+        expect(JSON.stringify(client.received)).not.toContain("commandLimit");
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
 
   it("reports foreground progress without steering, and sends a compound request through normally", async () => {
     gatewayOptions.speechLocale = () => "en";
