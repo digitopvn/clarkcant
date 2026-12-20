@@ -48,6 +48,7 @@ export function createReplyReader(options: {
     active = reading;
     let ready = false;
     let submitted = false;
+    let hasSamples = false;
     function finish(outcome: ReadingOutcome) {
       if (active !== reading) return;
       void stop();
@@ -61,16 +62,19 @@ export function createReplyReader(options: {
     }
     adapter.onStateChange((state) => {
       if (state === "ended" || state === "failed" || state === "reconnecting") finish("failed");
-      if (state === "listening" && submitted && !adapter.pendingOutput) finish("completed");
+      // A provider can finish the output transcript without returning any speech.
+      if (state === "listening" && submitted && !adapter.pendingOutput) finish(hasSamples ? "completed" : "failed");
     });
     adapter.onPlaybackInterrupted?.(() => finish("interrupted"));
     adapter.onAudio((pcm) => {
       if (active !== reading) return;
       // Unsolicited audio means this connection cannot isolate a future reply.
       if (!submitted) return finish("failed");
-      if (adapter.pendingOutput !== "speech") return;
+      if (adapter.pendingOutput !== "speech" || pcm.byteLength < 2) return;
+      hasSamples = true;
       reading.timer.refresh();
-      options.play(pcm);
+      // Each frame is decoded separately by the client. Drop a dangling half-sample.
+      options.play(pcm.byteLength % 2 === 0 ? pcm : pcm.subarray(0, -1));
     });
     void adapter.connect({ sessionId: options.sessionId, tokenProvider: options.tokenProvider }).then(() => {
       ready = true;

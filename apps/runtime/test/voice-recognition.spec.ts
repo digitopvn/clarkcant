@@ -373,10 +373,11 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     return { socket, live };
   }
 
+  const frame = (data: string) => ({ serverContent: {
+    modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] },
+  } });
+
   describe("preparing a single-use reply reader", () => {
-    const frame = (data: string) => ({ serverContent: {
-      modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] },
-    } });
     function setup(first = liveWithSocket()) {
       const next = liveWithSocket();
       const audio: number[][] = [];
@@ -420,6 +421,23 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
       expect(count()).toBe(2);
       expect(audio).toEqual([[1, 2], [5, 6]]);
       expect(outcomes).toEqual(["completed", "failed"]);
+    });
+
+    it("counts only complete PCM16 samples from the current reading, regardless of volume", async () => {
+      const { reader, first, next, audio, outcomes } = setup();
+      reader.prepare();
+      reader.read("First answer.");
+      await until(() => first.live.pendingOutput === "speech");
+      first.socket.deliver(frame("AAAB")); // One silent sample and a trailing byte.
+      first.socket.deliver({ serverContent: { turnComplete: true } });
+      reader.read("Next answer.");
+      await until(() => next.live.pendingOutput === "speech");
+      next.socket.deliver(frame(""));
+      next.socket.deliver(frame("AQ=="));
+      next.socket.deliver({ serverContent: { turnComplete: true } });
+      expect(audio).toEqual([[0, 0]]);
+      expect(outcomes).toEqual(["completed", "failed"]);
+      expect(reader.busy()).toBe(false);
     });
 
     it.each(["discard", "stop", "lost", "unsolicited audio"])("silently discards an unused reader on %s", async (event) => {
@@ -544,9 +562,6 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     client.sendAudio([0, 1]);
     await until(() => input.live.audioFrameCounts.sent === 1);
     expect(first.live.audioFrameCounts.sent).toBe(0);
-    const frame = (data: string) => ({ serverContent: {
-      modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] },
-    } });
     first.socket.deliver(frame("AQI="));
     await until(() => client.audio.length === 1);
     recognizer.activity({ kind: "start", sample: 16_000 });
@@ -564,25 +579,36 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     expect(client.audio).toEqual([[1, 2], [5, 6]]);
   });
 
-  it("keeps the microphone available after a reader rejection without using it for playback", async () => {
+  it.each(["disconnect", "transcript only"])("keeps the text and reads the next answer after reader failure (%s)", async (failure) => {
     const input = liveWithSocket();
     const first = liveWithSocket();
     const next = liveWithSocket();
+    const agent = recordingAgent();
     let count = 0;
-    const client = await open({ answer: recordingAgent().answer, createReader: () => count++ ? next.live : first.live }, input.live);
+    const client = await open({ answer: agent.answer, createReader: () => count++ ? next.live : first.live }, input.live);
     const sentence = (text: string) => input.socket.deliver({ serverContent: { inputTranscription: { text, finished: true } } });
     sentence("one");
     await until(() => first.live.pendingOutput === "speech");
-    first.socket.drop(1011, "private provider error");
+    if (failure === "disconnect") first.socket.drop(1011, "private provider error");
+    else first.socket.deliver({ serverContent: { outputTranscription: { text: "ok 1", finished: true }, turnComplete: true } });
     const error = await client.waitFor((m) => m["code"] === "VOICE_ANSWER_FAILED", "reader rejection");
     expect(JSON.stringify(error)).not.toContain("private");
+    expect(client.received).toContainEqual(expect.objectContaining({ type: "transcript", role: "assistant", text: "ok 1", final: true }));
+    expect(client.received.some((m) => m["state"] === "speaking")).toBe(false);
     sentence("two");
     await until(() => next.live.pendingOutput === "speech");
     expect(next.socket.sent.at(-1)).toContain("ok 2");
     expect(input.socket.sent.some((line) => line.includes("clientContent"))).toBe(false);
+    first.socket.deliver(frame("AQI="));
+    next.socket.deliver(frame("AwQ="));
+    next.socket.deliver({ serverContent: { turnComplete: true } });
     client.send({ type: "end" });
     await client.waitFor((m) => m["type"] === "ended", "end");
     expect(next.live.state).toBe("ended");
+    expect(agent.asked).toEqual(["one", "two"]);
+    expect(count).toBe(2);
+    expect(client.audio).toEqual([[3, 4]]);
+    expect(client.received.filter((m) => m["type"] === "error")).toHaveLength(1);
   });
 
   it.each(["Summary only", ""])("submits the host approval prompt directly with summary %j", async (reply) => {
