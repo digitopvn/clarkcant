@@ -350,6 +350,8 @@ export interface VoiceGatewayOptions {
   createAdapter?: () => VoiceProviderAdapter;
   /** A separate adapter that accepts only reply text and identifies its speech frames. */
   createReader?: () => VoiceProviderAdapter;
+  /** Opt in to overlap an empty reader handshake with provisional words. */
+  prepareReply?: boolean;
   /**
    * A dedicated recognizer for what the person says.
    *
@@ -898,6 +900,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
       return { epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
+    const prepareReply = (onset: Onset, words: string) => {
+      if (options.prepareReply && onset.reply === null && !muted && !closing && currentSession() && !bareStop(words)) {
+        reader?.prepare();
+      }
+    };
     const silencePlayback = (raw: string, onset: number | null): boolean => {
       interruptedAt = undefined;
       if (onset === null || !bareStop(raw)) return false;
@@ -1282,6 +1289,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (!utterance.isFinal) {
         if (utterance.text.trim()) {
           const onset = interim?.onset ?? playbackAtOnset();
+          if (!interim) prepareReply(onset, utterance.text);
           pendingInterim = {
             id: utterance.utteranceId, text: utterance.text, onset,
             pathRetryId: interim?.pathRetryId ?? pathRetryId(utterance.text, onset),
@@ -2268,6 +2276,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // a mute that depends on one is a mute that fails silently when that one is broken.
         muted = control["muted"] === true;
         if (muted) {
+          void reader?.discardPreparation();
           forgetReview();
           if (progressTurn === sentence) deferred = undefined;
         }
@@ -2547,7 +2556,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             return unfinished();
           }
           if (fragment.text.trim()) hearReview(fragment.utteranceId);
-          if (!liveText.trim() && fragment.text.trim()) livePlayback = playbackAtOnset();
+          if (!liveText.trim() && fragment.text.trim()) {
+            livePlayback = playbackAtOnset();
+            if (!fragment.isFinal) prepareReply(livePlayback, fragment.text);
+          }
           liveText += fragment.text;
           if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText, livePlayback);
           // Words are forwarded as they arrive, as the in-progress line. The final line is the whole sentence and is

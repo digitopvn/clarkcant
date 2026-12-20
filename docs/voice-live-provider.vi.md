@@ -12,6 +12,8 @@ Clark dùng hai kết nối riêng để nghe micro và đọc câu trả lời 
 
 Khi Google gửi [thông báo GoAway](https://aistudio.google.com/docs/live-api/session-management), Clark vẫn có thể nhận lượt nói hoàn chỉnh cho tới hạn hợp lệ sớm nhất hoặc khi kết nối gặp lỗi. Clark bỏ qua âm thanh và lời chép đến muộn từ kết nối đó. Thông báo hoặc sự cố mất kết nối không biến câu đang nói dở thành lệnh hoàn chỉnh. Khi có lỗi, hãy kiểm tra xem Clark đã nhận việc nào trong cuộc trò chuyện trước khi mở lại chế độ thoại. Clark không tự gửi lại âm thanh từ micro.
 
+Để đo thời gian chuẩn bị phát lời đáp, hãy khởi động máy chủ với `CC_VOICE_PREPARE_REPLY=1`. Khi nhận những từ đầu tiên của bản chép tạm, Clark có thể mở sẵn một kết nối đọc và giữ tối đa năm giây nếu chưa dùng. Clark không gửi âm thanh micro hay bản chép tạm sang kết nối này. Mỗi kết nối chỉ được đọc một câu trả lời đã được máy chủ duyệt. Kết nối không dùng đến vẫn có thể tốn hạn mức. Thử lại cùng bản ghi khi bỏ biến này để so sánh số kết nối, lượt thất bại và thời gian đến âm thanh đầu tiên nghe được. Bỏ biến rồi khởi động lại để trở về chế độ mặc định chỉ kết nối khi cần đọc.
+
 ## Trước khi chạy
 
 Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng phiên bản đã ghim và Chromium của Playwright. Đặt các biến môi trường sau trong tiến trình chạy Playwright.

@@ -12,6 +12,8 @@ The microphone stream and approved spoken reply use separate provider connection
 
 When Google sends a [GoAway notice](https://aistudio.google.com/docs/live-api/session-management), the adapter can still receive a completed turn until the earliest valid deadline or a connection failure. It discards later audio and transcripts from that connection. A notice or a disconnect cannot finish a partial command. After a failure, check the conversation for accepted work before starting voice again. Clark does not replay the microphone input automatically.
 
+To measure reply setup, start the node with `CC_VOICE_PREPARE_REPLY=1`. During the first partial transcript Clark may connect one unused reader for up to five seconds. It sends no microphone audio or provisional text to that reader. Only a host-approved reply may use it, once. Unused connections can consume provider quota. Compare the same recording with the variable unset and count connections, failed turns and time to first audible speech. Unset it and restart the node to restore normal setup on demand.
+
 ## Before running
 
 Run from the repository root with the pinned dependencies and Playwright Chromium installed. Export these settings in the process that runs Playwright.

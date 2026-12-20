@@ -26,9 +26,10 @@ import {
   recognizerRetry,
 } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { describeRecognition, recognitionWiring } from "../src/bootstrap/voice-bootstrap.ts";
+import { createReplyReader } from "../src/live-reply-reader.ts";
 import type { NodeServices } from "../src/services.ts";
 import { type VoiceGateway, type VoiceGatewayOptions, attachVoiceGateway } from "../src/voice-session.ts";
 
@@ -371,6 +372,118 @@ describe("a microphone turn on the same socket as the spoken answer", () => {
     });
     return { socket, live };
   }
+
+  describe("preparing a single-use reply reader", () => {
+    const frame = (data: string) => ({ serverContent: {
+      modelTurn: { parts: [{ inlineData: { data, mimeType: "audio/pcm;rate=24000" } }] },
+    } });
+    function setup(first = liveWithSocket()) {
+      const next = liveWithSocket();
+      const audio: number[][] = [];
+      const outcomes: string[] = [];
+      let opened = 0;
+      const reader = createReplyReader({
+        create: () => opened++ === 0 ? first.live : next.live,
+        sessionId: "voice-1", tokenProvider: async () => TOKEN, timeoutMs: 30_000,
+        play: (pcm) => audio.push([...pcm]), settled: (outcome) => outcomes.push(outcome),
+      });
+      return { reader, first, next, audio, outcomes, count: () => opened };
+    }
+
+    it.each(["connecting", "ready"])("claims a %s reader for exactly one approved reply", async (state) => {
+      const { reader, first, next, audio, outcomes, count } = setup();
+      reader.prepare();
+      reader.prepare();
+      expect(reader.busy()).toBe(false);
+      if (state === "ready") {
+        await until(() => first.live.state === "listening");
+        expect(first.socket.sent).toHaveLength(1);
+        expect(first.socket.sent[0]).toContain('"setup"');
+      }
+      reader.read("First answer.");
+      expect(reader.busy()).toBe(true);
+      reader.prepare();
+      reader.read("Unexpected second text.");
+      await reader.discardPreparation();
+      await until(() => first.live.pendingOutput === "speech");
+      expect(count()).toBe(1);
+      expect(first.socket.sent.filter((line) => line.includes('"clientContent"'))).toEqual([expect.stringContaining("First answer.")]);
+      first.socket.deliver(frame("AQI="));
+      first.socket.deliver({ serverContent: { turnComplete: true } });
+      expect(reader.busy()).toBe(false);
+      expect(first.live.state).toBe("ended");
+      reader.read("Next answer.");
+      await until(() => next.live.pendingOutput === "speech");
+      first.socket.deliver(frame("AwQ="));
+      next.socket.deliver(frame("BQY="));
+      next.socket.drop(1011, "lost after submission");
+      expect(count()).toBe(2);
+      expect(audio).toEqual([[1, 2], [5, 6]]);
+      expect(outcomes).toEqual(["completed", "failed"]);
+    });
+
+    it.each(["discard", "stop", "lost", "unsolicited audio"])("silently discards an unused reader on %s", async (event) => {
+      const { reader, first, next, audio, outcomes } = setup();
+      reader.prepare();
+      if (event === "discard") await reader.discardPreparation();
+      else if (event === "stop") await reader.stop();
+      else {
+        await until(() => first.live.state === "listening");
+        if (event === "lost") first.socket.drop(1011, "setup lost");
+        else first.socket.deliver(frame("AQI="));
+      }
+      expect(first.live.state).toBe(event === "lost" ? "failed" : "ended");
+      reader.read("Fresh answer.");
+      await until(() => next.live.pendingOutput === "speech");
+      expect(first.socket.sent.some((line) => line.includes('"clientContent"'))).toBe(false);
+      expect(next.socket.sent.at(-1)).toContain("Fresh answer.");
+      await reader.stop();
+      expect(audio).toEqual([]);
+      expect(outcomes).toEqual([]);
+    });
+
+    it.each(["connecting", "listening"])("expires an unused %s reader after five seconds despite repeated preparation", async (state) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const socket = new TranscribeSocket();
+      const { reader, first, outcomes, count } = setup(state === "connecting"
+        ? { live: new GeminiLiveAdapter({ createSocket: () => socket }), socket }
+        : undefined);
+      try {
+        reader.prepare();
+        await vi.advanceTimersByTimeAsync(4_900);
+        expect(first.live.state).toBe(state);
+        reader.prepare();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(first.live.state).toBe("ended");
+        expect(count()).toBe(1);
+        expect(outcomes).toEqual([]);
+      } finally {
+        await reader.stop();
+        vi.useRealTimers();
+      }
+    });
+
+    it("uses dedicated interim words only to prepare, then reads the answer to the corrected final", async () => {
+      const input = liveWithSocket();
+      const output = liveWithSocket();
+      const agent = recordingAgent();
+      const recognizer = new FakeRecognizer();
+      const client = await open({
+        prepareReply: true, createRecognizer: () => recognizer, createReader: () => output.live, answer: agent.answer,
+      }, input.live);
+      recognizer.emit("voice-1:s0", "Draft request", false);
+      await until(() => output.live.state === "listening");
+      expect(output.socket.sent).toHaveLength(1);
+      expect(output.socket.sent[0]).toContain('"setup"');
+      expect(agent.asked).toEqual([]);
+      recognizer.emit("voice-1:s0", "Corrected request", true);
+      await until(() => output.live.pendingOutput === "speech");
+      expect(agent.asked).toEqual(["Corrected request"]);
+      expect(output.socket.sent.at(-1)).toContain("ok 1");
+      client.send({ type: "end" });
+      await client.waitFor((m) => m["type"] === "ended", "end");
+    });
+  });
 
   it("keeps an oversized photo correction from becoming a truncated undo", async () => {
     const { live, socket } = liveWithSocket();

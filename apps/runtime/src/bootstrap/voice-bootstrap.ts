@@ -191,6 +191,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     credential,
     ...(scripted === undefined ? {} : { createAdapter: () => scripted.createAdapter() }),
     ...(voiceModel === undefined ? {} : { model: voiceModel }),
+    prepareReply: deps.env.CC_VOICE_PREPARE_REPLY === "1",
     ...(voiceLiveUtterance === undefined ? {} : { voiceLiveUtterance }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
