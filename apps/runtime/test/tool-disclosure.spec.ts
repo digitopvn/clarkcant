@@ -733,6 +733,8 @@ describe("the model turn applies the plan through the adapter", () => {
       "Sửa lỗi trong dự án Pine hoặc Cedar", "Edit the file in the local repo",
       "Find the project and fix the bug in the repo", "Locate Pine and fix the bug in the repo",
       "Sửa dự án Pine rồi sửa lỗi trong repo", "Fix a bug in the repo ./tools",
+      "Tomorrow fix the bug in the repo.", "In a couple of minutes fix the bug in the repo.",
+      "Ngày mai sửa lỗi trong repo.", "Fix the bug tomorrow in the repo.", "Sửa lỗi sau khi ăn trong repo",
     ]) expect(localProjectRequest(text), text).toBe("lookup");
 
     expect(localProjectRequest("In ten minutes fix the bug in the repo.")).toBe("timer");
