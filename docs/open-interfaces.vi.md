@@ -519,7 +519,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Trên route `/messages` thường, một tin nhắn tới khi có lượt đang trả lời được quyết định ngay tại đó: nhập (steer) vào lượt
   đang chạy, ngắt lượt đó, hoặc chạy nền. `references` của nó được kiểm tra trước quyết định đó, nên một tham chiếu
   không còn dùng được bị từ chối với `400 REFERENCE_NOT_AVAILABLE` và lượt đang chạy được giữ nguyên. Một tin nhắn có
-  nguồn khác hoặc tin nhắn gõ khi đang nói sẽ không nhập vào lượt đang chạy. Tin nhắn có tệp đính kèm và yêu cầu
+  nguồn khác hoặc tin nhắn gõ khi đang nói sẽ không nhập vào lượt đang chạy.
+  Nếu lượt ban đầu kết thúc hoặc bị thay thế trong lúc chọn cách xử lý hay đang chờ kết quả nhập tin bị từ chối,
+  máy chủ bỏ qua tin nhắn và trả về `409 TURN_FAILED`. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.
+  Tin nhắn có tệp đính kèm và yêu cầu
   chụp trang web của dự án đã lập chỉ mục cần được lưu riêng. Cả hai đều không thể nhập vào lượt đang chạy hoặc
   chuyển sang chạy nền. Nếu bộ quyết định chọn cách xử lý không dùng được, tin nhắn sẽ chờ đến lượt riêng
   và giữ nguyên nguồn gốc cùng các tệp đính kèm. Bạn có thể bấm Dừng trong lúc chờ. Lượt đang chạy chỉ bị ngắt khi bộ quyết định chọn ngắt, khi tin nhắn mới có tham chiếu,

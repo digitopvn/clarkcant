@@ -231,6 +231,8 @@ export interface NodeServices {
      * Absent, `running()` stands in.
      */
     answering?(): string[];
+    /** Whether the exact answer observed before an asynchronous decision is still running. */
+    watchAnswer?(conversationId: string): () => boolean;
     interrupt(conversationId: string): boolean;
     /** Answers false, without adding it, when the message's origin differs from the running turn's (absent is the person). */
     steer(conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean>;

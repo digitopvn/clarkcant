@@ -224,6 +224,8 @@ export interface ModelTurn {
    * after the setup, so a quick second message never stops the first.
    */
   answering: () => string[];
+  /** Capture one running answer across an asynchronous routing decision, even if Pi reuses the session. */
+  watchAnswer: (conversationId: string) => () => boolean;
   /** Stops the running turn for a conversation, answering whether there was one. */
   interrupt: (conversationId: string) => boolean;
   /**
@@ -2366,8 +2368,9 @@ export async function createModelTurn(options: {
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
     if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
+    const run = turn.ended;
     if (turn.preparing) await turn.preparing;
-    if (!turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.projectLookups.lookupOnly) return false;
+    if (turn.ended !== run || !turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.projectLookups.lookupOnly) return false;
     // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
     // preparation, which is when the turn's channel is set.
     if (turn.channel === "voice") return false;
@@ -3066,6 +3069,13 @@ export async function createModelTurn(options: {
 
     /** The conversations whose turn is answering; a setup alone is not one. */
     answering: (): string[] => [...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
+
+    watchAnswer: (conversationId) => {
+      // A claim replaces the completion promise even when it keeps the same Turn and Pi session.
+      const turn = turns.get(conversationId);
+      const run = turn?.ended;
+      return () => !!turn && turns.get(conversationId) === turn && turn.inFlight && !turn.stopped && turn.ended === run;
+    },
 
     /**
      * Stops the running turn for a conversation, answering whether there was one.
