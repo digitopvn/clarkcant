@@ -802,6 +802,18 @@ export class RealPiAdapter implements PiAdapter {
       );
     }
 
+    // Pi applies this selection to built-ins and custom tools alike. Never let an identifier
+    // turn into a pattern or a modifier of the profile's default tool set.
+    const tools = [...builtinTools, ...customTools.map((tool) => tool.name)];
+    if (tools.some((name) => name.startsWith("+") || name.startsWith("-") || name.includes("*"))) {
+      throw new Error("A worker requires literal tool names, without Pi modifiers or wildcards.");
+    }
+    // A non-empty Pi allowlist without an MCP server tool leaves ambient MCP tools registered
+    // for nested calls. Exclude them explicitly, preserving any individually selected resources.
+    const excludeTools = tools.some((name) => name.startsWith("mcp__"))
+      ? []
+      : ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+          .filter((name) => !tools.includes(name));
     const thinkingLevel = brief.thinkingLevel ?? this.#options.model?.thinkingLevel;
     const { session } = await sdk.createAgentSession({
       cwd: this.#options.cwd,
@@ -819,19 +831,8 @@ export class RealPiAdapter implements PiAdapter {
           ? sdk.SessionManager.inMemory(this.#options.cwd)
           : sdk.SessionManager.create(this.#options.cwd, this.#options.sessionDir),
       resourceLoader: loader,
-      /*
-       * A custom tool has to be named in `tools` as well as supplied in `customTools`. The
-       * allowlist is consulted by name, and it refuses anything it does not list — so a tool that
-       * is registered but not listed is invisible, and an empty allowlist refuses every tool there
-       * is. That combination is what made a model answer with invented tool syntax: it was told it
-       * had no tools and asked to use one.
-       *
-       * The concatenation is load-bearing and must not be simplified into `builtinTools` alone: the SDK's
-       * `tools` option is one allowlist gating built-in, extension and custom tools alike, so a confined
-       * session passing `builtinTools: []` would drop its own scoped tools with the SDK's — the spike's case D.
-       * Only this line keeps the four `clarkcant_*` tools reachable while the built-ins stay out.
-       */
-      tools: [...builtinTools, ...customTools.map((tool) => tool.name)],
+      tools,
+      excludeTools,
       customTools: customTools.map((tool) => toSdkTool(sdk, guardToolResult(tool, brief.toolResultGuard))),
     });
 

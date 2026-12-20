@@ -1,11 +1,12 @@
 import { join } from "node:path";
-import { RealPiAdapter, type RealPiAdapterOptions } from "../src/index.ts";
+import { RealPiAdapter, type RealPiAdapterOptions, type ToolDefinition } from "../src/index.ts";
+import { toSdkTool } from "../src/real.ts";
 
 /**
  * Run Pi's real prompt hooks after the worker narrows its tools, without contacting a provider.
  * The last inline extension sees the prompt as rendered by the installed SDK.
  */
-export async function inspectWorkerPrompt(cwd: string, agentDir: string) {
+export async function inspectWorkerPrompt(cwd: string, agentDir: string, extensionTools: ToolDefinition[] = []) {
   const sdk: NonNullable<RealPiAdapterOptions["sdk"]> = await import("@earendil-works/pi-coding-agent");
   const modelRuntime = await sdk.ModelRuntime.create({
     authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false,
@@ -22,7 +23,10 @@ export async function inspectWorkerPrompt(cwd: string, agentDir: string) {
             ...options,
             extensionFactories: [
               ...(options.extensionFactories ?? []),
-              (api) => { api.on("before_agent_start", (event) => { prompt = event.systemPrompt; }); },
+              (api) => {
+                for (const tool of extensionTools) api.registerTool({ ...toSdkTool(sdk, tool), exposure: "deferred" });
+                api.on("before_agent_start", (event) => { prompt = event.systemPrompt; });
+              },
             ],
           });
         }
@@ -86,6 +90,8 @@ export async function inspectWorkerPrompt(cwd: string, agentDir: string) {
         autoCompact: session.settingsManager.getCompactionEnabled(),
         cwd: session.sessionManager.getCwd(),
         tools: session.getActiveToolNames(),
+        registered: session.getAllTools().map(({ name }) => name),
+        callable: session.getCallableToolNames(),
         skills: session.resourceLoader.getSkills().skills,
         templates: session.resourceLoader.getPrompts().prompts,
       };

@@ -931,6 +931,37 @@ describe("a brief confined to its approved project roots", () => {
     expect(sdk.sessions[0]?.tools).toEqual([]);
   });
 
+  it.each([{ approved: [] }, { approved: ["mcp__selected__lookup"] }, { approved: ["read_mcp_resource"] }])(
+    "keeps extension MCP tools outside a confined worker's explicit list $approved",
+    async ({ approved }) => {
+      const outside = ["mcp__extra__lookup", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+        .filter((name) => !approved.includes(name));
+      const worker = await inspectWorkerPrompt(root, mkdtempSync(join(base, "agent-")), outside.map(scoped));
+      const brief = confinedBrief();
+      const handle = await worker.adapter.createWorkerSession({
+        ...brief,
+        customTools: [...(brief.customTools ?? []), ...approved.map(scoped)],
+        toolResultGuard: () => ({ withheld: false }),
+      });
+      try {
+        const view = await worker.inspect("inspect");
+        const allowed = [...SCOPED_FS_TOOL_NAMES, ...approved].sort();
+        expect(view.registered.sort()).toEqual(allowed);
+        expect(view.callable.sort()).toEqual(allowed);
+        expect(view.tools.sort()).toEqual(allowed);
+      } finally {
+        await worker.adapter.dispose(handle.sessionId);
+      }
+    },
+  );
+
+  it.each(["+read", "-write", "mcp__extra__*"])("refuses Pi selection syntax in a literal tool name %s", async (name) => {
+    const adapter = adapterWith(stubSdk());
+    await expect(adapter.createWorkerSession({
+      goal: "use the named tool", projectRoots: [], allowedCapabilityRefs: [], customTools: [scoped(name)],
+    })).rejects.toThrow(/literal tool names/);
+  });
+
   const textOnlyPrompt =
     "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>";
 
