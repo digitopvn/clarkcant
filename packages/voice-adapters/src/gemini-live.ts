@@ -61,6 +61,8 @@ export interface LiveSocket {
 
 export type LiveSocketFactory = (url: string) => LiveSocket;
 
+type PendingSetup = { resolve: () => void; reject: (cause: Error) => void };
+
 export interface GeminiLiveOptions {
   /** Model id without the `models/` prefix. */
   model?: string;
@@ -157,8 +159,10 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   readonly #onInferredInputFinal: (() => void) | undefined;
 
   #socket: LiveSocket | undefined;
+  #drain: { deadline: number; timer: ReturnType<typeof setTimeout> } | undefined;
   #sessionId = "";
   #state: VoiceState = "idle";
+  #stateVersion = 0;
   #inputTooLong = false;
   #muted = false;
   #sequence = 0;
@@ -182,7 +186,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * Both halves are kept: a socket that errors or closes before setup completes has to fail the
    * caller rather than leaving `connect` awaiting a readiness that will never arrive.
    */
-  #pendingReady: { resolve: () => void; reject: (cause: Error) => void } | undefined;
+  #pendingReady: PendingSetup | undefined;
 
   constructor(options: GeminiLiveOptions = {}) {
     this.#model = options.model ?? DEFAULT_LIVE_MODEL;
@@ -244,34 +248,29 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       const pending = { resolve, reject };
       this.#pendingReady = pending;
       this.#setState("connecting");
-      void this.#open(input.tokenProvider).catch((cause) => {
+      void this.#open(pending, input.tokenProvider).catch(() => {
         if (this.#pendingReady !== pending) return;
-        this.#rejectPending(cause);
-        this.#setState("failed");
+        // The transport's error can include the credential-bearing URL.
+        this.#retire("failed", "live voice connection failed during setup");
       });
     });
   }
 
-  async #open(tokenProvider: () => Promise<string>): Promise<void> {
-    const pending = this.#pendingReady;
-    if (pending === undefined) return;
+  async #open(pending: PendingSetup, tokenProvider: () => Promise<string>): Promise<void> {
+    // A connecting listener may have already replaced this attempt.
+    if (this.#pendingReady !== pending) return;
     const credential = await tokenProvider();
     if (this.#pendingReady !== pending) return;
-    if (credential === "") throw new Error("no credential was provided for the live session");
+    if (credential === "") return this.#retire("failed", "no credential was provided for the live session");
 
     const socket = this.#createSocket(`${this.#endpoint}?key=${encodeURIComponent(credential)}`);
+    if (this.#pendingReady !== pending) return socket.close();
     this.#socket = socket;
     this.#wireSocket(socket);
   }
 
   async disconnect(): Promise<void> {
-    const socket = this.#socket;
-    this.#socket = undefined;
-    this.#rejectPending(new Error("the live session was disconnected before setup completed"));
-    if (socket !== undefined) {
-      socket.close();
-    }
-    if (this.#state !== "failed") this.#setState("ended");
+    this.#retire("ended", "the live session was disconnected before setup completed");
   }
 
   /**
@@ -282,7 +281,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * make the reply respond to speech from several seconds ago.
    */
   sendAudio(frame: Uint8Array): void {
-    const socket = this.#socket;
+    const socket = this.#activeSocket();
     if (socket === undefined || this.#state === "connecting" || this.#muted || frame.byteLength === 0) {
       this.#audioFramesDropped += 1;
       return;
@@ -303,7 +302,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * of model routing decisions (e.g., whether it calls control_app).
    */
   sendUserText(text: string): void {
-    const socket = this.#socket;
+    const socket = this.#activeSocket();
     if (socket === undefined || this.#state === "connecting" || text.trim() === "") return;
     socket.send(JSON.stringify(buildTextMessage(text)));
   }
@@ -321,7 +320,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * spoken by the session.
    */
   speak(text: string): void {
-    const socket = this.#socket;
+    const socket = this.#activeSocket();
     if (socket === undefined || this.#state === "connecting" || text.trim() === "") return;
     // Bidi accepts this as a user turn. Both current Live models sometimes answer the
     // supplied status instead of voicing it when the reading instruction is only in setup.
@@ -388,7 +387,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
 
     socket.onMessage((payload) => {
-      if (this.#socket !== socket) return;
+      if (this.#socket !== socket || !this.#activeSocket()) return;
       const events = parseServerMessage(payload);
       // The parser emits PCM before transcripts. Even when another socket owns
       // recognition, classify the whole Live frame before forwarding any PCM.
@@ -402,39 +401,57 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       }
     });
 
-    socket.onError((message) => {
+    socket.onError(() => {
       if (this.#socket !== socket) return;
-      this.#rejectPending(new Error(`live voice transport failed: ${message}`));
-      this.#setState("failed");
+      this.#retire("failed", "live voice transport failed");
     });
 
     socket.onClose((info) => {
       if (this.#socket !== socket) return;
       this.#socket = undefined;
-      if (this.#state !== "ended" && this.#state !== "failed") {
-        // An unexpected close is a failure, not an ending. Reporting it as "ended" would make a
-        // dropped connection look like a session the user finished.
-        this.#rejectPending(
-          new Error(`live voice socket closed unexpectedly (${info.code}${info.reason === "" ? "" : `: ${info.reason}`})`),
-        );
-        this.#setState("failed");
-      }
+      this.#retire("failed", `live voice socket closed unexpectedly (${info.code})`);
     });
   }
 
-  #rejectPending(cause: Error): void {
-    const pending = this.#pendingReady;
-    // Only meaningful while `connect` is still awaiting; after setup there is nothing pending to
-    // fail, and the state listeners report the failure instead.
-    if (pending === undefined) return;
-    this.#pendingReady = undefined;
-    pending.reject(cause);
+  // Detach before closing. Late frames must never complete an unfinished command,
+  // even if the transport reports an error without delivering a close event.
+  #retire(state: "failed" | "ended", reason: string): void {
     const socket = this.#socket;
     this.#socket = undefined;
+    clearTimeout(this.#drain?.timer);
+    this.#drain = undefined;
+    this.#pendingReady?.reject(new Error(reason));
+    this.#pendingReady = undefined;
+    this.#microphoneTurn = false;
+    this.#speechRequested = false;
+    this.#fragmentCounts.clear();
     socket?.close();
+    if (this.#state !== "failed") this.#setState(state);
+  }
+
+  #activeSocket(): LiveSocket | undefined {
+    // Input or a final can arrive before an overdue timer runs on a busy event loop.
+    if (this.#drain && performance.now() >= this.#drain.deadline) {
+      this.#retire("failed", "the live voice connection expired");
+    }
+    return this.#socket;
+  }
+
+  #drainUntilClose(timeLeftMs: number): void {
+    const deadline = performance.now() + timeLeftMs;
+    if (this.#drain && this.#drain.deadline <= deadline) return;
+    if (!timeLeftMs) return this.#retire("failed", "the live voice connection expired");
+    clearTimeout(this.#drain?.timer);
+    const timer = setTimeout(() => {
+      if (this.#drain?.timer === timer) this.#retire("failed", "the live voice connection expired");
+    }, timeLeftMs);
+    timer.unref?.();
+    this.#drain = { deadline, timer };
   }
 
   #apply(event: LiveEvent): void {
+    // A listener can synchronously end the reading or open another session.
+    const socket = this.#socket;
     switch (event.kind) {
       case "ready": {
         const pending = this.#pendingReady;
@@ -454,7 +471,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         for (const listener of this.#audioListeners) listener(event.pcm16);
         // The first audio of a turn is what "speaking" means; there is no separate server signal
         // for it, and inferring it from anything else would be guessing.
-        if (this.#state !== "speaking") this.#setState("speaking");
+        if (this.#socket === socket && this.#state !== "speaking") this.#setState("speaking");
         return;
       }
       case "transcript": {
@@ -463,8 +480,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         if (event.role === "user" && event.text.length > 8000) {
           // Clipping here would turn a prefix into a complete instruction on the next close.
           this.#inputTooLong = true;
-          this.#setState("failed");
-          void this.disconnect();
+          this.#retire("failed", "the live voice input was too long");
           return;
         }
         this.#emitFragment(event.role, event.text, event.final);
@@ -473,21 +489,23 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       case "turnComplete": {
         // Completion of the interrupted output says nothing about the person still speaking.
         this.#closeUtterance("assistant");
+        if (this.#socket !== socket) return;
         if (this.#interrupted) {
           this.#interrupted = false;
           return;
         }
         this.#closeUtterance("user");
-        this.#finishOutput();
+        if (this.#socket === socket) this.#finishOutput();
         return;
       }
       case "interrupted": {
         // Playback can still be draining even if the provider is already listening.
         this.#speechRequested = false;
         for (const listener of this.#interruptionListeners) listener();
+        if (this.#socket !== socket) return;
         this.#interrupted = true;
         this.#closeUtterance("assistant");
-        this.#setState("listening");
+        if (this.#socket === socket) this.#setState("listening");
         return;
       }
       case "waitingForInput": {
@@ -495,9 +513,14 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
         if (this.#state !== "speaking") this.#setState("listening");
         return;
       }
+      case "goAway": {
+        // Keep listening through the grace window. Neither a timer nor a provider
+        // resumption handle can prove where an interrupted correction ended.
+        this.#drainUntilClose(event.timeLeftMs);
+        return;
+      }
       case "providerError": {
-        this.#rejectPending(new Error("the live voice provider refused setup"));
-        this.#setState("failed");
+        this.#retire("failed", "the live voice provider refused setup");
         return;
       }
       case "unrecognised": {
@@ -527,7 +550,12 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #setState(next: VoiceState, repeat = false): void {
     if (this.#state === next && !repeat) return;
     this.#state = next;
-    for (const listener of this.#stateListeners) listener(next);
+    // A listener can start a new connection that returns to the very same state.
+    const version = ++this.#stateVersion;
+    for (const listener of this.#stateListeners) {
+      if (this.#stateVersion !== version) break;
+      listener(next);
+    }
   }
 
   #utteranceId(role: VoiceRole): string {

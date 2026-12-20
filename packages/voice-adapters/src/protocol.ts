@@ -56,6 +56,7 @@ export type LiveEvent =
   | { kind: "turnComplete" }
   | { kind: "interrupted" }
   | { kind: "waitingForInput" }
+  | { kind: "goAway"; timeLeftMs: number }
   | { kind: "providerError"; message: string }
   | { kind: "unrecognised"; keys: string[] };
 
@@ -175,6 +176,16 @@ export function parseVoiceActivity(value: unknown): VoiceActivity {
   return { kind: type === "ACTIVITY_START" ? "start" : "end", sample };
 }
 
+/** Bidi GoAway.timeLeft is a protobuf duration. An overflowing Node timer would fire after 1 ms. */
+function goAwayDelay(value: unknown): number | undefined {
+  const timeLeft = asString(asRecord(value)?.["timeLeft"]);
+  const duration = /^(\d{1,7})(?:\.(\d{1,9}))?s$/u.exec(timeLeft ?? "");
+  if (!duration) return undefined;
+  const nanos = Number((duration[2] ?? "").padEnd(9, "0"));
+  const ms = Number(duration[1]) * 1000 + Math.ceil(nanos / 1e6);
+  return ms <= 2_147_483_647 ? ms : undefined;
+}
+
 /**
  * Turn one raw provider frame into zero or more normalised events.
  *
@@ -203,6 +214,11 @@ export function parseServerMessage(raw: string): LiveEvent[] {
     if (server["interrupted"] === true) events.push({ kind: "interrupted" });
     if (server["waitingForInput"] === true) events.push({ kind: "waitingForInput" });
     if (server["turnComplete"] === true) events.push({ kind: "turnComplete" });
+  }
+  // A notice does not end a turn. Preserve any real final or PCM in the same frame.
+  if (frame["goAway"] !== undefined) {
+    const timeLeftMs = goAwayDelay(frame["goAway"]);
+    if (timeLeftMs !== undefined) events.push({ kind: "goAway", timeLeftMs });
   }
 
   if (events.length === 0) {

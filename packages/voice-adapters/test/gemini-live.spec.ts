@@ -1,5 +1,5 @@
 import { assembleUtterance, type VoiceState, type VoiceTranscriptFragment } from "@clarkcant/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GeminiLiveAdapter, type GeminiLiveOptions, type LiveSocket } from "../src/gemini-live.ts";
 import type { VoiceActivity } from "../src/index.ts";
@@ -145,6 +145,82 @@ describe("the setup message", () => {
 });
 
 describe("the credential", () => {
+  it("only opens the replacement when a connecting listener starts a new session", async () => {
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const requested: string[] = [];
+    const states: VoiceState[] = [];
+    const sockets: FakeSocket[] = [];
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    let replacing = false;
+    let replacement!: Promise<void>;
+    adapter.onStateChange((state) => {
+      if (state !== "connecting" || replacing) return;
+      replacing = true;
+      void adapter.disconnect();
+      replacement = adapter.connect({ sessionId: "second", tokenProvider: () => {
+        requested.push("second");
+        return credential;
+      } });
+    });
+    adapter.onStateChange((state) => states.push(state));
+    const original = adapter.connect({ sessionId: "first", tokenProvider: async () => {
+      requested.push("first");
+      return "obsolete";
+    } });
+    await expect(original).rejects.toThrow(/disconnect/);
+    const before = sockets.length;
+    supply(CREDENTIAL);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect({ requested, states, before, total: sockets.length }).toEqual({
+      requested: ["second"], states: ["idle", "ended", "connecting"], before: 0, total: 1,
+    });
+    sockets[0]!.open();
+    sockets[0]!.deliver({ setupComplete: {} });
+    await replacement;
+    expect(states).toEqual(["idle", "ended", "connecting", "listening"]);
+    await adapter.disconnect();
+  });
+
+  it("closes a socket replaced during construction before it can complete another session", async () => {
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const sockets: FakeSocket[] = [];
+    let replacement!: Promise<void>;
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        if (sockets.length === 1) {
+          void adapter.disconnect();
+          replacement = adapter.connect({ sessionId: "second", tokenProvider: () => credential });
+        }
+        return socket;
+      },
+    });
+    const original = adapter.connect({ sessionId: "first", tokenProvider: async () => "obsolete" });
+    await expect(original).rejects.toThrow(/disconnect/);
+    const old = sockets[0]!;
+    old.open();
+    old.deliver({ setupComplete: {} });
+    expect({ closed: old.closed, sent: old.sent.length, state: adapter.state }).toEqual({
+      closed: true, sent: 0, state: "connecting",
+    });
+    supply(CREDENTIAL);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    sockets[1]!.open();
+    sockets[1]!.deliver({ setupComplete: {} });
+    await replacement;
+    expect(adapter.state).toBe("listening");
+    await adapter.disconnect();
+  });
+
   it("disconnects while the credential is pending and never opens a socket with the late result", async () => {
     let supply!: (value: string) => void;
     const credential = new Promise<string>((resolve) => { supply = resolve; });
@@ -392,6 +468,161 @@ describe("state", () => {
   });
 });
 
+describe("Live connection retirement", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(["gemini-live-1", "gemini-4-live"])("keeps a correction on the original socket until GoAway expires (%s)", async (model) => {
+    const { adapter, socket, connected } = await begin({ model });
+    const fragments: VoiceTranscriptFragment[] = [];
+    const states: VoiceState[] = [];
+    adapter.onStateChange((state) => states.push(state));
+    adapter.onTranscript((part) => fragments.push(part));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ serverContent: { inputTranscription: { text: "main" } } });
+    socket.deliver({ goAway: { timeLeft: "1.250s" }, sessionResumptionUpdate: { resumable: true, newHandle: "private" } });
+    vi.advanceTimersByTime(1249);
+    expect(adapter.state).toBe("listening");
+    expect(adapter.pendingOutput).toBe("microphone");
+    expect(fragments.map((part) => part.isFinal)).toEqual([false]);
+    adapter.sendAudio(Uint8Array.of(1, 2));
+    socket.deliver({ serverContent: { inputTranscription: { text: " actually dev", finished: true }, turnComplete: true } });
+    expect(assembleUtterance(fragments).text).toBe("main actually dev");
+    expect(socket.sentObjects()).toEqual([buildSetupMessage({ model }), buildAudioMessage(Uint8Array.of(1, 2))]);
+    vi.advanceTimersByTime(1);
+    expect(states).toEqual(["connecting", "listening", "listening", "failed"]);
+    expect(socket.closed).toBe(true);
+    expect(fragments.filter((part) => part.isFinal)).toHaveLength(1);
+  });
+
+  it("keeps requested PCM through the earliest GoAway deadline and never retries the reading", async () => {
+    const { adapter, socket, connected } = await begin();
+    const frames: number[][] = [];
+    adapter.onAudio((frame) => frames.push([...frame]));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    adapter.speak("Still working.");
+    const audio = (data: string) => ({ serverContent: { modelTurn: { parts: [{ inlineData: { data } }] } } });
+    socket.deliver(audio("AQI="));
+    socket.deliver({ goAway: { timeLeft: "180s" } });
+    vi.advanceTimersByTime(500);
+    socket.deliver({ goAway: { timeLeft: "1s" } });
+    vi.advanceTimersByTime(500);
+    for (const timeLeft of ["3s", "-2s", "0.0000000001s", "2147483.648s", "1e9s", 0, null]) {
+      socket.deliver({ goAway: { timeLeft } });
+    }
+    vi.advanceTimersByTime(499);
+    expect(adapter.state).toBe("speaking");
+    expect(vi.getTimerCount()).toBe(1);
+    socket.deliver(audio("AwQ="));
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(adapter.state).toBe("listening");
+    vi.advanceTimersByTime(1);
+    expect(adapter.state).toBe("failed");
+    socket.deliver(audio("BQY="));
+    expect(frames).toEqual([[1, 2], [3, 4]]);
+    expect(socket.sentObjects().filter((msg) => "clientContent" in msg)).toHaveLength(1);
+  });
+
+  it.each(["deadline", "late timer", "provider error", "transport error", "close"])("never commits a prefix or accepts a late final on %s", async (cause) => {
+    if (cause === "late timer") {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["performance"] });
+    }
+    const { adapter, socket, connected } = await begin();
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((part) => fragments.push(part));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ serverContent: { inputTranscription: { text: "approve" } }, goAway: { timeLeft: "2s" } });
+    if (cause === "deadline" || cause === "late timer") vi.advanceTimersByTime(2000);
+    if (cause === "provider error") socket.deliver({ error: { message: "unavailable" } });
+    if (cause === "transport error") socket.fail("unavailable");
+    if (cause === "close") socket.drop();
+    socket.deliver({ serverContent: { inputTranscription: { text: "yes", finished: true }, turnComplete: true } });
+    adapter.sendAudio(Uint8Array.of(1, 2));
+    adapter.speak("old reply");
+    adapter.sendUserText("old request");
+    expect(fragments.map((part) => [part.text, part.isFinal])).toEqual([["approve", false]]);
+    expect(adapter.state).toBe("failed");
+    expect(adapter.pendingOutput).toBeUndefined();
+    expect(socket.sentObjects()).toEqual([buildSetupMessage()]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["audio", "interruption", "final"])("respects a disconnect from a listener during %s delivery", async (event) => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ goAway: { timeLeft: "30s" } });
+    const stop = () => { void adapter.disconnect(); };
+    adapter.onAudio(stop);
+    adapter.onPlaybackInterrupted(stop);
+    adapter.onTranscript((part) => { if (part.isFinal) stop(); });
+    if (event === "audio") socket.deliver({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AQI=" } }] } } });
+    if (event === "interruption") socket.deliver({ serverContent: { interrupted: true } });
+    if (event === "final") socket.deliver({ serverContent: { inputTranscription: { text: "one" }, turnComplete: true } });
+    expect(adapter.state).toBe("ended");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("fences old deadlines, callbacks and uncommitted words across an explicit new connection", async () => {
+    const sockets: FakeSocket[] = [];
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        queueMicrotask(() => {
+          socket.open();
+          socket.deliver({ setupComplete: {} });
+        });
+        return socket;
+      },
+    });
+    const tokenProvider = async () => CREDENTIAL;
+    const fragments: VoiceTranscriptFragment[] = [];
+    adapter.onTranscript((part) => fragments.push(part));
+    await adapter.connect({ sessionId: "first", tokenProvider });
+    const old = sockets[0]!;
+    old.deliver({ serverContent: { inputTranscription: { text: "main" } }, goAway: { timeLeft: "1s" } });
+    expect(vi.getTimerCount()).toBe(1);
+    await adapter.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(adapter.state).toBe("ended");
+    await adapter.connect({ sessionId: "second", tokenProvider });
+    old.deliver({ goAway: { timeLeft: "0s" }, serverContent: { turnComplete: true } });
+    old.fail("late");
+    old.drop();
+    vi.advanceTimersByTime(2000);
+    expect(adapter.state).toBe("listening");
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.sentObjects()).toEqual([buildSetupMessage()]);
+    sockets[1]!.deliver({ serverContent: { inputTranscription: { text: "next", finished: true } } });
+    expect(fragments.filter((part) => part.isFinal)).toMatchObject([{ voiceSessionId: "second", text: "next" }]);
+    await adapter.disconnect();
+  });
+
+  it.each(["GoAway", "error", "close"])("rejects setup on %s without disclosing provider details", async (cause) => {
+    const { adapter, socket, connected } = await begin();
+    socket.open();
+    if (cause === "GoAway") socket.deliver({ goAway: { timeLeft: "0s" } });
+    if (cause === "error") socket.fail(CREDENTIAL);
+    if (cause === "close") socket.drop(1008, CREDENTIAL);
+    socket.deliver({ setupComplete: {} });
+    await expect(connected).rejects.not.toThrow(CREDENTIAL);
+    expect(adapter.state).toBe("failed");
+  });
+});
+
 describe("input voice activity", () => {
   it("delivers stream positions independently of a final transcript that precedes the end", async () => {
     const { adapter, socket, connected } = await begin();
@@ -612,6 +843,15 @@ describe("transcripts", () => {
 });
 
 describe("parsing", () => {
+  it("reports GoAway without exposing the resumption handle or discarding the other events", () => {
+    const events = parseServerMessage(JSON.stringify({
+      goAway: { timeLeft: "179.000000001s" },
+      sessionResumptionUpdate: { resumable: true, newHandle: "private" },
+      serverContent: { turnComplete: true },
+    }));
+    expect(events).toEqual([{ kind: "turnComplete" }, { kind: "goAway", timeLeftMs: 179_001 }]);
+  });
+
   it("reports an unparseable frame rather than dropping it", () => {
     expect(parseServerMessage("not json")).toEqual([{ kind: "unrecognised", keys: ["unparseable"] }]);
   });
