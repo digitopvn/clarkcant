@@ -1,4 +1,5 @@
 import { type ReactElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
 
@@ -234,6 +235,8 @@ export interface VoiceOverlayProps {
   startCollapsed?: boolean | undefined;
   /** Present while the native window is collapsed. Restoring it never reopens the voice socket. */
   onRestoreWindow?: (() => void) | undefined;
+  /** The Settings dialog can take the controls without taking ownership of the session. */
+  settingsHost?: HTMLDivElement | null;
   requires?: string;
   unblockedBy?: string;
   /**
@@ -277,6 +280,7 @@ export function VoiceOverlay({
   focusedInstanceId,
   startCollapsed = false,
   onRestoreWindow,
+  settingsHost,
   requires,
   unblockedBy,
   orbProfile,
@@ -310,6 +314,15 @@ export function VoiceOverlay({
       expandButton.current?.focus({ preventScroll: true });
     }
   }, [nativeCollapsed]);
+  const wasInSettings = useRef(false);
+  useEffect(() => {
+    // The portal replaced the original voice button. Restore focus after the modal's
+    // cleanup, unless another dialog took its place.
+    if (wasInSettings.current && !settingsHost && !document.activeElement?.closest('[aria-modal="true"]')) {
+      expandButton.current?.focus({ preventScroll: true });
+    }
+    wasInSettings.current = !!settingsHost;
+  }, [settingsHost]);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
@@ -562,6 +575,112 @@ export function VoiceOverlay({
     );
   }
 
+  const status = (
+    <div className="cc-voice-status">
+      <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
+      <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
+    </div>
+  );
+  const controls = (
+    <footer className="cc-voice-controls">
+      <button
+        type="button"
+        className="cc-voice-action"
+        data-voice-mute="true"
+        data-muted={muted ? "true" : "false"}
+        aria-label={muted ? t("voice.unmute") : t("voice.mute")}
+        onClick={toggleMute}
+        disabled={!live || state === "connecting"}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <rect x="9" y="2" width="6" height="13" rx="3" />
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+            {muted && <path d="M3 3l18 18" />}
+          </svg>
+        </span>
+        <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
+      </button>
+      {!nativeCollapsed && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-reply-sound="true"
+          aria-pressed={repliesMuted}
+          aria-label={t("voice.quietReplies")}
+          title={t("voice.quietReplies")}
+          disabled={!live || !soundReady}
+          onClick={toggleReplies}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 9h4l5-4v14l-5-4H3Z" />
+              <path d={repliesMuted ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
+            </svg>
+          </span>
+          <span className="cc-voice-action-text">{t("voice.quietReplies")}</span>
+        </button>
+      )}
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-minimize="true"
+          ref={expandButton}
+          aria-pressed={collapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
+          onClick={() => {
+            if (collapsed) reviewCovered.current = true;
+            setMinimized(!collapsed);
+            onRestoreWindow?.();
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
+          <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="cc-voice-action cc-voice-action-end"
+        data-voice-end="true"
+        ref={endButton}
+        autoFocus={!settingsHost && (!!selectedProject || (selectedFiles !== undefined && !picking))}
+        aria-label={t("voice.end")}
+        onClick={() => {
+          endSession();
+          onClose({ focusComposer: false });
+        }}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
+        <span className="cc-voice-action-text">{t("voice.end")}</span>
+      </button>
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-type-instead="true"
+          onClick={() => {
+            endSession();
+            onClose({ focusComposer: true });
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
+          <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
+        </button>
+      )}
+    </footer>
+  );
+  if (settingsHost) {
+    return createPortal(
+      <div role="group" aria-label={t("voice.dialogLabel")} data-voice-state={state}>
+        {status}
+        {controls}
+      </div>,
+      settingsHost,
+    );
+  }
+
   return (
     <div className="cc-voice-scrim" role="presentation" data-voice-collapsed={collapsed ? "true" : "false"}>
       <section
@@ -591,10 +710,7 @@ export function VoiceOverlay({
               </bdi>
             ) : <span>ClarkCant</span>}
           </div>
-          <div className="cc-voice-status">
-            <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
-            <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
-          </div>
+          {status}
         </header>
 
         <div className="cc-voice-body">
@@ -747,90 +863,7 @@ export function VoiceOverlay({
             nativeCollapsed={nativeCollapsed}
           />
         )}
-        <footer className="cc-voice-controls">
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-mute="true"
-            data-muted={muted ? "true" : "false"}
-            aria-label={muted ? t("voice.unmute") : t("voice.mute")}
-            onClick={toggleMute}
-            disabled={!live || state === "connecting"}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <rect x="9" y="2" width="6" height="13" rx="3" />
-                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
-                {muted && <path d="M3 3l18 18" />}
-              </svg>
-            </span>
-            <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
-          </button>
-          {!nativeCollapsed && (
-            <button
-              type="button"
-              className="cc-voice-action"
-              data-voice-reply-sound="true"
-              aria-pressed={repliesMuted}
-              aria-label={t("voice.quietReplies")}
-              title={t("voice.quietReplies")}
-              disabled={!live || !soundReady}
-              onClick={toggleReplies}
-            >
-              <span className="cc-voice-action-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 9h4l5-4v14l-5-4H3Z" />
-                  <path d={repliesMuted ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
-                </svg>
-              </span>
-              <span className="cc-voice-action-text">{t("voice.quietReplies")}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-minimize="true"
-            ref={expandButton}
-            aria-pressed={collapsed}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
-            onClick={() => {
-              if (collapsed) reviewCovered.current = true;
-              setMinimized(!collapsed);
-              onRestoreWindow?.();
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
-            <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action cc-voice-action-end"
-            data-voice-end="true"
-            ref={endButton}
-            autoFocus={!!selectedProject || (selectedFiles !== undefined && !picking)}
-            aria-label={t("voice.end")}
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: false });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
-            <span className="cc-voice-action-text">{t("voice.end")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-type-instead="true"
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: true });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
-            <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
-          </button>
-        </footer>
+        {controls}
       </section>
     </div>
   );

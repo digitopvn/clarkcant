@@ -128,6 +128,8 @@ export interface SettingsPanelProps {
    * theme in use, which is where "mở danh sách chủ đề" - typed, spoken or asked by the agent - has to arrive.
    */
   themeGalleryRequest?: number | undefined;
+  /** Keep local microphone controls reachable in the modal's own keyboard loop. */
+  voiceHostRef?: ((element: HTMLDivElement | null) => void) | undefined;
   /**
    * Opens the Widget Library. The settings panel closes itself first.
    *
@@ -153,6 +155,7 @@ export function SettingsPanel({
   onPolicyChange,
   openAt,
   themeGalleryRequest,
+  voiceHostRef,
   onOpenWidgetLibrary,
 }: SettingsPanelProps): ReactElement | null {
   const [facts, setFacts] = useState<NodeFacts | undefined>(undefined);
@@ -282,6 +285,7 @@ export function SettingsPanel({
       onClose={onClose}
       title={t("settings.title")}
       description={t("settings.description")}
+      actions={voiceHostRef && <div className="cc-settings-voice" ref={voiceHostRef} />}
       // Narrower than a decision dialog: see the note on the prop. 640 rather than 560 so the seven tab names fit
       // on one line in both languages; at 560 they wrapped to two lines each, which read as fourteen tabs.
       width="640px"

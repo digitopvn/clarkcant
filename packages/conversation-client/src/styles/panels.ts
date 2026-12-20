@@ -818,13 +818,28 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   [data-compact="true"] .cc-voice-scrim { position: fixed; inset: 0; border-radius: 0; background: var(--cc-bg, #0d1117); }
   /* Keep one mounted workspace. Hidden controls cannot receive Tab or a press through the Orb. */
   .cc-shell:has(> .cc-desktop-collapsed) > :not(.cc-desktop-collapsed, .cc-voice-scrim) { display: none; }
+  /* Expanding for a panel must not reveal the conversation or make the draft focusable. */
+  .cc-shell[data-settings-window] > :is(.cc-header, .cc-body, .cc-desktop-chrome) { display: none; }
   .cc-desktop-collapsed { position: fixed; inset: 0; display: grid; place-items: center; }
+  /* Without a restore button the only child is a refusal. Keep it above the live voice bar. */
+  .cc-desktop-collapsed:not(:has(button)) { display: contents; }
   .cc-desktop-collapsed:has(button) { -webkit-app-region: drag; }
   .cc-desktop-collapsed button {
     -webkit-app-region: no-drag; padding: 0; background: transparent; border: 0; border-radius: 50%;
     cursor: pointer; display: grid; place-items: center;
   }
   .cc-desktop-collapsed button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
+  .cc-desktop-collapsed [data-desktop-settings] {
+    position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px;
+    color: var(--cc-text); background: var(--cc-elevated); border: 1px solid var(--cc-border);
+  }
+  .cc-desktop-collapsed [data-desktop-settings]:hover { color: var(--cc-accent); }
+  .cc-settings-voice { width: 100%; }
+  .cc-settings-voice [data-voice-state] {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); flex-wrap: wrap;
+  }
+  .cc-settings-voice .cc-voice-controls { gap: var(--cc-space-sm); padding: 0; }
+  .cc-settings-voice .cc-voice-action-icon { width: 40px; height: 40px; }
   .cc-desktop-collapsed [role="alert"] {
     -webkit-app-region: no-drag; position: fixed; inset: 0 0 auto; z-index: 67; max-height: 45vh; overflow: auto;
     background: var(--cc-canvas); color: var(--cc-warning); font-size: 11px; line-height: 1.1; overflow-wrap: anywhere;

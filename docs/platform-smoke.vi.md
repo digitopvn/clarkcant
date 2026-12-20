@@ -149,6 +149,17 @@ vị trí hay ghim chưa hề xảy ra.
 
 Thử cửa sổ thật với một bản nháp có tệp đính kèm. Khi chưa mở phiên thoại, chọn **Thu nhỏ về Orb** trên thanh tiêu đề. Trong bản dựng hỗ trợ chọn chế độ cửa sổ theo tên, cuộc trò chuyện vẫn được giữ và Orb trở thành nút mở lại. Nhấn phím cách hoặc Enter hay chạm vào Orb. Kiểm tra đúng cuộc trò chuyện, bản nháp, tệp đính kèm và con trỏ trong ô soạn tin. Việc đổi kích thước không được yêu cầu quyền micro. Thử lại khi đang nói và dùng nút trên thanh thoại thu gọn để trở về mà không mở phiên mới. Bản ứng dụng cũ có thể chỉ hỗ trợ thanh thu gọn.
 
+Trong bản có nút **Cài đặt** trên Orb, nhấn Tab từ nút mở lại rồi nhấn Enter. Kiểm tra cửa sổ
+đủ rộng để thao tác trong Cài đặt và ô soạn tin không cản trở. Nhấn Escape để quay lại Orb.
+Tiêu điểm phải trở về nút Cài đặt và micro vẫn tắt. Khi phiên thoại đang chạy trên Orb hoặc
+thanh thu gọn, nói “Mở Settings”. Kiểm tra vẫn dùng được nút micro và nút Kết thúc. Thử đóng
+Cài đặt khi phiên thoại còn chạy, rồi thử kết thúc phiên trước khi đóng. Ở lần sau, Orb phải
+giữ im lặng. Nếu hệ điều hành từ chối mở rộng cửa sổ, kiểm tra lý do hiển thị và các nút còn
+dùng được. Nếu người dùng đã đổi chế độ cửa sổ, ưu tiên lựa chọn mới nhất.
+Thử cả trường hợp kích thước cửa sổ đã lưu quá nhỏ. Nếu cửa sổ khôi phục rộng dưới 320 hoặc
+cao dưới 360 điểm ảnh, kiểm tra lời giải thích và các nút ban đầu. Mở rộng, kéo cửa sổ lớn
+hơn rồi mở lại Cài đặt. Kiểm tra rằng tắt tiếng trả lời vẫn giữ nguyên trạng thái micro.
+
 So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. Trên Windows ở mức thu phóng 150%, Electron 44.3.0 có thể làm tròn kích thước lệch một điểm ảnh độc lập với thiết bị trong lần mở lại đầu tiên. Hãy kiểm tra riêng xem sai lệch có tích lũy hay không.
 
 Mỗi loại phiên Linux hiện được gì:

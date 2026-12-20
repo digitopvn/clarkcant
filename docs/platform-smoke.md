@@ -148,6 +148,17 @@ did not happen.
 
 Check the native window with a draft and an attached file. With voice closed, choose **Shrink to Orb** on the title bar. In builds with the named window modes, the conversation stays mounted and the Orb becomes the restore button. Press Space or Enter or activate the Orb by touch. Check that the same conversation, draft, attachment and composer focus return. Resizing must not request microphone access. Repeat with a running voice session and use its compact controls to return without opening another session. Older shells may offer the compact bar only.
 
+In builds with **Settings** on the Orb, press Tab from the restore button and press Enter.
+Check that Settings opens in a usable window while the composer stays out of the way. Press Escape.
+Verify that the window returns to the Orb and focus returns to Settings. No voice session should start.
+With voice already active in the Orb or compact bar, say “Open Settings”. Check that the microphone
+and End controls remain available. Try both dismissing Settings with voice still active and ending
+voice first. In the latter case the Orb should stay silent. If the window manager denies expansion,
+check for a visible reason and usable controls. A newer window action takes precedence over restoration.
+Also test a small remembered window. When the shell restores less than 320 pixels of width or
+360 of height, expect an explanation and a return to the original controls. Expand and resize
+the window, then reopen Settings. Check that muting replies leaves the microphone unchanged.
+
 Compare the actual restored bounds across several cycles. At 150% scale on Windows, Electron 44.3.0 can round a size by one device-independent pixel on the first restore. Check for cumulative movement separately.
 
 What each Linux session gets today:

@@ -24,7 +24,7 @@ import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
-import { ConversationHeader } from "./ConversationHeader.tsx";
+import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
 import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
@@ -380,6 +380,8 @@ export function Conversation({
   });
 
   const desktop = useDesktopWindow();
+  const orbSettings = useRef<HTMLButtonElement>(null);
+  const [settingsVoiceHost, setSettingsVoiceHost] = useState<HTMLDivElement | null>(null);
   const switchGuard = {
     busy,
     voiceOpen: voiceOpen || voiceOpening,
@@ -394,6 +396,9 @@ export function Conversation({
   );
   const appIntents = useAppIntentSurfaces({
     requestMode: desktop.ask,
+    currentMode: desktop.currentMode,
+    windowMode: desktop.mode,
+    fullScreen: desktop.fullScreen,
     t: localeState.t,
     client,
     conversationId,
@@ -552,12 +557,18 @@ export function Conversation({
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
   const wasCollapsed = useRef(false);
+  const wasDesktopSettings = useRef(false);
   useLayoutEffect(() => {
-    if (wasCollapsed.current && !desktop.collapsed && !voiceOpen) {
-      composerInput.current?.focus({ preventScroll: true });
+    // Returning from Settings remounts the Orb buttons, so the modal's saved opener is gone.
+    if (!appIntents.desktopSettings && !voiceOpen) {
+      if (wasDesktopSettings.current && desktop.mode === "orb") orbSettings.current?.focus({ preventScroll: true });
+      if ((wasCollapsed.current || wasDesktopSettings.current) && !desktop.collapsed) {
+        composerInput.current?.focus({ preventScroll: true });
+      }
     }
     wasCollapsed.current = desktop.collapsed;
-  }, [desktop.collapsed, voiceOpen]);
+    wasDesktopSettings.current = appIntents.desktopSettings;
+  }, [appIntents.desktopSettings, desktop.collapsed, desktop.mode, voiceOpen]);
   const windowMode = windowModeFrom({
     desktopMode: desktop.mode,
     compactSurface,
@@ -603,6 +614,7 @@ export function Conversation({
       // mode means: while the microphone is open, the thing you talk to is not the text box.
       data-voice-open={voiceOpen ? "true" : "false"}
       data-compact={desktop.collapsed || compactSurface ? "true" : "false"}
+      data-settings-window={appIntents.desktopSettings || undefined}
       data-input-modality={modality}
       data-agent-state={agentState}
       data-window-mode={windowMode}
@@ -752,7 +764,13 @@ export function Conversation({
         The window's own chrome, when there is a window to be dragged and resized. It renders nothing in a
         browser, so this is one line rather than a branch around the whole conversation.
       */}
-      <DesktopControls windowState={desktop} voiceOpen={voiceOpen} orbProfile={orbProfile} />
+      <DesktopControls
+        windowState={desktop}
+        voiceOpen={voiceOpen}
+        orbProfile={orbProfile}
+        notice={appIntents.intentNotice}
+        settingsButton={<SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />}
+      />
       {/* The field parts around the ball, a little wider than it, so the glass never has dots showing through it. */}
       <DotGrid
         clearing={
@@ -817,6 +835,7 @@ export function Conversation({
 
       <SettingsPanel
         open={appIntents.uiCheckOpen}
+        voiceHostRef={voiceOpen && appIntents.desktopSettings ? setSettingsVoiceHost : undefined}
         {...(appIntents.settingsTab === undefined ? {} : { openAt: appIntents.settingsTab })}
         themeGalleryRequest={appIntents.themeGalleryRequest}
         onClose={() => appIntents.setUiCheckOpen(false)}
@@ -877,6 +896,7 @@ export function Conversation({
       {voiceOpen && (
         <VoiceOverlay
           client={client}
+          settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
@@ -896,6 +916,10 @@ export function Conversation({
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
+            if (settingsVoiceHost) {
+              settingsVoiceHost.closest(".cc-modal")?.querySelector<HTMLButtonElement>(".cc-modal-head button")?.focus();
+              return;
+            }
             if (desktop.collapsed && focusComposer) desktop.ask({ type: "expand" });
             if (focusComposer || selectedFiles || selectedProject) composerInput.current?.focus();
           }}

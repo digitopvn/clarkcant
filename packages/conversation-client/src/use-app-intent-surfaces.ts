@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { GatewayClient } from "./api.ts";
@@ -7,6 +7,7 @@ import {
   hasWindowControls,
   requestFullScreen,
   requestMinimize,
+  type WindowMode,
   type WindowModeAction,
   type WindowModeAnswer,
 } from "./desktop-compact.ts";
@@ -27,6 +28,9 @@ import { nodeViewRefusalText } from "./node-view-refusal.ts";
 
 /** The kinds whose outcome the model note beside the composer already shows, success or failure. */
 const MODEL_SWITCH_KINDS: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["model.cycle", "model.select"]);
+
+// Allow a narrow sheet, but leave room for its header, scrollable tabs and live voice controls.
+const SETTINGS_WINDOW_MINIMUM = { width: 320, height: 360 };
 
 /** The node's own reason when it gave one, the generic sentence otherwise. */
 function modelSwitchFailure(t: (key: MessageKey) => string, cause: unknown): string {
@@ -54,6 +58,8 @@ export interface NoticeUndo {
 
 export interface AppIntentSurfacesState {
   uiCheckOpen: boolean;
+  /** Settings borrowed the desktop window from the Orb or voice bar. */
+  desktopSettings: boolean;
   setUiCheckOpen: (open: boolean) => void;
   settingsTab: SettingsTab | undefined;
   /** Counts requests to open the list of themes; Settings lands on it with focus on the theme in use. */
@@ -106,6 +112,9 @@ export interface AppIntentSurfacesState {
 export interface AppIntentSurfacesDeps {
   /** Use the same read-back as the strip, including on shells that predate mode events. */
   requestMode: (action: WindowModeAction) => Promise<WindowModeAnswer>;
+  currentMode: RefObject<WindowMode | undefined>;
+  windowMode: WindowMode | undefined;
+  fullScreen: boolean;
   /**
    * The translator, passed rather than read via `useT()`: this hook runs in `Conversation`'s own
    * body, before its `<LocaleProvider>` mounts.
@@ -178,6 +187,9 @@ export interface AppIntentSurfacesDeps {
  */
 export function useAppIntentSurfaces({
   requestMode,
+  currentMode,
+  windowMode,
+  fullScreen,
   client,
   conversationId,
   replying = false,
@@ -200,6 +212,11 @@ export function useAppIntentSurfaces({
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
+  const [settingsWindow, setSettingsWindow] = useState<"opening" | "orb" | "compact" | "keep" | "closing">();
+  const expanding = useRef<{ origin: "orb" | "compact"; result: Promise<WindowModeAnswer> }>(undefined);
+  const returning = useRef<Promise<WindowModeAnswer>>(undefined);
+  const surfaceRequest = useRef(0);
+  const [pendingMode, setPendingMode] = useState<number>();
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [themeGalleryRequest, setThemeGalleryRequest] = useState(0);
   const [widgetLibrary, setWidgetLibrary] = useState<WidgetLibraryState>(CLOSED_LIBRARY);
@@ -217,20 +234,89 @@ export function useAppIntentSurfaces({
   const [liveRefresh, setLiveRefresh] = useState(0);
   const bumpLiveRefresh = useCallback(() => setLiveRefresh((count) => count + 1), []);
 
-  // Settings and the inbox are both modals, and modals do not nest: opening one closes the other.
-  const openSettings = useCallback((tab?: SettingsTab): void => {
+  // A resize can outlive the request for Settings. Only the latest surface may take focus.
+  const cancelPendingSettings = useCallback((next: "navigation" | "window" = "navigation") => {
+    const request = ++surfaceRequest.current;
+    // A newer destination (e.g. a notification) needs the window even if the old
+    // collapse is already on its way. An explicit mode request owns its own resize.
+    if (next === "navigation") {
+      void returning.current?.then(() => {
+        if (surfaceRequest.current === request && (currentMode.current === "orb" || currentMode.current === "compact")) {
+          void requestMode({ type: "expand" });
+        }
+      });
+    }
+    if (expanding.current) {
+      expanding.current = undefined;
+      setSettingsWindow(undefined);
+    }
+    return request;
+  }, [currentMode, requestMode]);
+
+  const openSettings = useCallback(async (tab?: SettingsTab): Promise<void> => {
+    const request = ++surfaceRequest.current;
+    const closing = returning.current;
+    if (closing) {
+      // The old normal read-back is provisional until the return to the Orb/bar settles.
+      await closing;
+      if (surfaceRequest.current !== request) throw new Error(t("intents.settingsSuperseded"));
+    }
+    const origin = expanding.current?.origin ?? currentMode.current;
+    if (origin === "orb" || origin === "compact") {
+      setSettingsWindow("opening");
+      // Further tab requests share the resize, but only the newest one may select a tab.
+      expanding.current ??= { origin, result: requestMode({ type: "expand" }) };
+      const result = await expanding.current.result;
+      if (surfaceRequest.current !== request) throw new Error(t("intents.settingsSuperseded"));
+      expanding.current = undefined;
+      if (!result.ok || result.mode !== "normal" || currentMode.current !== "normal") {
+        setSettingsWindow(undefined);
+        throw new Error(result.ok ? t("intents.settingsWindowUnavailable") : result.refused);
+      }
+      setSettingsWindow(origin);
+      // Normal mode restores the actual previous bounds, which may be as small as the Orb.
+      // With no panel opened the ordinary dismissal path returns to the original controls.
+      if (result.bounds.width < SETTINGS_WINDOW_MINIMUM.width || result.bounds.height < SETTINGS_WINDOW_MINIMUM.height) {
+        throw new Error(t("intents.settingsWindowTooSmall"));
+      }
+    } else if (closing) {
+      // The shell did not collapse. Keep the live controls inside Settings without shrinking on dismissal.
+      setSettingsWindow("keep");
+    }
     setInboxOpen(false);
     setSettingsTab(tab);
     setUiCheckOpen(true);
-  }, []);
+  }, [currentMode, requestMode, t]);
 
-  const openWidgetLibrary = useCallback((mode: "browse" | "develop"): void => {
+  // Settings can hand off to the library or inbox. Leave that surface usable until it too closes.
+  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen;
+  useLayoutEffect(() => {
+    if (!settingsWindow || settingsWindow === "opening" || settingsWindow === "closing") return;
+    if (windowMode === "orb" || windowMode === "compact") {
+      // A newer host action owns the window. Never bring back a hidden modal on the next restore.
+      setUiCheckOpen(false);
+      setSettingsWindow(undefined);
+    } else if (settingsWindow === "keep" || fullScreen || windowMode === "expanded") {
+      // Full screen is independent of the named mode. Keep the controls in the dialog until dismissal.
+      setSettingsWindow(panelOpen ? "keep" : undefined);
+    } else if (!panelOpen && pendingMode === undefined) {
+      setSettingsWindow("closing");
+      returning.current = requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" });
+      void returning.current.then(() => {
+        returning.current = undefined;
+        setSettingsWindow(undefined);
+      });
+    }
+  }, [fullScreen, panelOpen, pendingMode, requestMode, settingsWindow, windowMode]);
+
+  const openWidgetLibrary = useCallback((mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): void => {
     // Modals do not nest (see openSettings/openInbox below and WidgetLibrarySurface's own note on the same rule):
     // the library is a `role="dialog" aria-modal="true"` surface itself, so it closes the inbox rather than
     // stacking a second dialog with its own Escape and Tab trap over the first.
+    cancelPendingSettings();
     setInboxOpen(false);
-    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode }));
-  }, []);
+    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }));
+  }, [cancelPendingSettings]);
 
   /**
    * Everything an intent can reach.
@@ -242,9 +328,30 @@ export function useAppIntentSurfaces({
    */
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
-    const changeMode = async (type: "expand" | "enter-compact"): Promise<void> => {
-      const result = await requestMode({ type });
+    const changeMode = async (type: "expand" | "enter-compact" | "fullscreen" | "windowed"): Promise<void> => {
+      // Wait for the last explicit resize before deciding whether dismissal should
+      // return to the Orb. An older response cannot release a newer request.
+      const request = cancelPendingSettings("window");
+      // Escape may already have sent the old return to the shell. Let it settle
+      // before issuing the next resize, even on hosts that overlap requests.
+      if (returning.current) {
+        await returning.current;
+        if (request !== surfaceRequest.current) throw new Error(t("intents.confirmFailed"));
+      }
+      setPendingMode(request);
+      const result = type === "fullscreen" || type === "windowed"
+        ? await requestFullScreen(type === "fullscreen")
+        : await requestMode({ type });
+      setPendingMode((pending) => pending === request ? undefined : pending);
       if (!result.ok) throw new Error(result.refused);
+      // The OS can finish its bounded wait without actually changing the fullscreen flag.
+      const applied = "fullScreen" in result
+        ? result.fullScreen === (type === "fullscreen")
+        : result.mode === (type === "expand" ? "normal" : "compact");
+      if (!applied) throw new Error(t("intents.confirmFailed"));
+      if (type !== "enter-compact" && request === surfaceRequest.current) {
+        setSettingsWindow((mode) => mode === "compact" || mode === "orb" ? "keep" : mode);
+      }
     };
     // Minimize and full screen need a shell new enough to have them; an older one leaves both intents refused.
     const windowControls = hasWindowControls();
@@ -272,18 +379,25 @@ export function useAppIntentSurfaces({
         return result.readBack;
       },
       openInbox: (target?: string) => {
+        cancelPendingSettings();
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         // Only a notification's own target is kept; any other opening starts at the top of the list, as before.
         setInboxTarget(target);
         setInboxOpen(true);
       },
-      goHome: restartSession,
+      goHome: () => {
+        cancelPendingSettings();
+        restartSession();
+      },
       openFilePicker: () => attachmentInput.current?.click(),
       endVoice: () => setVoiceOpen(false),
       // Closes whatever is on top of the conversation, without touching the conversation itself —
       // distinct from `goHome`, which leaves it.
       showConversation: () => {
+        cancelPendingSettings();
+        // An explicit return to the workspace needs the window that Settings borrowed.
+        setSettingsWindow(undefined);
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
@@ -303,14 +417,7 @@ export function useAppIntentSurfaces({
           throw new Error(modelSwitchFailure(t, cause), { cause });
         }
       },
-      openWidgetLibrary: (mode: "browse" | "develop", target?: { definitionId?: string; family?: string }) => {
-        // Same rule as the imperative `openWidgetLibrary` above, for the path a click, a typed command or voice
-        // reaches this through instead: opening the library while the inbox is open would stack two modals.
-        setInboxOpen(false);
-        setWidgetLibrary((current) =>
-          applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }),
-        );
-      },
+      openWidgetLibrary,
       ...(openVoice === undefined ? {} : { openVoice }),
       ...(stopTurn === undefined ? {} : { stopTurn }),
       ...(askAboutLatestNotice === undefined ? {} : { askAboutLatestNotice }),
@@ -321,9 +428,9 @@ export function useAppIntentSurfaces({
       ...(setColorScheme === undefined ? {} : { setColorScheme }),
       ...(resetAppearance === undefined ? {} : { resetAppearance }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
-      openThemeGallery: () => {
+      openThemeGallery: async () => {
+        await openSettings("experience");
         setWidgetLibrary(CLOSED_LIBRARY);
-        openSettings("experience");
         setThemeGalleryRequest((count) => count + 1);
       },
       ...(desktop
@@ -342,16 +449,19 @@ export function useAppIntentSurfaces({
        */
       ...(windowControls
         ? {
-            minimiseWindow: () => {
-              void requestMinimize();
+            // The taskbar does not own the window's size. Preserve its usual return on dismissal.
+            minimiseWindow: async () => {
+              const result = await requestMinimize();
+              if (!result.ok) throw new Error(result.refused);
+              if (!result.minimized) throw new Error(t("intents.confirmFailed"));
             },
-            setFullScreen: (value: boolean) => {
-              void requestFullScreen(value);
-            },
+            setFullScreen: (value: boolean) => changeMode(value ? "fullscreen" : "windowed"),
           }
         : {}),
     };
   }, [
+    cancelPendingSettings,
+    openWidgetLibrary,
     openSettings,
     requestMode,
     attachmentInput,
@@ -491,9 +601,17 @@ export function useAppIntentSurfaces({
       // Only the logo is carried out before the node answers. Leaving the start screen for itself leaves nothing behind,
       // so there is nothing to say when the node could not be told.
       const leftConversation = kind === "nav.home" && conversationId !== undefined;
+      // A notification or another navigation can take focus while the gear waits for the node.
+      const surfaceAtClick = surfaceRequest.current;
       void clickAppIntent(kind, {
         ask: () => client.sendAppIntent(request),
-        run: runIntent,
+        run: (decision) => {
+          if (kind === "settings.open" && surfaceAtClick !== surfaceRequest.current) {
+            setIntentNotice(t("intents.settingsSuperseded"));
+            return;
+          }
+          runIntent(decision);
+        },
         onLookupFailed: () => setIntentNotice(t("intents.commandLookupFailed")),
         ...(leftConversation
           ? { onUnrecorded: () => setIntentNotice(t(replying ? "intents.newConversationKeptReplying" : "intents.newConversationKept")) }
@@ -522,6 +640,7 @@ export function useAppIntentSurfaces({
 
   return {
     uiCheckOpen,
+    desktopSettings: settingsWindow !== undefined,
     setUiCheckOpen,
     settingsTab,
     themeGalleryRequest,
