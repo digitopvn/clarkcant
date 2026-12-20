@@ -91,6 +91,8 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     const controller = controllerFor(window);
     await controller.setPinned(true);
     window.setFullScreen(true);
+    // This desktop loses the pin when entering full screen, so compact must put it back.
+    window.setAlwaysOnTop(false);
     window.calls.length = 0;
 
     const compact = await controller.setMode("compact", { exitFullScreen: true, reassertPin: true });
@@ -141,6 +143,55 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     expect(await controller.setPinned(false)).toMatchObject({ ok: true, alwaysOnTop: false });
   });
 
+  it("does not replay the old pin while compacting during a pending pin", async () => {
+    const window = fakeBrowserWindow({ bounds: NORMAL });
+    const controller = controllerFor(window);
+    const { setAlwaysOnTop } = window;
+    const writes: boolean[] = [];
+    window.setAlwaysOnTop = (value) => {
+      writes.push(value);
+      if (writes.length === 1) queueMicrotask(() => setAlwaysOnTop(value));
+    };
+    const pin = controller.setPinned(true);
+    const compact = controller.setMode("compact", { reassertPin: true });
+    expect(await pin).toMatchObject({ ok: true, alwaysOnTop: true });
+    // A second native write could arrive after the first answer has already reached the renderer.
+    for (const value of writes.slice(1)) setAlwaysOnTop(value);
+    expect(await compact).toMatchObject({ ok: true, mode: "compact", alwaysOnTop: true });
+    expect(writes).toEqual([true]);
+    expect(window.isAlwaysOnTop()).toBe(true);
+  });
+
+  it.each([true, false])("observes the pending pin before a concurrent unpin (unpin accepted: %s)", async (accepted) => {
+    const window = fakeBrowserWindow();
+    const controller = controllerFor(window);
+    const { setAlwaysOnTop } = window;
+    window.setAlwaysOnTop = (value) => {
+      if (value || accepted) queueMicrotask(() => setAlwaysOnTop(value));
+    };
+    const pin = controller.setPinned(true);
+    const unpin = controller.setPinned(false);
+    const restored = controller.setMode("normal", { reassertPin: true });
+    expect(await pin).toMatchObject({ ok: true, alwaysOnTop: true });
+    expect(await unpin).toMatchObject(accepted ? { ok: true, alwaysOnTop: false } : { ok: false });
+    expect(await restored).toMatchObject({ ok: true, alwaysOnTop: !accepted });
+    expect(window.isAlwaysOnTop()).toBe(!accepted);
+  });
+
+  it("waits for a compact mode pin to settle before unpinning", async () => {
+    const window = fakeBrowserWindow();
+    const controller = controllerFor(window);
+    await controller.setPinned(true);
+    const { setAlwaysOnTop } = window;
+    setAlwaysOnTop(false);
+    window.setAlwaysOnTop = (value) => queueMicrotask(() => setAlwaysOnTop(value));
+    const compact = controller.setMode("compact", { reassertPin: true });
+    const unpin = controller.setPinned(false);
+    expect(await compact).toMatchObject({ ok: true, alwaysOnTop: true });
+    expect(await unpin).toMatchObject({ ok: true, alwaysOnTop: false });
+    expect(window.isAlwaysOnTop()).toBe(false);
+  });
+
   it("keeps a pre-existing pin when the desktop throws on unpin", async () => {
     const window = fakeBrowserWindow();
     const controller = controllerFor(window);
@@ -159,9 +210,12 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     let current = first;
     const controller = createElectronGeometryController({ getWindow: () => current, workAreaFor: () => WORK_AREA, settleMs: 10 });
     const pending = controller.setPinned(true);
+    const queued = controller.setMode("orb");
     current = fakeBrowserWindow();
     first.isAlwaysOnTop = () => { throw new Error("window destroyed"); };
     expect(await pending).toMatchObject({ ok: false });
+    expect(await queued).toMatchObject({ ok: false });
+    expect(current.calls).toEqual([]);
     expect(await controller.setMode("compact", { reassertPin: true })).toMatchObject({ alwaysOnTop: false });
   });
 
