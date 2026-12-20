@@ -212,6 +212,9 @@ export function pcmFromWav(file: Uint8Array): Uint8Array {
     if (body + size > end) throw new Error("truncated WAV chunk");
     if (id === "fmt ") {
       if (hasFormat || size < 16) throw new Error("invalid WAV format chunk");
+      if (size > 16 && (size < 18 || 18 + view.getUint16(body + 16, true) > size)) {
+        throw new Error("invalid WAV format chunk extension");
+      }
       const format = view.getUint16(body, true);
       // WAVE_FORMAT_EXTENSIBLE identifies linear PCM by its subtype GUID.
       const extendedPcm = format === 0xfffe && size >= 40 && view.getUint16(body + 16, true) >= 22 &&

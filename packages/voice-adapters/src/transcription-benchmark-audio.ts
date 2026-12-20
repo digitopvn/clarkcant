@@ -20,10 +20,12 @@ export class RecordingTranscript {
   #partial: string | undefined;
   #lastFinalAt: number | undefined;
   #failed = false;
+  #pendingStarts = 0;
 
   activity(event: VoiceActivity): void {
     // A correction can start before its first text arrives. An activity end is not a transcript.
-    if (event.kind === "start") this.#partial ??= "";
+    if (event.kind === "invalid") this.#failed = true;
+    if (event.kind === "start") this.#pendingStarts += 1;
   }
 
   state(state: VoiceState): void {
@@ -48,6 +50,8 @@ export class RecordingTranscript {
   #finish(text: string, at: number): void {
     if (!text.trim()) this.#failed = true;
     this.#text = (this.#text + " " + text.trim()).trim();
+    // A delayed final can precede the transcript of a correction already detected in the audio.
+    if (this.#pendingStarts > 0) this.#pendingStarts -= 1;
     this.#lastFinalAt = at;
     this.#partial = undefined;
   }
@@ -59,7 +63,8 @@ export class RecordingTranscript {
   result(audioEnd: number, streamEnd: number, now: number): { text: string; finalizeMs: number } | undefined {
     this.checkSession();
     const deadline = streamEnd + TIMEOUT_MS;
-    if (this.#lastFinalAt !== undefined && this.#partial === undefined && Math.min(now, deadline) - Math.max(this.#lastFinalAt, streamEnd) >= QUIET_MS) {
+    const complete = this.#pendingStarts === 0 && this.#partial === undefined;
+    if (complete && this.#lastFinalAt !== undefined && Math.min(now, deadline) - Math.max(this.#lastFinalAt, streamEnd) >= QUIET_MS) {
       return { text: this.#text, finalizeMs: Math.max(0, this.#lastFinalAt - audioEnd) };
     }
     if (now >= deadline) throw new RecordingFailure("timed out waiting for a complete provider transcript");
@@ -91,7 +96,10 @@ export const AUDIO_RECOGNIZERS: Record<string, {
   "gemini-transcribe-live-1": dedicated("gemini-transcribe-live-1"),
   "gemini-live": {
     model: DEFAULT_LIVE_MODEL,
-    create: () => new GeminiLiveAdapter({ systemInstruction: "Stay silent. Do not answer." }),
+    create: (turn) => new GeminiLiveAdapter({
+      systemInstruction: "Stay silent. Do not answer.",
+      onInferredInputFinal: () => turn.state("failed"),
+    }),
   },
 };
 

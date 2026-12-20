@@ -185,6 +185,19 @@ describe("recognizing complete recordings", () => {
     expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
   });
 
+  it("does not let a delayed final cover two separate speech starts", () => {
+    const turn = new RecordingTranscript();
+    turn.activity({ kind: "start", sample: 0 });
+    turn.utterance({ text: "main", isFinal: false }, 300);
+    turn.activity({ kind: "end", sample: 6000 });
+    turn.activity({ kind: "start", sample: 7500 });
+    turn.activity({ kind: "end", sample: 14000 });
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 1100);
+    expect(turn.result(1000, 1000, 2700)).toBeUndefined();
+    turn.utterance({ text: "no, dev", isFinal: true, settledBy: "provider" }, 2800);
+    expect(turn.result(1000, 1000, 4300)).toEqual({ text: "main no, dev", finalizeMs: 1800 });
+  });
+
   it("waits for the late user correction without reopening a final on trailing activity end", () => {
     const turn = new RecordingTranscript();
     turn.fragment({ role: "user", text: "main", isFinal: true }, 450);
@@ -467,8 +480,26 @@ describe("reading a recording for an audio run", () => {
     file.set([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113], 44);
     file.set(base.subarray(36), 60);
     expect([...pcmFromWav(file)]).toEqual([1, 0, 2, 0]);
+    view.setUint16(36, 0xffff, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
+    view.setUint16(36, 22, true);
     file[44] = 3;
     expect(() => pcmFromWav(file)).toThrow("PCM16");
+  });
+
+  it("requires a complete extension length within the format chunk when present", () => {
+    const base = wav();
+    const file = new Uint8Array(base.length + 2);
+    const view = new DataView(file.buffer);
+    file.set(base.subarray(0, 36));
+    file.set(base.subarray(36), 38);
+    view.setUint32(4, file.length - 8, true);
+    view.setUint32(16, 18, true);
+    expect([...pcmFromWav(file)]).toEqual([1, 0, 2, 0]);
+    view.setUint16(36, 1, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
+    view.setUint32(16, 17, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
   });
 
   it("skips padded metadata without including it in the audio", () => {

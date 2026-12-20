@@ -241,13 +241,17 @@ corepack pnpm --filter @clarkcant/voice-adapters bench:transcription -- --corpus
 Công cụ kiểm tra mọi bản ghi trước khi kết nối. Tệp bị cắt, sai định dạng PCM hoặc trùng mã câu sẽ bị từ chối.
 Khi người nói bắt đầu nói tiếp hoặc có bản chép tạm, cần thêm bản chép cuối của người nói. Tín hiệu kết thúc
 giọng nói chưa đủ. Sau khi gửi xong âm thanh và có bản cuối, chờ yên 1,5 giây trong giới hạn 15 giây.
-Mô hình hội thoại nhận thêm một giây im lặng để phát hiện hết lượt. Độ trễ tính từ lúc hết âm thanh gốc tới
+Mô hình hội thoại nhận thêm một giây im lặng để phát hiện hết lượt. Tín hiệu hết lượt không thay được
+xác nhận chốt bản chép từ nhà cung cấp. Mỗi lần phát hiện bắt đầu nói cần một bản chép cuối riêng sau đó.
+Vì vậy, công cụ có thể loại bản thu khi nhà cung cấp gộp nhiều đoạn nói thành một kết quả.
+Độ trễ tính từ lúc hết âm thanh gốc tới
 bản chép cuối của người nói, tối thiểu bằng 0. Nếu thiếu bản cuối, mất kết nối hay còn câu dang dở, công cụ
 loại điểm của bộ nhận dạng đó và giữ kết quả của các bộ đã hoàn tất. Mã thoát 1 báo lỗi, 2 báo thiếu khóa
 và 3 báo cảnh báo từ vựng được ưu tiên hơn lỗi của bộ nhận dạng khác. Chỉ `--transcripts` mới in bản chép thô.
 
 **Thử với giọng tổng hợp ngày 18/12/2026.** Độ trễ chốt câu p50/p95 của hai mô hình chuyên dụng theo thứ tự
-mặc định và tùy chọn là 337/344 ms và 327/469 ms. Cả hai khớp ba trong bốn câu và đủ bốn lần nhắc tên nhánh
+mặc định và tùy chọn là 337/344 ms và 327/469 ms. Cả hai khớp ba trong bốn câu theo cả tiêu chí
+nghiêm ngặt lẫn tiêu chí cho phép sai khác khi nghe, trước và sau chuẩn hóa. Cả hai khớp đủ bốn lần nhắc tên nhánh
 được chấm. Cả hai trả mã 3 ở câu sửa ý. Phép so bỏ qua chữ hoa thường nhưng phân biệt “get user ID” với
 “getUserId”. Cả hai tên hàm đều nằm ngoài danh sách gợi ý đã gửi. Vẫn cần hỏi rõ cách viết. Lượt này chưa
 đo độ chính xác khi chọn tên hàm, kết quả theo nhóm người nói hay thời gian Clark trả lời. Ghi âm lại tạo

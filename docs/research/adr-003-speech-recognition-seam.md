@@ -240,14 +240,17 @@ corepack pnpm --filter @clarkcant/voice-adapters bench:transcription -- --corpus
 The CLI checks every recording before connecting. Truncated audio, non-PCM input and duplicate IDs fail
 preflight. A new speech start or an interim needs another user final. An activity end alone cannot supply it.
 Allow 1.5 s of quiet after both the last final and the end of streaming, within a 15 s wait limit.
-Conversational Live receives one extra second of silence to detect the end of the turn.
+Conversational Live receives one extra second of silence to detect the end of the turn. A generic turn
+closure cannot replace the provider's input transcription final. Each distinct speech start needs its own
+subsequent final. This can exclude recordings if the provider combines several intervals into one result.
 Latency starts at the end of the original audio and stops at the last user final, with a floor of zero.
 A missing final, transport interruption or incomplete recording excludes the entire recognizer.
 Completed recognizers retain their scores. Exit 1 reports a failure, 2 a missing key and 3 a vocabulary warning
 that takes precedence over other recognizer failures. Raw transcripts require `--transcripts`.
 
 **Synthetic diagnostic, 18 December 2026.** The default and optional dedicated models respectively returned
-p50/p95 finalization times of 337/344 ms and 327/469 ms. Both matched three of four utterances and all four
+p50/p95 finalization times of 337/344 ms and 327/469 ms. Both matched three of four utterances
+under both strict and audio-tolerant matching, before and after normalization. Both matched all four
 scored branch mentions. Both triggered exit 3 on the correction. The check ignores case but distinguishes
 “get user ID” from “getUserId”. Neither candidate symbol was sent as a vocabulary hint. The spelling still
 requires disambiguation. No symbol accuracy, speaker-cohort results or response-time guarantee follows

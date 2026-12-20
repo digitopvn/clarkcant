@@ -78,6 +78,8 @@ export interface GeminiLiveOptions {
   endpoint?: string;
   /** Overridden by tests, so the transport can be exercised without a network. */
   createSocket?: LiveSocketFactory;
+  /** Lets a measurement reject an inferred close while the session keeps its normal turn behavior. */
+  onInferredInputFinal?: () => void;
   /** Injected clock, so fragment timestamps are deterministic under test. */
   now?: () => Instant;
 }
@@ -152,6 +154,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   readonly #endpoint: string;
   readonly #createSocket: LiveSocketFactory;
   readonly #now: () => Instant;
+  readonly #onInferredInputFinal: (() => void) | undefined;
 
   #socket: LiveSocket | undefined;
   #sessionId = "";
@@ -188,6 +191,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     this.#endpoint = options.endpoint ?? GEMINI_LIVE_ENDPOINT;
     this.#createSocket = options.createSocket ?? globalSocketFactory;
     this.#now = options.now ?? nowInstant;
+    this.#onInferredInputFinal = options.onInferredInputFinal;
   }
 
   /** The state the provider currently reports. */
@@ -564,7 +568,9 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   }
 
   #closeUtterance(role: VoiceRole): void {
-    if (this.#fragmentCounts.has(role)) this.#emitFragment(role, "", true);
+    if (!this.#fragmentCounts.has(role)) return;
+    if (role === "user") this.#onInferredInputFinal?.();
+    this.#emitFragment(role, "", true);
   }
 }
 
