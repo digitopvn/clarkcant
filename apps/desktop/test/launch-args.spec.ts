@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { shellLaunchArgs } from "../src/launch-args.mjs";
+import { shellLaunchArgs, viteStdio } from "../src/launch-args.mjs";
 
 /**
  * The shape of the shell's command line.
@@ -48,10 +48,16 @@ describe("the desktop shell's launch arguments", () => {
     expect(argv.includes("--dev")).toBe(true);
   });
 
+  it("reserves the terminal for dashboard review but keeps normal Vite shortcuts and logs", () => {
+    expect(viteStdio(undefined)).toBe("inherit");
+    expect(viteStdio("/outside/project/review.json")).toEqual(["ignore", "inherit", "inherit"]);
+  });
+
   it("is what `pnpm dev:desktop` launches the shell with", () => {
     // The launcher starts three processes at import, so it is read rather than run.
     const launcher = readFileSync(join(import.meta.dirname, "../../../tools/dev-desktop.mjs"), "utf8");
     expect(launcher).toContain('from "../apps/desktop/src/launch-args.mjs"');
+    expect(launcher).toContain('join(ROOT, "apps/web"), viteStdio(dashboardReview)');
     expect(launcher).toMatch(/shellLaunchArgs\(join\(ROOT, "apps\/desktop"\)/);
   });
 });
