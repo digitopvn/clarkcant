@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { argv, env, exit, execPath } from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { shellLaunchArgs } from "../apps/desktop/src/launch-args.mjs";
+import { shellLaunchArgs, viteStdio } from "../apps/desktop/src/launch-args.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = "127.0.0.1";
@@ -71,8 +71,8 @@ async function waitFor(url, label, timeoutMs = 180_000) {
 
 const children = [];
 
-function start(label, command, args, extraEnv = {}, cwd = ROOT) {
-  const child = spawn(command, args, { cwd, env: { ...env, ...extraEnv }, stdio: "inherit" });
+function start(label, command, args, extraEnv = {}, cwd = ROOT, stdio = "inherit") {
+  const child = spawn(command, args, { cwd, env: { ...env, ...extraEnv }, stdio });
   children.push(child);
   child.once("exit", (code, signal) => {
     // Any one of the three stopping leaves the others serving a window that no longer works, so all of them stop.
@@ -146,7 +146,7 @@ start("vite dev server", execPath, [
   "--strictPort",
   "--host",
   HOST,
-], {}, join(ROOT, "apps/web"));
+], {}, join(ROOT, "apps/web"), viteStdio(dashboardReview));
 
 try {
   await Promise.all([waitFor(`${nodeUrl}/health`, "the runtime node"), waitFor(webUrl, "the vite dev server")]);
