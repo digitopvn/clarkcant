@@ -63,6 +63,11 @@ Nếu bộ nhận dạng trả về từng từ riêng và cả hai tên đều 
 
 ### Đặt thêm tên gọi cho dự án
 
+Nếu câu “Tìm dự án Đám Mây trên máy này” chưa xác định được một dự án, ngay ở tin nhắn kế tiếp
+trong cùng cuộc trò chuyện, dùng `@` chọn một dự án Git đã xác minh. Gõ `nhớ dự án này là “Đám Mây”`
+sau tên dự án rồi gửi riêng, không kèm tệp. Dùng đầy đủ tên vừa tìm. Clark kiểm tra lại lượt tra cứu
+và kho Git trước khi lưu cách viết bạn đã nhập. Chỉ nói tên sẽ không tự lưu hoặc chạy lại yêu cầu cũ.
+
 Trong cuộc trò chuyện trên máy, gõ `@` rồi chọn một dự án Git được phép từ danh sách gợi ý. Sau tên dự án
 vừa chọn, gõ `thêm tên gọi Đám Mây`. Gửi riêng tin nhắn này. Clark lưu tên trong chỉ mục dự án trên máy.
 Tên gọi có thể dùng để tra cứu và xác định dự án cho các thao tác sau này, kể cả hẹn giờ, và giúp nhận dạng

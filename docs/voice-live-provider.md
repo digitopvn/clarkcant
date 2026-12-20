@@ -63,6 +63,12 @@ When the recognizer returns separate words, the [normalizer](../packages/voice-a
 
 ### Give a project another name
 
+If “Find the local Git project Blue Cloud” did not find a single project, use the next message
+in that conversation to choose one verified Git project with `@`. Type `remember this project as "Blue Cloud"`
+after the chip and send it without attachments. Use the entire name you searched for. Clark checks the
+previous lookup and the checkout again before saving the spelling you typed. Saying the name alone cannot
+save it. This does not rerun the original request.
+
 In the local conversation, type `@` and choose one approved Git project from the suggestions. After the chip,
 type `add project alias Blue Cloud`. Send this as a message on its own. Clark saves the spelling in the local
 project index. The name is available for future lookups and actions, including timers, and for recognition
