@@ -92,6 +92,8 @@ Cả tám lượt có phụ đề đúng, nhận được âm thanh và dùng ha
 
 ## Thử lại trong năm phút
 
+[Bài thử Multix riêng cho M4](multix-local-alpha.md) ghi các bước duyệt và che ảnh, đối chiếu bản nháp và hoàn tác. Dừng tại đây để người dùng xác minh trước khi sang M5.
+
 1. Dùng Node 24, chạy `corepack pnpm install --frozen-lockfile` rồi `corepack pnpm dev:desktop`. Dùng tài khoản đã cấu hình. Chọn một kho Git thử nghiệm sạch và cho phép micro nếu muốn thử giọng nói. Dịch vụ thật có thể tốn hạn mức.
 2. Khi chưa có việc, nói “Đang làm tới đâu rồi?”. Đối chiếu với trạng thái hiện tại. Khi có việc, hỏi “How is the work going?”. Đảm bảo số tác vụ không tăng và kết quả việc ban đầu vẫn đến.
 3. Nói “Tìm giúp mình dự án Atlas.” với tên một dự án thử. Nếu có hai bản trùng tên, Clark cần làm rõ trước khi chọn. Kiểm tra không có tác vụ chỉnh sửa mới.
