@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
 /**
  * Minimize and full screen in the desktop window's own chrome.
  *
@@ -36,7 +38,7 @@ function token(): string {
   return parsed.localToken;
 }
 
-type BridgeShape = "current" | "older" | "refusing";
+type BridgeShape = "current" | "older" | "refusing" | "refuse-expand";
 
 /**
  * A stand-in for the preload bridge, installed before the client loads.
@@ -54,6 +56,7 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
       setCompactMode: async (action: unknown) => {
         calls.push(["setCompactMode", action]);
         const compact = (action as { type: string }).type === "enter-compact";
+        if (kind === "refuse-expand" && !compact) return { ok: false, refused: "cannot expand this window" };
         return {
           ok: true, mode: compact ? "compact" : "normal", alwaysOnTop: false,
           bounds: { x: 0, y: 0, width: compact ? 68 : 1100, height: compact ? 56 : 760 },
@@ -182,6 +185,61 @@ test("the silent Orb restores the same draft and uploaded file without asking fo
   expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBe(conversation);
   expect(voiceSockets).toBe(0);
   expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
+});
+
+test("the silent Orb opens Settings by keyboard and returns focus without starting capture", async ({ page }) => {
+  let voiceSockets = 0;
+  page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });
+  await installBridge(page, "current");
+  await openApp(page);
+  const composer = page.locator("[data-composer]");
+  await composer.fill("Bản nháp chưa gửi");
+  await page.locator("[data-desktop-compact]").press("Enter");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const settings = page.getByRole("button", { name: "Cài đặt", exact: true });
+  await expect(settings).toBeFocused();
+  await expect(settings).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Space");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(composer).toBeHidden();
+  await expect(page.locator(".cc-modal-head button")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#cc-tab-experience")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#cc-tab-ai")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(settings).toBeFocused();
+  await page.locator("[data-desktop-expand]").click();
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Bản nháp chưa gửi");
+  expect(voiceSockets).toBe(0);
+  expect(await windowCalls(page)).toEqual([
+    ["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }],
+    ["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }],
+  ]);
+});
+
+test("a refused expansion leaves the Orb usable and no hidden Settings behind", async ({ page }) => {
+  await installBridge(page, "refuse-expand");
+  await openApp(page);
+  await page.locator("[data-desktop-compact]").click();
+  await page.setViewportSize({ width: 148, height: 148 });
+  const settings = page.locator("[data-desktop-settings]");
+  await settings.click();
+  await expect(page.getByRole("alert")).toHaveText("cannot expand this window");
+  await expect(settings).toBeFocused();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await pushMode(page, "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
 });
 
 test("a refused Orb stays in the same window with the draft visible", async ({ page }) => {
@@ -352,6 +410,90 @@ async function scriptVoice(request: APIRequestContext, words: string): Promise<v
   });
   expect(response.status()).toBe(200);
 }
+
+async function askOrbForSettings(page: Page, request: APIRequestContext, shape: BridgeShape = "current") {
+  let voiceSockets = 0;
+  page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });
+  const whilePaused = await holdVoiceAudio(page);
+  await installBridge(page, shape);
+  await openApp(page);
+  await page.locator("[data-suggestion]").first().click();
+  await expect(page.locator('[data-role="user"]')).toHaveCount(1);
+  await page.locator("[data-composer]").fill("Keep this draft");
+  await scriptVoice(request, "mở settings");
+  await page.locator("button[data-voice-open]").click();
+  await whilePaused(async () => {
+    await pushMode(page, "orb");
+    await page.setViewportSize({ width: 148, height: 148 });
+    await expect(page.locator("[data-voice-minimize]")).toBeFocused();
+    await expect(page.locator("[data-voice-transcript]")).toHaveCount(0);
+  });
+  return () => voiceSockets;
+}
+
+test("a rejected spoken expansion shows the reason over the voice bar and leaves End reachable", async ({ page, request }) => {
+  await askOrbForSettings(page, request, "refuse-expand");
+  const refusal = page.getByRole("alert");
+  await expect(refusal).toHaveText("cannot expand this window", { timeout: 20_000 });
+  await refusal.click({ trial: true });
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+});
+
+test("ending capture in Settings keeps the panel usable and returns to a silent Orb", async ({ page, request }) => {
+  const voiceSockets = await askOrbForSettings(page, request);
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal", { timeout: 20_000 });
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.locator("[data-modal] [data-voice-end]").click();
+  await expect(page.locator(".cc-modal-head button")).toBeFocused();
+  await expect(page.locator("[data-voice-state]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await expect(page.locator("[data-desktop-settings]")).toBeFocused();
+  expect(voiceSockets()).toBe(1);
+});
+
+test("a host change to compact while Settings is open returns focus to the live session", async ({ page, request }) => {
+  const voiceSockets = await askOrbForSettings(page, request);
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal", { timeout: 20_000 });
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.locator("[data-modal] [data-voice-mute]").click();
+  await pushMode(page, "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await expect(page.locator("[data-voice-minimize]")).toBeFocused();
+  await expect(page.locator("[data-voice-mute]")).toHaveAttribute("data-muted", "true");
+  await page.locator("[data-voice-end]").click();
+  expect(await windowCalls(page)).toEqual([["setCompactMode", { type: "expand" }]]);
+  expect(voiceSockets()).toBe(1);
+});
+
+test("asking the Orb for Settings opens usable tabs and returns to the same voice session", async ({ page, request }) => {
+  const voiceSockets = await askOrbForSettings(page, request);
+  const tab = page.locator("#cc-tab-experience");
+  await expect(tab).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(tab).toBeInViewport({ ratio: 1 });
+  const mute = page.locator("[data-voice-mute]");
+  await page.locator("[data-modal] [data-voice-mute]").click();
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  await expect(page.locator("[data-composer]")).toBeHidden();
+  await page.locator("#cc-tab-control").click();
+  await expect(page.locator("#cc-tab-control")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(page.locator("[data-voice-minimize]")).toBeFocused();
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  await page.locator("[data-voice-end]").click();
+  await page.locator("[data-desktop-expand]").click();
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-composer]")).toHaveValue("Keep this draft");
+  await expect(page.locator('[data-role="user"]').first()).toBeVisible();
+  expect(voiceSockets()).toBe(1);
+});
 
 test("saying “phóng to toàn màn hình” reaches the same verb as the button", async ({ page, request }) => {
   await installBridge(page, "current");

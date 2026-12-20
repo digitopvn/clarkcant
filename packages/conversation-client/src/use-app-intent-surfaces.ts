@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { GatewayClient } from "./api.ts";
@@ -7,6 +7,7 @@ import {
   hasWindowControls,
   requestFullScreen,
   requestMinimize,
+  type WindowMode,
   type WindowModeAction,
   type WindowModeAnswer,
 } from "./desktop-compact.ts";
@@ -54,6 +55,8 @@ export interface NoticeUndo {
 
 export interface AppIntentSurfacesState {
   uiCheckOpen: boolean;
+  /** Settings borrowed the desktop window from the Orb or voice bar. */
+  desktopSettings: boolean;
   setUiCheckOpen: (open: boolean) => void;
   settingsTab: SettingsTab | undefined;
   /** Counts requests to open the list of themes; Settings lands on it with focus on the theme in use. */
@@ -106,6 +109,8 @@ export interface AppIntentSurfacesState {
 export interface AppIntentSurfacesDeps {
   /** Use the same read-back as the strip, including on shells that predate mode events. */
   requestMode: (action: WindowModeAction) => Promise<WindowModeAnswer>;
+  currentMode: RefObject<WindowMode | undefined>;
+  windowMode: WindowMode | undefined;
   /**
    * The translator, passed rather than read via `useT()`: this hook runs in `Conversation`'s own
    * body, before its `<LocaleProvider>` mounts.
@@ -178,6 +183,8 @@ export interface AppIntentSurfacesDeps {
  */
 export function useAppIntentSurfaces({
   requestMode,
+  currentMode,
+  windowMode,
   client,
   conversationId,
   replying = false,
@@ -200,6 +207,8 @@ export function useAppIntentSurfaces({
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
+  const [settingsWindow, setSettingsWindow] = useState<"opening" | "orb" | "compact" | "closing">();
+  const expanding = useRef<Promise<WindowModeAnswer>>(undefined);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [themeGalleryRequest, setThemeGalleryRequest] = useState(0);
   const [widgetLibrary, setWidgetLibrary] = useState<WidgetLibraryState>(CLOSED_LIBRARY);
@@ -218,11 +227,39 @@ export function useAppIntentSurfaces({
   const bumpLiveRefresh = useCallback(() => setLiveRefresh((count) => count + 1), []);
 
   // Settings and the inbox are both modals, and modals do not nest: opening one closes the other.
-  const openSettings = useCallback((tab?: SettingsTab): void => {
+  const openSettings = useCallback(async (tab?: SettingsTab): Promise<void> => {
+    const origin = currentMode.current;
+    if (origin === "orb" || origin === "compact") {
+      setSettingsWindow("opening");
+      // A second utterance can arrive while the desktop is still resizing.
+      expanding.current ??= requestMode({ type: "expand" });
+      const result = await expanding.current;
+      expanding.current = undefined;
+      if (!result.ok || result.mode !== "normal" || currentMode.current !== "normal") {
+        setSettingsWindow(undefined);
+        throw new Error(result.ok ? t("intents.settingsWindowUnavailable") : result.refused);
+      }
+      setSettingsWindow(origin);
+    }
     setInboxOpen(false);
     setSettingsTab(tab);
     setUiCheckOpen(true);
-  }, []);
+  }, [currentMode, requestMode, t]);
+
+  // Settings can hand off to the library or inbox. Leave that surface usable until it too closes.
+  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen;
+  useLayoutEffect(() => {
+    if (settingsWindow !== "orb" && settingsWindow !== "compact") return;
+    if (windowMode !== "normal") {
+      // A newer host action owns the window. Never bring back a hidden modal on the next restore.
+      if (windowMode === "orb" || windowMode === "compact") setUiCheckOpen(false);
+      setSettingsWindow(undefined);
+    } else if (!panelOpen) {
+      setSettingsWindow("closing");
+      void requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" })
+        .then(() => setSettingsWindow(undefined));
+    }
+  }, [panelOpen, requestMode, settingsWindow, windowMode]);
 
   const openWidgetLibrary = useCallback((mode: "browse" | "develop"): void => {
     // Modals do not nest (see openSettings/openInbox below and WidgetLibrarySurface's own note on the same rule):
@@ -321,9 +358,9 @@ export function useAppIntentSurfaces({
       ...(setColorScheme === undefined ? {} : { setColorScheme }),
       ...(resetAppearance === undefined ? {} : { resetAppearance }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
-      openThemeGallery: () => {
+      openThemeGallery: async () => {
+        await openSettings("experience");
         setWidgetLibrary(CLOSED_LIBRARY);
-        openSettings("experience");
         setThemeGalleryRequest((count) => count + 1);
       },
       ...(desktop
@@ -522,6 +559,7 @@ export function useAppIntentSurfaces({
 
   return {
     uiCheckOpen,
+    desktopSettings: settingsWindow !== undefined,
     setUiCheckOpen,
     settingsTab,
     themeGalleryRequest,

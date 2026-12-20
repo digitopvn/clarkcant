@@ -1,4 +1,5 @@
 import { type ReactElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
 
@@ -234,6 +235,8 @@ export interface VoiceOverlayProps {
   startCollapsed?: boolean | undefined;
   /** Present while the native window is collapsed. Restoring it never reopens the voice socket. */
   onRestoreWindow?: (() => void) | undefined;
+  /** The Settings dialog can take the controls without taking ownership of the session. */
+  settingsHost?: HTMLDivElement | null;
   requires?: string;
   unblockedBy?: string;
   /**
@@ -261,6 +264,7 @@ export function VoiceOverlay({
   focusedInstanceId,
   startCollapsed = false,
   onRestoreWindow,
+  settingsHost,
   requires,
   unblockedBy,
   orbProfile,
@@ -525,6 +529,86 @@ export function VoiceOverlay({
     );
   }
 
+  const status = (
+    <div className="cc-voice-status">
+      <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
+      <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
+    </div>
+  );
+  const controls = (
+    <footer className="cc-voice-controls">
+      <button
+        type="button"
+        className="cc-voice-action"
+        data-voice-mute="true"
+        data-muted={muted ? "true" : "false"}
+        aria-label={muted ? t("voice.unmute") : t("voice.mute")}
+        onClick={toggleMute}
+        disabled={!live || state === "connecting"}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">{muted ? "🎙" : "🔇"}</span>
+        <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
+      </button>
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-minimize="true"
+          ref={expandButton}
+          aria-pressed={collapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
+          onClick={() => {
+            if (collapsed) reviewCovered.current = true;
+            setMinimized(!collapsed);
+            onRestoreWindow?.();
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
+          <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="cc-voice-action cc-voice-action-end"
+        data-voice-end="true"
+        ref={endButton}
+        autoFocus={!settingsHost && (!!selectedProject || (selectedFiles !== undefined && !picking))}
+        aria-label={t("voice.end")}
+        onClick={() => {
+          endSession();
+          onClose({ focusComposer: false });
+        }}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
+        <span className="cc-voice-action-text">{t("voice.end")}</span>
+      </button>
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-type-instead="true"
+          onClick={() => {
+            endSession();
+            onClose({ focusComposer: true });
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
+          <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
+        </button>
+      )}
+    </footer>
+  );
+  if (settingsHost) {
+    return createPortal(
+      <div role="group" aria-label={t("voice.dialogLabel")} data-voice-state={state}>
+        {status}
+        {controls}
+      </div>,
+      settingsHost,
+    );
+  }
+
   return (
     <div className="cc-voice-scrim" role="presentation" data-voice-collapsed={collapsed ? "true" : "false"}>
       <section
@@ -554,10 +638,7 @@ export function VoiceOverlay({
               </bdi>
             ) : <span>ClarkCant</span>}
           </div>
-          <div className="cc-voice-status">
-            <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
-            <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
-          </div>
+          {status}
         </header>
 
         <div className="cc-voice-body">
@@ -710,64 +791,7 @@ export function VoiceOverlay({
             nativeCollapsed={nativeCollapsed}
           />
         )}
-        <footer className="cc-voice-controls">
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-mute="true"
-            data-muted={muted ? "true" : "false"}
-            aria-label={muted ? t("voice.unmute") : t("voice.mute")}
-            onClick={toggleMute}
-            disabled={!live || state === "connecting"}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">{muted ? "🎙" : "🔇"}</span>
-            <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-minimize="true"
-            ref={expandButton}
-            aria-pressed={collapsed}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
-            onClick={() => {
-              if (collapsed) reviewCovered.current = true;
-              setMinimized(!collapsed);
-              onRestoreWindow?.();
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
-            <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action cc-voice-action-end"
-            data-voice-end="true"
-            ref={endButton}
-            autoFocus={!!selectedProject || (selectedFiles !== undefined && !picking)}
-            aria-label={t("voice.end")}
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: false });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
-            <span className="cc-voice-action-text">{t("voice.end")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-type-instead="true"
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: true });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
-            <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
-          </button>
-        </footer>
+        {controls}
       </section>
     </div>
   );

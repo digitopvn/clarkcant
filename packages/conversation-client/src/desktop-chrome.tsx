@@ -34,6 +34,8 @@ export function useDesktopWindow() {
   const controls = useMemo(() => hasWindowControls(), []);
   const closable = useMemo(() => hasCloseControl(), []);
   const [mode, setMode] = useState<WindowMode>();
+  // A voice socket may have opened before a mode change. Its callbacks need the latest shell report.
+  const currentMode = useRef<WindowMode>(undefined);
   const [pinned, setPinned] = useState<boolean>();
   const revision = useRef(0);
   // Unknown until the shell answers: under native Wayland it says the window cannot be kept on top, and a pin drawn
@@ -53,6 +55,7 @@ export function useDesktopWindow() {
       setFullScreen(state.fullScreen);
       if (state.mode !== undefined) {
         revision.current += 1;
+        currentMode.current = state.mode;
         setMode(state.mode);
         setProblem(undefined);
       }
@@ -63,7 +66,8 @@ export function useDesktopWindow() {
         setPinnable(true);
         return;
       }
-      setMode((known) => known ?? current.mode);
+      currentMode.current ??= current.mode;
+      setMode(currentMode.current);
       setPinned((known) => known ?? current.alwaysOnTop);
       setPinnable(current.pinnable);
       setFullScreen((known) => known ?? current.fullScreen);
@@ -81,6 +85,7 @@ export function useDesktopWindow() {
     if (request !== revision.current) return next;
     setProblem(next.ok ? undefined : next.refused);
     if (next.ok) {
+      currentMode.current = next.mode;
       setMode(next.mode);
       setPinned(next.alwaysOnTop);
       // Leaving the voice bar or entering it takes the window out of full screen in the shell.
@@ -105,7 +110,7 @@ export function useDesktopWindow() {
   }, []);
 
   return {
-    desktop, controls, closable, mode, pinned: pinned ?? false, pinnable, fullScreen: fullScreen ?? false,
+    desktop, controls, closable, mode, currentMode, pinned: pinned ?? false, pinnable, fullScreen: fullScreen ?? false,
     collapsed: mode === "compact" || mode === "orb", problem, ask, minimize, toggleFullScreen, close,
   };
 }
@@ -122,11 +127,13 @@ export function DesktopChrome(): ReactElement {
   return <DesktopControls windowState={windowState} shrinkRef={shrink} />;
 }
 
-export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef }: {
+export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef, settingsButton, notice }: {
   shrinkRef?: React.Ref<HTMLButtonElement>;
   windowState: ReturnType<typeof useDesktopWindow>;
   orbProfile?: ResolvedOrbProfile | undefined;
   voiceOpen?: boolean;
+  settingsButton?: ReactElement;
+  notice?: string | undefined;
 }): ReactElement | null {
   const t = useT();
   const { desktop, controls, closable, mode, pinned, pinnable, fullScreen, collapsed, problem, ask, minimize, toggleFullScreen, close } = windowState;
@@ -145,7 +152,8 @@ export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef 
               {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
           </button>
         )}
-        {problem !== undefined && <span role="alert">{problem}</span>}
+        {!voiceOpen && mode === "orb" && settingsButton}
+        {(problem ?? notice) && <span role="alert">{problem ?? notice}</span>}
       </div>
     );
   }
