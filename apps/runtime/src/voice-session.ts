@@ -1489,11 +1489,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A verified lookup expects no bare answer. Classify the whole sentence against
       // the original result so a path-led new request is independent of a late reply.
       const correctionId = projectRetryId(text, onset.project);
-      const independentOfLookup = onset.project?.verified && !correctionId;
+      const independentOfLookup = onset.project?.explicitOnly && !correctionId;
       if (onset.project && independentOfLookup && retryId) {
         // Recognition may have dropped the correction cue, leaving only the private
         // path or a bare name. Never pass that fragment on as a fresh request.
-        if (projectRetryId(text, { ...onset.project, verified: false })) return staleCorrection();
+        if (projectRetryId(text, { ...onset.project, explicitOnly: false })) return staleCorrection();
       } else if (retryId && retryId !== projectRetryId()) return staleCorrection();
       if (correctionId && (correctionId !== onset.project?.messageId || correctionId !== projectRetryId())) {
         return staleCorrection();

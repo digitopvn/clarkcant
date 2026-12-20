@@ -260,6 +260,16 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = lookupBeforeMarker(text, line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
+  // Only a plain edit of a generic object in an unnamed checkout can wait for a coding worker.
+  // Extra words can identify a project, another action or a time the timer parser does not support.
+  if (edit && targeted && /^[\p{L}\p{M} ]+[.!?]?$/u.test(text.trim())) {
+    const request = line.replace(/^ (?:please|can you|could you|hay|giup minh|giup toi) /u, " ");
+    const verb = projectEdit.exec(request);
+    if (verb?.index === 0) {
+      const object = request.slice(verb[0].length);
+      if (/^(?:(?:the|a|an) )?(?:bugs?|errors?|issues?|tests?|code|loi|bai kiem tra|ma nguon) (?:in|inside|trong|tai) (?:the )?(?:project|repo|repository|du an) $/u.test(object)) return;
+    }
+  }
   if (lookup || namedFirst || location || edit && targeted || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
   return undefined;
 }

@@ -5,21 +5,24 @@ import { basename, join } from "node:path";
 
 import { afterEach, beforeEach, expect } from "vitest";
 
-import { answerFromUtterance, capabilityRefSchema, conversationIdSchema, instantSchema, type ComposerReference } from "@clarkcant/contracts";
-import { handleUserMessage, readExecutionPolicy, registerCapability } from "@clarkcant/core";
+import { answerFromUtterance, conversationIdSchema, instantSchema, type ComposerReference } from "@clarkcant/contracts";
+import { handleUserMessage, readExecutionPolicy } from "@clarkcant/core";
 import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { sseParser } from "../src/api-socket.ts";
 import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { currentProjectPrompt } from "../src/local-project-turn.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { bindProjectOption, indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { appendHostReply, handleConversationRoutes, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { installTaskRunner } from "./fixtures/project-task-runner.ts";
 
 const { it, settled } = trackedTests(30_000);
 const conversationId = conversationIdSchema.parse("conv_lookup_answer");
@@ -331,6 +334,65 @@ it("keeps HTTP and spoken clarifications inside the approved index after a miss,
   expect(transcript()).toContain("outside-marker.txt");
 });
 
+for (const failed of [false, true]) {
+  it("does not revive a lookup after a newer host reply when the model " + (failed ? "fails" : "answers"), async () => {
+    await model({ callTools: [find("Missing"), question], reply: "Which folder?" });
+    await apiMessage("Locate the Missing project.", false);
+    let started!: () => void;
+    let release!: () => void;
+    const answering = new Promise<void>((resolve) => { started = resolve; });
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    services.conductor.respondWithModel = async () => {
+      started();
+      await wait;
+      if (failed) throw new Error("Provider unavailable");
+      const text = "Checked the folder.";
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    const pendingAnswer = answer(pending().questionId, { text: "Pine" });
+    await answering;
+    appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+    release();
+    expect((await pendingAnswer).status).toBe(200);
+    if (failed) expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "system-card", status: "blocked",
+    });
+    else expect(latestReply()).toBe("Checked the folder.");
+    expect(currentProjectPrompt(services.projects, conversationId)).toBeUndefined();
+  });
+}
+
+it("accepts a new greeting after the model answers a lookup clarification", async () => {
+  const adapter = await model(
+    { callTools: [find("Missing"), question], reply: "Which folder?" },
+    { callTool: find("Pine"), reply: "Checked the folder." },
+    "Hello again.",
+  );
+  await apiMessage("Locate the Missing project.", true);
+  expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+  expect(adapter.allPrompts()).toHaveLength(2);
+  await request("Hello", "composer");
+  expect(latestReply()).toContain("Hello again.");
+  expect(adapter.allPrompts()).toHaveLength(3);
+});
+
+it("keeps a retry local after the model fails to answer a lookup clarification", async () => {
+  installTaskRunner(services.conductor);
+  await model({ callTools: [find("Missing"), question], reply: "Which folder?" });
+  await apiMessage("Locate the Missing project.", false);
+  services.conductor.respondWithModel = async () => { throw new Error("Provider unavailable"); };
+  expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+    type: "system-card", status: "blocked",
+  });
+  await request("Thử lại.", "voice");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  await request("Pine", "composer");
+  expect(latestReply()).toContain("“Pine”");
+  expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(scans).toBe(0);
+});
+
 it("does not park work when a named lookup's answer arrives without a model", async () => {
   await model({ callTool: choice, reply: "Which one?" });
   await send("Locate the Pine project");
@@ -456,14 +518,66 @@ it("refuses an old unbound folder choice even when a matching relative location 
   expect(scans).toBe(0);
 });
 
-function installTaskRunner() {
-  // Exercise real routing and task storage without ever launching a worker on a regression.
-  delete services.conductor.runTask;
-  registerCapability(services.conductor, {
-    ref: capabilityRefSchema.parse("project.code.change@1"), executionNodeId: services.conductor.nodeId,
-    summary: "Apply changes", resourceKinds: ["workspace"], effectCategory: "local-write",
-    supportsCancellation: true, requiresConnection: false, uiAffordances: [],
-    readiness: { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true },
+async function apiMessage(text: string, stream: boolean) {
+  const result = await handleRequest({ services }, {
+    method: "POST", path: `/conversations/${conversationId}/messages${stream ? "/stream" : ""}`, query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+    body: JSON.stringify({ text }),
+  });
+  if (!stream) return result.body;
+  if (!result.stream) throw new Error("Expected a streamed reply");
+  const frames: { event: string; data: unknown }[] = [];
+  await result.stream.run(sseParser((event, data) => frames.push({ event, data })));
+  expect(JSON.stringify(frames)).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+  expect(frames.at(-1)?.event).toBe("done");
+  return frames.at(-1)?.data;
+}
+
+for (const stream of [false, true]) {
+  const route = stream ? "streaming" : "plain";
+  it(`keeps a ${route} API lookup and its answer out of an installed task runner`, async () => {
+    installTaskRunner(services.conductor);
+    const adapter = await model(
+      { callTools: [search, find("Missing"), question], reply: "Which folder?" },
+      { callTools: [search, find("Pine"), search], reply: "Checked the folder." },
+    );
+    expect(await apiMessage("Locate the Missing project.", stream)).toMatchObject({ resolution: "model", taskId: null });
+    expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+    await request(stream ? "Ý mình là Pine." : "I meant Pine.", stream ? "voice" : "composer");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(latestReply()).toContain("“Pine”");
+    expect(adapter.allPrompts()).toHaveLength(2);
+    expect(scans).toBe(0);
+    expect(transcript()).toContain("1 match(es)");
+    expect(transcript()).not.toMatch(/outside-marker|cc-lookup-answer-/u);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+    expect(readFileSync(join(approved, "Pine", "package.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(other, "outside-marker.txt"), "utf8")).toBe("marker");
+    expect(await apiMessage("Search all drives for the Pine project.", stream)).toMatchObject({ resolution: "task-dispatched" });
+  });
+
+  it(`keeps a combined website and project request off the ${route} API runner`, async () => {
+    installTaskRunner(services.conductor);
+    const text = "Capture the website of the local Pine project and update README";
+    expect(await apiMessage(text, stream)).toMatchObject({ resolution: "clarification", taskId: null });
+    const adapter = await model({ callTool: search, reply: "Unable to capture the site." });
+    expect(await apiMessage(text, stream)).toMatchObject({ resolution: "model", taskId: null });
+    expect(adapter.allPrompts()).toHaveLength(1);
+    expect(scans).toBe(0);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+    expect(transcript()).not.toContain("outside-marker");
+  });
+
+  it(`clarifies a ${route} API project request without a model instead of parking or delegating it`, async () => {
+    expect(await apiMessage("Tìm dự án Pine trên máy.", stream)).toMatchObject({ resolution: "clarification", taskId: null });
+    expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
+    installTaskRunner(services.conductor);
+    expect(await apiMessage("In one minute fix the bug in the Pine project.", stream))
+      .toMatchObject({ resolution: "clarification", taskId: null });
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
   });
 }
 
@@ -476,7 +590,7 @@ it("verifies the chosen command folder locally without handing work to a newly i
   await send("Check Pine.");
   const asked = pending();
   expect(asked.options).toHaveLength(2);
-  installTaskRunner();
+  installTaskRunner(services.conductor);
   const chosen = asked.options.find((option) => option.label === "copies/Pine")!;
   expect((await answer(asked.questionId, { optionIds: [chosen.id] })).status).toBe(200);
   expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
@@ -628,7 +742,7 @@ for (const stream of [false, true]) {
     mkdirSync(path);
     const chip = projectChip(path);
     await pendingFolderCorrection();
-    installTaskRunner();
+    installTaskRunner(services.conductor);
     const unexpected = (): never => { throw new Error("A project correction changed another turn"); };
     services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
     await submitChip(chip, stream);
@@ -906,7 +1020,7 @@ it("preserves an independent streamed search even if another answer arrives firs
 
 it("keeps folder corrections out of a running turn and a newly available task runner", async () => {
   await pendingFolderCorrection();
-  installTaskRunner();
+  installTaskRunner(services.conductor);
   const unexpected = (): never => { throw new Error("A folder correction changed another turn"); };
   services.turnControl = { running: () => [conversationId], interrupt: unexpected, steer: unexpected, runInBackground: unexpected };
   await request("Try again.", "composer");

@@ -30,7 +30,12 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   const [previous] = latestMessages(projects.db, conversationId, 1);
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
-  return scope ? { scope, messageId: previous.messageId, verified: previous.messageId.startsWith(scope + "_verified_") } : undefined;
+  if (!scope) return;
+  // A model reply (even a partial one) can be corrected, but doesn't make the next
+  // greeting a folder name. Only an unanswered retry accepts a bare name.
+  const explicitOnly = previous.messageId.startsWith(scope + "_verified_") ||
+    previous.blocks.some((block) => block.type === "system-card" && block.modelNote !== undefined);
+  return { scope, messageId: previous.messageId, explicitOnly };
 }
 
 /** Trim the rendered token only. The selected label still has to match the live name exactly. */
@@ -65,15 +70,15 @@ export function projectCorrection(
   const dot = scope === FOLDER_RETRY && (trimmed === "." || trimmed === "..");
   const words = dot ? trimmed : trimmed.replace(/[.!?。]+$/u, "").trim();
   if (!words) return;
-  const name = correctionTarget(projects, words, prompt.verified);
+  const name = correctionTarget(projects, words, prompt.explicitOnly);
   if (name === undefined) return;
   return { ...retry, name, projectId: undefined };
 }
 
-function correctionTarget(projects: ProjectFinderDeps, words: string, verified: boolean) {
+function correctionTarget(projects: ProjectFinderDeps, words: string, explicitOnly: boolean) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
-  if (verified && words === target) return;
+  if (explicitOnly && words === target) return;
   // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
   if (/[\\/]/u.test(target) && /^(?:["“][^"”]*|'[^']*)$/u.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;
@@ -153,12 +158,19 @@ export function resolveProjectCorrection(
 export function resolveLocalProject(
   projects: ProjectFinderDeps, owner: string, input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale,
 ) {
-  if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
-      (input.surface !== "composer" && input.surface !== "voice")) return;
   const kind = localProjectRequest(input.text);
   if (!kind) return;
-  const images = imageToolScope(input.text, input.channel ?? "chat", input.attachmentRefs ?? []);
-  if (images === "website") return;
+  // Only the person's composer and voice can bind a checkout or a timer. Other
+  // requests still need a scoped model turn, never an installed task runner.
+  if (input.origin !== "person" || input.channelAuthority?.standing === "participant" ||
+      (input.surface !== "composer" && input.surface !== "voice")) {
+    return { scopedModel: true as const, text: locale === "vi"
+      ? "Chưa có mô hình để tìm dự án. Hãy gửi lại yêu cầu trong ứng dụng kèm tên chính xác của dự án trong thư mục được phép. Chưa chạy tác vụ."
+      : "No model is available to find the project. Ask again in the app with the exact project name in an approved folder. No work started." };
+  }
+  // The person's website request has a dedicated host path. Other callers must
+  // reach the model's website tool restrictions before any task runner.
+  if (imageToolScope(input.text, input.channel ?? "chat", input.attachmentRefs ?? []) === "website") return;
   // Count explicit time expressions, not words such as "again" in a file name or a task description.
   const delays = input.text.match(/\b(?:in|after|and) (?:\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b|(?:sau [\p{L}\d]+ (?:phút|giờ)|(?:phút|giờ) nữa)/giu);
   const slots = Math.max(1, delays?.length ?? 0);
