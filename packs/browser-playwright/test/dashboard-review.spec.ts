@@ -23,6 +23,7 @@ const input = {
 };
 const digestOf = (bytes: Uint8Array) => digestSchema.parse("sha256:" + createHash("sha256").update(bytes).digest("hex"));
 let frame: { png: string; digest: string; width: number; height: number; maskCount: number };
+const regions: (typeof frame)[] = [];
 
 beforeAll(async () => {
   const browser = await chromium.launch({ chromiumSandbox: true });
@@ -38,6 +39,12 @@ beforeAll(async () => {
     }, AbortSignal.timeout(15_000));
     if (!image?.ok || image.digest === digest) throw new Error("No verified masked PNG.");
     frame = { width, height, digest: image.digest, maskCount: 1, png: Buffer.from(image.bytes).toString("base64") };
+    await page.setViewportSize({ width: 1300, height: 800 });
+    await page.setContent("<main style='background:black;height:45px'></main>Chart");
+    for (const [width, height] of [[511, 247], [1281, 240], [320, 721]] as const) {
+      const bytes = await page.screenshot({ clip: { x: 0, y: 0, width, height } });
+      regions.push({ width, height, maskCount: 1, digest: digestOf(bytes), png: bytes.toString("base64") });
+    }
   } finally {
     await browser.close();
   }
@@ -132,6 +139,21 @@ it("rejects stale, extended, noncanonical, oversized, unmasked or corrupt result
     { png: "A".repeat(4 * Math.ceil(MAX_CAPTURE_BYTES / 3) + 4) },
   ]) expect(checkedReview({ ...message, ...change }, session)).toBeUndefined();
   expect(checkedReview({ ...message, maskCount: 128 }, session)?.maskCount).toBe(128);
+});
+
+it("accepts the exact reviewed region while bounding its decoded size by the protected viewport", () => {
+  const session = randomUUID();
+  for (const { png, ...metadata } of regions) {
+    const message = { type: "reviewed", session, png, ...metadata };
+    if (metadata.width > 1280 || metadata.height > 720) {
+      expect(checkedReview(message, session)).toBeUndefined();
+      continue;
+    }
+    expect(checkedReview(message, session)).toEqual({ bytes: Buffer.from(png, "base64"), ...metadata });
+    for (const change of [{ width: 1280 }, { height: 720 }, { height: metadata.height + 1 }, { width: 0 }, { digest: frame.digest }]) {
+      expect(checkedReview({ ...message, ...change }, session)).toBeUndefined();
+    }
+  }
 });
 
 for (const [name, script] of [

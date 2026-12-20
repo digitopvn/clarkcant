@@ -5,12 +5,13 @@ import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { observationIdSchema } from "@clarkcant/contracts";
+import { digestSchema, observationIdSchema } from "@clarkcant/contracts";
 import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { reviewDashboardCapture } from "../../../tools/probe-protected-view.mjs";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import * as pack from "../src/index.ts";
+import { checkedReview } from "../src/dashboard-review.ts";
 import { captureInProcess, checkedFrame, launchProtectedWorker } from "../src/protected-process.ts";
 import {
   captureProtectedDocumentWithOperator as capture, type ProtectedDocumentInput,
@@ -167,7 +168,7 @@ it("keeps the operator's form in a dedicated child and releases only an approved
   }
 });
 
-it("masks the account before the child releases pixels and keeps it covered after owner Undo", async () => {
+it("keeps the account covered across crop, mask, Undo and the final reviewed README image", async () => {
   dashboard = () => `<style>
     body { background: #369 }
     strong { position: absolute; left: 0; right: 0; top: 80.5px; line-height: 48px;
@@ -177,10 +178,13 @@ it("masks the account before the child releases pixels and keeps it covered afte
   const result = await captureInProcess(input({ signInUrl: origin + "/sign-in?operator=test" }), operatorEntry);
   if (!result.ok) throw new Error(result.message);
   const { artifact } = result;
+  expect(artifact).toMatchObject({ width: 1280, height: 720 });
+  const capturedRequests = requests.slice();
   expect(artifact.digest).toBe("sha256:" + createHash("sha256").update(artifact.bytes).digest("hex"));
   const browser = await chromium.launch({ chromiumSandbox: true });
+  let release;
   try {
-    const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
+    const page = await browser.newPage({ offline: true, serviceWorkers: "block", deviceScaleFactor: 1.25 });
     page.setDefaultTimeout(8_000);
     // Measure the fixture independently. Every pixel touched by the fractional label must be
     // covered, without erasing a sibling drawn over the same full-width header.
@@ -192,7 +196,7 @@ it("masks the account before the child releases pixels and keeps it covered afte
       const x = Math.floor(rect.left), y = Math.floor(rect.top);
       return { x, y, width: Math.ceil(rect.right) - x, height: Math.ceil(rect.bottom) - y };
     });
-    const pixels = (png?: string) => page.evaluate(async ({ png, label }) => {
+    const pixels = (png?: string, offset = { x: 0, y: 0 }) => page.evaluate(async ({ png, label, offset }) => {
       const canvas = png ? document.createElement("canvas") : document.querySelector("canvas")!;
       const ctx = canvas.getContext("2d")!;
       if (png) {
@@ -204,13 +208,13 @@ it("masks the account before the child releases pixels and keeps it covered afte
         ctx.drawImage(image, 0, 0);
       }
       const solid = (data: Uint8ClampedArray, color: number[]) => data.every((v, i) => v === color[i % 4]);
-      const neighbor = ctx.getImageData(340, 80, 32, 48).data;
+      const neighbor = ctx.getImageData(340 - offset.x, 80 - offset.y, 32, 48).data;
       return {
-        covered: solid(ctx.getImageData(label.x, label.y, label.width, label.height).data, [0, 0, 0, 255]),
+        covered: solid(ctx.getImageData(label.x - offset.x, label.y - offset.y, label.width, label.height).data, [0, 0, 0, 255]),
         unchanged: solid(neighbor, [51, 102, 153, 255]),
         edited: solid(neighbor, [0, 0, 0, 255]),
       };
-    }, { png, label });
+    }, { png, label, offset });
     const expected = { covered: true, unchanged: true, edited: false };
     expect(await pixels(Buffer.from(artifact.bytes).toString("base64"))).toEqual(expected);
     const review = reviewDashboardCapture(page, artifact, {
@@ -218,21 +222,53 @@ it("masks the account before the child releases pixels and keeps it covered afte
     });
     await page.getByText(/0 masks/).waitFor();
     expect(await page.locator("#share").count()).toBe(0);
-    for (const [field, value] of Object.entries({ x: 340, y: 80, width: 32, height: 48 })) {
-      await page.locator("#" + field).fill(String(value));
-    }
-    await page.locator("#apply").press("Enter");
+    const crop = { x: 40, y: 16, width: 480, height: 180 };
+    const apply = async (area: typeof crop) => {
+      for (const [field, value] of Object.entries(area)) await page.locator("#" + field).fill(String(value));
+      await page.locator("#apply").press("Enter");
+    };
+    const select = async () => {
+      await page.locator("#crop").press("Enter");
+      await apply(crop);
+      await page.getByRole("button", { name: "Undo crop" }).waitFor();
+      expect(await page.locator("#share, #crop").count()).toBe(0);
+      expect(await pixels(undefined, crop)).toEqual(expected);
+    };
+    const manual = { x: 340 - crop.x, y: 80 - crop.y, width: 32, height: 48 };
+    await select();
+    await apply(manual);
     await page.locator("#share:enabled").waitFor();
-    expect(await pixels()).toEqual({ covered: true, unchanged: false, edited: true });
+    expect(await pixels(undefined, crop)).toEqual({ covered: true, unchanged: false, edited: true });
     await page.locator("#undo").press("Enter");
-    await page.getByText(/0 masks/).waitFor();
+    await page.getByRole("button", { name: "Undo crop" }).waitFor();
+    expect(await pixels(undefined, crop)).toEqual(expected);
+    expect(await page.locator("#share").count()).toBe(0);
+    await page.locator("#undo").press("Enter");
+    await page.getByText(/1280 × 720 px.*0 masks/).waitFor();
     expect(await pixels()).toEqual(expected);
     expect(await page.locator("#share").count()).toBe(0);
-    await page.keyboard.press("Escape");
-    expect(await review).toBeUndefined();
+    await select();
+    // Painting inside the automatic account mask must not qualify as a manual redaction.
+    await apply({ x: label.x - crop.x, y: label.y - crop.y, width: label.width, height: label.height });
+    await page.getByText(/made no change/).waitFor();
+    expect(await page.locator("#share").count()).toBe(0);
+    await apply(manual);
+    await page.locator("#share:enabled").waitFor();
+    await page.locator("#share").press("Enter");
+    release = await review;
+    expect(release).toMatchObject({ width: crop.width, height: crop.height, maskCount: 1 });
+    expect(await pixels(release!.png, crop)).toEqual({ covered: true, unchanged: false, edited: true });
   } finally {
     await browser.close();
   }
+  const session = randomUUID();
+  const reviewed = checkedReview({ ...release, type: "reviewed", session }, session);
+  if (!reviewed) throw new Error("The reviewed crop failed verification.");
+  const image = { path: "docs/chart.png", bytes: reviewed.bytes, digest: digestSchema.parse(reviewed.digest) };
+  const verify = (bytes: Uint8Array) => pack.verifyReadmeImages("![Chart](docs/chart.png)", [{ ...image, bytes }], AbortSignal.timeout(15_000));
+  expect(await verify(artifact.bytes)).toEqual({ ok: false, reason: "invalid" });
+  expect(await verify(reviewed.bytes)).toEqual({ ok: true, widths: [390, 1280], count: 1 });
+  expect(requests).toEqual(capturedRequests);
 });
 
 it("sends only a one-shot handback request and a bounded verified frame across the child channel", async () => {
