@@ -174,6 +174,28 @@ describe("recognizing complete recordings", () => {
     expect(turn.result(1000, 1000, 6700)).toEqual({ text: "main à không, dev", finalizeMs: 4200 });
   });
 
+  it("does not score an earlier final while the next stretch of speech has no text", () => {
+    const turn = new RecordingTranscript();
+    turn.activity({ kind: "start", sample: 0 });
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 500);
+    turn.activity({ kind: "end", sample: 8000 });
+    turn.activity({ kind: "start", sample: 9600 });
+    turn.activity({ kind: "end", sample: 15600 });
+    expect(turn.result(1000, 1000, 2800)).toBeUndefined();
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+  });
+
+  it("waits for the late user correction without reopening a final on trailing activity end", () => {
+    const turn = new RecordingTranscript();
+    turn.fragment({ role: "user", text: "main", isFinal: true }, 450);
+    turn.activity({ kind: "start", sample: 8000 });
+    turn.fragment({ role: "assistant", text: "OK", isFinal: true }, 900);
+    expect(turn.result(1000, 2000, 3900)).toBeUndefined();
+    turn.fragment({ role: "user", text: "no, dev", isFinal: true }, 4000);
+    turn.activity({ kind: "end", sample: 16000 });
+    expect(turn.result(1000, 2000, 5500)).toEqual({ text: "main no, dev", finalizeMs: 3000 });
+  });
+
   it("only reports zero after a real final during the recording", () => {
     const turn = new RecordingTranscript();
     turn.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 900);
@@ -329,6 +351,20 @@ describe("the normaliser on the corpus", () => {
 });
 
 describe("vocabulary bias in an audio run", () => {
+  it("reports a compact spelling of an ambiguous spoken symbol separately from branch accuracy", () => {
+    const path = resolve(dirname(CORPUS_PATH), "vi-en-corrections.json");
+    const run = parseCorpus(JSON.parse(readFileSync(path, "utf8")));
+    const correction = run.utterances.find((entry) => entry.id === "correction")!;
+    correction.recognizers["as-heard"] = "Giao Claude sửa getUserId trên main a không nhánh dev.";
+    const context = corpusContext(run);
+    expect(transcribeVocabulary(context)).not.toContain("getUserId");
+    expect(transcribeVocabulary(context)).not.toContain("getUserID");
+    const result = benchmarkRecognizer(run, "as-heard", context);
+    expect(result.substitutions).toEqual(["correction"]);
+    expect(result.raw.preservation["branch"]).toEqual({ preserved: 2, total: 2, rate: 1 });
+    expect(result.raw.preservation["symbol"]).toBeUndefined();
+  });
+
   const biased = corpus.utterances.filter((utterance) => utterance.categories.includes("vocabulary-bias"));
 
   it("carries a person's name, another model version and a near-neighbour symbol for the audio run to check", () => {
@@ -399,6 +435,51 @@ describe("reading a recording for an audio run", () => {
     out.set(data, 44);
     return out;
   }
+
+  it("rejects a short recording even if the available prefix ends on a sample boundary", () => {
+    expect(() => pcmFromWav(wav().subarray(0, 46))).toThrow("truncated");
+    const prefix = wav();
+    new DataView(prefix.buffer).setUint32(40, 80_000, true);
+    expect(() => pcmFromWav(prefix)).toThrow("truncated");
+  });
+
+  it("checks the PCM format tag and chunk size before reading the fields", () => {
+    const encoded = wav();
+    new DataView(encoded.buffer).setUint16(20, 3, true);
+    expect(() => pcmFromWav(encoded)).toThrow("PCM16");
+    const short = wav();
+    new DataView(short.buffer).setUint32(16, 12, true);
+    expect(() => pcmFromWav(short)).toThrow("format chunk");
+    expect(() => pcmFromWav(wav({ data: [1, 0, 2] }))).toThrow("sample");
+  });
+
+  it("accepts extensible PCM without accepting an unrelated subtype", () => {
+    const base = wav();
+    const file = new Uint8Array(base.length + 24);
+    const view = new DataView(file.buffer);
+    file.set(base.subarray(0, 36));
+    view.setUint32(4, file.length - 8, true);
+    view.setUint32(16, 40, true);
+    view.setUint16(20, 0xfffe, true);
+    view.setUint16(36, 22, true);
+    view.setUint16(38, 16, true);
+    view.setUint32(40, 4, true);
+    file.set([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113], 44);
+    file.set(base.subarray(36), 60);
+    expect([...pcmFromWav(file)]).toEqual([1, 0, 2, 0]);
+    file[44] = 3;
+    expect(() => pcmFromWav(file)).toThrow("PCM16");
+  });
+
+  it("skips padded metadata without including it in the audio", () => {
+    const file = wav();
+    const extra = new Uint8Array(file.byteLength + 10);
+    extra.set(file.subarray(0, 36));
+    new DataView(extra.buffer).setUint32(4, extra.length - 8, true);
+    extra.set([74, 85, 78, 75, 1, 0, 0, 0, 7, 0], 36);
+    extra.set(file.subarray(36), 46);
+    expect([...pcmFromWav(extra)]).toEqual([1, 0, 2, 0]);
+  });
 
   it("takes PCM16 16 kHz mono, and refuses anything it would have to resample", () => {
     expect([...pcmFromWav(wav())]).toEqual([1, 0, 2, 0]);

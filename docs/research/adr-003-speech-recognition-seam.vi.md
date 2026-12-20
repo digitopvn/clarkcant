@@ -204,7 +204,7 @@ Lệnh và phiên bản không bao giờ tệ hơn sau chuẩn hóa (lệnh từ
 - văn xuôi tiếng Anh không có mốc kỹ thuật được giữ nguyên;
 - đoạn mơ hồ `voiceSession` / `voice_session` được abstain.
 
-Cùng lệnh đó với `--audio <manifest> --recognizer gemini-transcribe-live|gemini-live` nhận dạng bản ghi âm thật, chấm
+Cùng lệnh đó với `--audio <manifest> --recognizer gemini-transcribe-live|gemini-transcribe-live-1|gemini-live` nhận dạng bản ghi âm thật, chấm
 điểm chúng bên cạnh corpus, và báo độ trễ chốt câu. Lặp lại `--recognizer` để chạy nhiều recognizer trên cùng bộ bản
 ghi và chấm điểm chúng cạnh nhau trong một bảng, mỗi recognizer có tên `<id>-audio`. Lượt chạy đó cần `GEMINI_API_KEY`,
 và dừng với thông báo "external gate" nếu không có key. `--transcripts` in thêm transcript của từng utterance theo
@@ -218,6 +218,40 @@ như vậy. Phép kiểm tra không cho biết điều gì đã đưa term đó 
 chưa từng được gửi (`git stash` bị nghe thành `git status`). Corpus đánh dấu ba mục `vocabulary-bias` (tên một
 người, một phiên bản model khác, một symbol hàng xóm gần), và lượt chạy nêu tên mục nào trong số đó mà manifest chưa có
 bản ghi âm.
+
+### So sánh các bản ghi hoàn chỉnh
+
+Tên mặc định `gemini-transcribe-live` vẫn chọn `gemini-3.5-transcribe-live`. Tùy chọn
+`gemini-transcribe-live-1` áp dụng cùng quy tắc gợi ý từ vựng. Dùng `gemini-live` để đối chiếu với
+mô hình hội thoại. Lựa chọn khi đo không thay đổi cấu hình đang chạy của Clark.
+
+Để thử lại [bốn câu chẩn đoán](../../packages/voice-adapters/bench/vi-en-corrections.json), ghi mỗi câu
+thành tệp mang mã câu và đuôi `.wav` (PCM16, 16 kHz, đơn kênh). Chỉ dùng bản ghi và từ vựng được phép gửi
+cho Google. Không đưa âm thanh hay thông tin xác thực vào Git. Đặt riêng biến `GEMINI_API_KEY`. Lưu danh sách
+sau cạnh các tệp rồi chạy lệnh từ thư mục gốc của kho với đường dẫn tuyệt đối tới danh sách.
+
+```json
+{"entries":[{"id":"simple-case","wav":"simple-case.wav"},{"id":"correction","wav":"correction.wav"},{"id":"ask-pi-en","wav":"ask-pi-en.wav"},{"id":"chi-branch","wav":"chi-branch.wav"}]}
+```
+
+```sh
+corepack pnpm --filter @clarkcant/voice-adapters bench:transcription -- --corpus bench/vi-en-corrections.json --audio /absolute/path/manifest.json --recognizer gemini-transcribe-live --recognizer gemini-transcribe-live-1
+```
+
+Công cụ kiểm tra mọi bản ghi trước khi kết nối. Tệp bị cắt, sai định dạng PCM hoặc trùng mã câu sẽ bị từ chối.
+Khi người nói bắt đầu nói tiếp hoặc có bản chép tạm, cần thêm bản chép cuối của người nói. Tín hiệu kết thúc
+giọng nói chưa đủ. Sau khi gửi xong âm thanh và có bản cuối, chờ yên 1,5 giây trong giới hạn 15 giây.
+Mô hình hội thoại nhận thêm một giây im lặng để phát hiện hết lượt. Độ trễ tính từ lúc hết âm thanh gốc tới
+bản chép cuối của người nói, tối thiểu bằng 0. Nếu thiếu bản cuối, mất kết nối hay còn câu dang dở, công cụ
+loại điểm của bộ nhận dạng đó và giữ kết quả của các bộ đã hoàn tất. Mã thoát 1 báo lỗi, 2 báo thiếu khóa
+và 3 báo cảnh báo từ vựng được ưu tiên hơn lỗi của bộ nhận dạng khác. Chỉ `--transcripts` mới in bản chép thô.
+
+**Thử với giọng tổng hợp ngày 18/12/2026.** Độ trễ chốt câu p50/p95 của hai mô hình chuyên dụng theo thứ tự
+mặc định và tùy chọn là 337/344 ms và 327/469 ms. Cả hai khớp ba trong bốn câu và đủ bốn lần nhắc tên nhánh
+được chấm. Cả hai trả mã 3 ở câu sửa ý. Phép so bỏ qua chữ hoa thường nhưng phân biệt “get user ID” với
+“getUserId”. Cả hai tên hàm đều nằm ngoài danh sách gợi ý đã gửi. Vẫn cần hỏi rõ cách viết. Lượt này chưa
+đo độ chính xác khi chọn tên hàm, kết quả theo nhóm người nói hay thời gian Clark trả lời. Ghi âm lại tạo
+một phép đo mới.
 
 **Kiểm tra audio về bias của vocabulary, 2026-10-07.** Giọng nói tổng hợp (Gemini TTS với giọng một lập trình viên
 Việt, không phải bản ghi âm người thật) của ba mục `vocabulary-bias` và sáu mục thông thường, mỗi mục được

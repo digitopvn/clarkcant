@@ -5,6 +5,7 @@ import type { RecognizedUtterance, VoiceState, VoiceTranscriptFragment } from "@
 import { GeminiLiveAdapter, globalSocketFactory } from "./gemini-live.ts";
 import { GEMINI_TRANSCRIBE_LIVE_MODEL, GeminiTranscribeLiveAdapter } from "./gemini-transcribe.ts";
 import { DEFAULT_LIVE_MODEL } from "./protocol.ts";
+import type { VoiceActivity } from "./provider.ts";
 import { type BenchmarkCorpus, corpusContext } from "./transcription-benchmark.ts";
 
 const PCM_BYTES_PER_SECOND = 32_000;
@@ -19,6 +20,11 @@ export class RecordingTranscript {
   #partial: string | undefined;
   #lastFinalAt: number | undefined;
   #failed = false;
+
+  activity(event: VoiceActivity): void {
+    // A correction can start before its first text arrives. An activity end is not a transcript.
+    if (event.kind === "start") this.#partial ??= "";
+  }
 
   state(state: VoiceState): void {
     if (state === "failed" || state === "ended" || state === "reconnecting") this.#failed = true;
@@ -93,6 +99,7 @@ export async function recognizeRecording(id: string, pcm: Uint8Array, apiKey: st
   const turn = new RecordingTranscript();
   const adapter = AUDIO_RECOGNIZERS[id]!.create(turn);
   adapter.onStateChange((state) => turn.state(state));
+  adapter.onVoiceActivity((event) => turn.activity(event));
   const session = { sessionId: "bench", tokenProvider: async () => apiKey };
   const send = (frame: Uint8Array) => {
     turn.checkSession();

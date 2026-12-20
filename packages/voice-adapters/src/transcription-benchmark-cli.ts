@@ -199,22 +199,40 @@ export function pcmFromWav(file: Uint8Array): Uint8Array {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   const tag = (offset: number): string => String.fromCharCode(...file.subarray(offset, offset + 4));
   if (file.byteLength < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not a RIFF/WAVE file");
+  const end = 8 + view.getUint32(4, true);
+  if (end > file.byteLength) throw new Error("truncated RIFF/WAVE file");
   let offset = 12;
-  let format: { channels: number; rate: number; bits: number } | undefined;
-  while (offset + 8 <= file.byteLength) {
+  let hasFormat = false;
+  let samples: Uint8Array | undefined;
+  while (offset < end) {
+    if (offset + 8 > end) throw new Error("truncated WAV chunk header");
     const id = tag(offset);
     const size = view.getUint32(offset + 4, true);
     const body = offset + 8;
-    if (id === "fmt ") format = { channels: view.getUint16(body + 2, true), rate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
-    if (id === "data") {
-      if (format === undefined || format.channels !== 1 || format.rate !== 16_000 || format.bits !== 16) {
+    if (body + size > end) throw new Error("truncated WAV chunk");
+    if (id === "fmt ") {
+      if (hasFormat || size < 16) throw new Error("invalid WAV format chunk");
+      const format = view.getUint16(body, true);
+      // WAVE_FORMAT_EXTENSIBLE identifies linear PCM by its subtype GUID.
+      const extendedPcm = format === 0xfffe && size >= 40 && view.getUint16(body + 16, true) >= 22 &&
+        view.getUint16(body + 18, true) === 16 &&
+        [1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113].every((byte, i) => file[body + 24 + i] === byte);
+      if ((format !== 1 && !extendedPcm) || view.getUint16(body + 2, true) !== 1 || view.getUint32(body + 4, true) !== 16_000 ||
+          view.getUint32(body + 8, true) !== 32_000 || view.getUint16(body + 12, true) !== 2 || view.getUint16(body + 14, true) !== 16) {
         throw new Error("the recording must be PCM16, 16 kHz, mono");
       }
-      return file.subarray(body, Math.min(file.byteLength, body + size));
+      hasFormat = true;
+    }
+    if (id === "data") {
+      if (!hasFormat || samples !== undefined) throw new Error("invalid WAV data chunk");
+      if (!size || size % 2 !== 0) throw new Error("missing or incomplete PCM samples");
+      samples = file.subarray(body, body + size);
     }
     offset = body + size + (size % 2);
+    if (offset > end) throw new Error("truncated WAV padding");
   }
-  throw new Error("the WAV file has no data chunk");
+  if (samples === undefined) throw new Error("the WAV file has no data chunk");
+  return samples;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
