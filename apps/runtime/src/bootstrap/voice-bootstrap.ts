@@ -193,6 +193,12 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     ...(voiceModel === undefined ? {} : { model: voiceModel }),
     prepareReply: deps.env.CC_VOICE_PREPARE_REPLY === "1",
     ...(voiceLiveUtterance === undefined ? {} : { voiceLiveUtterance }),
+    ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
+      onLiveUsage: (role, { promptTokenCount, responseTokenCount, totalTokenCount }) => {
+        const counters = { promptTokenCount, responseTokenCount, totalTokenCount };
+        console.error(`voice: usage ${role} ${JSON.stringify(counters)}`);
+      },
+    }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
     answer: (input) => answerSpokenSentence(deps.services, input),
@@ -567,7 +573,7 @@ export function recognitionWiring(input: {
       locale: preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
     });
   const onRecognition = (provenance: RecognitionProvenance): void => {
-    process.stderr.write(`${describeRecognition(provenance)}\n`);
+    console.error(describeRecognition(provenance));
   };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };

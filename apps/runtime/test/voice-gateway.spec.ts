@@ -3687,6 +3687,19 @@ describe("the instruction the live session runs under", () => {
     expect(defaults?.systemInstruction).toMatch(/đọc nguyên văn/i);
   });
 
+  it("keeps microphone and reply usage distinct without reporting counters by default", () => {
+    const observed: unknown[] = [];
+    const options = { onLiveUsage: (role: string, counts: unknown) => observed.push({ role, counts }) };
+    expect(voiceAdapterDefaults({}, "microphone")?.onUsage).toBeUndefined();
+    expect(voiceAdapterDefaults({}, "reader")?.onUsage).toBeUndefined();
+    voiceAdapterDefaults(options, "microphone")?.onUsage?.({ promptTokenCount: 7 });
+    voiceAdapterDefaults(options, "reader")?.onUsage?.({ responseTokenCount: 11 });
+    expect(observed).toEqual([
+      { role: "microphone", counts: { promptTokenCount: 7 } },
+      { role: "reader", counts: { responseTokenCount: 11 } },
+    ]);
+  });
+
   it("limits only the isolated microphone socket to a short discarded response", () => {
     const mic = voiceAdapterDefaults({ model: "gemini-live-1" }, "microphone");
     expect(mic).toMatchObject({ model: "gemini-live-1", systemInstruction: expect.stringContaining("say only OK") });

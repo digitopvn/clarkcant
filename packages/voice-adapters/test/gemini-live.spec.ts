@@ -2,7 +2,7 @@ import { assembleUtterance, type VoiceState, type VoiceTranscriptFragment } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GeminiLiveAdapter, type GeminiLiveOptions, type LiveSocket } from "../src/gemini-live.ts";
-import type { VoiceActivity } from "../src/index.ts";
+import type { GeminiLiveUsage, VoiceActivity } from "../src/index.ts";
 import {
   DEFAULT_LIVE_MODEL,
   buildAudioMessage,
@@ -465,6 +465,79 @@ describe("state", () => {
     expect(socket.closed).toBe(true);
     socket.deliver({ setupComplete: {} });
     expect(adapter.state).toBe("failed");
+  });
+});
+
+describe("Live usage diagnostics", () => {
+  it("reports only valid counts from each frame, preserving zero and the provider's own total", async () => {
+    const reports: GeminiLiveUsage[] = [];
+    const { adapter, socket, connected } = await begin({ onUsage: (usage) => reports.push(usage) });
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({
+      sessionResumptionUpdate: { newHandle: "private" },
+      usageMetadata: {
+        promptTokenCount: 0, responseTokenCount: 3, totalTokenCount: 11,
+        label: CREDENTIAL, transcript: "private", price: 1, responseTokensDetails: [{ tokenCount: 5 }],
+      },
+    });
+    socket.deliver({ usageMetadata: { promptTokenCount: 7, responseTokenCount: "9", totalTokenCount: -1 } });
+    for (const usageMetadata of [null, [], "private", {}, {
+      promptTokenCount: 0.5, responseTokenCount: true, totalTokenCount: Number.MAX_SAFE_INTEGER + 1,
+    }]) socket.deliver({ usageMetadata });
+    expect(reports).toEqual([{ promptTokenCount: 0, responseTokenCount: 3, totalTokenCount: 11 }, { promptTokenCount: 7 }]);
+    expect(adapter.state).toBe("listening");
+    await adapter.disconnect();
+    socket.deliver({ usageMetadata: { totalTokenCount: 12 } });
+    expect(reports).toHaveLength(2);
+  });
+
+  it("keeps microphone and reader counts separate even when their observers fail", async () => {
+    const microphone: GeminiLiveUsage[] = [];
+    const reader: GeminiLiveUsage[] = [];
+    const input = await begin({ onUsage: (usage) => { microphone.push(usage); throw new Error("observer failed"); } });
+    const output = await begin({ onUsage: async (usage) => { reader.push(usage); throw new Error("observer rejected"); } });
+    for (const { socket, connected } of [input, output]) {
+      socket.open();
+      socket.deliver({ setupComplete: {} });
+      await connected;
+    }
+    const heard: string[] = [];
+    const audio: number[][] = [];
+    input.adapter.onTranscript((part) => heard.push(part.text));
+    output.adapter.onAudio((pcm) => audio.push([...pcm]));
+    output.adapter.speak("Still working.");
+    output.adapter.onStateChange((state) => {
+      if (state === "listening" && !output.adapter.pendingOutput) void output.adapter.disconnect();
+    });
+    input.socket.deliver({
+      usageMetadata: { promptTokenCount: 4 },
+      serverContent: { inputTranscription: { text: "Any progress?", finished: true } },
+    });
+    output.socket.deliver({
+      usageMetadata: { responseTokenCount: 2 },
+      serverContent: { modelTurn: { parts: [{ inlineData: { data: "AQI=" } }] }, turnComplete: true },
+    });
+    expect(microphone).toEqual([{ promptTokenCount: 4 }]);
+    expect(reader).toEqual([{ responseTokenCount: 2 }]);
+    expect(heard).toEqual(["Any progress?"]);
+    expect(audio).toEqual([[1, 2]]);
+    expect(output.adapter.state).toBe("ended");
+    await input.adapter.disconnect();
+  });
+
+  it("stops processing the frame if the usage observer ends the session", async () => {
+    const { adapter, socket, connected } = await begin({ onUsage: () => { void adapter.disconnect(); } });
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({
+      usageMetadata: { totalTokenCount: 1 },
+      serverContent: { inputTranscription: { text: "late", finished: true } },
+    });
+    expect(adapter.state).toBe("ended");
+    expect(adapter.pendingOutput).toBeUndefined();
   });
 });
 

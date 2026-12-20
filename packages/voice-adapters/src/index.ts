@@ -27,7 +27,7 @@ import {
  */
 
 export type { VoiceActivity, VoiceProviderAdapter } from "./provider.ts";
-export { DEFAULT_LIVE_MODEL } from "./protocol.ts";
+export { DEFAULT_LIVE_MODEL, type GeminiLiveUsage } from "./protocol.ts";
 export {
   GeminiLiveAdapter,
   globalSocketFactory,
