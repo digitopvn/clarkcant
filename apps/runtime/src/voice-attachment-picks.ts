@@ -8,6 +8,7 @@ import type { VoiceActivity } from "@clarkcant/voice-adapters";
 
 // A provider final may arrive late. Bound explicit picks by elapsed time and audio, independently.
 const WINDOW_MS = 15_000;
+const RESPONSE_MS = 4000;
 
 /** Single socket, single utterance. Keep the selected revisions, never a pointer or audio history. */
 export class VoiceAttachmentPicks {
@@ -16,10 +17,12 @@ export class VoiceAttachmentPicks {
   #through = 0;
   #sequence = 0;
   #first: { sample: number; at: number } | undefined;
+  #lastLowerBound = 0;
   #lastUpperBound: number | undefined;
   #speechStart: number | undefined;
   #speechEnded = false;
   #frozen = false;
+  #responseDeadline = Infinity;
   #propose: (() => void) | undefined;
   #respond: ((matched: boolean) => void) | undefined;
 
@@ -32,7 +35,7 @@ export class VoiceAttachmentPicks {
     this.#through += bytes / 2;
     // A button press between two chunks may fall anywhere in the next chunk.
     if (this.#first) this.#lastUpperBound ??= this.#through;
-    return this.#frozen || this.#fresh();
+    return this.#fresh();
   }
 
   activity(event: VoiceActivity): boolean {
@@ -53,7 +56,9 @@ export class VoiceAttachmentPicks {
   }
 
   #fresh(): boolean {
-    return !this.#first || (performance.now() - this.#first.at <= WINDOW_MS &&
+    const now = performance.now();
+    // Timers may fire late on a busy node. A delayed frame cannot extend either wait.
+    return !this.#first || (now <= this.#responseDeadline && now - this.#first.at <= WINDOW_MS &&
       this.#through - this.#first.sample <= WINDOW_MS * 16);
   }
 
@@ -62,10 +67,12 @@ export class VoiceAttachmentPicks {
     if (!parsed.success || this.#frozen || this.#speechEnded || !this.#fresh()) return false;
     const { attachmentId, since, through, sequence, selected } = parsed.data;
     const ref = this.#available.get(attachmentId);
-    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < (this.#first?.sample ?? 0) ||
+    // Consecutive worklet markers can still describe DOM presses delivered out of order.
+    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < this.#lastLowerBound ||
       through !== this.#through || sequence !== this.#sequence + 1 ||
       selected === this.#chosen.has(attachmentId)) return false;
     this.#first ??= { sample: since, at: performance.now() };
+    this.#lastLowerBound = since;
     this.#lastUpperBound = undefined;
     this.#sequence = sequence;
     if (selected) this.#chosen.set(attachmentId, ref);
@@ -80,7 +87,8 @@ export class VoiceAttachmentPicks {
     this.#frozen = true;
     const refs = [...this.#chosen.values()];
     return new Promise((resolve) => {
-      let timeout = setTimeout(() => this.cancel(), 4000);
+      this.#responseDeadline = performance.now() + RESPONSE_MS;
+      let timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
       this.#respond = (matched) => {
         clearTimeout(timeout);
         this.#respond = undefined;
@@ -89,7 +97,8 @@ export class VoiceAttachmentPicks {
       };
       this.#propose = () => {
         clearTimeout(timeout);
-        timeout = setTimeout(() => this.cancel(), 4000);
+        this.#responseDeadline = performance.now() + RESPONSE_MS;
+        timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
         if (!send({
           type: "freeze-attachment-picks", version: VOICE_ATTACHMENT_PICK_VERSION,
           sequence: this.#sequence, attachmentIds: [...this.#chosen.keys()],
@@ -102,7 +111,7 @@ export class VoiceAttachmentPicks {
 
   confirm(input: unknown): boolean {
     const parsed = voiceAttachmentPicksFrozenSchema.safeParse(input);
-    if (!this.#speechEnded || !this.#respond || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
+    if (!this.#speechEnded || !this.#respond || !this.#fresh() || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
     const ids = parsed.data.attachmentIds;
     if (ids.length !== this.#chosen.size || ![...this.#chosen.keys()].every((id, i) => id === ids[i])) return false;
     this.#respond(true);

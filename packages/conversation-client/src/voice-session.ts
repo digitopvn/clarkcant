@@ -255,6 +255,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     frames: [] as { at: number; through: number }[],
     pending: [] as { sequence: number; since: number; attachmentId: string; selected: boolean }[],
     firstAt: undefined as number | undefined,
+    lastAt: 0,
   } : undefined;
   // In pick mode even an exact echo of all candidates is meaningless until the freeze is acknowledged.
   let expectedReceipt = picks === undefined ? pendingFiles?.attachmentIds : undefined;
@@ -783,12 +784,22 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     pickAttachment(attachmentId: string, eventTime?: number): boolean {
       if (!picks || !capture || !capturing || muted || socket.readyState !== WebSocket.OPEN
         || picks.sequence >= VOICE_ATTACHMENT_PICK_LIMIT || !pendingFiles?.attachmentIds.some((id) => id === attachmentId)) return false;
+      // Two presses in the same audio chunk look identical to the node. A delayed correction
+      // must invalidate the earlier selection, even if its freeze is already on the way.
+      const now = performance.now();
+      const at = eventTime ?? now;
+      if (!Number.isFinite(at) || at < picks.lastAt || at > now) {
+        void closeSession();
+        events.onError(CATALOGS[readStoredLocale()]["voice.picksChanged"]);
+        return false;
+      }
       const selected = !picks.ids.has(attachmentId);
       // A DOM click can itself have waited in the event queue. Only count chunks already
       // delivered before its timestamp. Zero is a conservative bound if history ran out.
       const since = eventTime === undefined ? picks.through :
         picks.frames.findLast(({ at }) => at < eventTime)?.through ?? 0;
-      picks.firstAt ??= eventTime ?? performance.now();
+      picks.firstAt ??= at;
+      picks.lastAt = at;
       picks.sequence += 1;
       picks.pending.push({ sequence: picks.sequence, since, attachmentId, selected });
       capture.port.postMessage({ pick: picks.sequence });
