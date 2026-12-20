@@ -333,6 +333,37 @@ it("keeps HTTP and spoken clarifications inside the approved index after a miss,
   expect(transcript()).toContain("outside-marker.txt");
 });
 
+it("accepts a new greeting after the model answers a lookup clarification", async () => {
+  const adapter = await model(
+    { callTools: [find("Missing"), question], reply: "Which folder?" },
+    { callTool: find("Pine"), reply: "Checked the folder." },
+    "Hello again.",
+  );
+  await apiMessage("Locate the Missing project.", true);
+  expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+  expect(adapter.allPrompts()).toHaveLength(2);
+  await request("Hello", "composer");
+  expect(latestReply()).toContain("Hello again.");
+  expect(adapter.allPrompts()).toHaveLength(3);
+});
+
+it("keeps a retry local after the model fails to answer a lookup clarification", async () => {
+  installTaskRunner(services.conductor);
+  await model({ callTools: [find("Missing"), question], reply: "Which folder?" });
+  await apiMessage("Locate the Missing project.", false);
+  services.conductor.respondWithModel = async () => { throw new Error("Provider unavailable"); };
+  expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+  expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+    type: "system-card", status: "blocked",
+  });
+  await request("Thử lại.", "voice");
+  expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+  await request("Pine", "composer");
+  expect(latestReply()).toContain("“Pine”");
+  expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+  expect(scans).toBe(0);
+});
+
 it("does not park work when a named lookup's answer arrives without a model", async () => {
   await model({ callTool: choice, reply: "Which one?" });
   await send("Locate the Pine project");
@@ -483,6 +514,9 @@ for (const stream of [false, true]) {
     );
     expect(await apiMessage("Locate the Missing project.", stream)).toMatchObject({ resolution: "model", taskId: null });
     expect((await answer(pending().questionId, { text: "Pine" })).status).toBe(200);
+    await request(stream ? "Ý mình là Pine." : "I meant Pine.", stream ? "voice" : "composer");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(latestReply()).toContain("“Pine”");
     expect(adapter.allPrompts()).toHaveLength(2);
     expect(scans).toBe(0);
     expect(transcript()).toContain("1 match(es)");

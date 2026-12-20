@@ -69,6 +69,12 @@ tệp đính kèm trong chính tin nhắn đó. Clark kiểm tra giới hạn n�
 Nếu chưa có mô hình, Clark hướng dẫn thử lại trong ứng dụng và không đưa tác vụ vào hàng đợi.
 Muốn tìm rộng hơn, hãy gửi yêu cầu riêng và nêu rõ phạm vi. Clark vẫn kiểm tra quyền như thường lệ.
 
+Sau khi chủ máy trả lời câu hỏi về dự án trong ứng dụng, có thể gõ hoặc nói ngay “Ý mình là Atlas”
+để Clark kiểm tra lại danh sách dự án trong phạm vi được phép. Nếu mô hình gặp lỗi khi trả lời,
+chủ máy cũng có thể nói “Thử lại” rồi nêu tên dự án. Cả hai cách đính chính đều không khởi chạy
+tác vụ. Sau khi mô hình trả lời, lời chào sẽ bắt đầu lượt mới. Khi cuộc trò chuyện đã chuyển sang
+lượt khác, câu hỏi trước có thể hết hiệu lực.
+
 Event `host-control` là agent yêu cầu trang thay đổi một thứ gì đó (mở Settings ở một tab, đổi model, mở chế độ
 giọng nói). Khi do agent yêu cầu, decision của event mang một `controlId`, và trang trả lời bằng
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` sau khi đã thực hiện xong hoặc không thực hiện được.

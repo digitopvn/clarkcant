@@ -30,7 +30,12 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   const [previous] = latestMessages(projects.db, conversationId, 1);
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
-  return scope ? { scope, messageId: previous.messageId, verified: previous.messageId.startsWith(scope + "_verified_") } : undefined;
+  if (!scope) return;
+  // A model reply (even a partial one) can be corrected, but doesn't make the next
+  // greeting a folder name. Only an unanswered retry accepts a bare name.
+  const explicitOnly = previous.messageId.startsWith(scope + "_verified_") ||
+    previous.blocks.some((block) => block.type === "system-card" && block.modelNote !== undefined);
+  return { scope, messageId: previous.messageId, explicitOnly };
 }
 
 /** Trim the rendered token only. The selected label still has to match the live name exactly. */
@@ -65,15 +70,15 @@ export function projectCorrection(
   const dot = scope === FOLDER_RETRY && (trimmed === "." || trimmed === "..");
   const words = dot ? trimmed : trimmed.replace(/[.!?。]+$/u, "").trim();
   if (!words) return;
-  const name = correctionTarget(projects, words, prompt.verified);
+  const name = correctionTarget(projects, words, prompt.explicitOnly);
   if (name === undefined) return;
   return { ...retry, name, projectId: undefined };
 }
 
-function correctionTarget(projects: ProjectFinderDeps, words: string, verified: boolean) {
+function correctionTarget(projects: ProjectFinderDeps, words: string, explicitOnly: boolean) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
-  if (verified && words === target) return;
+  if (explicitOnly && words === target) return;
   // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
   if (/[\\/]/u.test(target) && /^(?:["“][^"”]*|'[^']*)$/u.test(target)) return "";
   if (/^(?:[\p{L}\p{N}_@.~-]+|["“][^"”]+["”]|'[^']+'|(?:[^\s\\/]+)?[\\/]\S*)$/u.test(target)) return target;

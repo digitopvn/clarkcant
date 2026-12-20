@@ -68,6 +68,11 @@ to this message. The runtime checks this before choosing a task runner. If no mo
 returns instructions for trying again in the app and leaves no queued task. Ask separately for a wider
 search and specify its scope. The usual permission checks still apply.
 
+After the local owner answers a project question in the app, an immediate “I meant Atlas” in the
+composer or by voice checks the approved index again. If the model failed to answer, the owner can
+also say “Try again” and give the name. Neither correction starts a task. After a model reply, a
+greeting starts a new turn. A later conversation turn can supersede the question.
+
 A `host-control` event is the agent asking the page to change something (open Settings on a tab, switch the model,
 open voice mode). When the agent asked for it, the event's decision carries a `controlId`, and the page answers with
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` once it has carried the action out or failed to. The agent

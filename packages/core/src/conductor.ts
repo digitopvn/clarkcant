@@ -432,7 +432,7 @@ interface AcceptedReply {
 export interface UserMessageInput {
   /** Only the host sets this, after validating an answer to a scoped project question. */
   projectLookupOnly?: true;
-  /** Keeps the host question attached to a local retry if the model is unavailable. */
+  /** Binds a local correction to the owner's original host question, including after a provider failure. */
   projectLookupRetryId?: string;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
@@ -1051,7 +1051,8 @@ async function runModelTurn(
   const say = conductorText(locale);
   let reply: Awaited<ReturnType<typeof answer>>;
   // Allocated here so a view captured during the turn can name the message it will live in.
-  const messageId = deps.newId("msg");
+  const retryId = input.projectLookupOnly && input.origin === "person" ? input.projectLookupRetryId : undefined;
+  const messageId = retryId ?? deps.newId("msg");
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1098,7 +1099,7 @@ async function runModelTurn(
           updatedAt: input.at,
         },
       ],
-      { at: input.at },
+      { at: input.at, ...(retryId ? { messageId } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
