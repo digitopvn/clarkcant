@@ -135,6 +135,8 @@ trình duyệt được phép thao tác; mọi giá trị khác của header đ�
 
 ### Điều khiển công việc nội bộ trên máy
 
+Khi đang trò chuyện bằng giọng nói, hãy gọi riêng “Clark ơi” để nghe câu đáp ngắn. Khi bạn nói “Để mình nghĩ”, Clark sẽ im lặng chờ. Các câu này không thay đổi công việc hay quyết định đang chờ và không thể bật micro. Phần nhận dạng và phát giọng nói vẫn dùng nhà cung cấp đã cấu hình.
+
 Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?”. Ngay cả khi tác nhân đang bận, máy kiểm tra những việc đang chạy hoặc chờ mà máy xác minh được trong cuộc trò chuyện hiện tại. Clark cũng có thể báo đang xử lý câu trả lời hoặc chờ xác nhận. Lượt hỏi tiến độ chỉ hiển thị tạm thời, không giao thêm việc, trả lời thay người dùng hay thay đổi dự án đã chọn. Câu hỏi nêu tên một việc cụ thể hoặc gửi kèm tệp vẫn theo luồng xử lý thông thường. Số việc được đọc lên không xác nhận rằng công việc trên máy khác đã kết thúc.
 
 Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
