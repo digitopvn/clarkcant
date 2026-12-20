@@ -242,7 +242,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   và giữ nguyên ảnh xem trước.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
-  bắt đầu từ một. Khi đã giải mã và phát hết, gửi `{ type: "playback-drained", version: 1, through: count }`.
+  bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.
+  **Tắt tiếng Clark** ngắt phát ngay trên máy, bỏ âm thanh đang chờ và vẫn đếm các khung đã bỏ.
+  Biên nhận chỉ cho biết hàng đợi đã hết. Micro và phụ đề hoạt động độc lập với loa.
+  Bật tiếng lại chỉ phát các khung mới. Màn hình thoại nhớ lựa chọn trong cùng cửa sổ.
   Tiếp tục đếm qua các lần ngắt. Khi nhận `playback-interrupted`, bỏ âm thanh đang chờ, kể cả phần giải mã xong muộn.
   Nhà cung cấp có thể chuyển sang nghe khi loa vẫn đang phát. Chỉ số đếm khớp mới báo cho máy biết hàng đợi đã hết.
   Biên nhận này không thể trả lời câu hỏi đang chờ hay dừng tác vụ. Với trang cũ, máy ước tính thời gian phát dựa trên

@@ -245,6 +245,22 @@ export interface VoiceOverlayProps {
   orbProfile?: ResolvedOrbProfile | undefined;
 }
 
+// Keep the choice for this window, including when site storage is disabled.
+// Opening another session is still an explicit action.
+const quietWindows = new WeakMap<Window, boolean>();
+const quietKey = "cc_quiet_replies";
+
+function readQuietPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  const current = quietWindows.get(window);
+  if (current !== undefined) return current;
+  try {
+    return window.sessionStorage.getItem(quietKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function VoiceOverlay({
   client,
   conversationId,
@@ -270,6 +286,8 @@ export function VoiceOverlay({
   const effectiveUnblockedBy = unblockedBy ?? t("voice.defaultUnblockedBy");
   const [state, setState] = useState<VoiceState>("connecting");
   const [muted, setMuted] = useState(false);
+  const [repliesMuted, setRepliesMuted] = useState(readQuietPreference);
+  const [soundReady, setSoundReady] = useState(false);
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
   const fileNoteId = useId();
@@ -347,6 +365,7 @@ export function VoiceOverlay({
     opening.current?.abort();
     const session = sessionRef.current;
     sessionRef.current = undefined;
+    setSoundReady(false);
     void session?.end().catch(() => undefined);
     setMuted(false);
   }, []);
@@ -371,10 +390,12 @@ export function VoiceOverlay({
     setUtterances([]);
     levels.current = new Array(WAVEFORM_BARS).fill(0);
     setState("connecting");
+    setSoundReady(false);
 
     void client
       .openVoiceSession({
         conversationId,
+        repliesMuted,
         signal,
         ...(selectedProject && { project: selectedProject }),
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
@@ -462,6 +483,7 @@ export function VoiceOverlay({
           return;
         }
         sessionRef.current = session;
+        setSoundReady(true);
         // Before the first captured audio leaves the page: the session resolves in the same turn capture starts, and
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
@@ -485,6 +507,21 @@ export function VoiceOverlay({
     queueMicrotask(() => start(controller.signal));
     return endSession;
   }, [client, endSession]);
+
+  const toggleReplies = (): void => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const next = !repliesMuted;
+    session.setRepliesMuted(next);
+    setRepliesMuted(next);
+    quietWindows.set(window, next);
+    try {
+      if (next) window.sessionStorage.setItem(quietKey, "1");
+      else window.sessionStorage.removeItem(quietKey);
+    } catch {
+      // The current window can still remember the choice.
+    }
+  };
 
   const toggleMute = useCallback((): void => {
     const next = !muted;
@@ -720,9 +757,35 @@ export function VoiceOverlay({
             onClick={toggleMute}
             disabled={!live || state === "connecting"}
           >
-            <span className="cc-voice-action-icon" aria-hidden="true">{muted ? "🎙" : "🔇"}</span>
+            <span className="cc-voice-action-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+                {muted && <path d="M3 3l18 18" />}
+              </svg>
+            </span>
             <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
           </button>
+          {!nativeCollapsed && (
+            <button
+              type="button"
+              className="cc-voice-action"
+              data-voice-reply-sound="true"
+              aria-pressed={repliesMuted}
+              aria-label={t("voice.quietReplies")}
+              title={t("voice.quietReplies")}
+              disabled={!live || !soundReady}
+              onClick={toggleReplies}
+            >
+              <span className="cc-voice-action-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 9h4l5-4v14l-5-4H3Z" />
+                  <path d={repliesMuted ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
+                </svg>
+              </span>
+              <span className="cc-voice-action-text">{t("voice.quietReplies")}</span>
+            </button>
+          )}
           <button
             type="button"
             className="cc-voice-action"

@@ -195,7 +195,7 @@ async function open(
   h: ReturnType<typeof harness>,
   options: Pick<StartVoiceSessionOptions,
     "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit"
-    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext"> = {},
+    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext" | "repliesMuted"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -1052,6 +1052,55 @@ describe("voice playback", () => {
     expect(h.sent).toHaveLength(2);
     h.finishSource(3);
     expect(h.sent.at(-1)).toEqual({ type: "playback-drained", version: 1, through: 4 });
+    await session.end();
+  });
+
+  it("silences queued and late audio without muting capture or replaying skipped frames", async () => {
+    const h = harness(undefined, { playbackVersion: 1 });
+    const session = await open(h);
+    h.deliver(frame);
+    h.deliver(frame);
+    await decoded();
+    let finish!: (value: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
+    h.deliver(Object.assign(new Blob(), { arrayBuffer: () => pending }));
+    session.setRepliesMuted(true);
+    expect(h.sources).toEqual([{ startAt: 0, stopped: true }, { startAt: 0.1, stopped: true }]);
+    expect(h.tracks[0]).toMatchObject({ enabled: true, stopped: 0 });
+    h.capture(new Float32Array([0.5]));
+    expect(h.audioSent).toEqual([new Int16Array([16384])]);
+    h.deliver(frame);
+    session.setRepliesMuted(false);
+    finish(frame);
+    await decoded();
+    expect(h.sources).toHaveLength(2);
+    h.finishSource(0);
+    h.finishSource(1);
+    expect(h.sent.slice(1)).toEqual([
+      { type: "playback-drained", version: 1, through: 3 },
+      { type: "playback-drained", version: 1, through: 4 },
+    ]);
+    h.deliver(frame);
+    await decoded();
+    expect(h.sources[2]).toEqual({ startAt: 0, stopped: false });
+    h.finishSource(2);
+    expect(h.sent.at(-1)).toEqual({ type: "playback-drained", version: 1, through: 5 });
+    await session.end();
+  });
+
+  it("starts quietly without reporting playback to an older node or turning on a muted mic", async () => {
+    const h = harness();
+    const session = await open(h, { repliesMuted: true });
+    h.deliver(frame);
+    await decoded();
+    expect(h.sources).toEqual([]);
+    session.setMuted(true);
+    session.setRepliesMuted(false);
+    expect(h.tracks[0]).toMatchObject({ enabled: false, stopped: 0 });
+    h.deliver(frame);
+    await decoded();
+    expect(h.sources).toHaveLength(1);
+    expect(h.sent.slice(1)).toEqual([{ type: "mute", muted: true }]);
     await session.end();
   });
 

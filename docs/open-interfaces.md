@@ -233,7 +233,10 @@ The origin stays with the work it started:
   session keeps its existing `VOICE_PHOTO_UNAVAILABLE` refusal and leaves the preview unchanged.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
-  at one. Once decoding and playback both finish, send `{ type: "playback-drained", version: 1, through: count }`.
+  at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.
+  **Mute replies** stops local playback, discards pending sound and keeps counting discarded frames.
+  A drain only reports an empty queue. The microphone and captions remain independent.
+  Turning sound back on only plays new frames. The voice view remembers the choice in the same window.
   Keep counting across interruptions. Drop queued sound on `playback-interrupted`, including late decodes.
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
   on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
