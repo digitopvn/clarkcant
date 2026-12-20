@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { transcribeVocabulary } from "../src/gemini-transcribe.ts";
-import { parseBenchArgs, pcmFromWav, runAudioRecognizers } from "../src/transcription-benchmark-cli.ts";
+import { GeminiTranscribeLiveAdapter, buildTranscribeSetupMessage, transcribeVocabulary } from "../src/gemini-transcribe.ts";
+import { AUDIO_RECOGNIZERS, RecordingTranscript } from "../src/transcription-benchmark-audio.ts";
+import { checkRecordings, parseBenchArgs, pcmFromWav, runAudioRecognizers } from "../src/transcription-benchmark-cli.ts";
 import { normalizeTranscript } from "../src/transcript-normalizer.ts";
 import {
   benchmarkRecognizer,
@@ -149,6 +150,119 @@ describe("the benchmark command line", () => {
   });
 });
 
+describe("recognizing complete recordings", () => {
+  it("uses the reported model for each dedicated adapter and keeps the existing default", () => {
+    const [defaultId] = parseBenchArgs(["--audio", "recordings.json"]).recognizers;
+    for (const [id, model] of [[defaultId!, "gemini-3.5-transcribe-live"], ["gemini-transcribe-live-1", "gemini-transcribe-live-1"]] as const) {
+      const entry = AUDIO_RECOGNIZERS[id]!;
+      const adapter = entry.create(new RecordingTranscript());
+      expect(entry.model).toBe(model);
+      expect(adapter).toBeInstanceOf(GeminiTranscribeLiveAdapter);
+      expect(adapter).toMatchObject({ model });
+      expect(buildTranscribeSetupMessage({ model: entry.model, vocabulary: [] })).toMatchObject({ setup: { model: `models/${model}` } });
+    }
+  });
+
+  it("waits beyond the quiet interval for a provider final and the last correction", () => {
+    const turn = new RecordingTranscript();
+    expect(turn.result(1000, 1000, 3000)).toBeUndefined();
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 3100);
+    turn.utterance({ text: "à không", isFinal: false }, 3400);
+    expect(turn.result(1000, 1000, 5000)).toBeUndefined();
+    turn.utterance({ text: "à không, dev", isFinal: true, settledBy: "provider" }, 5200);
+    expect(turn.result(1000, 1000, 6699)).toBeUndefined();
+    expect(turn.result(1000, 1000, 6700)).toEqual({ text: "main à không, dev", finalizeMs: 4200 });
+  });
+
+  it("does not score an earlier final while the next stretch of speech has no text", () => {
+    const turn = new RecordingTranscript();
+    turn.activity({ kind: "start", sample: 0 });
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 500);
+    turn.activity({ kind: "end", sample: 8000 });
+    turn.activity({ kind: "start", sample: 9600 });
+    turn.activity({ kind: "end", sample: 15600 });
+    expect(turn.result(1000, 1000, 2800)).toBeUndefined();
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+  });
+
+  it("does not let a delayed final cover two separate speech starts", () => {
+    const turn = new RecordingTranscript();
+    turn.activity({ kind: "start", sample: 0 });
+    turn.utterance({ text: "main", isFinal: false }, 300);
+    turn.activity({ kind: "end", sample: 6000 });
+    turn.activity({ kind: "start", sample: 7500 });
+    turn.activity({ kind: "end", sample: 14000 });
+    turn.utterance({ text: "main", isFinal: true, settledBy: "provider" }, 1100);
+    expect(turn.result(1000, 1000, 2700)).toBeUndefined();
+    turn.utterance({ text: "no, dev", isFinal: true, settledBy: "provider" }, 2800);
+    expect(turn.result(1000, 1000, 4300)).toEqual({ text: "main no, dev", finalizeMs: 1800 });
+  });
+
+  it("waits for the late user correction without reopening a final on trailing activity end", () => {
+    const turn = new RecordingTranscript();
+    turn.fragment({ role: "user", text: "main", isFinal: true }, 450);
+    turn.activity({ kind: "start", sample: 8000 });
+    turn.fragment({ role: "assistant", text: "OK", isFinal: true }, 900);
+    expect(turn.result(1000, 2000, 3900)).toBeUndefined();
+    turn.fragment({ role: "user", text: "no, dev", isFinal: true }, 4000);
+    turn.activity({ kind: "end", sample: 16000 });
+    expect(turn.result(1000, 2000, 5500)).toEqual({ text: "main no, dev", finalizeMs: 3000 });
+  });
+
+  it("only reports zero after a real final during the recording", () => {
+    const turn = new RecordingTranscript();
+    turn.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 900);
+    expect(turn.result(1000, 1000, 2499)).toBeUndefined();
+    expect(turn.result(1000, 1000, 2500)).toEqual({ text: "dev", finalizeMs: 0 });
+  });
+
+  it("counts Live user deltas once, accepts an empty closing marker and excludes trailing silence from the audio length", () => {
+    const turn = new RecordingTranscript();
+    turn.fragment({ role: "user", text: "get", isFinal: false }, 400);
+    turn.fragment({ role: "user", text: "UserID", isFinal: false }, 700);
+    turn.fragment({ role: "assistant", text: "OK", isFinal: true }, 920);
+    expect(turn.result(1000, 2000, 4000)).toBeUndefined();
+    turn.fragment({ role: "user", text: "", isFinal: true }, 4100);
+    expect(turn.result(1000, 2000, 5600)).toEqual({ text: "getUserID", finalizeMs: 3100 });
+    turn.fragment({ role: "user", text: "wait", isFinal: false }, 5800);
+    expect(() => turn.result(1000, 2000, 17000)).toThrow("timed out");
+  });
+
+  it("refuses silence, unfinished interims, empty finals and session-end carries", () => {
+    const turn = new RecordingTranscript();
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+    turn.utterance({ text: "unfinished", isFinal: false }, 1500);
+    expect(() => turn.result(1000, 1000, 16000)).toThrow("timed out");
+    for (const value of [{ text: " ", settledBy: "provider" }, { text: "unfinished", settledBy: "session-end" }] as const) {
+      const incomplete = new RecordingTranscript();
+      incomplete.utterance({ ...value, isFinal: true }, 2000);
+      expect(() => incomplete.result(1000, 1000, 4000)).toThrow("provider final");
+    }
+  });
+
+  it("does not accept an interrupted session or a final that could not settle within the deadline", () => {
+    for (const state of ["failed", "reconnecting", "ended"] as const) {
+      const turn = new RecordingTranscript();
+      turn.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 2000);
+      turn.state(state);
+      turn.state("listening");
+      expect(() => turn.result(1000, 1000, 4000)).toThrow("interrupted");
+    }
+    const late = new RecordingTranscript();
+    late.utterance({ text: "dev", isFinal: true, settledBy: "provider" }, 15999);
+    expect(() => late.result(1000, 1000, 18000)).toThrow("timed out");
+  });
+
+  it("rejects empty and duplicate recordings and stale score rows before using provider quota", () => {
+    const recording = { utterance: corpus.utterances[0]!, pcm: new Uint8Array(2) };
+    expect(() => checkRecordings(["live"], [], corpus)).toThrow("needs a recording");
+    expect(() => checkRecordings(["live"], [recording, recording], corpus)).toThrow("duplicate recording");
+    expect(() => checkRecordings(["live"], [{ ...recording, pcm: new Uint8Array() }], corpus)).toThrow("PCM");
+    const previous = { ...corpus.utterances[1]!, recognizers: { "live-audio": "previous" } };
+    expect(() => checkRecordings(["live"], [recording], { ...corpus, utterances: [recording.utterance, previous] })).toThrow("already contains");
+  });
+});
+
 describe("the corpus", () => {
   it("holds at least sixty Vietnamese-English coding utterances, each with its terms and a recognizer output", () => {
     expect(corpus.utterances.length).toBeGreaterThanOrEqual(60);
@@ -250,6 +364,20 @@ describe("the normaliser on the corpus", () => {
 });
 
 describe("vocabulary bias in an audio run", () => {
+  it("reports a compact spelling of an ambiguous spoken symbol separately from branch accuracy", () => {
+    const path = resolve(dirname(CORPUS_PATH), "vi-en-corrections.json");
+    const run = parseCorpus(JSON.parse(readFileSync(path, "utf8")));
+    const correction = run.utterances.find((entry) => entry.id === "correction")!;
+    correction.recognizers["as-heard"] = "Giao Claude sửa getUserId trên main a không nhánh dev.";
+    const context = corpusContext(run);
+    expect(transcribeVocabulary(context)).not.toContain("getUserId");
+    expect(transcribeVocabulary(context)).not.toContain("getUserID");
+    const result = benchmarkRecognizer(run, "as-heard", context);
+    expect(result.substitutions).toEqual(["correction"]);
+    expect(result.raw.preservation["branch"]).toEqual({ preserved: 2, total: 2, rate: 1 });
+    expect(result.raw.preservation["symbol"]).toBeUndefined();
+  });
+
   const biased = corpus.utterances.filter((utterance) => utterance.categories.includes("vocabulary-bias"));
 
   it("carries a person's name, another model version and a near-neighbour symbol for the audio run to check", () => {
@@ -320,6 +448,69 @@ describe("reading a recording for an audio run", () => {
     out.set(data, 44);
     return out;
   }
+
+  it("rejects a short recording even if the available prefix ends on a sample boundary", () => {
+    expect(() => pcmFromWav(wav().subarray(0, 46))).toThrow("truncated");
+    const prefix = wav();
+    new DataView(prefix.buffer).setUint32(40, 80_000, true);
+    expect(() => pcmFromWav(prefix)).toThrow("truncated");
+  });
+
+  it("checks the PCM format tag and chunk size before reading the fields", () => {
+    const encoded = wav();
+    new DataView(encoded.buffer).setUint16(20, 3, true);
+    expect(() => pcmFromWav(encoded)).toThrow("PCM16");
+    const short = wav();
+    new DataView(short.buffer).setUint32(16, 12, true);
+    expect(() => pcmFromWav(short)).toThrow("format chunk");
+    expect(() => pcmFromWav(wav({ data: [1, 0, 2] }))).toThrow("sample");
+  });
+
+  it("accepts extensible PCM without accepting an unrelated subtype", () => {
+    const base = wav();
+    const file = new Uint8Array(base.length + 24);
+    const view = new DataView(file.buffer);
+    file.set(base.subarray(0, 36));
+    view.setUint32(4, file.length - 8, true);
+    view.setUint32(16, 40, true);
+    view.setUint16(20, 0xfffe, true);
+    view.setUint16(36, 22, true);
+    view.setUint16(38, 16, true);
+    view.setUint32(40, 4, true);
+    file.set([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113], 44);
+    file.set(base.subarray(36), 60);
+    expect([...pcmFromWav(file)]).toEqual([1, 0, 2, 0]);
+    view.setUint16(36, 0xffff, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
+    view.setUint16(36, 22, true);
+    file[44] = 3;
+    expect(() => pcmFromWav(file)).toThrow("PCM16");
+  });
+
+  it("requires a complete extension length within the format chunk when present", () => {
+    const base = wav();
+    const file = new Uint8Array(base.length + 2);
+    const view = new DataView(file.buffer);
+    file.set(base.subarray(0, 36));
+    file.set(base.subarray(36), 38);
+    view.setUint32(4, file.length - 8, true);
+    view.setUint32(16, 18, true);
+    expect([...pcmFromWav(file)]).toEqual([1, 0, 2, 0]);
+    view.setUint16(36, 1, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
+    view.setUint32(16, 17, true);
+    expect(() => pcmFromWav(file)).toThrow("format chunk");
+  });
+
+  it("skips padded metadata without including it in the audio", () => {
+    const file = wav();
+    const extra = new Uint8Array(file.byteLength + 10);
+    extra.set(file.subarray(0, 36));
+    new DataView(extra.buffer).setUint32(4, extra.length - 8, true);
+    extra.set([74, 85, 78, 75, 1, 0, 0, 0, 7, 0], 36);
+    extra.set(file.subarray(36), 46);
+    expect([...pcmFromWav(extra)]).toEqual([1, 0, 2, 0]);
+  });
 
   it("takes PCM16 16 kHz mono, and refuses anything it would have to resample", () => {
     expect([...pcmFromWav(wav())]).toEqual([1, 0, 2, 0]);

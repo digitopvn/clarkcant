@@ -203,7 +203,7 @@ go from 1/21 to 18/21, paths from 3/9 to 8/9, acronyms from 0/9 to 9/9. The resi
 - English prose with no technical anchor is left alone;
 - the ambiguous `voiceSession` / `voice_session` span abstains.
 
-The same command with `--audio <manifest> --recognizer gemini-transcribe-live|gemini-live` recognizes real recordings
+The same command with `--audio <manifest> --recognizer gemini-transcribe-live|gemini-transcribe-live-1|gemini-live` recognizes real recordings
 and scores them beside the corpus, reporting finalization latency. Repeat `--recognizer` to run several recognizers
 over the same recordings and score them side by side in one table, each as `<id>-audio`. That run needs
 `GEMINI_API_KEY`, and stops with an "external gate" message without one. `--transcripts` also prints every utterance's
@@ -217,6 +217,44 @@ The check does not say what put the term there: the bias, or an ordinary mishear
 heard as `git status`). The corpus marks three entries `vocabulary-bias` (a
 person's name, another model version, a near-neighbour symbol), and the run names any of them the manifest left
 unrecorded.
+
+### Comparing complete recordings
+
+The benchmark alias `gemini-transcribe-live` still selects `gemini-3.5-transcribe-live`. The optional
+`gemini-transcribe-live-1` uses the same vocabulary policy. Keep `gemini-live` for the conversational
+baseline. Selecting a benchmark recognizer leaves the runtime configuration unchanged.
+
+To repeat the [four-utterance diagnostic](../../packages/voice-adapters/bench/vi-en-corrections.json),
+record each reference as its ID followed by `.wav` (PCM16, 16 kHz, mono). Use only recordings and vocabulary
+approved for Google. Keep audio and credentials out of Git. Set `GEMINI_API_KEY` privately. Save this manifest
+next to the files and run the command from the repository root with the absolute manifest path.
+
+```json
+{"entries":[{"id":"simple-case","wav":"simple-case.wav"},{"id":"correction","wav":"correction.wav"},{"id":"ask-pi-en","wav":"ask-pi-en.wav"},{"id":"chi-branch","wav":"chi-branch.wav"}]}
+```
+
+```sh
+corepack pnpm --filter @clarkcant/voice-adapters bench:transcription -- --corpus bench/vi-en-corrections.json --audio /absolute/path/manifest.json --recognizer gemini-transcribe-live --recognizer gemini-transcribe-live-1
+```
+
+The CLI checks every recording before connecting. Truncated audio, non-PCM input and duplicate IDs fail
+preflight. A new speech start or an interim needs another user final. An activity end alone cannot supply it.
+Allow 1.5 s of quiet after both the last final and the end of streaming, within a 15 s wait limit.
+Conversational Live receives one extra second of silence to detect the end of the turn. A generic turn
+closure cannot replace the provider's input transcription final. Each distinct speech start needs its own
+subsequent final. This can exclude recordings if the provider combines several intervals into one result.
+Latency starts at the end of the original audio and stops at the last user final, with a floor of zero.
+A missing final, transport interruption or incomplete recording excludes the entire recognizer.
+Completed recognizers retain their scores. Exit 1 reports a failure, 2 a missing key and 3 a vocabulary warning
+that takes precedence over other recognizer failures. Raw transcripts require `--transcripts`.
+
+**Synthetic diagnostic, 18 December 2026.** The default and optional dedicated models respectively returned
+p50/p95 finalization times of 337/344 ms and 327/469 ms. Both matched three of four utterances
+under both strict and audio-tolerant matching, before and after normalization. Both matched all four
+scored branch mentions. Both triggered exit 3 on the correction. The check ignores case but distinguishes
+“get user ID” from “getUserId”. Neither candidate symbol was sent as a vocabulary hint. The spelling still
+requires disambiguation. No symbol accuracy, speaker-cohort results or response-time guarantee follows
+from this run. New recordings are a new measurement.
 
 **Audio check of the vocabulary bias, 2026-10-07.** Synthetic speech (Gemini TTS in a Vietnamese developer's voice,
 not human recordings) of the three `vocabulary-bias` entries and six ordinary ones, each recognized twice by

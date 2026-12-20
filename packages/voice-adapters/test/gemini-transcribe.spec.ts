@@ -70,7 +70,7 @@ class FakeSocket implements LiveSocket {
 const CREDENTIAL = "test-transcribe-credential";
 const CONTEXT = buildRecognitionContext({ symbols: ["useVoiceSession"], packages: ["@clarkcant/voice-adapters"] });
 
-function harness(options: { maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number } = {}) {
+function harness(options: { model?: string; maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number } = {}) {
   const sockets: FakeSocket[] = [];
   const urls: string[] = [];
   let created: (() => void) | undefined;
@@ -96,7 +96,7 @@ function harness(options: { maxReopens?: number; setupTimeoutMs?: number; carryT
   return { adapter, sockets, urls, utterances, states, nextSocket };
 }
 
-async function started(options: { maxReopens?: number; carryTimeoutMs?: number } = {}) {
+async function started(options: { model?: string; maxReopens?: number; carryTimeoutMs?: number } = {}) {
   const h = harness(options);
   const socketCreated = h.nextSocket();
   const starting = h.adapter.start({ sessionId: "voice-1", tokenProvider: async () => CREDENTIAL, context: CONTEXT });
@@ -280,6 +280,15 @@ describe("a transcription session", () => {
     for (const payload of socket.sent) expect(containsCredential(payload, CREDENTIAL)).toBe(false);
     const setup = socket.sentObjects()[0]?.["setup"] as Record<string, unknown>;
     expect((setup["inputAudioTranscription"] as Record<string, unknown>)["customVocabulary"]).toContain("TypeScript");
+  });
+
+  it.each([GEMINI_TRANSCRIBE_LIVE_MODEL, "gemini-transcribe-live-1"])("reports the configured model %s on setup and provider finals", async (model) => {
+    const { adapter, socket, utterances } = await started({ model });
+    expect(socket.sentObjects()[0]).toMatchObject({ setup: { model: `models/${model}` } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "chuyển sang dev" } } });
+    expect(utterances).toMatchObject([{ model, provider: "gemini-transcribe", isFinal: true, settledBy: "provider", contextApplied: true }]);
+    await adapter.stop();
+    expect(socket.closed).toBe(true);
   });
 
   it("reports interim revisions and then one final per utterance, with fresh ids for the next", async () => {

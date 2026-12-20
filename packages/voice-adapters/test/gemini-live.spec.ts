@@ -1,7 +1,7 @@
 import { assembleUtterance, type VoiceState, type VoiceTranscriptFragment } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
-import { GeminiLiveAdapter, type LiveSocket } from "../src/gemini-live.ts";
+import { GeminiLiveAdapter, type GeminiLiveOptions, type LiveSocket } from "../src/gemini-live.ts";
 import type { VoiceActivity } from "../src/index.ts";
 import {
   DEFAULT_LIVE_MODEL,
@@ -68,7 +68,7 @@ class FakeSocket implements LiveSocket {
 const CREDENTIAL = "test-credential-value";
 
 /** Start a connect and hand back the socket once the adapter has created it. */
-async function begin(): Promise<{ adapter: GeminiLiveAdapter; socket: FakeSocket; connected: Promise<void>; url: string }> {
+async function begin(options: GeminiLiveOptions = {}): Promise<{ adapter: GeminiLiveAdapter; socket: FakeSocket; connected: Promise<void>; url: string }> {
   let resolver: (() => void) | undefined;
   const created = new Promise<void>((resolve) => {
     resolver = resolve;
@@ -77,6 +77,7 @@ async function begin(): Promise<{ adapter: GeminiLiveAdapter; socket: FakeSocket
   let url = "";
 
   const adapter = new GeminiLiveAdapter({
+    ...options,
     createSocket: (endpoint) => {
       url = endpoint;
       socket = new FakeSocket();
@@ -543,6 +544,24 @@ describe("transcripts", () => {
     expect(assembly.text).toBe("hello there how are you");
     // Every fragment satisfies the contract, or the parse inside the adapter would have thrown.
     expect(fragments.every((fragment) => fragment.voiceSessionId === "session-1")).toBe(true);
+  });
+
+  it("distinguishes an inferred user close from the provider finishing an input transcript", async () => {
+    const closes: number[] = [];
+    const fragments: VoiceTranscriptFragment[] = [];
+    const { adapter, socket, connected } = await begin({ onInferredInputFinal: () => closes.push(fragments.length) });
+    adapter.onTranscript((fragment) => fragments.push(fragment));
+    socket.open();
+    socket.deliver({ setupComplete: {} });
+    await connected;
+    socket.deliver({ serverContent: { inputTranscription: { text: "main" } } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "dev" } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "", finished: true } } });
+    socket.deliver({ serverContent: { turnComplete: true } });
+    expect(fragments.map((value) => value.isFinal)).toEqual([false, true, false, true]);
+    expect(closes).toEqual([1]);
+    await adapter.disconnect();
   });
 
   it("starts a new utterance for the next turn rather than appending to the last", async () => {
