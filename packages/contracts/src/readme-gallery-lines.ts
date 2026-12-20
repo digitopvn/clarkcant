@@ -1,10 +1,15 @@
 // This is a recognition rule for blocks that can be omitted, never an HTML sanitizer.
 // The preview must still reject raw HTML in the remaining Markdown.
 const destination = /^(?:https?:\/\/[\w.-]+(?::\d{1,5})?(?:[/?#][^\s"'<>\\]*)?|[\w./-]+)$/i;
+const alt = /^[^<>]*$/;
+const width = /^[1-9]\d{0,3}$/;
+const label = /^[\p{L}\p{M}\p{N} \t.,!?|…’'()&:+/-]+$/u;
+const maxBlockLength = 16_384;
+const maxBlockLines = 128;
 const attributes: Record<string, Record<string, RegExp>> = {
   a: { href: destination, target: /^_blank$/, rel: /^(?:noopener|noreferrer|noopener noreferrer)$/ },
-  img: { src: destination, alt: /^[^<>]*$/, height: /^\d{1,4}$/, width: /^\d{1,4}$/ },
-  source: { srcset: destination, media: /^\(prefers-color-scheme: (?:dark|light)\)$/ },
+  img: { src: destination, alt, height: /^(?:\d{1,4}|[1-9]\d{0,3}px)$/, width: /^\d{1,4}$/ },
+  source: { srcset: destination, media: /^\(prefers-color-scheme: (?:dark|light)\)$/, alt, height: /^[1-9]\d{0,3}px$/ },
 };
 const children: Record<string, string[]> = {
   root: ["br"],
@@ -19,12 +24,7 @@ function unsupported(): never {
   throw new Error("Unsupported README block.");
 }
 
-function checkAttributes(tag: string, raw: string) {
-  const rules = attributes[tag];
-  if (!rules) {
-    if (raw) unsupported();
-    return;
-  }
+function checkAttributes(raw: string, rules: Record<string, RegExp>, ...required: string[]) {
   const seen = new Set<string>();
   const attribute = /[ \t]+([a-z]+)=(?:"([^"]*)"|'([^']*)')/iy;
   while (attribute.lastIndex < raw.length) {
@@ -34,7 +34,40 @@ function checkAttributes(tag: string, raw: string) {
       !rules[name]?.test(match[2] ?? match[3] ?? "")) unsupported();
     seen.add(name);
   }
-  if (!seen.has(tag === "a" ? "href" : tag === "img" ? "src" : "srcset")) unsupported();
+  if (required.some((name) => !seen.has(name))) unsupported();
+}
+
+// Only a standalone table of linked logos, linked names and plain descriptions.
+// Each cell occupies one complete line so no Markdown or unrelated table can be hidden.
+function sponsorTableEnd(lines: readonly string[], start: number) {
+  let end = start;
+  let size = 0;
+  function take() {
+    const raw = lines[end++];
+    if (raw === undefined || end - start > maxBlockLines) unsupported();
+    size += raw.length;
+    if (size > maxBlockLength) unsupported();
+    return raw.trim();
+  }
+  if (take() !== "<table>") unsupported();
+  for (;;) {
+    if (take() !== "<tr>") unsupported();
+    const logo = /^<td\b([^<>]*)><a\b([^<>]*)><img\b([^<>]*)><\/a><\/td>$/.exec(take());
+    const name = /^<td><strong><a\b([^<>]*)>([^<>]+)<\/a><\/strong><\/td>$/.exec(take());
+    const description = /^<td>([^<>]+)<\/td>$/.exec(take());
+    if (!logo || !name || !description || take() !== "</tr>") unsupported();
+    checkAttributes(logo[1]!, { width, align: /^center$/ }, "width", "align");
+    checkAttributes(logo[2]!, { href: destination, target: /^_blank$/ }, "href", "target");
+    checkAttributes(logo[3]!.replace(/\/$/, "").trimEnd(), { src: destination, alt, width }, "src", "alt", "width");
+    checkAttributes(name[1]!, { href: destination }, "href");
+    if (!label.test(name[2]!.trim()) || !label.test(description[1]!.trim())) unsupported();
+    if (lines[end]?.trim() === "</table>") {
+      take();
+      if (!blank(lines[end])) unsupported();
+      return end;
+    }
+    if (blank(lines[end])) take();
+  }
 }
 
 // A short, blank-line-delimited group of centered paragraphs/headings and breaks.
@@ -48,7 +81,7 @@ function decorationEnd(lines: readonly string[], start: number) {
     const empty = blank(raw);
     if (empty && !stack.length) break;
     size += raw.length;
-    if (size > 16_384 || i - start >= 128) unsupported();
+    if (size > maxBlockLength || i - start >= maxBlockLines) unsupported();
     if (empty) {
       // Some projects leave an empty centered heading between the logo and the body.
       if (stack.length === 1 && stack[0]?.startsWith("h") && centered.test(lines[i - 1]?.trim() ?? "") &&
@@ -69,7 +102,7 @@ function decorationEnd(lines: readonly string[], start: number) {
       const parent = stack.at(-1);
       if (!token.trim()) continue;
       if (!token.startsWith("<")) {
-        if (!parent || parent === "picture" || !/^[\p{L}\p{M}\p{N} \t.,!?|…’'()&:+/-]+$/u.test(token)) unsupported();
+        if (!parent || parent === "picture" || !label.test(token)) unsupported();
         continue;
       }
       if (token.startsWith("</")) {
@@ -87,7 +120,10 @@ function decorationEnd(lines: readonly string[], start: number) {
       const context = stack.length === 1 ? "centered" : parent ?? "root";
       if (!match || !tag || !children[context]?.includes(tag)) unsupported();
       const attrs = match[2] ?? "";
-      checkAttributes(tag, attrs.replace(/\/$/, "").trimEnd());
+      const raw = attrs.replace(/\/$/, "").trimEnd();
+      const rules = attributes[tag];
+      if (rules) checkAttributes(raw, rules, tag === "a" ? "href" : tag === "img" ? "src" : "srcset");
+      else if (raw) unsupported();
       if (tag === "a" || tag === "b" || tag === "picture") {
         if (attrs.endsWith("/")) unsupported();
         stack.push(tag);
@@ -114,8 +150,8 @@ export function readmeGalleryLines(readme: string) {
       else if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
       continue;
     }
-    if (/^ {0,3}<(?:p|h[1-6]|br)\b/i.test(line) && blank(lines[i - 1])) {
-      const end = decorationEnd(lines, i);
+    if (/^ {0,3}<(?:p|h[1-6]|br|table)\b/i.test(line) && blank(lines[i - 1])) {
+      const end = /^ {0,3}<table\b/i.test(line) ? sponsorTableEnd(lines, i) : decorationEnd(lines, i);
       kinds.fill("decoration", i, end);
       i = end - 1;
       continue;

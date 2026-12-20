@@ -47,6 +47,12 @@ it("fits each new image at both README widths without contacting existing links 
     "# Project", `[![Build](${origin}/badge.png)](${origin})`, "![Logo](assets/logo.png)",
     "## Demo", gallery, "## Guide", "[Instructions](docs/guide.md)",
     `<p align='center'>\n<img src='${origin}/sponsors.svg' alt="Sponsors"/>\n</p>`,
+    `<p align="center"><picture><source srcset="${origin}/dark.svg" height="72px" alt="Sponsor"><img src="${origin}/light.svg" height="72px"></picture></p>`,
+    [
+      "<table>", "<tr>",
+      `<td width="120" align="center"><a href="${origin}" target="_blank"><img src="${origin}/logo.svg" alt="Logo" width="80" /></a></td>`,
+      `<td><strong><a href="${origin}">Example</a></strong></td>`, "<td>Supporter.</td>", "</tr>", "</table>",
+    ].join("\n"),
   ].join("\n\n");
   const { signal } = new AbortController();
   expect(await verifyReadmeImages(markdown, [wide, square], signal)).toEqual({ ok: true, widths: [390, 1280], count: 2 });
