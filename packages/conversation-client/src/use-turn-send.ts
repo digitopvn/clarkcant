@@ -63,8 +63,8 @@ export interface TurnSendState {
    */
   restartSession: () => void;
   /**
-   * Called right after a restart: the check it returns answers, later, whether the page is still on the new
-   * conversation that restart started, with nothing sent in it yet (`RunAtOnceDeps.watchStart`).
+   * Captures the current conversation and turn. The check expires on a restart, a conversation change or a send,
+   * so neither a late restart remark nor a notice lookup can interrupt newer work.
    */
   watchNewStart: () => () => boolean;
   /** The scroll container, and the reader's own decision to follow the bottom or not. */
@@ -310,9 +310,12 @@ export function useTurnSend({
           });
           return;
         }
+        const sameTurn = watchNewStart();
         const decision = await client
           .sendAppIntent({ text: trimmed, source: "chat", conversationId })
           .catch(() => undefined);
+        // The decision belongs to the turn that requested it, including its draft and notices.
+        if (!sameTurn()) return;
         /*
          * `/settings` is an app intent and comes back as one. Any other slash command is answered in the
          * conversation, which has to wait for this reply: it stays in the draft, and the person is told why, rather than
@@ -421,12 +424,6 @@ export function useTurnSend({
               applyTimeline(result.timeline);
               setPendingUser(undefined);
               setLive([]);
-              // A command is answered by the host and not by a model, so the node sends the
-              // decision along with the record. `none` means the text was not a command at all and
-              // the turn above was the real answer.
-              if (result.appIntent !== undefined && result.appIntent.kind !== "none") {
-                setPendingIntent(result.appIntent);
-              }
               // `/thinking high` changed what the next turn runs with; the statusline names it, so it reads it again.
               if (parseSlashCommand(trimmed)?.command === "thinking") client.notifyModelChange();
             },
@@ -442,7 +439,8 @@ export function useTurnSend({
         // A reply from a session the person already restarted away from touches nothing here: the restart dropped that
         // session's chips, and the ones on screen now belong to the new conversation. Only the files this message
         // carried leave: one attached while the reply was being written belongs to the next message.
-        if (!standalone && sessionGeneration.current === generation) {
+        if (sessionGeneration.current !== generation) return;
+        if (!standalone) {
           const keep = attachmentIds.length > 0 && answered !== undefined && chipsAfterAnswer(answered) === "kept";
           if (keep) setChipsKept(true);
           else dispatchChips({ type: "sent", chipIds: sentChipIds });
@@ -458,11 +456,17 @@ export function useTurnSend({
         // The first message of a conversation took the start screen with it; refused, it leaves nothing in its place,
         // so the start screen comes back with the text, rather than an empty page with the composer at its foot.
         if ((timeline?.messages.length ?? 0) === 0) resetHero();
+        return;
       } finally {
         // A send from a session the person already left has no say over this one: the restart ended its busy state,
         // and a newer send may be running in the new conversation.
         if (sessionGeneration.current === generation) setBusy(false);
       }
+
+      // The done frame can arrive a render before the stream closes. Publish its command only after
+      // clearing busy so a follow-up such as "Ask Clark" can send its own message.
+      const decision = answered?.appIntent;
+      if (decision !== undefined && decision.kind !== "none") setPendingIntent(decision);
     },
     [
       applyTimeline,

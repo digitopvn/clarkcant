@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { websiteReviewSchema } from "@clarkcant/contracts";
-import type { MessageOptions } from "../src/api.ts";
+import { GatewayClient, type MessageOptions, type ReplyStreamEvent } from "../src/api.ts";
 
 /**
  * The send lifecycle, without a browser.
@@ -23,6 +23,7 @@ const hooks = {
   ref: 0,
   effect: 0,
   runEffects: false,
+  unmount: () => {},
 };
 
 vi.mock("react", () => ({
@@ -37,6 +38,7 @@ vi.mock("react", () => ({
     return ref;
   },
   useCallback: (fn: unknown) => fn,
+  useLayoutEffect: (effect: () => () => void) => { hooks.unmount = effect(); },
   useEffect: (effect: () => unknown, deps?: readonly unknown[]) => {
     const slot = hooks.effects[hooks.effect];
     hooks.effect += 1;
@@ -48,14 +50,16 @@ vi.mock("react", () => ({
 }));
 
 const { useTurnSend } = await import("../src/use-turn-send.ts");
+const { useInboxNoticeActions } = await import("../src/inbox/use-inbox-notice-actions.ts");
 type Deps = Parameters<typeof useTurnSend>[0];
 type Chip = Deps["chips"][number];
+type StreamHandlers = { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: unknown) => void };
 
 /** Each stream waits until the test ends it, so a send can be held in flight across a restart. */
 function harness(
   chips: readonly Chip[],
   appIntent: (request: { text: string }) => Promise<unknown> = async () => ({ kind: "none" }),
-  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean } = {},
+  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean; stream?: (handlers: StreamHandlers) => Promise<void> } = {},
 ) {
   /**
    * What the page shows. A first message has no conversation yet: the page learns its id only once the node made it.
@@ -86,8 +90,9 @@ function harness(
     },
     // A live page's next conversation is a new one; the fixed harness only ever shows one.
     createConversation: async () => ({ conversationId: options.live === true ? "conv_2" : "conv_1" }),
-    streamMessage: async (_target: string, _text: string, handlers: { onDone: (result: unknown) => void }, message: MessageOptions) => {
+    streamMessage: async (_target: string, _text: string, handlers: StreamHandlers, message: MessageOptions) => {
       messages.push(message);
+      if (options.stream !== undefined) return options.stream(handlers);
       await new Promise<void>((done) => streams.push(done));
       handlers.onDone({ resolution: "model", timeline: { messages: [] } });
     },
@@ -243,6 +248,71 @@ describe("sending a website review request", () => {
 });
 
 describe("when a send ends", () => {
+  /** The node's done frame can arrive a render before the response body closes. */
+  function noticeCommand() {
+    const decision = { kind: "intent", intent: { kind: "inbox.ask" }, requiresConfirmation: false, readBack: "hỏi" };
+    let close!: () => void;
+    let fail!: (error: Error) => void;
+    const body = new Promise<void>((resolve, reject) => {
+      close = resolve;
+      fail = reject;
+    });
+    const page = harness([], undefined, {
+      stream: ({ onDone }) => {
+        onDone({ resolution: "command", appIntent: decision, timeline: { messages: [] } });
+        return body;
+      },
+    });
+    const sending = page.render().send("hỏi Clark về thông báo mới nhất");
+    return { ...page, sending, decision, close, fail };
+  }
+
+  it("hands the notice command to the host once, when the turn can send its reference", async () => {
+    const { render, pending, sending, decision, close } = noticeCommand();
+    expect(render().busy).toBe(true);
+    expect(render().pendingUser).toBeUndefined();
+    expect(pending).toEqual([]);
+
+    close();
+    await sending;
+    expect(render().busy).toBe(false);
+    expect(pending).toEqual([decision]);
+  });
+
+  it("discards the finished command if the person restarts before the body closes", async () => {
+    const { render, pending, sending, close } = noticeCommand();
+    render().restartSession();
+    close();
+    await sending;
+    expect(pending).toEqual([]);
+  });
+
+  it("does not run the command when reading the rest of the body fails", async () => {
+    const { render, pending, sending, fail } = noticeCommand();
+    fail(new Error("stream interrupted"));
+    await sending;
+    expect(render().error).toBe("stream interrupted");
+    expect(pending).toEqual([]);
+  });
+
+  it("hands live host controls to the executor immediately without repeating them at the end", async () => {
+    const decision = { kind: "intent", intent: { kind: "inbox.open" }, requiresConfirmation: false, readBack: "mở", controlId: "ctrl_1" } as const;
+    let finish!: () => void;
+    const { render, pending } = harness([], undefined, {
+      stream: async ({ onEvent, onDone }) => {
+        onEvent({ type: "host-control", decision });
+        await new Promise<void>((resolve) => (finish = resolve));
+        onDone({ resolution: "model", appIntent: { kind: "none" }, timeline: { messages: [] } });
+      },
+    });
+    const sending = render().send("mở hộp thư cho tôi");
+    expect(render().busy).toBe(true);
+    expect(pending).toEqual([decision]);
+    finish();
+    await sending;
+    expect(pending).toEqual([decision]);
+  });
+
   it("hands back exactly the chips it carried, so chips added meanwhile stay", async () => {
     const { render, dispatched, streams } = harness([READY]);
     const sending = render().send("xem ảnh này");
@@ -274,7 +344,110 @@ describe("when a send ends", () => {
   });
 });
 
+describe("while Ask Clark is reading the inbox", () => {
+  function heldInbox() {
+    const page = harness([], undefined, { live: true });
+    const reads: ((id: string) => void)[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://127.0.0.1:8765",
+      token: "tok",
+      fetchImpl: () => new Promise<Response>((resolve) => {
+        reads.push((noticeId) => {
+          const readAt = "2026-09-24T07:00:00.000Z";
+          const notice = { noticeId, title: noticeId, createdAt: readAt, sourceKind: "background", category: "result", severity: "success" };
+          resolve(Response.json({ waiting: [], notices: [notice], unread: 1, readAt }));
+        });
+      }),
+    });
+    const closeInbox = vi.fn();
+    const noop = () => undefined;
+    function render() {
+      const turn = page.render();
+      const { askAboutLatestNotice } = useInboxNoticeActions({
+        client, busy: turn.busy, send: turn.send, watchTurn: turn.watchNewStart,
+        inboxOpen: false, closeInbox, insertReference: () => "added", composerInput: { current: null },
+        t: (key) => key, refreshTimeline: noop, onInboxChanged: noop, refreshInboxPanel: noop, locale: "en",
+      });
+      return { ...turn, askAboutLatestNotice };
+    }
+    return { ...page, render, reads, closeInbox };
+  }
+
+  it("does not send into the conversation left by a restart", async () => {
+    const { render, reads, messages, closeInbox } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    render().restartSession();
+    reads[0]?.("ntc_1");
+    const result = await question.catch((cause: unknown) => cause);
+    expect(messages).toEqual([]);
+    expect(closeInbox).not.toHaveBeenCalled();
+    expect(result).toEqual(new Error("inbox.ask.changed"));
+  });
+
+  it("drops the lookup when switching hosts unmounts the conversation", async () => {
+    const { render, reads, messages } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    hooks.unmount();
+    reads[0]?.("ntc_1");
+    await expect(question).rejects.toThrow("inbox.ask.changed");
+    expect(messages).toEqual([]);
+  });
+
+  it.each([true, false])("never overlaps or follows a newer send (still replying: %s)", async (replying) => {
+    const { render, reads, messages, streams } = heldInbox();
+    const question = render().askAboutLatestNotice();
+    const sending = render().send("Tin nhắn mới");
+    if (!replying) {
+      streams[0]?.();
+      await sending;
+    }
+    expect(render().busy).toBe(replying);
+    reads[0]?.("ntc_1");
+    const result = await question.catch((cause: unknown) => cause);
+    expect(messages).toHaveLength(1);
+    expect(result).toEqual(new Error(replying ? "inbox.ask.busy" : "inbox.ask.changed"));
+    if (replying) {
+      streams[0]?.();
+      await sending;
+    }
+  });
+
+  it("sends only the most recent request's notice even when the earlier read answers first", async () => {
+    const { render, reads, messages, streams } = heldInbox();
+    const first = render().askAboutLatestNotice();
+    const second = render().askAboutLatestNotice();
+    reads[0]?.("ntc_1");
+    await expect(first).rejects.toThrow("inbox.ask.changed");
+    reads[1]?.("ntc_2");
+    await second;
+    expect(messages).toEqual([{ attachmentIds: [], references: [{ kind: "notice", noticeId: "ntc_2", label: "ntc_2" }] }]);
+    streams[0]?.();
+  });
+});
+
 describe("a command typed while a reply is being written", () => {
+  it("drops a notice decision that arrives after leaving the conversation during a reply", async () => {
+    let finish!: (decision: unknown) => void;
+    const lookup = new Promise<unknown>((resolve) => { finish = resolve; });
+    const { render, streams, asked, pending, ran, notices, draft, cleared } = harness([], () => lookup, { live: true });
+    const reply = render().send("Tell me a story");
+    draft.value = "Hỏi Clark về thông báo mới nhất";
+    const command = render().send(draft.value);
+    expect(asked).toHaveLength(1);
+    render().restartSession();
+    draft.value = "A draft in the next conversation";
+    const previousClears = cleared.length;
+    finish({ kind: "intent", intent: { kind: "inbox.ask" }, requiresConfirmation: false, readBack: "hỏi" });
+    await command;
+    expect(pending).toEqual([]);
+    expect(ran).toEqual([]);
+    expect(notices).toEqual([]);
+    expect(draft.value).toBe("A draft in the next conversation");
+    expect(cleared).toHaveLength(previousClears);
+    streams[0]?.();
+    await reply;
+  });
+
   it("sends /settings to the node's app-intent decision and runs the Settings it answers", async () => {
     const decision = { kind: "intent", intent: { kind: "settings.tab", tab: "memory" }, requiresConfirmation: false, readBack: "x" };
     const { render, streams, asked, pending, cleared, notices, draft } = harness([], async () => decision);

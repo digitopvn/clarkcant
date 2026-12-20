@@ -476,6 +476,7 @@ export function Conversation({
   const noticeActions = useInboxNoticeActions({
     client,
     busy,
+    watchTurn: watchNewStart,
     inboxOpen: appIntents.inboxOpen,
     closeInbox: () => appIntents.setInboxOpen(false),
     send,
