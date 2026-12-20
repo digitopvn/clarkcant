@@ -692,7 +692,8 @@ chỉ tác động lên thông
 báo và mục tắt báo của principal này; id của principal khác trả 404. Các route này không thuộc mô tả open-interface
 ổn định. Contract ở `packages/contracts/src/inbox.ts`. UI ở DESIGN.vi.md
 §6.7; mở bằng intent `inbox.open` (text, voice, `control_app`), còn `inbox.ask` hỏi Clark về thông báo mới nhất.
-Ứng dụng chờ luồng trả lời ban đầu đóng hẳn rồi mới hỏi tiếp. Nếu người dùng gửi tin mới,
+Khi người dùng gõ lệnh hỏi về thông báo, ứng dụng chờ luồng phản hồi của chính lệnh đó đóng hẳn
+rồi mới hỏi tiếp. Nếu Clark đang trả lời một tin khác, người dùng cần chờ trả lời xong rồi hỏi lại. Nếu người dùng gửi tin mới,
 bắt đầu lại, đổi cuộc trò chuyện hoặc yêu cầu tra cứu lần nữa, ứng dụng bỏ kết quả tra cứu cũ đang chờ.
 Agent đọc cùng dữ liệu đó qua tool chỉ đọc `read_inbox`
 (`apps/runtime/src/read-inbox-tool.ts`): không đánh dấu đã đọc (người dùng chưa nhìn thấy) và không quyết định được gì

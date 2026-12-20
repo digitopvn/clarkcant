@@ -681,7 +681,8 @@ only on this principal's
 notices and suppressions; another principal's id answers 404. These routes are not part of the stable
 open-interface description. The contract is in `packages/contracts/src/inbox.ts`. UI in
 DESIGN.md §6.7; opened with the `inbox.open` intent (text, voice, `control_app`), and `inbox.ask` asks Clark about the
-newest notice. The client waits for the original reply stream to close before asking the follow-up.
+newest notice. For a typed notice request, the client waits for that command’s own reply stream to close
+before sending the follow-up. During another active reply, the person needs to ask again when it finishes.
 A new turn, a restart, a change of conversation or another lookup invalidates a pending notice lookup.
 The agent reads the same data through the read-only tool `read_inbox`
 (`apps/runtime/src/read-inbox-tool.ts`): it does not mark anything as read (the user has not seen it yet) and cannot decide anything
