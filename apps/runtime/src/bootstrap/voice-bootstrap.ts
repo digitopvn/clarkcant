@@ -5,6 +5,7 @@ import { type MessageBlock, type VoiceCapabilities, describeAppIntent, redactSec
 import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
 import { credentialNames, readCredential } from "@clarkcant/storage";
 import {
+  GEMINI_TRANSCRIBE_LIVE_MODEL,
   GeminiTranscribeLiveAdapter,
   type VoiceProviderAdapter,
   recognizerRetry,
@@ -547,15 +548,18 @@ type SpokenApprovalInput = Parameters<NonNullable<VoiceGatewayOptions["decideApp
  */
 /** The operator setting that opts a node into the dedicated recognizer. Unset: the live session's transcription. */
 export const VOICE_RECOGNIZER_ENV = "CC_VOICE_RECOGNIZER";
-const DEDICATED_RECOGNIZERS = ["gemini-transcribe"] as const;
+const DEDICATED_RECOGNIZERS = new Map([
+  ["gemini-transcribe", GEMINI_TRANSCRIBE_LIVE_MODEL],
+  ["gemini-transcribe-live-1", "gemini-transcribe-live-1"],
+]);
 
 /**
  * How a node hears the person: the session vocabulary always, the dedicated recognizer when the operator chose it.
  *
  * Not a setting in the interface. Which recognizer hears best is a measurement - the benchmark harness exists to make
  * it - and a person should not be asked to choose between providers they cannot evaluate. Until audio measurements
- * decide, the live session's own transcription stays the default and the dedicated recognizer is an operator opt-in
- * (`CC_VOICE_RECOGNIZER=gemini-transcribe`). It uses the same credential the live session does, read the same way.
+ * decide, the live session's own transcription stays the default. A dedicated recognizer uses the same credential
+ * the live session does, and the same transcription model for the initial reading and any retry.
  *
  * The scripted fixture provider never gets a real recognizer: a fixture session must not reach a provider.
  */
@@ -577,9 +581,10 @@ export function recognitionWiring(input: {
   };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };
-  if (!(DEDICATED_RECOGNIZERS as readonly string[]).includes(chosen)) {
+  const model = DEDICATED_RECOGNIZERS.get(chosen);
+  if (model === undefined) {
     process.stderr.write(
-      `voice: ${VOICE_RECOGNIZER_ENV} names no recognizer this node has (known: ${DEDICATED_RECOGNIZERS.join(", ")}), so the live session's transcription is used\n`,
+      `voice: ${VOICE_RECOGNIZER_ENV} names no recognizer this node has (known: ${[...DEDICATED_RECOGNIZERS.keys()].join(", ")}), so the live session's transcription is used\n`,
     );
     return { recognitionContext, onRecognition };
   }
@@ -588,13 +593,13 @@ export function recognitionWiring(input: {
     if (key === undefined || key === "") throw new Error("no credential for the recognizer");
     return key;
   };
-  process.stderr.write("voice: the dedicated recognizer (gemini-transcribe) hears the person; the live session stays the voice\n");
+  process.stderr.write(`voice: the dedicated recognizer (${chosen}) hears the person; the live session stays the voice\n`);
   return {
     recognitionContext,
     onRecognition,
-    createRecognizer: () => new GeminiTranscribeLiveAdapter(),
+    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model }),
     // A retry is one utterance on a fresh connection, so it is not reopened: it either answers in time or is skipped.
-    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ maxReopens: 0 }), tokenProvider }),
+    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0 }), tokenProvider }),
   };
 }
 

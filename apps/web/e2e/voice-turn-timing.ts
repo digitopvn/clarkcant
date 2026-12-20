@@ -106,8 +106,9 @@ export function voiceTurnTiming(exactAnswer?: (text: string) => boolean) {
         expect(evidence.acceptedPageReport).toBeGreaterThanOrEqual(evidence.controlDecision);
       }
       const elapsed = (at: number) => Math.round(at - inputEnd);
+      const recognizer = process.env.CC_LIVE_VOICE_RECOGNIZER?.trim();
       console.log("Voice timing", JSON.stringify({
-        requestedRecognizer: process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() === "gemini-transcribe" ? "gemini-transcribe" : "live",
+        requestedRecognizer: recognizer === "gemini-transcribe" || recognizer === "gemini-transcribe-live-1" ? recognizer : "live",
         requestedToolDisclosure: process.env.CLARKCANT_TOOL_DISCLOSURE?.trim().toLowerCase() === "progressive" ? "progressive" : "all",
         msFromOpenAttempt: {
           authSent: Math.round(authSent - opening),

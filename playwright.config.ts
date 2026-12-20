@@ -53,8 +53,8 @@ if (VOICE_WAV && (!isAbsolute(VOICE_WAV) || !/\.wav$/i.test(VOICE_WAV) || !statS
 // A recording uses Live transcription unless this run explicitly requests the dedicated
 // recognizer. Never inherit the node's regular choice from the shell or a local .env.
 const WAV_RECOGNIZER = process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() ?? "";
-if (VOICE_WAV && WAV_RECOGNIZER && WAV_RECOGNIZER !== "gemini-transcribe") {
-  throw new Error("CC_LIVE_VOICE_RECOGNIZER must be gemini-transcribe or unset.");
+if (VOICE_WAV && WAV_RECOGNIZER && !["gemini-transcribe", "gemini-transcribe-live-1"].includes(WAV_RECOGNIZER)) {
+  throw new Error("CC_LIVE_VOICE_RECOGNIZER must be gemini-transcribe, gemini-transcribe-live-1 or unset.");
 }
 const NODE_ENV_FILE_FLAG = LIVE_PROVIDER && !VOICE_WAV ? "" : " --no-env-file";
 // Failure reports can include the whole conversation as an accessibility snapshot.
