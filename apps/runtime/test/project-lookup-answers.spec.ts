@@ -128,6 +128,20 @@ function initCheckout(path: string) {
 }
 
 for (const surface of ["composer", "voice", "stream"] as const) {
+  it("keeps a polite Vietnamese lookup and retry away from the task runner on " + surface, async () => {
+    initCheckout(join(approved, "Pine"));
+    installTaskRunner(services.conductor);
+    await request("Tìm giúp mình dự án Cedar.", surface);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(currentProjectPrompt(services.projects, conversationId)?.explicitOnly).toBe(false);
+    await request("Tìm lại giúp mình repo Pine.", surface);
+    expect(latestReply()).toContain("“Pine”");
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+    expect(transcript()).not.toContain("outside-marker");
+    expect(scans).toBe(0);
+  });
+
   it("keeps explicit corrections local after a verified project and restart on " + surface, async () => {
     initCheckout(join(approved, "Pine"));
     const cedar = join(approved, "Cedar");
