@@ -10,6 +10,8 @@ Node mặc định dùng `gemini-live-1`. Để so sánh trên cùng bản ghi, 
 
 Clark dùng hai kết nối riêng để nghe micro và đọc câu trả lời đã được host duyệt. Khi host điều phối phiên Live 1 hoặc 4, Clark yêu cầu phản hồi ngắn trên kết nối nghe để kết thúc lượt sớm. Phản hồi này có thể tốn token đầu ra. Clark bỏ cả âm thanh lẫn văn bản đó. Chỉ kết nối đọc mới phát câu trả lời của host. Hãy đối chiếu tên kỹ thuật với kết quả hiển thị. Xem [quyết định và giới hạn](research/adr-001-gemini-live-provider.md).
 
+Khi Google gửi [thông báo GoAway](https://aistudio.google.com/docs/live-api/session-management), Clark vẫn có thể nhận lượt nói hoàn chỉnh cho tới hạn hợp lệ sớm nhất hoặc khi kết nối gặp lỗi. Clark bỏ qua âm thanh và lời chép đến muộn từ kết nối đó. Thông báo hoặc sự cố mất kết nối không biến câu đang nói dở thành lệnh hoàn chỉnh. Khi có lỗi, hãy kiểm tra xem Clark đã nhận việc nào trong cuộc trò chuyện trước khi mở lại chế độ thoại. Clark không tự gửi lại âm thanh từ micro.
+
 ## Trước khi chạy
 
 Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng phiên bản đã ghim và Chromium của Playwright. Đặt các biến môi trường sau trong tiến trình chạy Playwright.

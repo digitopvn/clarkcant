@@ -10,6 +10,8 @@ The node defaults to `gemini-live-1`. To compare the same recording, set `CC_VOI
 
 The microphone stream and approved spoken reply use separate provider connections. In host-managed sessions with Live 1 or 4, Clark requests a short response on the input connection to finish the turn promptly. This response may consume output tokens. Clark discards its audio and text. Only the reader speaks the host reply. Confirm the visible result before relying on spoken technical identifiers. See the [decision and limitations](research/adr-001-gemini-live-provider.md).
 
+When Google sends a [GoAway notice](https://aistudio.google.com/docs/live-api/session-management), the adapter can still receive a completed turn until the earliest valid deadline or a connection failure. It discards later audio and transcripts from that connection. A notice or a disconnect cannot finish a partial command. After a failure, check the conversation for accepted work before starting voice again. Clark does not replay the microphone input automatically.
+
 ## Before running
 
 Run from the repository root with the pinned dependencies and Playwright Chromium installed. Export these settings in the process that runs Playwright.
