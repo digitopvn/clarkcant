@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type IntentOrigin, type MessageRecord, type TurnOrigin,
+  conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type AttachmentRef, type IntentOrigin, type MessageRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
@@ -121,6 +121,15 @@ export function readmeRequest(tasks: TaskServiceDeps, conversationId: string, me
   return { taskId, text, selection, count: refs.length, record, refs };
 }
 
+/** The accepted message and its blobs can outlive the owner's attachment grants. */
+export function currentReadmeSelection(
+  tasks: TaskServiceDeps, conversationId: string, principalId: string, refs: readonly AttachmentRef[],
+) {
+  if (getConversation(tasks.db, conversationId)?.homeNodeId !== tasks.nodeId) return false;
+  const live = resolveAttachmentRefs({ db: tasks.db, conversationId, principalId, ids: refs.map((ref) => ref.attachmentId) });
+  return live.ok && isDeepStrictEqual(live.refs, refs);
+}
+
 /** The host and tool can only bind the same stored request to the same named local checkout. */
 export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { project: string } | { accepted: MessageRecord }) {
   const { tasks, projects, conversationId, principalId } = deps;
@@ -142,9 +151,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     const names = projectsInPlacement(text, count);
     const target = () => {
       if (signal.aborted || deps.origin() !== "person" || deps.userMessageId() !== messageId ||
-        getConversation(tasks.db, conversationId)?.homeNodeId !== tasks.nodeId) return;
-      const live = resolveAttachmentRefs({ db: tasks.db, conversationId, principalId, ids: refs.map((ref) => ref.attachmentId) });
-      if (!live.ok || !isDeepStrictEqual(live.refs, refs)) return;
+        !currentReadmeSelection(tasks, conversationId, principalId, refs)) return;
       const checked = verifyProject(projects, projectId);
       if (!checked.ok || !ownsReadmeProject(projects, checked.project.path)) return;
       const name = [checked.project.name, ...checked.project.aliases].find((candidate) =>
