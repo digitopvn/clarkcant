@@ -2739,7 +2739,7 @@ describe("a spoken sentence the agent answers", () => {
     adapter.emitTranscript("", "user", true);
   };
 
-  describe.each(["shared", "isolated"])("a foreground reply during progress with %s playback", (path) => {
+  describe("a foreground reply during progress", () => {
     class Reader extends FakeAdapter {
       pendingOutput: "speech" | undefined;
       override speak(text: string) {
@@ -2752,7 +2752,7 @@ describe("a spoken sentence the agent answers", () => {
       }
     }
 
-    it.each(["complete", "barge-in", "stop", "mute"])("respects the active audio boundary on %s", async (event) => {
+    async function queueReply(path: "shared" | "isolated", delayMs = 0) {
       const mic = new FakeAdapter();
       const progress = path === "isolated" ? new Reader() : mic;
       const result = path === "isolated" ? new Reader() : mic;
@@ -2775,9 +2775,19 @@ describe("a spoken sentence the agent answers", () => {
         await expect.poll(() => progress.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
         progress.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "first progress frame");
+        if (delayMs) vi.advanceTimersByTime(delayMs);
         release();
         await client.waitFor((m) => !m.binary && m.control["text"] === "Finished.", "foreground reply");
         expect(result.spoken).not.toContain("Finished.");
+        return { mic, progress, result, requests, client, readCount: () => reads };
+      } finally {
+        release();
+      }
+    }
+
+    describe.each(["shared", "isolated"] as const)("%s playback", (path) => {
+      it.each(["complete", "barge-in", "stop", "mute"])("respects the active audio boundary on %s", async (event) => {
+        const { mic, progress, result, requests, client } = await queueReply(path);
         if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
         if (event === "stop") say(mic, "Stop");
         const interrupted = event === "barge-in" || event === "stop";
@@ -2802,8 +2812,50 @@ describe("a spoken sentence the agent answers", () => {
         expect(result.spoken.filter((text) => text === "Finished.")).toHaveLength(event === "complete" ? 1 : 0);
         expect(requests).toEqual(["Explain recursion."]);
         if (path === "isolated") expect(mic.spoken).toEqual([]);
+      });
+    });
+
+    const failures = ["disconnect", "timeout", "both readers fail", "interruption", "expired", "input lost", "mute", "barge-in", "stop"];
+    it.each(failures)("only reads a current answer once after status reader failure (%s)", async (event) => {
+      const timeout = event === "timeout";
+      if (timeout) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      if (event === "expired") vi.useFakeTimers({ toFake: ["performance"] });
+      try {
+        const { mic, progress, result, requests, client, readCount } = await queueReply("isolated", timeout ? 1_000 : 0);
+        if (event === "input lost") mic.loseConnection();
+        if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
+        if (event === "stop") say(mic, "Stop");
+        if (event === "barge-in" || event === "stop") await client.control("playback-interrupted");
+        if (event === "mute") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => mic.muted).toBe(true);
+        }
+        if (event === "expired") vi.advanceTimersByTime(30_001);
+        if (event === "interruption") progress.interrupt();
+        if (timeout) vi.advanceTimersByTime(29_000);
+        else progress.loseConnection();
+        progress.sendAudioBack(new Uint8Array([3, 4]));
+        progress.finishSpeaking();
+        const eligible = timeout || event === "disconnect" || event === "both readers fail";
+        expect(readCount()).toBe(eligible ? 2 : 1);
+        if (eligible) {
+          await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ANSWER_FAILED" } });
+          expect(result.spoken).toEqual(["Finished."]);
+          if (event === "both readers fail") result.loseConnection();
+          else {
+            result.startSpeaking(new Uint8Array([5, 6]));
+            result.finishSpeaking();
+          }
+        }
+        client.send({ type: "end" });
+        await client.control("ended");
+        const frames = client.received.filter((m) => m.binary).map((m) => [...m.bytes]);
+        expect(frames).toEqual(timeout || event === "disconnect" ? [[1, 2], [5, 6]] : [[1, 2]]);
+        expect(readCount()).toBe(eligible ? 2 : 1);
+        expect(requests).toEqual(["Explain recursion."]);
+        expect(mic.spoken).toEqual([]);
       } finally {
-        release();
+        if (vi.isFakeTimers()) vi.useRealTimers();
       }
     });
   });

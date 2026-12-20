@@ -726,7 +726,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let providerState: VoiceState = "idle";
     let speech: "requested" | "playing" | "suppressed" | undefined;
-    let deferred: { text: string; expiresAt: number } | undefined;
+    let deferred: { text: string; turn: number; expiresAt: number } | undefined;
     const pendingSpeech = () => deferred && performance.now() < deferred.expiresAt ? deferred.text : undefined;
     const activeSpeech = () => speech !== undefined || pendingSpeech() !== undefined;
     // Detection can precede any words, and a final can wait in the recognition queue.
@@ -806,11 +806,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
       }
     };
-    const settleSpeech = (completed: boolean): void => {
+    const settleSpeech = (playNext: boolean): void => {
       const next = pendingSpeech();
       speech = undefined;
       deferred = undefined;
-      if (completed && next) requestSpeech(next);
+      if (playNext && next) requestSpeech(next);
     };
     const speakerFor = (turn: number, epoch: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
@@ -827,7 +827,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // authorized stream. A newer request still closes playback to the previous turn.
       if (busy) {
         if (!followsProgress) speech = undefined;
-        deferred = { text, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
+        deferred = { text, turn, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
       } else requestSpeech(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
@@ -2493,11 +2493,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (createReader) {
         reader = createReplyReader({
           create: createReader, sessionId, tokenProvider: async () => credential, timeoutMs: MAX_DEFERRED_SPEECH_MS, play,
-          settled: (completed) => {
+          settled: (outcome) => {
             if (!currentSession()) return;
             send({ type: "state", state: "listening" });
-            settleSpeech(completed);
-            if (!completed) send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
+            if (outcome === "interrupted") return interruptPlayback();
+            // A failed progress reading owns only that connection. The original answer
+            // hasn't been read yet. Consume it once, on its own reader, while still current.
+            const original = deferred?.turn === requestTurn && progressTurn === sentence &&
+              dispatchedEpoch === inputEpoch && !muted;
+            settleSpeech(outcome === "completed" || original);
+            if (outcome === "failed") send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
           },
         });
       } else {
