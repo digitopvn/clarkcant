@@ -1,6 +1,6 @@
 # So sánh bản sửa với lần rà soát trước
 
-Đang thực hiện [#989](https://github.com/digitopvn/clarkcant/issues/989) sau [phần rà soát của Pi](phase-07-review-selected-patch.md). Đây là một phần của [UX-15](verification.md). Việc điều khiển hai công cụ lập trình riêng vẫn phụ thuộc #402 và #520.
+Đã gộp [#990](https://github.com/digitopvn/clarkcant/pull/990) tại `4b591045` và [xác minh #989](reports/alpha-verification-dec20.md) sau [phần rà soát của Pi](phase-07-review-selected-patch.md). Đây là một phần của [UX-15](verification.md). Việc điều khiển hai công cụ lập trình riêng vẫn phụ thuộc #402 và #520.
 
 Bản A chưa commit có thể mất ngay khi sửa sang B. Mã băm chỉ cho biết có thay đổi. Sau khi đăng nhận xét, máy giữ tối đa tám bản vá trong bộ nhớ trong mười phút. Khi người dùng mở bản vá từ nhận xét cũ, máy kiểm tra lại quyền, công việc, kho và phiên bản. Chỉ so sánh văn bản Git của cùng một tệp với cùng bản gốc, có giới hạn dung lượng và thời gian. Khi hết hạn hoặc không thể đối chiếu chính xác, người dùng vẫn xem được B nếu còn quyền và có thể yêu cầu rà soát lại.
 
