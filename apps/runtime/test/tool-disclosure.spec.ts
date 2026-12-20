@@ -723,6 +723,18 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(ran).toEqual(["create_automation", "run_command"]);
   });
 
+  it("recognizes indirect Vietnamese requests for a checkout without treating mail as a project", () => {
+    for (const text of [
+      "Clark ơi, tìm giúp mình dự án Đông Á.", "Tìm cho tôi kho Git Atlas.",
+      "Tìm hộ anh repo Pine.", "Tìm lại dự án Pine", "Tìm kiếm giúp em project Alpha.",
+      "Tim lai giup minh repository Pine", "Tìm giúp mình dự án Atlas, đừng tìm trên mọi ổ đĩa.",
+    ]) expect(localProjectRequest(text), text).toBe("lookup");
+    for (const text of [
+      "Tìm giúp mình thư về dự án Atlas", "Tìm cho tôi tin nhắn về dự án Pine",
+      "Tìm giúp mình repo Atlas trên GitHub.", "Tìm dự án Pine trên tất cả các ổ đĩa.",
+    ]) expect(localProjectRequest(text), text).toBeUndefined();
+  });
+
   it("keeps ordinary checkout work available while named or delayed edits stay scoped", () => {
     for (const text of [
       "Fix the bug in the repo.", "Please update tests inside the project", "Sửa lỗi trong repo", "Sửa bài kiểm tra trong dự án.",

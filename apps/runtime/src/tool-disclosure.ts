@@ -257,7 +257,10 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const targeted = local || namedEdit || / (?:git (?:project|repo|repository)|kho git|(?:in|inside|of|under|trong|cua|tai) (?:the |my )?(?:project|repository|repo|du an)|(?:fix|edit|update|sua|cap nhat) (?:project|repository|repo|du an)) /u.test(line);
   if ((delayed || recurring || atTime) && edit && (targeted || / [\p{L}\p{N}]+ (?:project|repo|repository) $/u.test(line))) return "timer";
   if (!edit && separateSearch(line)) return;
-  const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
+  // Strip polite Vietnamese fillers for routing only. The original name and any
+  // request for a wider search must still be checked against the person's words.
+  const lookupWords = line.replace(/ tim(?: kiem)?(?: lai)?(?: (?:giup|ho|cho)(?: (?:minh|toi|anh|chi|em|to|con|ban|chung toi))?)?(?= )/gu, " tim");
+  const lookup = / (?:find|locate|look for|search for|tim) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(lookupWords);
   const namedFirst = lookupBeforeMarker(text, line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
   // Only a plain edit of a generic object in an unnamed checkout can wait for a coding worker.
