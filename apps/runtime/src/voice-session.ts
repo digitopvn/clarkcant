@@ -577,6 +577,21 @@ const PHOTO_CAPTURE_MS = 30_000;
 /** An acknowledgement that arrives after the page was unresponsive cannot establish visibility. */
 const REVIEW_TIMEOUT_MS = 2000;
 
+const ATTENTION_REPLY = { vi: "Mình đây.", en: "I'm here." };
+type ConversationCue = "attention" | "pause" | "echo";
+const cueWords = (text: string) => text.normalize().trim().replace(/\s+/gu, " ")
+  .replace(/[.!?…。]+$/u, "").trimEnd().replace("’", "'").toLowerCase();
+
+/** Match only whole, settled words before vocabulary correction. A request after the greeting still needs its own route. */
+function conversationCue(text: string, echo: string | undefined): ConversationCue | undefined {
+  const words = cueWords(text);
+  if (echo && words === cueWords(echo)) return "echo";
+  // Live can render the Vietnamese call phonetically. Never rewrite the name inside a command.
+  if (/^(?:clark,? ơi|cờ lạc ơi|hey,? clark|(?:hey,? )?clark,? are you there)$/u.test(words)) return "attention";
+  if (/^(?:(?:ờ,? )?để (?:mình|tôi|anh|em) nghĩ|let me think)$/u.test(words)) return "pause";
+  return undefined;
+}
+
 /**
  * What the live session is for.
  *
@@ -670,9 +685,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let reviewReply: { type: string; settle: (reply?: Record<string, unknown>) => void } | undefined;
     let previousImages: PreviousImages | undefined;
     let sentence = 0;
-    // A settled progress question has its own playback but doesn't replace the request it checks.
+    // Local conversation and progress checks don't replace the outstanding request.
     let requestTurn = 0;
-    let progressTurn = 0;
+    let localTurn = 0;
     let selectionFailed = false;
     const selectionLifetime = new AbortController();
     const selectedRefs = (id: string, ids: string[]) => resolveAttachmentRefs({
@@ -730,6 +745,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let providerState: VoiceState = "idle";
     let speech: "requested" | "playing" | "suppressed" | undefined;
     let deferred: { text: string; turn: number; expiresAt: number } | undefined;
+    let heldForEcho: { turn: number; reply: number; answer: typeof deferred } | undefined;
     const pendingSpeech = () => deferred && performance.now() < deferred.expiresAt ? deferred.text : undefined;
     const activeSpeech = () => speech !== undefined || pendingSpeech() !== undefined;
     // Detection can precede any words, and a final can wait in the recognition queue.
@@ -753,6 +769,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // null means work existed but could not be bound to one authorized spoken reply.
       answerTarget?: AnswerTarget | null;
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
+      attentionEcho: string | undefined;
       project: ProjectPrompt;
       approval: string | undefined;
       questionId: string | undefined;
@@ -800,10 +817,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let reportsPlayback = false;
     let queuedUntil = 0;
     let interruptedAt: number | undefined;
+    let requestedAttention: string | undefined;
+    let audibleAttention: string | undefined;
     const requestSpeech = (text: string): void => {
       // The first PCM frame can arrive before the provider reports "speaking".
       deferred = undefined;
       speech = "requested";
+      requestedAttention = text === ATTENTION_REPLY.vi || text === ATTENTION_REPLY.en ? text : undefined;
+      if (performance.now() >= queuedUntil) audibleAttention = undefined;
       try {
         if (reader) reader.read(text);
         else adapter?.speak(text);
@@ -819,22 +840,27 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       deferred = undefined;
       if (playNext && next) requestSpeech(next);
     };
-    const speakerFor = (turn: number, epoch: number) => (text: string): void => {
+    const speakerFor = (turn: number, epoch: number, expiresAt?: number) => (text: string): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
       const busy = reader ? reader.busy() : providerState === "speaking" || adapter?.pendingOutput !== undefined;
-      // A status check can finish before its original reply. Only that request may follow
+      // A local turn can finish before the original reply. Only that request may follow
       // it across a speech start, and only once all newer speech has settled.
-      const followsProgress = turn === requestTurn && turn < sentence;
+      const followsLocalTurn = turn === requestTurn && turn < sentence;
+      const unread = () => ({ text, turn, expiresAt: expiresAt ?? performance.now() + MAX_DEFERRED_SPEECH_MS });
+      if (followsLocalTurn && !muted && heldForEcho?.turn === turn && heldForEcho.reply === replyNumber) {
+        heldForEcho.answer ??= unread();
+        return;
+      }
       const earlier = turn < sentence && dispatchedEpoch === inputEpoch &&
-        (followsProgress ? !muted : turn > progressTurn && !busy && epoch >= lastActivity);
+        (followsLocalTurn ? !muted : turn > localTurn && !busy && epoch >= lastActivity);
       if (!earlier && (epoch !== inputEpoch || turn !== sentence)) return;
       replyNumber += 1;
       interruptedAt = undefined;
-      // The original reply can arrive mid-progress. Queue it without truncating that
+      // The original reply can arrive during local speech. Queue it without truncating that
       // authorized stream. A newer request still closes playback to the previous turn.
       if (busy) {
-        if (!followsProgress) speech = undefined;
-        deferred = { text, turn, expiresAt: performance.now() + MAX_DEFERRED_SPEECH_MS };
+        if (!followsLocalTurn) speech = undefined;
+        deferred = unread();
       } else requestSpeech(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
@@ -846,7 +872,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       queuedUntil = 0;
       if (!closing) send({ type: "playback-interrupted" });
     };
+    const interruptForInput = (): void => {
+      interruptedAt = performance.now();
+      // The provider can interrupt before activity arrives. Hold the original answer
+      // outside playback even if it only finishes while the echo is being transcribed.
+      if (!muted && speech === "playing" && audibleAttention && localTurn === sentence) {
+        heldForEcho = { turn: requestTurn, reply: replyNumber, answer: deferred?.turn === requestTurn ? deferred : undefined };
+      }
+      interruptPlayback();
+    };
     const noteInput = (source: "activity" | "words"): void => {
+      // Only the first onset and its first words can belong to the interruption.
+      if (inputEpoch !== dispatchedEpoch && (source === "activity" || inputEpoch !== lastActivity)) heldForEcho = undefined;
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
@@ -871,8 +908,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A text-only connection never hears barge-in. The active recognizer
       // interrupts it, including audio already queued on the page.
       if (reader && playing() && (source === "activity" || speech === "playing" || !activeSpeech())) {
-        interruptedAt = performance.now();
-        interruptPlayback();
+        interruptForInput();
         send({ type: "state", state: "listening" });
         return;
       }
@@ -885,9 +921,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         speech = reader ? undefined : "suppressed";
         return;
       }
-      if (!pendingSpeech() && speech !== "requested") return;
-      interruptedAt = performance.now();
-      interruptPlayback();
+      if (pendingSpeech() || speech === "requested" || (speech === "playing" && audibleAttention)) interruptForInput();
     };
     // null means the first words arrived in silence. Only undefined lacks an observation.
     const playbackAtOnset = (): Onset => {
@@ -906,7 +940,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       noteInput("words");
       // A barge-in may precede the first transcript. Bound this fallback only until we hear words.
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
-      return { ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply: wasPlaying || interrupted ? replyNumber : null, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
+      const reply = wasPlaying || interrupted ? replyNumber : null;
+      const attentionEcho = reply === null ? undefined : audibleAttention;
+      return { ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply, attentionEcho, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
     const prepareReply = (onset: Onset, words: string) => {
       if (options.prepareReply && onset.reply === null && !muted && !closing && currentSession() && !bareStop(words)) {
@@ -1202,10 +1238,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string, heard = text): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string, heard = text, cue?: ConversationCue): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
-        if (!playbackOnly && !retryId) keepUnanswered(text, onset);
+        if (!playbackOnly && !retryId && !cue) keepUnanswered(text, onset);
         return;
       }
       // A buffered Live reading can predate the current card and even the latest dedicated
@@ -1221,19 +1257,29 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
       dispatchedEpoch = onset.epoch;
+      const held = heldForEcho?.reply === onset.reply ? heldForEcho.answer : undefined;
+      heldForEcho = undefined;
       if (sentence !== 1 || playbackOnly) forgetReview();
-      // A read-only check can't consume a card, a selection receipt or an image correction.
+      // Local turns can't consume a card, a selection receipt or an image correction.
       // Keep the original expiry and revalidate the files when the correction itself arrives.
-      if (conversationId && !playbackOnly && !projectMode && !selection && !pickContextCurrent &&
-          !retryId && asksWorkProgress(text) && !projectRetryId(text, onset.project)) {
-        progressTurn = sentence;
-        if (!currentSession() || muted) return;
-        const status = spokenWorkProgress(options.services, conversationId, locale(), {
+      const progress = !cue && !playbackOnly && !projectMode && !selection && !pickContextCurrent &&
+        !retryId && asksWorkProgress(text) && !projectRetryId(text, onset.project);
+      if (conversationId && (cue || progress)) {
+        localTurn = sentence;
+        if (cue === "pause" || !currentSession() || muted) return;
+        if (cue === "echo") {
+          if (held?.turn === requestTurn && onset.reply === replyNumber &&
+            onset.epoch === inputEpoch && performance.now() < held.expiresAt) {
+            speakerFor(held.turn, onset.epoch, held.expiresAt)(held.text);
+          }
+          return;
+        }
+        const reply = cue === "attention" ? ATTENTION_REPLY[locale()] : spokenWorkProgress(options.services, conversationId, locale(), {
           approval: promptsNow().approval !== undefined || hasPendingApproval(options.services, conversationId, now()),
           reply: outstandingAnswers.size > 0,
         });
-        send({ type: "transcript", role: "assistant", text: status, final: true });
-        speakerFor(sentence, onset.epoch)(status);
+        send({ type: "transcript", role: "assistant", text: reply, final: true });
+        speakerFor(sentence, onset.epoch)(reply);
         return;
       }
       const addition = !playbackOnly && !projectMode && !selection && !pickContextCurrent && !retryId &&
@@ -1241,7 +1287,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (conversationId && addition && (onset.jobs !== "[]" || workRevision(conversationId) !== "[]" ||
           onset.answerTarget !== undefined || outstandingAnswers.size > 0 ||
           options.services.turnControl?.running().includes(conversationId))) {
-        progressTurn = sentence;
+        localTurn = sentence;
         const turn = sentence;
         const say = speakerFor(turn, onset.epoch);
         const id = conversationId;
@@ -1277,6 +1323,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The action might already have started. Never re-dispatch on a routing error.
       send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice request could not be completed." });
     };
+    const queueCue = (text: string, at: Instant, onset: Onset): boolean => {
+      if (!conversationId || projectMode) return false;
+      const cue = conversationCue(text, onset.attentionEcho);
+      if (!cue) return false;
+      // A gesture is bound to this utterance. Never carry it over to a later request.
+      if (picks) discardPicks();
+      else recognitionQueue = recognitionQueue.then(() => dispatchSentence(text, at, false, onset, undefined, text, cue)).catch(dispatchFailed);
+      return true;
+    };
     // A job name or number can wait behind a recognizer retry. Keep Stop effective
     // until ask() takes over, and never let vocabulary correction pick a different job.
     const queueWorkChoice = (text: string, at: Instant, onset: Onset, retryId?: string): boolean => {
@@ -1305,9 +1360,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const id = `${sessionId}:l${liveUtterances}`;
       const onset = livePlayback ?? playbackAtOnset();
       const playbackOnly = silencePlayback(heard, onset.reply);
-      const retryId = livePathRetryId ?? projectRetryId(heard, onset.project);
+      const pathId = livePathRetryId;
       livePathRetryId = undefined;
       livePlayback = undefined;
+      if (!playbackOnly && !pathId && queueCue(heard, at, onset)) return;
+      const retryId = pathId ?? projectRetryId(heard, onset.project);
       freezePicks();
       if (!playbackOnly && queueWorkChoice(heard, at, onset, retryId)) return;
       recognitionQueue = recognitionQueue.then(() => {
@@ -1378,9 +1435,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return unfinished();
       }
       liveShadow.delivered(utterance.text);
-      freezePicks();
       const onset = interim?.onset ?? playbackAtOnset();
       const playbackOnly = silencePlayback(utterance.text, onset.reply);
+      if (!playbackOnly && !interim?.pathRetryId && queueCue(utterance.text.trim(), utterance.at, onset)) return;
+      freezePicks();
       // A revision can drop the path separator and still contain the private folder name.
       const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text, onset.project);
       if (!playbackOnly && queueWorkChoice(utterance.text.trim(), utterance.at, onset, retryId)) return;
@@ -2340,7 +2398,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (muted) {
           void reader?.discardPreparation();
           forgetReview();
-          if (progressTurn === sentence) deferred = undefined;
+          heldForEcho = undefined;
+          if (localTurn === sentence) deferred = undefined;
         }
         adapter?.setMuted(muted);
         // A mute ends what was being said: the recognizer is told the audio stopped, so the sentence before the mute is
@@ -2520,6 +2579,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (state === "failed" && adapter?.inputTooLong) return rejectOversizedInput();
         if (!gatewayReady && (state === "failed" || state === "ended")) return failStartup();
         if (state === "failed" || state === "reconnecting" || state === "ended") {
+          heldForEcho = undefined;
           forgetReview();
           if (projectMode) return rejectProject();
           if (picks) return discardPicks();
@@ -2545,12 +2605,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // Refuse trailing chunks until the next say(), even if the provider's state did not change.
         // A provider may already be listening while the browser still has queued audio.
         if (!playing()) return;
-        interruptedAt = performance.now();
-        interruptPlayback();
+        interruptForInput();
       });
       const play = (pcm16: Uint8Array) => {
         if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
         if (reader && speech === "requested") send({ type: "state", state: "speaking" });
+        if (speech === "requested") audibleAttention = requestedAttention;
         speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
@@ -2568,9 +2628,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (!currentSession()) return;
             send({ type: "state", state: "listening" });
             if (outcome === "interrupted") return interruptPlayback();
-            // A failed progress reading owns only that connection. The original answer
+            // A failed local reading owns only that connection. The original answer
             // hasn't been read yet. Consume it once, on its own reader, while still current.
-            const original = deferred?.turn === requestTurn && progressTurn === sentence &&
+            const original = deferred?.turn === requestTurn && localTurn === sentence &&
               dispatchedEpoch === inputEpoch && !muted;
             settleSpeech(outcome === "completed" || original);
             if (outcome === "failed") send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });

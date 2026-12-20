@@ -530,14 +530,17 @@ describe("one spoken turn with selected files", () => {
       }
     });
 
-    it("keeps the work choice open when asked for progress", async () => {
+    it("keeps the work choice open across attention, a thinking pause and progress", async () => {
       gatewayOptions.speechLocale = () => "en";
       const { client, questions } = await openLookup("initial");
       sayFor(adapter, "Cancel that job, please.");
       await expect.poll(() => adapter.spoken.length).toBe(1);
       const card = pendingForConversation(questions)[0]!;
+      sayFor(adapter, "Hey Clark!");
+      await expect.poll(() => adapter.spoken[1]).toBe("I'm here.");
+      sayFor(adapter, "Let me think.");
       sayFor(adapter, "How is the work going?");
-      await expect.poll(() => adapter.spoken[1]).toBe("2 jobs are running.");
+      await expect.poll(() => adapter.spoken[2]).toBe("2 jobs are running.");
       expect(pendingForConversation(questions)).toEqual([card]);
       expect(nodeWork().list()).toHaveLength(2);
       sayFor(adapter, "Skip.");
@@ -1013,6 +1016,104 @@ describe("one spoken turn with selected files", () => {
       })),
     };
   }
+
+  it.each([
+    ["Live", "vi", "Clark ơi!", "Mình đây.", "Ờ, để mình nghĩ.", "Clark ơi, giải thích đệ quy."],
+    ["Live", "vi", "Cờ lạc ơi!", "Mình đây.", "Để mình nghĩ.", "Cờ lạc ơi, giải thích đệ quy."],
+    ["dedicated", "en", "Clark, are you there?", "I'm here.", "Let me think.", "Let me think about the design with you."],
+  ] as const)("handles standalone attention and a thinking pause locally on %s in %s for %s", async (source, language, call, reply, pause, mixed) => {
+    gatewayOptions.speechLocale = () => language;
+    const { start, transcript } = transcriptSource(source);
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    const heard = (text: string) => client.waitFor((m) => !m.binary && m.control["role"] === "user" &&
+      m.control["final"] === true && m.control["text"] === text, "settled words");
+    start();
+    transcript(call, false);
+    await client.waitFor((m) => !m.binary && m.control["text"] === call, "interim call");
+    expect(adapter.spoken).toEqual([]);
+    transcript(source === "Live" ? "" : call, true);
+    await heard(call);
+    expect(adapter.spoken).toEqual([reply]);
+    adapter.startSpeaking(new Uint8Array([1, 2]));
+    await client.waitFor((m) => m.binary, "spoken acknowledgement");
+    // The recognizer can pick the acknowledgement up from the speaker.
+    start();
+    transcript(reply.replace("'", "’"), true);
+    adapter.finishSpeaking();
+    start();
+    transcript(pause, true);
+    await heard(pause);
+    expect(adapter.spoken).toEqual([reply]);
+    expect(requests).toEqual([]);
+    expect(messagesSince(services.runtime.db, CONVERSATION, 0)).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    start();
+    transcript(mixed, true);
+    await expect.poll(() => requests).toEqual([mixed]);
+    await expect.poll(() => adapter.spoken.at(-1)).toMatch(/^Done\./u);
+    expect(adapter.spoken).toHaveLength(2);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it("keeps a delayed reply audible across attention and a thinking pause while idle", async () => {
+    const { start, transcript } = transcriptSource("dedicated");
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    try {
+      start();
+      transcript("Explain recursion.", true);
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      start();
+      transcript("Clark ơi.", true);
+      await expect.poll(() => adapter.spoken).toEqual(["Mình đây."]);
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      adapter.finishSpeaking();
+      await client.waitFor((m) => m.binary, "attention");
+      start();
+      transcript("Để mình nghĩ.", true);
+      await client.waitFor((m) => !m.binary && m.control["final"] === true && m.control["text"] === "Để mình nghĩ.", "pause");
+      release();
+      await expect.poll(() => adapter.spoken[1]).toMatch(/^Done\./u);
+      expect(requests).toEqual(["Explain recursion."]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("limits echo suppression to the audible attention reply", async () => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    release();
+    sayFor(adapter, "Hey, Clark.");
+    await expect.poll(() => adapter.spoken).toEqual(["I'm here."]);
+    adapter.startSpeaking(new Uint8Array([1, 2]));
+    adapter.finishSpeaking();
+    await client.waitFor((m) => m.binary, "spoken acknowledgement");
+    client.send({ type: "playback-drained", version: 1, through: 1 });
+    client.sendAudio([1, 2]);
+    await expect.poll(() => adapter.frames).toHaveLength(1);
+    await sayAndWait(client, "I'm here.");
+    expect(requests).toEqual(["I'm here."]);
+  });
+
+  it("keeps a folder correction open across attention and a thinking pause", async () => {
+    const { client, questions } = await openLookup("initial");
+    await rejectFolder(questions);
+    const before = messagesSince(services.runtime.db, CONVERSATION, 0);
+    await sayAndWait(client, "Hey Clark");
+    sayFor(adapter, "Let me think");
+    await sayAndWait(client, "~/unindexed-again");
+    expect(adapter.spoken).toHaveLength(2);
+    expect(adapter.spoken[1]).toContain("thư mục được phép");
+    const history = messagesSince(services.runtime.db, CONVERSATION, 0).slice(before.length);
+    expect(JSON.stringify(history)).not.toMatch(/Hey Clark|Let me think|unindexed-again/u);
+  });
 
   it.each(["idle", "speaking again", "muted", "new request"] as const)(
     "plays a delayed answer after a dedicated progress check only while still idle (%s)", async (state) => {
@@ -1662,6 +1763,33 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   });
 
+  it("preserves an explicit selection across attention and a thinking pause", async () => {
+    const ref = await upload("report.txt");
+    const client = await openSelection([ref.attachmentId]);
+    await client.control("ready");
+    await sayAndWait(client, "Clark ơi!");
+    expect(adapter.spoken).toEqual(["Mình đây."]);
+    sayFor(adapter, "Ờ, để mình nghĩ.");
+    await sayAndWait(client, "Read this report.");
+    expect(receipts(client)).toHaveLength(1);
+    expect(spokenTurns()).toEqual([{ text: "Read this report.", refs: [ref] }]);
+  });
+
+  it("refuses to move a speech-timed selection from an attention call to a later request", async () => {
+    const { client, pick, audio } = await picking();
+    audio();
+    pick(1, 2048, 1);
+    audio();
+    await expect.poll(() => adapter.frames.length).toBe(2);
+    adapter.activity({ kind: "start", sample: 0 });
+    adapter.activity({ kind: "end", sample: 4096 });
+    sayFor(adapter, "Hey Clark.");
+    await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    await client.closed;
+    expect(spokenTurns()).toEqual([]);
+    expect(receipts(client)).toHaveLength(0);
+  });
+
   it("keeps a progress question with an explicitly selected file on the attachment path", async () => {
     const ref = await upload("report.txt");
     const client = await openSelection([ref.attachmentId]);
@@ -1887,10 +2015,10 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   }
 
-  it("does not extend the original image expiry across a progress check", async () => {
+  it.each(["Any progress?", "Clark ơi!"])("does not extend the original image expiry after %s", async (interlude) => {
     const request = await askWithImages();
     clock = instantSchema.parse("2026-09-17T03:01:59.000Z");
-    await sayAndWait(request.client, "Any progress?");
+    await sayAndWait(request.client, interlude);
     clock = instantSchema.parse("2026-09-17T03:02:00.000Z");
     await expectRejectedCorrection(request);
   });
@@ -2926,7 +3054,7 @@ describe("a spoken sentence the agent answers", () => {
       }
     });
 
-    async function queueReply(path: "shared" | "isolated", delayMs = 0) {
+    async function queueReply(path: "shared" | "isolated", { delayMs = 0, attention = false, interim = "" } = {}) {
       const mic = new FakeAdapter();
       const progress = path === "isolated" ? new Reader() : mic;
       const result = path === "isolated" ? new Reader() : mic;
@@ -2936,6 +3064,7 @@ describe("a spoken sentence the agent answers", () => {
       const requests: string[] = [];
       const client = await opened({
         ...(path === "isolated" && { createReader: () => reads++ === 0 ? progress : result }),
+        speechLocale: () => attention ? "en" : "vi",
         answer: async ({ text }) => {
           requests.push(text);
           await held;
@@ -2945,11 +3074,15 @@ describe("a spoken sentence the agent answers", () => {
       try {
         say(mic, "Explain recursion.");
         await expect.poll(() => requests).toEqual(["Explain recursion."]);
-        say(mic, "Any progress?");
-        await expect.poll(() => progress.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        say(mic, attention ? "Hey Clark" : "Any progress?");
+        await expect.poll(() => progress.spoken).toEqual([attention ? "I'm here." : "Mình vẫn đang xử lý yêu cầu của bạn."]);
         progress.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "first progress frame");
         if (delayMs) vi.advanceTimersByTime(delayMs);
+        if (interim) {
+          mic.activity({ kind: "start", sample: 16_000 });
+          mic.emitTranscript(interim, "user");
+        }
         release();
         await client.waitFor((m) => !m.binary && m.control["text"] === "Finished.", "foreground reply");
         expect(result.spoken).not.toContain("Finished.");
@@ -2960,6 +3093,64 @@ describe("a spoken sentence the agent answers", () => {
     }
 
     describe.each(["shared", "isolated"] as const)("%s playback", (path) => {
+      const timings = ["activity", "words", "late answer"];
+      if (path === "shared") timings.push("provider interruption");
+      it.each(timings)("keeps the original answer through an audible acknowledgement echo (%s)", async (timing) => {
+        const duringEcho = timing === "late answer";
+        const { mic, progress, result, requests, client } = await queueReply(path, { attention: true, interim: duringEcho ? "I’m" : "" });
+        if (timing === "provider interruption") {
+          mic.interrupt();
+          progress.finishSpeaking();
+        }
+        if (!duringEcho) {
+          if (timing !== "words") mic.activity({ kind: "start", sample: 16_000 });
+          mic.emitTranscript("I’m", "user");
+        }
+        progress.sendAudioBack(new Uint8Array([3, 4]));
+        if (timing === "activity" || duringEcho) progress.finishSpeaking();
+        expect(result.spoken).not.toContain("Finished.");
+        mic.emitTranscript(" here.", "user", true);
+        await client.waitFor((m) => !m.binary && m.control["text"] === "I’m here." && m.control["final"] === true, "echo");
+        if (timing === "words") progress.finishSpeaking();
+        expect(result.spoken.filter((text) => text === "Finished.")).toHaveLength(1);
+        expect(client.received.filter((m) => !m.binary && m.control["type"] === "playback-interrupted")).toHaveLength(1);
+        result.startSpeaking(new Uint8Array([5, 6]));
+        result.finishSpeaking();
+        client.send({ type: "end" });
+        await client.control("ended");
+        expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual([[1, 2], [5, 6]]);
+        expect(requests).toEqual(["Explain recursion."]);
+      });
+
+      it.each(["Stop", "Stop before reply", "Let me think.", "mute", "new speech", "expired"])("drops the held answer on %s", async (event) => {
+        if (event === "expired") vi.useFakeTimers({ toFake: ["performance"] });
+        try {
+          const interim = event === "Stop before reply" ? "Stop" : "";
+          const { mic, progress, result, requests, client } = await queueReply(path, { attention: true, interim });
+          if (!interim) mic.activity({ kind: "start", sample: 16_000 });
+          await client.control("playback-interrupted");
+          const words = interim || (event === "Stop" || event === "Let me think." ? event : "I'm here.");
+          if (!interim) mic.emitTranscript(words, "user");
+          if (event === "mute") {
+            for (const muted of [true, false]) {
+              client.send({ type: "mute", muted });
+              await expect.poll(() => mic.muted).toBe(muted);
+            }
+          }
+          if (event === "new speech") mic.activity({ kind: "start", sample: 32_000 });
+          if (event === "expired") vi.advanceTimersByTime(30_001);
+          mic.emitTranscript("", "user", true);
+          await client.waitFor((m) => !m.binary && m.control["text"] === words && m.control["role"] === "user" && m.control["final"] === true, "final");
+          progress.finishSpeaking();
+          client.send({ type: "end" });
+          await client.control("ended");
+          expect(result.spoken).not.toContain("Finished.");
+          expect(requests).toEqual(["Explain recursion."]);
+        } finally {
+          if (vi.isFakeTimers()) vi.useRealTimers();
+        }
+      });
+
       it.each(["complete", "barge-in", "stop", "mute"])("respects the active audio boundary on %s", async (event) => {
         const { mic, progress, result, requests, client } = await queueReply(path);
         if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
@@ -2995,7 +3186,7 @@ describe("a spoken sentence the agent answers", () => {
       if (timeout) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       if (event === "expired") vi.useFakeTimers({ toFake: ["performance"] });
       try {
-        const { mic, progress, result, requests, client, readCount } = await queueReply("isolated", timeout ? 1_000 : 0);
+        const { mic, progress, result, requests, client, readCount } = await queueReply("isolated", { delayMs: timeout ? 1_000 : 0 });
         if (event === "input lost") mic.loseConnection();
         if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
         if (event === "stop") say(mic, "Stop");
@@ -3605,10 +3796,13 @@ describe("approving a command by voice", () => {
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
   });
 
-  it("reports a waiting approval as progress without answering it or reading the operation again", async () => {
+  it("preserves an approval across attention, a thinking pause and progress without reading the operation again", async () => {
     const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "decision recorded" }));
     sayFor(adapter, "clone giúp tui một repo");
     await client.waitFor(asked, "the approval question");
+    sayFor(adapter, "Clark ơi");
+    await client.waitFor(said("Mình đây."), "attention reply");
+    sayFor(adapter, "Ờ, để mình nghĩ.");
     sayFor(adapter, "Đang làm tới đâu rồi?");
     await client.waitFor(said("Mình đang chờ bạn xác nhận."), "pending approval");
     expect(calls).toEqual([]);
@@ -4127,7 +4321,7 @@ describe("a spoken command to the application", () => {
     expect(executableFrames(client)).toEqual([]);
   });
 
-  it("checks progress without interrupting a pending Pi edit or dispatching it again", async () => {
+  it("handles attention and progress without interrupting a pending Pi edit or dispatching it again", async () => {
     const adapter = new FakeAdapter();
     let resume!: () => void;
     const held = new Promise<void>((resolve) => { resume = resolve; });
@@ -4145,8 +4339,11 @@ describe("a spoken command to the application", () => {
     try {
       say(adapter, request);
       await expect.poll(() => signal?.aborted).toBe(false);
+      say(adapter, "Clark ơi!");
+      await expect.poll(() => adapter.spoken).toEqual(["Mình đây."]);
+      say(adapter, "Để mình nghĩ.");
       say(adapter, "Đang làm tới đâu rồi?");
-      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Mình đây.", "Mình vẫn đang xử lý yêu cầu của bạn."]);
       expect(signal?.aborted).toBe(false);
     } finally {
       resume();
