@@ -14,6 +14,8 @@ When Google sends a [GoAway notice](https://aistudio.google.com/docs/live-api/se
 
 To measure reply setup, start the node with `CC_VOICE_PREPARE_REPLY=1`. During the first partial transcript Clark may connect one unused reader for up to five seconds. It sends no microphone audio or provisional text to that reader. Only a host-approved reply may use it, once. Unused connections can consume provider quota. Compare the same recording with the variable unset and count connections, failed turns and time to first audible speech. Unset it and restart the node to restore normal setup on demand.
 
+For a local diagnostic, set `CC_VOICE_LOG_USAGE=1` before starting the node. Each Live usage event with a valid counter writes one `voice: usage` line to standard error. The line identifies the microphone or reply reader and includes only valid prompt, response and total token counts reported by the provider. A missing field is unknown. Totals may include prior context or additional token categories. Do not add frames together to infer a bill. Unset the variable and restart to stop writing these lines.
+
 ## Before running
 
 Run from the repository root with the pinned dependencies and Playwright Chromium installed. Export these settings in the process that runs Playwright.

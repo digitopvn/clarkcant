@@ -193,6 +193,12 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     ...(voiceModel === undefined ? {} : { model: voiceModel }),
     prepareReply: deps.env.CC_VOICE_PREPARE_REPLY === "1",
     ...(voiceLiveUtterance === undefined ? {} : { voiceLiveUtterance }),
+    ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
+      onLiveUsage: (role, { promptTokenCount, responseTokenCount, totalTokenCount }) => {
+        const counters = { promptTokenCount, responseTokenCount, totalTokenCount };
+        process.stderr.write(`voice: usage ${role} ${JSON.stringify(counters)}\n`);
+      },
+    }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
     answer: (input) => answerSpokenSentence(deps.services, input),

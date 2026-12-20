@@ -14,6 +14,8 @@ Khi Google gửi [thông báo GoAway](https://aistudio.google.com/docs/live-api/
 
 Để đo thời gian chuẩn bị phát lời đáp, hãy khởi động máy chủ với `CC_VOICE_PREPARE_REPLY=1`. Khi nhận những từ đầu tiên của bản chép tạm, Clark có thể mở sẵn một kết nối đọc và giữ tối đa năm giây nếu chưa dùng. Clark không gửi âm thanh micro hay bản chép tạm sang kết nối này. Mỗi kết nối chỉ được đọc một câu trả lời đã được máy chủ duyệt. Kết nối không dùng đến vẫn có thể tốn hạn mức. Thử lại cùng bản ghi khi bỏ biến này để so sánh số kết nối, lượt thất bại và thời gian đến âm thanh đầu tiên nghe được. Bỏ biến rồi khởi động lại để trở về chế độ mặc định chỉ kết nối khi cần đọc.
 
+Để kiểm tra mức sử dụng trên máy, đặt `CC_VOICE_LOG_USAGE=1` trước khi khởi động máy chủ. Mỗi sự kiện thống kê từ Live có số liệu hợp lệ tạo một dòng `voice: usage` trên luồng lỗi chuẩn. Dòng này phân biệt kết nối micro và kết nối đọc, chỉ ghi số token đầu vào, đầu ra và tổng do dịch vụ cung cấp. Trường bị thiếu có nghĩa là chưa biết. Tổng có thể gồm ngữ cảnh trước đó hoặc các loại token khác. Không cộng các dòng để suy ra hóa đơn. Bỏ biến rồi khởi động lại để ngừng ghi các dòng này.
+
 ## Trước khi chạy
 
 Chạy từ thư mục gốc của kho mã sau khi cài các thư viện đúng phiên bản đã ghim và Chromium của Playwright. Đặt các biến môi trường sau trong tiến trình chạy Playwright.

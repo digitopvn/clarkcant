@@ -43,6 +43,10 @@ export const SILENCE_BEFORE_TURN_END_MS = 400;
 
 export type VoiceRole = "user" | "assistant" | "system";
 
+const USAGE_FIELDS = ["promptTokenCount", "responseTokenCount", "totalTokenCount"] as const;
+/** Counts from one Live frame. The provider may omit fields or report a different total. */
+export type GeminiLiveUsage = Partial<Record<typeof USAGE_FIELDS[number], number>>;
+
 /**
  * One provider message can carry several things at once — audio parts, a transcription update,
  * and the end of a turn — so parsing returns a list. Collapsing to a single event would silently
@@ -193,9 +197,19 @@ function goAwayDelay(value: unknown): number | undefined {
  * being dropped, because a provider that starts sending a new field should show up in the log:
  * that is the difference between noticing an upgrade and living through an outage.
  */
-export function parseServerMessage(raw: string): LiveEvent[] {
+export function parseServerMessage(raw: string, onUsage?: (usage: GeminiLiveUsage) => void): LiveEvent[] {
   const frame = parseFrame(raw);
   if (frame === undefined) return [{ kind: "unrecognised", keys: ["unparseable"] }];
+
+  const metadata = onUsage && asRecord(frame["usageMetadata"]);
+  if (onUsage && metadata) {
+    const usage: GeminiLiveUsage = {};
+    for (const key of USAGE_FIELDS) {
+      const count = metadata[key];
+      if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) usage[key] = count;
+    }
+    if (Object.keys(usage).length) onUsage(usage);
+  }
 
   const failure = asRecord(frame["error"]);
   if (failure !== undefined) {

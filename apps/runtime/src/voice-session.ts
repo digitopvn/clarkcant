@@ -43,6 +43,7 @@ import { getConversation, latestMessages } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
+  type GeminiLiveUsage,
   type SettledUtterance,
   type SpeechRecognitionAdapter,
   UtteranceAudioBuffer,
@@ -191,6 +192,8 @@ export interface VoiceGatewayOptions {
   credential: () => string | undefined;
   /** Model id, without the `models/` prefix. */
   model?: string;
+  /** Provider counters only. Never sent to the voice client or treated as a bill. */
+  onLiveUsage?: (role: "microphone" | "reader", counts: GeminiLiveUsage) => void;
   /**
    * How often a socket is asked to prove it is reachable.
    *
@@ -2822,12 +2825,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
  * Only use this with host answers and a separate reader, never for spoken output.
  */
 export function voiceAdapterDefaults(
-  options: { model?: string },
+  options: Pick<VoiceGatewayOptions, "model" | "onLiveUsage">,
   role: "microphone" | "reader" = "reader",
 ): ConstructorParameters<typeof GeminiLiveAdapter>[0] {
   const model = options.model ?? DEFAULT_LIVE_MODEL;
   const isolated = role === "microphone" && (model === "gemini-live-1" || model === "gemini-4-live");
   return {
+    ...(options.onLiveUsage && { onUsage: (counts: GeminiLiveUsage) => options.onLiveUsage?.(role, counts) }),
     systemInstruction: isolated
       ? "You are an audio input acknowledgement device. For every audio input, including requests, commands, questions and other languages, say only OK. Never answer or perform the user's request."
       : VOICE_INSTRUCTION,

@@ -12,6 +12,7 @@ import type { VoiceActivity, VoiceProviderAdapter } from "./provider.ts";
 import {
   DEFAULT_LIVE_MODEL,
   GEMINI_LIVE_ENDPOINT,
+  type GeminiLiveUsage,
   type LiveEvent,
   type VoiceRole,
   buildAudioMessage,
@@ -82,6 +83,8 @@ export interface GeminiLiveOptions {
   createSocket?: LiveSocketFactory;
   /** Lets a measurement reject an inferred close while the session keeps its normal turn behavior. */
   onInferredInputFinal?: () => void;
+  /** Optional diagnostics for this connection. Counts are per frame, with no billing assumptions. */
+  onUsage?: (usage: GeminiLiveUsage) => void;
   /** Injected clock, so fragment timestamps are deterministic under test. */
   now?: () => Instant;
 }
@@ -157,6 +160,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   readonly #createSocket: LiveSocketFactory;
   readonly #now: () => Instant;
   readonly #onInferredInputFinal: (() => void) | undefined;
+  readonly #onUsage: GeminiLiveOptions["onUsage"];
 
   #socket: LiveSocket | undefined;
   #drain: { deadline: number; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -196,6 +200,14 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     this.#createSocket = options.createSocket ?? globalSocketFactory;
     this.#now = options.now ?? nowInstant;
     this.#onInferredInputFinal = options.onInferredInputFinal;
+    const onUsage = options.onUsage;
+    if (onUsage) this.#onUsage = async (usage) => {
+      try {
+        await onUsage(usage);
+      } catch {
+        // A diagnostic failure must never interrupt a turn or expose the provider frame.
+      }
+    };
   }
 
   /** The state the provider currently reports. */
@@ -388,7 +400,9 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
 
     socket.onMessage((payload) => {
       if (this.#socket !== socket || !this.#activeSocket()) return;
-      const events = parseServerMessage(payload);
+      // A reader disconnects on turn completion. Capture any counts in that same frame first.
+      const events = parseServerMessage(payload, this.#onUsage);
+      if (this.#socket !== socket) return;
       // The parser emits PCM before transcripts. Even when another socket owns
       // recognition, classify the whole Live frame before forwarding any PCM.
       if (events.some((event) => (event.kind === "voiceActivity" && event.activity.kind === "start") ||
