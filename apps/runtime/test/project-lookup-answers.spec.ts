@@ -15,6 +15,7 @@ import { sseParser } from "../src/api-socket.ts";
 import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
+import { currentProjectPrompt } from "../src/local-project-turn.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
@@ -332,6 +333,34 @@ it("keeps HTTP and spoken clarifications inside the approved index after a miss,
   expect(scans).toBe(1);
   expect(transcript()).toContain("outside-marker.txt");
 });
+
+for (const failed of [false, true]) {
+  it("does not revive a lookup after a newer host reply when the model " + (failed ? "fails" : "answers"), async () => {
+    await model({ callTools: [find("Missing"), question], reply: "Which folder?" });
+    await apiMessage("Locate the Missing project.", false);
+    let started!: () => void;
+    let release!: () => void;
+    const answering = new Promise<void>((resolve) => { started = resolve; });
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    services.conductor.respondWithModel = async () => {
+      started();
+      await wait;
+      if (failed) throw new Error("Provider unavailable");
+      const text = "Checked the folder.";
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    const pendingAnswer = answer(pending().questionId, { text: "Pine" });
+    await answering;
+    appendHostReply(services, { conversationId, text: "Other answer.", at: services.conductor.now() });
+    release();
+    expect((await pendingAnswer).status).toBe(200);
+    if (failed) expect(messagesSince(services.runtime.db, conversationId, 0).at(-1)?.blocks[0]).toMatchObject({
+      type: "system-card", status: "blocked",
+    });
+    else expect(latestReply()).toBe("Checked the folder.");
+    expect(currentProjectPrompt(services.projects, conversationId)).toBeUndefined();
+  });
+}
 
 it("accepts a new greeting after the model answers a lookup clarification", async () => {
   const adapter = await model(

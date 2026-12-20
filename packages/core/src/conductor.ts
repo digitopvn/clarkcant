@@ -30,6 +30,7 @@ import {
   type Database,
   appendMessage,
   getTask,
+  latestMessages,
   nextMessageSequence,
   touchConversation,
 } from "@clarkcant/storage";
@@ -1053,6 +1054,10 @@ async function runModelTurn(
   // Allocated here so a view captured during the turn can name the message it will live in.
   const retryId = input.projectLookupOnly && input.origin === "person" ? input.projectLookupRetryId : undefined;
   const messageId = retryId ?? deps.newId("msg");
+  // A scoped clarification cannot capture views. Preserve a late reply in the
+  // conversation, but don't let it reopen a question superseded while awaiting the model.
+  const receiptId = () => retryId && latestMessages(deps.db, input.conversationId, 1)[0]?.messageId !== userMessageId
+    ? deps.newId("msg") : messageId;
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1099,7 +1104,7 @@ async function runModelTurn(
           updatedAt: input.at,
         },
       ],
-      { at: input.at, ...(retryId ? { messageId } : {}) },
+      { at: input.at, ...(retryId ? { messageId: receiptId() } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
@@ -1108,6 +1113,7 @@ async function runModelTurn(
   // assistant having nothing to say.
   if (reply.steered === true) return { messages: [], taskId: undefined, resolution: "steered" };
 
+  const savedId = receiptId();
   const message = appendAssistant(
     deps,
     input.conversationId,
@@ -1122,7 +1128,7 @@ async function runModelTurn(
         // cost the person the reply it was reporting on.
         try {
           deps.reportRejectedHostCard?.(
-            rejectedHostCardDiagnostic({ conversationId: input.conversationId, messageId }, block, issues),
+            rejectedHostCardDiagnostic({ conversationId: input.conversationId, messageId: savedId }, block, issues),
           );
         } catch {
           // Nothing to fall back to: reporting is what failed.
@@ -1130,7 +1136,7 @@ async function runModelTurn(
       }),
       modelReplyCard(deps, reply, input.at, locale),
     ],
-    { at: input.at, messageId },
+    { at: input.at, messageId: savedId },
   );
 
   return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
