@@ -26,7 +26,7 @@ export function requestedBranch(text: string, reference?: VoiceProject["referenc
   if (reference && !/(?:^|\s)[\w./-]+$/u.test(raw)) return;
   // “Chi nhánh” can also name a business location. Only the project microphone pins Git branches before speech.
   const ending = (reference && /(?:^|\s)chi\s+nhánh\s+([\w./-]+)$/iu.exec(words)) ??
-    /(?:^|\s)(?:(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
+    /(?:^|\s)(?:(?:on|trên)\s+(?:(?:(?:the\s+)?branch|nhánh)\s+)?[\w./-]+,?\s+(?:à không|a không|no|i mean),?\s+(?:(?:on|trên)\s+)?|(?:on|trên)\s+)(?:(?:the\s+)?branch|nhánh)\s+([\w./-]+)$/iu.exec(words);
   if (!ending || /(?:^|\s)(?:branch|nhánh|trên|on|not|never|đừng|không|or|hay|hoặc)(?=\s|[,.:!?]|$)/iu.test(words.slice(0, ending.index))) return;
   return { branch: ending[1]!, request: words.slice(0, ending.index).trim() };
 }
@@ -43,7 +43,7 @@ function editTarget(request: string) {
 // targets is not a correction, and a source branch is not a second destination.
 export function ambiguousBranchEdit(text: string): boolean {
   const words = text.normalize().trim().replace(/[.!?…]+$/u, "");
-  const clauses = words.matchAll(/(?:^|[\s,])(?:(?:on|trên)\s+(?:(?:the\s+)?(branch|nhánh)\s+)?|(branch|nhánh)\s+)([\w./-]+)(?=[\s,;:!?…]|$)/giu);
+  const clauses = words.matchAll(/(?:^|[\s,])(?:(?:on|trên)\s+(?:((?:the\s+)?branch|nhánh)\s+)?|((?:the\s+)?branch|nhánh)\s+)([\w./-]+)(?=[\s,;:!?…]|$)/giu);
   const targets = [...clauses].filter((match) => {
     const prefix = words.slice(0, match.index).trim();
     return !/(?:^|[\s,])(?:from|based|based on|against|compare (?:it )?(?:to|with)|từ|dựa|dựa trên|so sánh với)(?: the)?$/iu.test(prefix);

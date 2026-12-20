@@ -193,6 +193,8 @@ it("preserves comparisons, explicit corrections and literal branch or symbol nam
     "Fix getUserId on branch dev using the version from branch main.",
     "Fix getUserId based on branch main on branch dev.",
     "Fix getUserId on the branch dev.",
+    "Fix getUserId on the branch main, I mean branch dev.",
+    "Fix getUserId on branch main, no, on the branch dev.",
     "Fix getUserId on branch dev and compare it to branch main.",
     "Sửa getUserId dựa trên nhánh main trên nhánh dev.",
   ]) expect(spokenSymbolTurn(services, text, undefined).resolveAccepted, text).toBeUndefined();
