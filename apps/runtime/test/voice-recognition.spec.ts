@@ -1753,13 +1753,42 @@ describe("choosing the recognizer", () => {
     expect(wiring.recognitionContext).toBeTypeOf("function");
   });
 
-  it("uses the dedicated recognizer only when the operator names it, and never for the fixture provider", () => {
-    const chosen = recognitionWiring({ services, env: { CC_VOICE_RECOGNIZER: "gemini-transcribe" }, credential: () => "key", fixture: false });
-    expect(chosen.createRecognizer?.().provider).toBe("gemini-transcribe");
-    expect(chosen.utteranceRetry).toBeTypeOf("function");
-    const fixture = recognitionWiring({ services, env: { CC_VOICE_RECOGNIZER: "gemini-transcribe" }, credential: () => "key", fixture: true });
+  it.each([
+    ["gemini-transcribe", "gemini-3.5-transcribe-live"],
+    ["gemini-transcribe-live-1", "gemini-transcribe-live-1"],
+  ])("uses %s for both the initial reading and its retry, except on fixtures", async (choice, model) => {
+    const env = { CC_VOICE_RECOGNIZER: choice, CC_VOICE_MODEL: "gemini-live-1" };
+    const credential = () => undefined;
+    const fixture = recognitionWiring({ services, env, credential, fixture: true });
     expect(fixture.createRecognizer).toBeUndefined();
-    const unknown = recognitionWiring({ services, env: { CC_VOICE_RECOGNIZER: "whisper" }, credential: () => "key", fixture: false });
-    expect(unknown.createRecognizer).toBeUndefined();
+    expect(fixture.utteranceRetry).toBeUndefined();
+
+    const chosen = recognitionWiring({ services, env, credential, fixture: false });
+    const primary = chosen.createRecognizer?.();
+    expect(primary?.capabilities).toMatchObject({ provider: "gemini-transcribe", model });
+    // Observe the real retry adapter. A missing credential stops it before it opens a socket.
+    const start = vi.spyOn(GeminiTranscribeLiveAdapter.prototype, "start");
+    try {
+      await expect(chosen.utteranceRetry!({
+        audio: new Uint8Array([1, 0]),
+        context: CONTEXT,
+        reason: "ambiguous-technical-span",
+        signal: new AbortController().signal,
+      })).rejects.toThrow("no credential for the recognizer");
+      expect(start.mock.contexts).toHaveLength(1);
+      expect(start.mock.contexts[0]).not.toBe(primary);
+      expect(start.mock.contexts[0]).toMatchObject({ model });
+    } finally {
+      start.mockRestore();
+    }
   });
+
+  it.each(["whisper", "gemini-live-1", "gemini-transcribe-live", "gemini-transcribe-live-10", "constructor"])(
+    "keeps the live transcription for an unrecognised choice %s",
+    (choice) => {
+      const unknown = recognitionWiring({ services, env: { CC_VOICE_RECOGNIZER: choice }, credential: () => undefined, fixture: false });
+      expect(unknown.createRecognizer).toBeUndefined();
+      expect(unknown.utteranceRetry).toBeUndefined();
+    },
+  );
 });

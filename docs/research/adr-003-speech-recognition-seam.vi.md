@@ -32,7 +32,7 @@ phiên live vẫn là giọng nói. Điều thay đổi là lời người dùng
      - `interimInputTranscription` là giả thuyết thay thế, `inputTranscription` là bản final;
      - `audioStreamEnd` để chốt.
    - Credential là key phía node mà phiên live đang dùng, đi trong URL kết nối, không bao giờ nằm trong thân message.
-   - Bật theo node bằng `CC_VOICE_RECOGNIZER=gemini-transcribe`. Khi đã bật:
+   - Đặt `CC_VOICE_RECOGNIZER=gemini-transcribe` để dùng bản 3.5 hiện có hoặc `CC_VOICE_RECOGNIZER=gemini-transcribe-live-1` để dùng Transcribe Live 1 trên máy đó. Lượt thử lại dùng cùng mô hình. Để trống nếu muốn dùng bản chép lời của mô hình hội thoại. Khi đã bật bộ nhận dạng riêng:
      - audio đi tới cả hai;
      - Live vẫn nói và vẫn nghe barge-in;
      - interim của recognizer được hiển thị, và chỉ bản final đã chốt mới được dispatch.

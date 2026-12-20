@@ -34,7 +34,7 @@ them before they mean anything.
      - `audioStreamEnd` to finalize.
    - The credential is the node-side key the live session already uses, and it travels in the connection URL, never
      in a message body.
-   - It is enabled per node with `CC_VOICE_RECOGNIZER=gemini-transcribe`. When it is on:
+   - Set `CC_VOICE_RECOGNIZER=gemini-transcribe` for the existing 3.5 recognizer or `CC_VOICE_RECOGNIZER=gemini-transcribe-live-1` to use Transcribe Live 1 on that node. The choice applies to retries too. Leave it unset for the conversational model’s own transcription. When a dedicated recognizer is on:
      - the audio goes to both;
      - Live keeps speaking and keeps hearing barge-in;
      - the recognizer's interims are shown, and only its settled final is dispatched.
