@@ -46,6 +46,28 @@ Lặp [bài kiểm thử micro](../../../docs/voice-live-provider.vi.md) với c
 
 Ở lượt lập trình riêng trên bản dựng mới, Chromium và Live 1 nhận hai câu, chọn đúng `getUserID` trên dev giữa hai cách viết, chuyển yêu cầu thật cho Pi, xác minh diff một tệp, so sánh hai bản và khôi phục thay đổi mà không giao lại việc. Tác vụ mất 9.061 ms. Hai lần duyệt mất 11.583 và 6.734 ms. Pi cùng hai lượt duyệt báo 7.195 token, gồm 2.304 token đọc từ bộ nhớ đệm của worker, và chi phí ước tính 0,003742 USD, chưa tính giọng nói. Mẫu sửa nhánh nói lắp chưa qua toàn bộ luồng này.
 
+## Đối chiếu chéo qua cổng thoại
+
+Trong lần kiểm tra tiếp theo, phát cùng câu hỏi tiến độ tiếng Anh rồi tiếng Việt tới cả hai mô hình. Mỗi lần dùng phiên mới và một tác vụ cục bộ đã biết, không có Pi. Kết nối micro và kết nối đọc gửi số liệu riêng. Mã ở `46779a8a` chỉ ghi các trường đếm có giá trị nguyên không âm. Cả bốn lần đều có một câu hỏi, phụ đề trả lời đúng, âm thanh và công việc ban đầu vẫn chạy. Thời gian tính bằng ms từ cuối mẫu thu đến âm thanh đầu tiên. Mỗi ô thống kê ghi ba trường đầu vào, đầu ra và tổng do Google gửi.
+
+| Câu hỏi | Mô hình | Micro | Đọc | Đến tiếng đầu tiên |
+| --- | --- | --- | --- | --- |
+| How is the work going? | Live 1 | 142 / 14 / 188 | 191 / 34 / 257 | 2.229,2 |
+| How is the work going? | 4 Live | 2.237 / 88 / 2.356 | 2.335 / 129 / 2.496 | 2.444,6 |
+| Đang làm tới đâu rồi? | 4 Live | 2.243 / 154 / 2.429 | 2.339 / 135 / 2.506 | 3.299,2 |
+| Đang làm tới đâu rồi? | Live 1 | 145 / 17 / 194 | 193 / 36 / 261 | 2.484,2 |
+
+Các tổng đều lớn hơn phép cộng hai cột thành phần. Không dùng chênh lệch này làm dự báo tiền tiết kiệm. Hai ca mỗi mô hình chưa đủ để suy ra tỷ lệ thành công theo nhóm.
+
+## Thử kết nối Live 1 trong một giờ
+
+Một lần thử trước đóng với mã 1006 sau 421,071 giây và năm lượt. Không có thông tin để kết luận nguyên nhân. Lần sau dùng BidiGenerateContent v1beta, nén ngữ cảnh dạng cửa sổ trượt và mã nối lại thông thường chỉ giữ trong tiến trình. Không dùng công cụ, không phát lại lệnh. Giãn cách khoảng 48 giây sau mỗi lượt, trừ lúc nối lại và lần hỏi cuối.
+
+- Sau 3.430,128 giây, Google báo GoAway khi không có lượt dở và cho biết còn 50 giây. Kết nối thứ hai sẵn sàng sau 724 ms. Lần hỏi đầu tiên trên kết nối mới trả lại đúng cụm từ hai từ.
+- Sau 3.611,669 giây có 72 lượt hoàn tất, gồm một yêu cầu ghi nhớ, 23 lượt PCM tổng hợp tiếng Anh có bản chép đầu vào và 48 lượt hỏi lại bằng văn bản. Cả 48 bản chép đầu ra chứa cụm từ cần nhớ. Hai lượt chỉ có 42 và 68 byte âm thanh. Không coi chúng là lời đáp nghe được.
+- **Bài thử kết thúc với mã lỗi 1.** Giới hạn cục bộ là 300.000 cho tổng bộ đếm, 8.000.000 byte và 95 lượt. Cộng trường tổng cuối mỗi lượt được 302.459. Nhận 6.699.062 byte. Bộ giới hạn dừng ngay sau lượt 72. Đây là giới hạn của chương trình thử, không có bằng chứng Google báo hết hạn mức.
+- Đã chứng minh chuyển kết nối giữa hai lượt và nhớ ngữ cảnh ở cấp dịch vụ. Chưa chứng minh Clark có thể tự khôi phục giữa câu, giữ tác vụ qua mất mạng hay chạy liên tục 8 giờ. Cần thử lại với ngân sách phù hợp và kiểm tra từng phản hồi nghe được, ngắt mạng khi đang sửa lời, theo dõi lệnh trùng và tác vụ bị mất.
+
 ## Chi phí và giới hạn
 
 Theo [giá Live 1](https://aistudio.google.com/docs/models/gemini-live-1) và [giá 4 Live](https://aistudio.google.com/docs/models/gemini-4-live), giá niêm yết âm thanh vào và ra lần lượt là 3 và 12 USD mỗi triệu token. Tổng token do API báo trong bốn lượt đọc là 1.840 và 10.523. Một số tổng không khớp chi tiết theo loại đầu vào và đầu ra. Không suy ra hóa đơn hoặc tỷ lệ tiết kiệm từ những tổng này. Cần đối chiếu số liệu tính phí, gồm cả phản hồi bị bỏ trên kết nối nghe.
