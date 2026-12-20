@@ -498,6 +498,8 @@ The origin stays with the work it started:
   steer), interrupts it, or runs in the background. Its `references` are checked before that decision, so a reference
   that is not available is refused with `400 REFERENCE_NOT_AVAILABLE` and the running turn is left as it was. A
   message with a different origin and a typed message during a spoken turn cannot join the active turn.
+  If the original reply ends or is replaced during the routing decision or before a refused steer returns,
+  the host skips the message and returns `409 TURN_FAILED`. Check the conversation before resending.
   Attachments and requests to capture an indexed project's website require their own stored message.
   They cannot join the active turn or run in the background. If one of those choices is unavailable, the message
   waits for a turn of its own with its original sender and files. Stop cancels it while it waits. A running turn is interrupted only when the decider chose that, when the

@@ -1446,6 +1446,11 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (control !== undefined && answering && references.blocks.length > 0) {
       control.interrupt(conversationId);
     } else if (control !== undefined && answering) {
+      const current = control.watchAnswer?.(conversationId) ??
+        (() => (control.answering?.() ?? control.running()).includes(conversationId));
+      const changed = () => fail(409, "TURN_FAILED", services.conductor.locale?.(principal.principalId) === "en"
+        ? "The earlier reply ended. I skipped this message. Check the conversation before sending it again."
+        : "Lượt trả lời trước đã kết thúc. Mình đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
       const decided = await decideTurnAction(
         {
           jev: services.jev.deps,
@@ -1453,6 +1458,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         },
         { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
       );
+      // Stop or another message can replace the run while the selector is deciding.
+      if (!current()) return changed();
       const action = decided.status === "decided" ? decided.action : "interrupt";
       /*
        * A steer joins only a turn of the same origin and channel. One the turn will not take — a program's message
@@ -1472,6 +1479,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
             ...(decided.status === "decided" ? {} : { reason: decided.reason }),
           });
         }
+        // A refused steer can have waited for preparation. Do not start a new prompt after Stop.
+        if (!current()) return changed();
       } else if (action === "background") {
         const started = startBackgroundWork(services, principal, () => at() as never, conversationId, text);
         if ("refusal" in started && started.busy === true) {
