@@ -77,7 +77,7 @@ export async function inspectWorkerPrompt(cwd: string, agentDir: string) {
       const runner = session.extensionRunner;
       const base = runner.createCommandContext().getSystemPromptOptions();
       prompt = "";
-      await runner.emitBeforeAgentStart(goal, undefined, base);
+      await runner.emitBeforeAgentStart({ messageType: "user", prompt: goal }, base);
       return {
         prompt,
         autoRetry: session.settingsManager.getRetryEnabled(),

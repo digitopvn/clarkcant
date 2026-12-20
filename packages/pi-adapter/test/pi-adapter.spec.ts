@@ -931,6 +931,9 @@ describe("a brief confined to its approved project roots", () => {
     expect(sdk.sessions[0]?.tools).toEqual([]);
   });
 
+  const textOnlyPrompt =
+    "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>";
+
   it("keeps a text-only prompt free of machine paths and instructions, with no tools or transcript", async () => {
     const cwd = mkdtempSync(join(base, "scratch-"));
     const agentDir = mkdtempSync(join(base, "agent-"));
@@ -958,9 +961,7 @@ describe("a brief confined to its approved project roots", () => {
       expect(view.skills).toEqual([]);
       expect(view.templates).toEqual([]);
       // Assert the entire rendered prompt. Pi's defaults include both scratch and SDK installation paths.
-      expect(view.prompt).toBe(
-        "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>",
-      );
+      expect(view.prompt).toBe(textOnlyPrompt);
       await probe.adapter.setActiveTools(handle.sessionId, ["read", "bash", "write", "read_context", ...SCOPED_FS_TOOL_NAMES]);
       expect((await probe.inspect(brief.goal)).tools).toEqual([]);
     } finally {
@@ -969,7 +970,9 @@ describe("a brief confined to its approved project roots", () => {
 
     const ordinary = await probe.adapter.createWorkerSession(brief);
     try {
-      expect((await probe.inspect(brief.goal)).prompt).toContain(cwd.replaceAll("\\", "/"));
+      const ordinaryPrompt = (await probe.inspect(brief.goal)).prompt;
+      expect(ordinaryPrompt).toContain(cwd.replaceAll("\\", "/"));
+      expect(ordinaryPrompt).toContain("<model>");
     } finally {
       await probe.adapter.dispose(ordinary.sessionId);
     }
@@ -994,6 +997,12 @@ describe("a brief confined to its approved project roots", () => {
         await probe.adapter.prompt(sessionId, "Checked patch");
         expect(requests).toHaveLength(1);
         expect(requests[0]).toContain("Checked patch");
+        // Pi refreshes the selected model after before_agent_start. Check the final request too.
+        const request = JSON.parse(requests[0] ?? "{}") as { messages: { role: string }[] };
+        expect(request.messages.filter((message) => message.role === "system")).toEqual([
+          expect.objectContaining({ content: textOnlyPrompt }),
+        ]);
+        expect(requests[0]).not.toContain("<model>");
         expect(events).toContainEqual({ type: "text-delta", sessionId, delta: "Review feedback" });
         expect(events).toContainEqual({ type: "turn-end", sessionId, hadToolCalls: toolCall });
         expect(events.filter((event) => event.type === "error")).toHaveLength(reason === "stop" && !toolCall ? 0 : 1);
