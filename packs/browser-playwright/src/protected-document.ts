@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { protectedInputsSafe, type BrowserCaptureArtifact } from "./capture.ts";
+import { protectedInputsSafe, protectedPasswordFieldsSafe, type BrowserCaptureArtifact } from "./capture.ts";
 import { dashboardContentBounds } from "./content-frame.ts";
 import { BrowserDriver } from "./driver.ts";
 import { managedProfileDescriptor } from "./index.ts";
@@ -97,14 +97,17 @@ async function load(page: Page, address: string, signal: AbortSignal) {
 }
 
 type Bounds = BrowserCaptureArtifact["provenance"]["bounds"];
-type LabelRegion = { box: Bounds; line: Bounds; mask: Bounds };
+type LabelRegion = { box: Bounds; line: Bounds; mask: Bounds; extraMasks: Bounds[] };
 
 // The marker attests only to what this trusted server rendered. Its geometry stays in the driver.
 function monitorLabel(input: Pick<ProtectedDocumentInput,
-  "accountSelector" | "expectedAccount" | "signedOutSelector" | "documentUrl"> & { signInPath: string }) {
+  "accountSelector" | "expectedAccount" | "signedOutSelector" | "documentUrl"> & { signInPath: string },
+  fieldsSafe: typeof protectedPasswordFieldsSafe,
+) {
   const { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath } = input;
   function measure(overlay?: Element): LabelRegion | undefined {
     if (location.href !== documentUrl || document.querySelector(signedOutSelector) ||
+      !fieldsSafe(Array.from(document.querySelectorAll('input[type="password"]')), signInPath) ||
       document.querySelector('iframe, frame, object, embed, [data-sitekey], input[name*="captcha" i], [autocomplete~="username" i]') ||
       Array.from(document.forms).some((form) => new URL(form.action).pathname === signInPath)) return;
     const markers = document.querySelectorAll(accountSelector);
@@ -153,6 +156,9 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
     // fragments, including bare text. Generated boxes and backdrop sampling have no reliable
     // bounds. Only the driver's temporary overlay for offscreen password fields is exempt.
     const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    const extraMasks: Bounds[] = [];
+    const labelText = expectedAccount.toLowerCase();
+    let maskedSidebar = false;
     let budget = 16384;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (--budget < 0) return;
@@ -160,7 +166,19 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
       let rects: DOMRectList;
       if (node instanceof Element) {
         const style = getComputedStyle(node);
-        if (style.backdropFilter !== "none" || style.mixBlendMode !== "normal" ||
+        if (style.backdropFilter !== "none") {
+          // A sidebar backing the marker paints before its children. Cover the whole column.
+          // A sibling or overlay could sample the account pixels and spread them elsewhere.
+          const panel = node.getBoundingClientRect();
+          if (maskedSidebar || node === marker || !node.contains(marker) || !node.matches("header, aside, nav") ||
+            !/^blur\(\d+(?:\.\d+)?px\)(?: saturate\(\d+(?:\.\d+)?\))?$/u.test(style.backdropFilter) ||
+            node.getClientRects().length !== 1 || panel.width > innerWidth / 3 ||
+            panel.left < 0 || panel.right > innerWidth || (panel.left !== 0 && panel.right !== innerWidth) ||
+            panel.left > line.left || panel.right < line.right || panel.top > line.top || panel.bottom < line.bottom) return;
+          extraMasks.push({ x: panel.left, y: 0, width: panel.width, height: innerHeight });
+          maskedSidebar = true;
+        }
+        if (style.mixBlendMode !== "normal" ||
           style.filter !== "none" || style.getPropertyValue("-webkit-box-reflect") !== "none") return;
         for (const pseudo of ["::before", "::after"]) {
           if (!["none", "normal"].includes(getComputedStyle(node, pseudo).content)) return;
@@ -168,11 +186,41 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
         if (node.contains(marker)) continue;
         rects = node.getClientRects();
       } else {
+        // A range includes the logical width of assistive text even when its absolutely
+        // positioned parent clips all ink. Any visible part still participates in overlap checks.
+        const span = node.parentElement;
+        if (span instanceof HTMLSpanElement && span.childNodes.length === 1) {
+          const style = getComputedStyle(span);
+          if (style.position === "absolute" && style.clip === "rect(0px, 0px, 0px, 0px)" &&
+            style.overflow === "hidden" && style.width === "1px" && style.height === "1px") continue;
+        }
         range.selectNodeContents(node);
         rects = range.getClientRects();
       }
       budget -= rects.length;
       if (budget < 0) return;
+      // Other labels cannot attest identity. Cover each matching text run in full, with
+      // space for italic overhang. Never include their text or geometry in the receipt.
+      const repeats = node instanceof Text && node.data.toLowerCase().includes(labelText);
+      if (repeats && rects.length) {
+        const parent = node.parentElement;
+        if (!(parent instanceof HTMLElement)) return;
+        for (let el: HTMLElement | null = parent; el; el = el.parentElement) {
+          const paint = getComputedStyle(el);
+          if (paint.transform !== "none" || paint.scale !== "none" || paint.rotate !== "none" || paint.translate !== "none") return;
+          for (const ink of [paint, getComputedStyle(el, "::first-letter"), getComputedStyle(el, "::first-line")]) {
+            if (ink.textShadow !== "none" || ink.webkitTextStrokeWidth !== "0px" ||
+              ink.textEmphasisStyle !== "none" || ink.fontSize !== paint.fontSize) return;
+          }
+        }
+        for (const rect of rects) {
+          if (rect.width <= 0 || rect.height <= 0 || extraMasks.length >= 126) return;
+          const pad = Math.max(rect.height, parseFloat(getComputedStyle(parent).fontSize));
+          const x = Math.max(0, rect.left - pad), y = Math.max(0, rect.top - pad);
+          const width = Math.min(innerWidth, rect.right + pad) - x, height = Math.min(innerHeight, rect.bottom + pad) - y;
+          if (width > 0 && height > 0) extraMasks.push({ x, y, width, height });
+        }
+      }
       for (const rect of rects) {
         if (rect.width > 0 && rect.height > 0 && rect.right > line.left && rect.left < line.right &&
           rect.bottom > line.top && rect.top < line.bottom) return;
@@ -185,7 +233,7 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
     const x = Math.max(0, line.left - pad), y = Math.max(0, line.top - pad);
     const bounds = ({ x, y, width, height }: DOMRect) => ({ x, y, width, height });
     return {
-      box: bounds(box), line: bounds(line),
+      box: bounds(box), line: bounds(line), extraMasks,
       mask: { x, y, width: Math.min(innerWidth, line.right + pad) - x, height: Math.min(innerHeight, line.bottom + pad) - y },
     };
   }
@@ -211,14 +259,16 @@ function monitorLabel(input: Pick<ProtectedDocumentInput,
 // in a private world like the layout observer. Refresh destroys its handle and its measurements.
 async function watchAccount(page: Page, session: CDPSession, input: ProtectedDocumentInput, login: URL) {
   const { accountSelector, expectedAccount, signedOutSelector, documentUrl } = input;
-  const safe = async () => page.frames().length === 1 && page.url() === documentUrl && await protectedInputsSafe(page);
+  const safe = async () => page.frames().length === 1 && page.url() === documentUrl && await protectedInputsSafe(page, login.pathname);
   if (!await safe()) return;
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id, worldName: "clarkcant-account",
   });
   const { result: monitor } = await session.send("Runtime.callFunctionOn", {
-    executionContextId, functionDeclaration: monitorLabel.toString(),
+    executionContextId,
+    // Pass trusted functions into the isolated world. Page data is always a separate argument.
+    functionDeclaration: `function(input) { return (${monitorLabel.toString()})(input, ${protectedPasswordFieldsSafe.toString()}); }`,
     arguments: [{ value: { accountSelector, expectedAccount, signedOutSelector, documentUrl, signInPath: login.pathname } }],
   });
   const { objectId } = monitor;
