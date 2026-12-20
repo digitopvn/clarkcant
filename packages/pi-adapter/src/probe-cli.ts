@@ -15,6 +15,8 @@
  * real model — the named one, or the configured default — which spends the operator's own quota.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { READ_ONLY_TOOLS, RealPiAdapter, REQUIRED_SDK_EXPORTS, sdkVersion } from "./real.ts";
@@ -178,7 +180,72 @@ async function liveCompletion(model: ProbeArguments["model"]): Promise<void> {
   );
 }
 
-async function main(options: ProbeArguments): Promise<void> {
+type PiSdk = typeof import("@earendil-works/pi-coding-agent");
+
+function isolatedLoader(sdk: PiSdk, dir: string, extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = []) {
+  return new sdk.DefaultResourceLoader({
+    cwd: dir, agentDir: dir, noExtensions: true, noSkills: true, noPromptTemplates: true,
+    noThemes: true, noContextFiles: true, systemPrompt: "", appendSystemPrompt: [], extensionFactories,
+  });
+}
+
+/** Exercise the same command-to-session reload binding used by Pi's RPC host. */
+async function reloadCommand(sdk: PiSdk, dir: string): Promise<void> {
+  const events: string[] = [];
+  let generation = 0;
+  let readOldContext: (() => unknown) | undefined;
+  const loader = isolatedLoader(sdk, dir, [(api) => {
+    const id = ++generation;
+    api.on("session_start", () => { events.push(`start ${id}`); });
+    api.on("session_shutdown", () => { events.push(`stop ${id}`); });
+    api.registerCommand("probe-reload", {
+      handler: async (_args, ctx) => {
+        events.push(`command ${id}`);
+        ctx.getSystemPromptOptions();
+        readOldContext = () => ctx.getSystemPromptOptions();
+        await ctx.reload();
+      },
+    });
+  }]);
+  await loader.reload();
+  const modelRuntime = await sdk.ModelRuntime.create({
+    authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false,
+  });
+  const { session } = await sdk.createAgentSession({
+    cwd: dir, agentDir: dir, resourceLoader: loader, tools: [], modelRuntime,
+    sessionManager: sdk.SessionManager.inMemory(dir), settingsManager: sdk.SettingsManager.inMemory(),
+  });
+  const unsupported = async (): Promise<never> => { throw new Error("session navigation is disabled during the probe"); };
+  try {
+    await session.bindExtensions({
+      commandContextActions: {
+        reload: () => session.reload(),
+        waitForIdle: () => session.agent.waitForIdle(),
+        newSession: unsupported, fork: unsupported, navigateTree: unsupported, switchSession: unsupported,
+      },
+      onError: () => { throw new Error("the extension reported an error during reload"); },
+    });
+    for (const id of [1, 2]) {
+      const runner = session.extensionRunner;
+      if (!runner.getCommand("probe-reload")) throw new Error("the reload command was not registered");
+      await session.prompt("/probe-reload");
+      if (!readOldContext || runner === session.extensionRunner || generation !== id + 1) {
+        throw new Error("the extension runner was not replaced exactly once");
+      }
+      let stale = false;
+      try { readOldContext(); } catch (error) { stale = error instanceof Error && /stale/.test(error.message); }
+      if (!stale) throw new Error("the old command context was not invalidated");
+    }
+    if (events.join(",") !== "start 1,command 1,stop 1,start 2,command 2,stop 2,start 3" ||
+        session.messages.length || session.getCallableToolNames().length) {
+      throw new Error("unexpected listener delivery, model history or callable tools");
+    }
+  } finally {
+    session.dispose();
+  }
+}
+
+async function main(options: ProbeArguments, dir: string): Promise<void> {
   const sdk = await sdkVersion();
 
   /* 1. The module loads at all. */
@@ -214,12 +281,7 @@ async function main(options: ProbeArguments): Promise<void> {
   /* 3. A custom ResourceLoader can be constructed and reloaded. */
   if (loaded) {
     try {
-      const loader = new loaded.DefaultResourceLoader({
-        cwd: process.cwd(),
-        // Both options are required by the SDK's option type; omitting `agentDir` makes
-        // `reload()` throw inside the loader rather than at construction.
-        agentDir: loaded.getAgentDir(),
-      } as never);
+      const loader = isolatedLoader(loaded, dir);
       await loader.reload();
       record(
         "custom-resource-loader",
@@ -237,7 +299,7 @@ async function main(options: ProbeArguments): Promise<void> {
   }
 
   /* 4. Availability reporting works and is honest. */
-  const adapter = new RealPiAdapter({ cwd: process.cwd(), builtinTools: READ_ONLY_TOOLS });
+  const adapter = new RealPiAdapter({ cwd: dir, agentDir: dir, isolated: true, builtinTools: READ_ONLY_TOOLS });
   const availability = await adapter.availability();
   record(
     "availability-report",
@@ -257,9 +319,12 @@ async function main(options: ProbeArguments): Promise<void> {
    * different responses.
    */
   try {
-    const { session, modelFallbackMessage } = await loaded!.createAgentSession({
-      cwd: process.cwd(),
-      sessionManager: loaded!.SessionManager.inMemory(process.cwd()),
+    if (!loaded) throw new Error("Pi SDK is unavailable");
+    const resourceLoader = isolatedLoader(loaded, dir);
+    await resourceLoader.reload();
+    const { session, modelFallbackMessage } = await loaded.createAgentSession({
+      cwd: dir, agentDir: dir, resourceLoader,
+      sessionManager: loaded.SessionManager.inMemory(dir),
       tools: [...READ_ONLY_TOOLS],
     });
     record("live-session-creation", "pass", `created session ${session.sessionId}`, [
@@ -345,16 +410,20 @@ async function main(options: ProbeArguments): Promise<void> {
     );
   }
 
-  /* 9. Command-context resource reload is an extension-only API. */
-  record(
-    "command-context-ctx.reload",
-    "blocked",
-    "ctx.reload() is only available inside a Pi extension command handler; this probe runs as an embedded SDK consumer, so the step cannot be exercised from here",
-    [
-      "unblock condition: load an extension through DefaultResourceLoader that calls ctx.reload() from a registered command",
-      "what the app relies on instead: DefaultResourceLoader.reload() plus session.setActiveToolsByName()",
-    ],
-  );
+  /* 9. The embedded host must explicitly bind extension commands to the session. */
+  if (loaded) {
+    try {
+      await reloadCommand(loaded, dir);
+      record("command-context-ctx.reload", "pass", "two registered commands reloaded an isolated Pi session", [
+        "three extension starts, two shutdowns and exactly one handler per command",
+        "both old contexts rejected access, no model messages or callable tools",
+      ]);
+    } catch (cause) {
+      record("command-context-ctx.reload", "fail", reasonToRecord(cause instanceof Error ? cause.message : String(cause)));
+    }
+  } else {
+    record("command-context-ctx.reload", "blocked", "the SDK did not load", ["depends on: sdk-module-load"]);
+  }
 
   const overall: StepStatus = results.some((step) => step.status === "fail")
     ? "fail"
@@ -393,7 +462,7 @@ async function main(options: ProbeArguments): Promise<void> {
 
   // A blocked step is an honest outcome, not a build failure. Only a real failure
   // fails the command, so CI can run the probe continuously.
-  process.exit(overall === "fail" ? 1 : 0);
+  process.exitCode = overall === "fail" ? 1 : 0;
 }
 
 function renderMarkdown(report: ProbeReport): string {
@@ -460,4 +529,9 @@ try {
   process.stderr.write("usage: node packages/pi-adapter/src/probe-cli.ts [--json] [--write] [--live [--model <provider>/<id>]]\n");
   process.exit(2);
 }
-await main(probeArguments);
+const dir = await mkdtemp(join(tmpdir(), "clark-pi-probe-"));
+try {
+  await main(probeArguments, dir);
+} finally {
+  await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+}
