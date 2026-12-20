@@ -376,14 +376,50 @@ function fits(rect: Rect, area: { width: number; height: number }): boolean {
 const PASSWORDS = 'input[type="password"]';
 const CHALLENGES = '[autocomplete~="one-time-code" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i]';
 
-/** A server-rendered settings page can include unrelated password controls below the viewport. */
-export async function protectedInputsSafe(page: Page): Promise<boolean> {
-  if (await page.locator(CHALLENGES).count()) return false;
-  return page.locator(PASSWORDS).evaluateAll((nodes) => nodes.every((node) => {
+// Serialized into the isolated account monitor as well as Playwright's layout check.
+export function protectedPasswordFieldsSafe(nodes: Element[], signInPath?: string): boolean {
+  return nodes.every((node) => {
+    if (!(node instanceof HTMLInputElement) || node.type !== "password" || !node.isConnected ||
+      node.matches(":focus, :active, :autofill, [autofocus], [value]") || node.closest("summary, [hidden], details[open]") ||
+      (node.required && !node.validity.valueMissing)) return false;
     const box = node.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 &&
+    const offscreen = box.width > 0 && box.height > 0 &&
       (box.top >= innerHeight || box.bottom <= 0 || box.left >= innerWidth || box.right <= 0);
-  }));
+    const details = node.closest("details");
+    const form = node.form;
+    const action = form && URL.parse(form.action);
+    if (form && (!action || action.pathname === signInPath)) return false;
+    if (!details) return offscreen && node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+
+    // Chromium can report a single empty rect at the origin before laying out
+    // a closed disclosure. Require the native content lock and an empty form.
+    if (!(details instanceof HTMLDetailsElement) ||
+      getComputedStyle(details, "::details-content").contentVisibility !== "hidden" ||
+      node.checkVisibility() || node.getClientRects().length !== 1) return false;
+    const style = getComputedStyle(node);
+    if (style.visibility !== "visible" || style.opacity !== "1" || style.transform !== "none") return false;
+    if (!offscreen) {
+      const size = node.computedStyleMap();
+      if (box.x !== 0 || box.y !== 0 || box.width !== 0 || box.height !== 0 || style.position !== "static" ||
+        size.get("width")?.toString() !== "auto" || size.get("height")?.toString() !== "auto") return false;
+    }
+    if (!form || !action || !form.getAttribute("action")?.trim() || form !== node.closest("form") || !details.contains(form) ||
+      action.origin !== location.origin || action.username || action.password || form.querySelector("[formaction]") ||
+      form.method !== "post" || form.autocomplete !== "off" || node.autocomplete || !node.required || !node.willValidate) return false;
+    const summaries = details.querySelectorAll(":scope > summary");
+    return summaries.length === 1 && [details, summaries[0]].every((element) => {
+      if (!element?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || element.hasAttribute("hidden") ||
+        element.getClientRects().length !== 1) return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.top >= innerHeight;
+    });
+  });
+}
+
+/** A server-rendered settings page can include unrelated password controls below the viewport. */
+export async function protectedInputsSafe(page: Page, signInPath?: string): Promise<boolean> {
+  if (await page.locator(CHALLENGES).count()) return false;
+  return page.locator(PASSWORDS).evaluateAll(protectedPasswordFieldsSafe, signInPath);
 }
 
 export async function capturePng(input: {

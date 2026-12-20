@@ -169,6 +169,82 @@ it("keeps the operator's form in a dedicated child and releases only an approved
   }
 });
 
+it("masks all three visible account labels and a blurred side panel before review", async () => {
+  dashboard = () => `<style>
+    body { margin: 0; background: white }
+    header { position: absolute; width: 220px; height: 720px; background: #ddeeff99; backdrop-filter: blur(8px) saturate(1.1) }
+    #account { position: absolute; left: 15px; top: 540px; line-height: 36px }
+    em, p { position: absolute; left: 400px; margin: 0; line-height: 48px }
+    em { top: 80px; font-size: 30px; letter-spacing: -0.4px }
+    p { top: 320px }
+  </style><header>${marker}</header><em>${name}</em><p>${name}</p>`;
+  const result = await capture(input(), signIn);
+  if (!result.ok) throw new Error(result.message);
+  const browser = await chromium.launch({ chromiumSandbox: true });
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.setContent(`<!doctype html>${dashboard(0)}`);
+    const checked = await page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const covered = Array.from(document.querySelectorAll("header, strong, em, p"), (el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const r = el.matches("header") ? el.getBoundingClientRect() : range.getBoundingClientRect();
+        const x = Math.floor(r.left), y = Math.floor(r.top);
+        const pixels = ctx.getImageData(x, y, Math.ceil(r.right) - x, Math.ceil(r.bottom) - y).data;
+        return pixels.every((value, index) => value === (index % 4 === 3 ? 255 : 0));
+      });
+      return { covered, outside: ctx.getImageData(1100, 600, 1, 1).data[0] };
+    }, Buffer.from(result.artifact.bytes).toString("base64"));
+    expect(checked).toEqual({ covered: [true, true, true, true], outside: 255 });
+    expect(JSON.stringify(result.artifact.provenance)).not.toContain(name);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("accepts only fully clipped assistive text beside a visible account name", async () => {
+  for (const clipped of [true, false]) {
+    dashboard = () => `<style>
+      #account { display: block; line-height: 40px; }
+      span { position:absolute; width:1px; height:1px; overflow:hidden; white-space:nowrap;
+        top:22px; left:6px; pointer-events:none; clip:rect(0,${clipped ? "0,0" : "1px,1px"},0) }
+    </style><span>Signed in as</span>${marker}`;
+    const result = await capture(input(), signIn);
+    if (clipped) expect(result.ok).toBe(true);
+    else expectRefused(result);
+  }
+});
+
+it("withholds a repeated account name with displaced or enlarged pseudo-element ink", async () => {
+  for (const style of ["::first-line { text-shadow: 220px 0 #000 }", "::first-letter { font-size: 5em }"]) {
+    dashboard = () => `<style>p${style}</style>${markerBeforeForm}<p>${name}</p>`;
+    expectRefused(await capture(input(), signIn));
+  }
+});
+
+it("refuses a closed settings panel that moves into view only under the password mask", async () => {
+  dashboard = () => `<style>
+    details { margin-top:1000px }
+    body:not(:last-child) details { position:fixed; margin:0; top:160px }
+  </style>${markerBeforeForm}<details><summary>Configuration</summary>
+    <form method="post" action="/settings" autocomplete="off"><input type="password" required></form>
+  </details>`;
+  expectRefused(await capture(input(), signIn));
+});
+
+it("refuses a changed secondary label at the last account check", async () => {
+  dashboard = (reads) => markerBeforeForm + (reads >= 3 ? "" : `<p>${name}</p>`);
+  expectRefused(await capture(input(), signIn));
+});
+
 it("keeps the account covered across crop, mask, Undo and the final reviewed README image", async () => {
   dashboard = () => `<style>
     body { background: #369 }

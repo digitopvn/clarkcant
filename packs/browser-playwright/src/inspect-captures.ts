@@ -206,11 +206,11 @@ export async function inspectReviewPng(
 
 // The signed-in driver supplies only bounds and an in-memory frame. Start an independent
 // offline decoder and replace only the pixels and digest in the driver's original receipt.
-export async function maskProtectedPng(artifact: BrowserCaptureArtifact, region: { line: Rectangle; mask: Rectangle }, signal: AbortSignal) {
+export async function maskProtectedPng(artifact: BrowserCaptureArtifact, region: { line: Rectangle; mask: Rectangle; extraMasks?: Rectangle[] }, signal: AbortSignal) {
   const { line, mask: bounds } = region;
   if (!line || !bounds || !(line.x >= bounds.x && line.y >= bounds.y &&
     line.x + line.width <= bounds.x + bounds.width && line.y + line.height <= bounds.y + bounds.height)) return;
-  const mask: BrowserCaptureMask = { sourceDigest: artifact.digest, space: "image-px", rectangles: [bounds] };
+  const mask: BrowserCaptureMask = { sourceDigest: artifact.digest, space: "image-px", rectangles: [bounds, ...(region.extraMasks ?? [])] };
   const [image] = await inspectBatch([{ ...artifact, mask }], signal, { label: line });
   if (signal.aborted || !image?.ok || image.sourceDigest !== artifact.digest || image.digest === artifact.digest ||
     image.contentType !== "image/png" || image.width !== artifact.width || image.height !== artifact.height ||
