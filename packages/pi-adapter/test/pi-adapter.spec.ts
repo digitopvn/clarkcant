@@ -931,6 +931,40 @@ describe("a brief confined to its approved project roots", () => {
     expect(sdk.sessions[0]?.tools).toEqual([]);
   });
 
+  it.each([{ approved: [] }, { approved: ["mcp__selected__lookup"] }, { approved: ["read_mcp_resource"] }])(
+    "keeps extension MCP tools outside a confined worker's explicit list $approved",
+    async ({ approved }) => {
+      const outside = ["mcp__extra__lookup", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+        .filter((name) => !approved.includes(name));
+      const worker = await inspectWorkerPrompt(root, mkdtempSync(join(base, "agent-")), outside.map(scoped));
+      const brief = confinedBrief();
+      const handle = await worker.adapter.createWorkerSession({
+        ...brief,
+        customTools: [...(brief.customTools ?? []), ...approved.map(scoped)],
+        toolResultGuard: () => ({ withheld: false }),
+      });
+      try {
+        const view = await worker.inspect("inspect");
+        const allowed = [...SCOPED_FS_TOOL_NAMES, ...approved].sort();
+        expect(view.registered.sort()).toEqual(allowed);
+        expect(view.callable.sort()).toEqual(allowed);
+        expect(view.tools.sort()).toEqual(allowed);
+      } finally {
+        await worker.adapter.dispose(handle.sessionId);
+      }
+    },
+  );
+
+  it.each(["+read", "-write", "mcp__extra__*"])("refuses Pi selection syntax in a literal tool name %s", async (name) => {
+    const adapter = adapterWith(stubSdk());
+    await expect(adapter.createWorkerSession({
+      goal: "use the named tool", projectRoots: [], allowedCapabilityRefs: [], customTools: [scoped(name)],
+    })).rejects.toThrow(/literal tool names/);
+  });
+
+  const textOnlyPrompt =
+    "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>";
+
   it("keeps a text-only prompt free of machine paths and instructions, with no tools or transcript", async () => {
     const cwd = mkdtempSync(join(base, "scratch-"));
     const agentDir = mkdtempSync(join(base, "agent-"));
@@ -958,9 +992,7 @@ describe("a brief confined to its approved project roots", () => {
       expect(view.skills).toEqual([]);
       expect(view.templates).toEqual([]);
       // Assert the entire rendered prompt. Pi's defaults include both scratch and SDK installation paths.
-      expect(view.prompt).toBe(
-        "Use only the supplied text. You have no tools or access to local files or environment variables.\n\n<cwd>\n.\n</cwd>",
-      );
+      expect(view.prompt).toBe(textOnlyPrompt);
       await probe.adapter.setActiveTools(handle.sessionId, ["read", "bash", "write", "read_context", ...SCOPED_FS_TOOL_NAMES]);
       expect((await probe.inspect(brief.goal)).tools).toEqual([]);
     } finally {
@@ -969,7 +1001,9 @@ describe("a brief confined to its approved project roots", () => {
 
     const ordinary = await probe.adapter.createWorkerSession(brief);
     try {
-      expect((await probe.inspect(brief.goal)).prompt).toContain(cwd.replaceAll("\\", "/"));
+      const ordinaryPrompt = (await probe.inspect(brief.goal)).prompt;
+      expect(ordinaryPrompt).toContain(cwd.replaceAll("\\", "/"));
+      expect(ordinaryPrompt).toContain("<model>");
     } finally {
       await probe.adapter.dispose(ordinary.sessionId);
     }
@@ -994,6 +1028,12 @@ describe("a brief confined to its approved project roots", () => {
         await probe.adapter.prompt(sessionId, "Checked patch");
         expect(requests).toHaveLength(1);
         expect(requests[0]).toContain("Checked patch");
+        // Pi refreshes the selected model after before_agent_start. Check the final request too.
+        const request = JSON.parse(requests[0] ?? "{}") as { messages: { role: string }[] };
+        expect(request.messages.filter((message) => message.role === "system")).toEqual([
+          expect.objectContaining({ content: textOnlyPrompt }),
+        ]);
+        expect(requests[0]).not.toContain("<model>");
         expect(events).toContainEqual({ type: "text-delta", sessionId, delta: "Review feedback" });
         expect(events).toContainEqual({ type: "turn-end", sessionId, hadToolCalls: toolCall });
         expect(events.filter((event) => event.type === "error")).toHaveLength(reason === "stop" && !toolCall ? 0 : 1);

@@ -48,6 +48,8 @@ interface QueuedMessage {
 }
 
 interface Session {
+  abort(): Promise<void>;
+  sessionManager: { getBranch(): readonly unknown[] };
   /** The session's own follow-up, as the person's follow-up is queued: with a text copy kept by the session. */
   followUp: (text: string) => Promise<void>;
   /** The session's own steer, which takes pictures as well; the adapter's steer takes text only. */
@@ -393,8 +395,8 @@ describe("late steers sent again after a turn, with an extension's input handler
 describe("late steers sent again after a turn keep the run's system prompt", () => {
   const PERSONAL = "PERSONAL-MARKER";
 
-  it("carry the person's instructions and another extension's system prompt fragment", async () => {
-    const { adapter, sessionId, harness } = await answeredSession({ personalInstructions: () => PERSONAL });
+  it("carry personal instructions and extension text on the request without saving them in the transcript", async () => {
+    const { adapter, sessionId, harness, session } = await answeredSession({ personalInstructions: () => PERSONAL });
     const before = harness.requests.length;
 
     await adapter.steer(sessionId, "late steer for the system prompt");
@@ -407,15 +409,19 @@ describe("late steers sent again after a turn keep the run's system prompt", () 
       expect(request).toContain(THIRD_PARTY_FRAGMENT);
     }
     expect(timesSent(harness, harness.sent.length - resent.length, `late steer for the system prompt${HANDLED}`)).toBe(1);
+    const transcript = JSON.stringify(session.sessionManager.getBranch());
+    expect(transcript).toContain("late steer for the system prompt");
+    expect(transcript).not.toContain(PERSONAL);
+    expect(transcript).not.toContain(THIRD_PARTY_FRAGMENT);
     await adapter.dispose(sessionId);
   }, 60_000);
 
-  it("fall back to the public prompt when a member it mirrors has another shape, still sending the steer with its instructions", async () => {
+  it("fall back to the public prompt when a private member changes shape, still sending the steer with its instructions", async () => {
     const { adapter, sessionId, harness, session } = await answeredSession({ personalInstructions: () => PERSONAL });
     const before = harness.requests.length;
     const warnings = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
     // As an SDK whose private members changed shape would look: the pending next-turn messages held in a set rather
-    // than an array, which the SDK's own prompt still iterates but the mirrored sequence does not take.
+    // than an array. Pi can still iterate it, but the adapter cannot restore it after a failed start.
     (session as unknown as { _pendingNextTurnMessages: unknown })._pendingNextTurnMessages = new Set();
 
     try {
@@ -481,13 +487,51 @@ describe("late steers sent again after a turn keep what prompt() attaches to a r
     await adapter.dispose(sessionId);
   }, 60_000);
 
-  it("fall back to the public prompt when a mirrored member keeps its name but throws, losing nothing", async () => {
+  it("do not repeat a delivered steer when the run fails during settlement", async () => {
+    const { adapter, sessionId, harness } = await answeredSession();
+    const before = harness.sent.length;
+    const unsubscribe = adapter.subscribe(sessionId, (event) => {
+      if (event.type === "settled") throw new Error("settlement failed");
+    });
+    try {
+      await adapter.steer(sessionId, "do this once");
+      await expect(adapter.continueQueued(sessionId)).rejects.toThrow("settlement failed");
+      expect(timesSent(harness, before, "do this once")).toBe(1);
+      expect(harness.inputs.slice(1)).toEqual(["do this once"]);
+    } finally {
+      unsubscribe();
+      await adapter.dispose(sessionId);
+    }
+  }, 60_000);
+
+  it("do not retry a failed preparation after the session has been stopped", async () => {
+    const { adapter, sessionId, harness, session } = await answeredSession();
+    const before = harness.sent.length;
+    let stopping: Promise<void> | undefined;
+    const internals = session as unknown as { _preparePromptAndToolLoadout: () => never };
+    internals._preparePromptAndToolLoadout = () => {
+      // Abort waits for the current run to finish, which requires preparation to return or throw.
+      stopping = session.abort();
+      throw new Error("preparation interrupted");
+    };
+    try {
+      await adapter.steer(sessionId, "stop before delivery");
+      await expect(adapter.continueQueued(sessionId)).rejects.toThrow("preparation interrupted");
+      await stopping;
+      expect(harness.sent).toHaveLength(before);
+      expect(harness.inputs.slice(1)).toEqual(["stop before delivery"]);
+    } finally {
+      await adapter.dispose(sessionId);
+    }
+  }, 60_000);
+
+  it("fall back to the public prompt when preparation throws before the run starts, losing nothing", async () => {
     const { adapter, sessionId, harness, session } = await answeredSession({ personalInstructions: () => "PERSONAL-MARKER" });
     const before = harness.sent.length;
     const beforeRequests = harness.requests.length;
     const warnings = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
     // As an SDK whose member behaves differently under the same name would look: it throws the first time it is
-    // called, from the mirrored sequence; the SDK's own prompt then calls it as before.
+    // called from _startRun. A public prompt can still prepare the run on its next call.
     const internals = session as unknown as { _preparePromptAndToolLoadout: (...args: unknown[]) => unknown };
     const original = internals._preparePromptAndToolLoadout;
     let calls = 0;

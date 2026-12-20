@@ -1,29 +1,29 @@
 diff --git a/dist/core/package-manager.js b/dist/core/package-manager.js
-index e733dc065bb1838f9bb86cfe026ae9e64c2e10b1..2db5f55fb64e793f22c1cc9866ee794bfa367ba9 100644
+index d4099b880acc9a3ece23963998fcb26c97bdb740..a7c053bffcc349690c482bb69a95092feee99534 100644
 --- a/dist/core/package-manager.js
 +++ b/dist/core/package-manager.js
 @@ -22,7 +22,7 @@ function getEnv() {
  }
- import { basename, dirname, join, relative, resolve, sep } from "node:path";
+ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
  import ignore from "ignore";
 -import { minimatch } from "minimatch";
 +import { minimatch, Minimatch } from "minimatch";
  import { gt, maxSatisfying, rcompare, satisfies, valid, validRange } from "semver";
  import { CONFIG_DIR_NAME } from "../config.js";
- import { spawnProcess, spawnProcessSync } from "../utils/child-process.js";
-@@ -470,7 +470,7 @@ function collectResourceFiles(dir, resourceType) {
+ import { spawnProcess, spawnProcessSync, waitForChildProcess } from "../utils/child-process.js";
+@@ -512,7 +512,7 @@ function resolvePackageChangelogPath(packageRoot, manifest) {
+         return undefined;
      }
-     return collectFiles(dir, FILE_PATTERNS[resourceType]);
  }
 -function matchesAnyPattern(filePath, patterns, baseDir) {
 +function matchesAnyPattern(filePath, patterns, baseDir, matchers) {
      const rel = toPosixPath(relative(baseDir, filePath));
      const name = basename(filePath);
      const filePathPosix = toPosixPath(filePath);
-@@ -481,16 +481,18 @@ function matchesAnyPattern(filePath, patterns, baseDir) {
+@@ -523,16 +523,18 @@ function matchesAnyPattern(filePath, patterns, baseDir) {
      const parentDirPosix = isSkillFile ? toPosixPath(parentDir) : undefined;
      return patterns.some((pattern) => {
-         const normalizedPattern = toPosixPath(pattern);
+         const normalizedPattern = toPosixPath(normalizePath(pattern));
 -        if (minimatch(rel, normalizedPattern) ||
 -            minimatch(name, normalizedPattern) ||
 -            minimatch(filePathPosix, normalizedPattern)) {
@@ -45,7 +45,7 @@ index e733dc065bb1838f9bb86cfe026ae9e64c2e10b1..2db5f55fb64e793f22c1cc9866ee794b
      });
  }
  function normalizeExactPattern(pattern) {
-@@ -520,13 +522,13 @@ function matchesAnyExactPattern(filePath, patterns, baseDir) {
+@@ -562,13 +564,13 @@ function matchesAnyExactPattern(filePath, patterns, baseDir) {
  function getOverridePatterns(entries) {
      return entries.filter((pattern) => pattern.startsWith("!") || pattern.startsWith("+") || pattern.startsWith("-"));
  }
@@ -61,9 +61,9 @@ index e733dc065bb1838f9bb86cfe026ae9e64c2e10b1..2db5f55fb64e793f22c1cc9866ee794b
          enabled = false;
      }
      if (forceIncludes.length > 0 && matchesAnyExactPattern(filePath, forceIncludes, baseDir)) {
-@@ -2025,10 +2027,12 @@ export class DefaultPackageManager {
+@@ -2204,10 +2206,12 @@ export class DefaultPackageManager {
          const projectAgentsSkillDirs = projectTrusted
-             ? collectAncestorAgentsSkillDirs(this.cwd).filter((dir) => resolve(dir) !== resolve(userAgentsSkillsDir))
+             ? collectAncestorAgentsSkillDirs(this.cwd).filter((dir) => !pathsEqual(dir, userAgentsSkillsDir))
              : [];
 +        // Compile an exclusion once during this scan. Always evaluate each current path and override.
 +        const matchers = new Map();

@@ -5,21 +5,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 /**
- * The pinned SDK's actual API, asserted rather than assumed.
- *
- * This file exists because the plan was written against documentation for a newer SDK than the one
- * installed at the time (0.85.1). Pi 1.0 kept the seam: the hook still receives the composed prompt and a returned
- * `systemPrompt` still replaces it for the run (as `forceSystemPrompt`); only the code reading it moved. The plan describes appending to `systemPromptOptions.sections`. The installed package
- * (0.85.1) has no such field: its options are `{cwd, skills, contextFiles, customPrompt,
- * appendSystemPrompt, selectedTools, toolSnippets, promptGuidelines}`, and the only way an extension can
- * reach the system prompt is to return `{systemPrompt}` from a `before_agent_start` handler.
- *
- * That is the case the phase contract names: a pinned typed API that differs from the latest docs means
- * the compatibility test fails and the phase adapts to the exact API rather than falling back to
- * prefixing the user prompt. This is that test, written against the real package so an upgrade that
- * changes any of these facts fails here instead of in a user's turn.
- *
- * It imports the SDK directly, which is allowed here and nowhere else in the repository.
+ * Exercise the pinned Pi SDK directly. An extension can read the composed prompt and return
+ * `systemPrompt` from before_agent_start. That override lasts for the run, while structured
+ * sections are recorded in the session transcript.
  */
 
 const SDK_PACKAGE = "@earendil-works/pi-coding-agent";
@@ -72,25 +60,18 @@ describe("the extension seam this feature depends on", () => {
     expect(source).toContain("systemPromptOptions");
   });
 
-  it("builds its system prompt from structured options that do not include `sections`", async () => {
-    /*
-     * The fact that changed the implementation.
-     *
-     * Asserted in the negative so an upgrade that *adds* `sections` fails here and somebody re-reads the
-     * plan: at that point the structured-section approach becomes available and this feature should use
-     * it instead of the append.
-     */
+  it("builds its base prompt from the loaded context, tools and model", async () => {
     const sdk = await loadSdk();
-    const source = (sdk.AgentSession as { toString(): string }).toString();
+    const source = String((sdk.AgentSession as { prototype: { _rebuildSystemPrompt: unknown } }).prototype._rebuildSystemPrompt);
     const at = source.indexOf("_baseSystemPromptOptions = normalizeBuildSystemPromptOptions({");
     expect(at, "the SDK no longer assembles system prompt options where this test looks").toBeGreaterThan(0);
 
-    const options = source.slice(at, at + 600);
-    for (const field of ["cwd", "customPrompt", "appendSystemPrompt", "selectedTools", "toolGuidelines"]) {
+    const options = source.slice(at);
+    for (const field of ["cwd", "customPrompt", "appendSystemPrompt", "selectedTools", "toolGuidelines", "hiddenTools", "model"]) {
       expect(options, `systemPromptOptions no longer carries ${field}`).toContain(field);
     }
-    // The plan's assumption, which the installed package does not satisfy.
-    expect(options, "the SDK now has structured sections; the plan's approach may be available").not.toContain("sections:");
+    // The session seeds no custom sections. Normalization supplies an empty map for extensions.
+    expect(options).not.toContain("sections:");
   });
 
   it("accepts named, hidden inline extension factories on the loader", async () => {
@@ -223,6 +204,7 @@ describe("the public tool surface the adapter relies on instead of the session's
       getAllTools(): { name: string; exposure: string }[];
       setActiveToolsByName(names: string[]): void;
       readonly systemPrompt: string;
+      readonly extensionRunner: import("@earendil-works/pi-coding-agent").ExtensionRunner;
       readonly messages: unknown[];
       readonly isStreaming: boolean;
       readonly thinkingLevel: string;
@@ -256,6 +238,20 @@ describe("the public tool surface the adapter relies on instead of the session's
     });
     return result.session;
   }
+
+  it("gives before_agent_start an empty section map and the session's current tool selection", async () => {
+    const live = await session(["a"], [{ name: "a" }]);
+    try {
+      const runner = live.extensionRunner;
+      const options = runner.createCommandContext().getSystemPromptOptions();
+      const result = await runner.emitBeforeAgentStart({ messageType: "user", prompt: "probe" }, options);
+      expect(result.systemPromptOptions.sections).toEqual({});
+      expect(result.systemPromptOptions.selectedTools).toEqual(["a"]);
+      expect(result.systemPromptOptions.toolGuidelines.a).toEqual(["guideline-of-a"]);
+    } finally {
+      live.dispose();
+    }
+  });
 
   it("has the accessors the adapter reads and the one method it writes through", async () => {
     const live = await session(["a"], [{ name: "a" }]);
@@ -338,21 +334,17 @@ describe("the public tool surface the adapter relies on instead of the session's
   });
 });
 
-describe("the SDK 1.0.2 prompt() sequence a re-sent late steer mirrors", () => {
-  /*
-   * `prepareRunWithoutInputHandlers` in `src/real.ts` copies `AgentSession.prompt()` from its bash and custom flush to its
-   * `_runAgentPrompt` call, through private members. The shape check there catches a rename; this catches a change in
-   * what that code does. Whoever upgrades the SDK and sees this fail must re-read `prompt()` and those members, bring
-   * `prepareRunWithoutInputHandlers` in step, and then regenerate `fixtures/sdk-1.0.2-prompt-mirror.txt` from the new SDK.
-   */
+describe("the SDK 1.10.0 handoff for already processed late steers", () => {
+  // No public option skips input handlers. continueQueued enters _startRun where prompt does,
+  // and relies on its onStarted callback to distinguish failed preparation from a started run.
+  // A runtime shape check cannot detect a moved callback or a changed nextTurn consumption point.
   const UPDATE =
-    "re-read the SDK's AgentSession.prompt() and the members prepareRunWithoutInputHandlers uses, update " +
-    "prepareRunWithoutInputHandlers in packages/pi-adapter/src/real.ts to match, then update the stored copy in " +
-    "packages/pi-adapter/test/fixtures/sdk-1.0.2-prompt-mirror.txt";
+    "review how AgentSession queues input, prepares and starts a run, then update continueQueued in " +
+    "packages/pi-adapter/src/real.ts and packages/pi-adapter/test/fixtures/sdk-1.10.0-prompt.txt";
 
   /** The stored copies, by title. */
   function storedCopies(): Map<string, string> {
-    const text = readFileSync(new URL("./fixtures/sdk-1.0.2-prompt-mirror.txt", import.meta.url), "utf8");
+    const text = readFileSync(new URL("./fixtures/sdk-1.10.0-prompt.txt", import.meta.url), "utf8");
     const copies = new Map<string, string>();
     const parts = text.split(/^=== (.+) ===$/m);
     for (let index = 1; index < parts.length; index += 2) copies.set(parts[index] ?? "", parts[index + 1] ?? "");
@@ -366,23 +358,18 @@ describe("the SDK 1.0.2 prompt() sequence a re-sent late steer mirrors", () => {
     const sdk = await loadSdk();
     const session = (sdk.AgentSession as { prototype: Record<string, { toString(): string }> }).prototype;
     const runner = (sdk.ExtensionRunner as { prototype: Record<string, { toString(): string }> }).prototype;
-    const prompt = String(session.prompt);
-    const from = prompt.indexOf("// Flush any pending bash and custom messages before the new prompt");
-    const endMarker = "await this._runAgentPrompt(messages);";
-    const to = prompt.indexOf(endMarker, Math.max(from, 0));
     const live = new Map<string, string>();
-    live.set(
-      "AgentSession.prompt, from the bash/custom flush to _runAgentPrompt",
-      from < 0 || to < 0 ? "(the start or end of the mirrored sequence is gone)" : prompt.slice(from, to + endMarker.length),
-    );
-    for (const name of ["_flushPendingBashMessages", "_flushPendingCustomMessages", "_normalizePromptImages", "_preparePromptAndToolLoadout", "_runAgentPrompt"]) {
+    for (const name of [
+      "prompt", "_preparePrompt", "_queueUserInput", "_validateModelAndAuth", "_startRun", "_prepareRun",
+      "_flushPendingBashMessages", "_flushPendingCustomMessages", "_normalizePromptImages", "_preparePromptAndToolLoadout",
+    ]) {
       live.set(`AgentSession.${name}`, String(session[name] ?? "(missing)"));
     }
     live.set("ExtensionRunner.emitBeforeAgentStart", String(runner.emitBeforeAgentStart ?? "(missing)"));
     return live;
   }
 
-  it("still has the prompt() sequence and private members the stored copy holds", async () => {
+  it("retains the reviewed input, preparation and run sequence", async () => {
     const stored = storedCopies();
     const live = await liveSources();
     expect([...stored.keys()].sort()).toEqual([...live.keys()].sort());

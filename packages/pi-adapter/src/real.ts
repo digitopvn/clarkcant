@@ -89,114 +89,25 @@ function canStartRun(message: SdkQueuedMessage): boolean {
   return parts !== undefined && (parts.text !== "" || parts.images.length > 0);
 }
 
-interface RunOptions {
-  selectedTools: string[];
-}
-
-/** The private members of the SDK 1.0.2 session that `prompt()` uses after its input handlers. */
+/** The private handoff used by SDK 1.10.0 after prompt expansion and input handlers. */
 interface SessionPromptInternals {
-  _flushPendingBashMessages: () => void;
-  _flushPendingCustomMessages: () => void;
-  _baseSystemPromptOptions: RunOptions;
-  _runSystemPromptOptions: RunOptions | undefined;
+  _startRun: (
+    trigger: Pick<import("@earendil-works/pi-coding-agent").BeforeAgentStartUserEvent, "messageType" | "prompt" | "images">,
+    onStarted: () => void,
+  ) => Promise<void>;
   _pendingNextTurnMessages: SdkQueuedMessage[];
-  _extensionRunner: {
-    emitBeforeAgentStart: (
-      text: string,
-      images: SdkImage[] | undefined,
-      options: RunOptions,
-    ) => Promise<{
-      messages: { customType: string; content: unknown; display: boolean; details?: unknown }[];
-      systemPromptOptions: RunOptions;
-    }>;
-  };
-  _normalizePromptImages: (images: SdkImage[] | undefined) => Promise<{ images: SdkImage[]; hints: string[] }>;
-  _preparePromptAndToolLoadout: (options: RunOptions) => SdkQueuedMessage | undefined;
-  _runAgentPrompt: (messages: SdkQueuedMessage[]) => Promise<void>;
+  _agentRunAbortRequested: boolean;
 }
 
-/**
- * The session's private members `prepareRunWithoutInputHandlers` needs, when every one is there with the shape it uses;
- * undefined otherwise, so the caller can fall back to the public `prompt` before anything is taken off the queue.
- */
+/** Check before draining the queue. A changed SDK can still take the public prompt path. */
 function sessionPromptInternals(session: SdkSession): SessionPromptInternals | undefined {
-  const internals = session as unknown as Partial<Record<keyof SessionPromptInternals, unknown>>;
-  const functions = [
-    internals._flushPendingBashMessages,
-    internals._flushPendingCustomMessages,
-    internals._normalizePromptImages,
-    internals._preparePromptAndToolLoadout,
-    internals._runAgentPrompt,
-    (internals._extensionRunner as { emitBeforeAgentStart?: unknown } | undefined)?.emitBeforeAgentStart,
-  ];
-  const base = internals._baseSystemPromptOptions as { selectedTools?: unknown } | undefined;
-  const shaped =
-    functions.every((member) => typeof member === "function") &&
-    Array.isArray(base?.selectedTools) &&
+  const internals = session as unknown as Partial<SessionPromptInternals>;
+  return typeof internals._startRun === "function" &&
+    internals._startRun.length === 2 &&
     Array.isArray(internals._pendingNextTurnMessages) &&
-    "_runSystemPromptOptions" in internals;
-  return shaped ? (session as unknown as SessionPromptInternals) : undefined;
-}
-
-/**
- * Prepare the session's run on text that already went through the extensions' input handlers and expansion, as
- * `prompt()` does after those steps, and return the call that starts it.
- *
- * SAFETY: mirrors `AgentSession.prompt()` of `@earendil-works/pi-coding-agent` 1.0.2 from its bash and custom flush to
- * its `_runAgentPrompt` call; `test/sdk-compatibility.spec.ts` holds a copy of that code and of the members used here,
- * and fails when the installed SDK's differ. It runs `before_agent_start` and applies what it returns: the system
- * prompt (ClarkCant's personal instructions arrive this way), the injected messages and the tool loadout. It also
- * attaches pending `nextTurn` messages and normalises the pictures. Three steps are left out on purpose:
- * - the streaming and `_compactionAbortController` checks, which come before the input handlers: the caller refuses
- *   while the session streams or compacts;
- * - the auth pre-check: a provider refusal still ends the run with an error the caller reports;
- * - the pre-send `_checkCompaction(lastAssistant, false)`: it only catches a last response that was aborted, whose
- *   post-run compaction check was skipped, and a queue is only drained after a run that finished, never after a Stop.
- *   Compaction by threshold still runs before every model call of the run, from the session's next-turn preparation.
- *
- * Nothing is changed that `prompt()` would not redo until the returned call: the pending `nextTurn` messages are taken
- * and the run's system prompt options set only then. So when a step throws here, the caller can still send the same
- * text through `prompt()` with nothing lost.
- */
-async function prepareRunWithoutInputHandlers(
-  session: SdkSession,
-  internals: SessionPromptInternals,
-  text: string,
-  images: SdkImage[] | undefined,
-): Promise<() => Promise<void>> {
-  internals._flushPendingBashMessages();
-  internals._flushPendingCustomMessages();
-  if (!session.model) throw new Error("no model is selected for this session");
-  const selectedToolsBefore = internals._baseSystemPromptOptions.selectedTools;
-  const result = await internals._extensionRunner.emitBeforeAgentStart(text, images, internals._baseSystemPromptOptions);
-  const handlerEditedTools =
-    result.systemPromptOptions.selectedTools.length !== selectedToolsBefore.length ||
-    result.systemPromptOptions.selectedTools.some((name, index) => name !== selectedToolsBefore[index]);
-  if (!handlerEditedTools) result.systemPromptOptions.selectedTools = session.getActiveToolNames();
-  const normalized = await internals._normalizePromptImages(images);
-  const userText = normalized.hints.length > 0 ? `${text}\n\n${normalized.hints.join("\n")}` : text;
-  const messages: SdkQueuedMessage[] = [
-    { role: "user", content: [{ type: "text", text: userText }, ...normalized.images], timestamp: Date.now() },
-  ];
-  const nextTurn = [...internals._pendingNextTurnMessages];
-  messages.push(...nextTurn);
-  for (const message of result.messages) {
-    messages.push({
-      role: "custom",
-      customType: message.customType,
-      content: message.content ?? [],
-      display: message.display,
-      details: message.details,
-      timestamp: Date.now(),
-    } as SdkQueuedMessage);
-  }
-  const updateMessage = internals._preparePromptAndToolLoadout(result.systemPromptOptions);
-  if (updateMessage) messages.unshift(updateMessage);
-  return () => {
-    internals._pendingNextTurnMessages = internals._pendingNextTurnMessages.filter((message) => !nextTurn.includes(message));
-    internals._runSystemPromptOptions = result.systemPromptOptions;
-    return internals._runAgentPrompt(messages);
-  };
+    typeof internals._agentRunAbortRequested === "boolean"
+    ? (internals as SessionPromptInternals)
+    : undefined;
 }
 
 /**
@@ -782,11 +693,13 @@ export class RealPiAdapter implements PiAdapter {
             // Change the rendered cwd before any personal instructions render the full prompt.
             // Pi's loader and session must stay in the worker's scratch directory.
             event.systemPromptOptions.cwd = ".";
-            // Pi's default preamble also includes absolute paths to its own documentation.
-            if (textOnly) {
-              event.systemPromptOptions.customPrompt =
-                "Use only the supplied text. You have no tools or access to local files or environment variables.";
-            }
+            if (!textOnly) return;
+            // Pi's default preamble includes absolute documentation paths. Its tool preparation
+            // also restores the model section after this hook, so pin the rendered prompt for the run.
+            event.systemPromptOptions.customPrompt =
+              "Use only the supplied text. You have no tools or access to local files or environment variables.";
+            delete event.systemPromptOptions.model;
+            return { systemPrompt: event.systemPrompt };
           });
         },
       });
@@ -889,6 +802,18 @@ export class RealPiAdapter implements PiAdapter {
       );
     }
 
+    // Pi applies this selection to built-ins and custom tools alike. Never let an identifier
+    // turn into a pattern or a modifier of the profile's default tool set.
+    const tools = [...builtinTools, ...customTools.map((tool) => tool.name)];
+    if (tools.some((name) => name.startsWith("+") || name.startsWith("-") || name.includes("*"))) {
+      throw new Error("A worker requires literal tool names, without Pi modifiers or wildcards.");
+    }
+    // A non-empty Pi allowlist without an MCP server tool leaves ambient MCP tools registered
+    // for nested calls. Exclude them explicitly, preserving any individually selected resources.
+    const excludeTools = tools.some((name) => name.startsWith("mcp__"))
+      ? []
+      : ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+          .filter((name) => !tools.includes(name));
     const thinkingLevel = brief.thinkingLevel ?? this.#options.model?.thinkingLevel;
     const { session } = await sdk.createAgentSession({
       cwd: this.#options.cwd,
@@ -906,19 +831,8 @@ export class RealPiAdapter implements PiAdapter {
           ? sdk.SessionManager.inMemory(this.#options.cwd)
           : sdk.SessionManager.create(this.#options.cwd, this.#options.sessionDir),
       resourceLoader: loader,
-      /*
-       * A custom tool has to be named in `tools` as well as supplied in `customTools`. The
-       * allowlist is consulted by name, and it refuses anything it does not list — so a tool that
-       * is registered but not listed is invisible, and an empty allowlist refuses every tool there
-       * is. That combination is what made a model answer with invented tool syntax: it was told it
-       * had no tools and asked to use one.
-       *
-       * The concatenation is load-bearing and must not be simplified into `builtinTools` alone: the SDK's
-       * `tools` option is one allowlist gating built-in, extension and custom tools alike, so a confined
-       * session passing `builtinTools: []` would drop its own scoped tools with the SDK's — the spike's case D.
-       * Only this line keeps the four `clarkcant_*` tools reachable while the built-ins stay out.
-       */
-      tools: [...builtinTools, ...customTools.map((tool) => tool.name)],
+      tools,
+      excludeTools,
       customTools: customTools.map((tool) => toSdkTool(sdk, guardToolResult(tool, brief.toolResultGuard))),
     });
 
@@ -1197,7 +1111,7 @@ export class RealPiAdapter implements PiAdapter {
    * Answered through the session's own run rather than the agent underneath it, so retry on a transient provider error,
    * compaction, the streaming flag and its settle events apply, which a bare `agent.continue()` skips. The person's
    * messages already went through the extensions' input handlers and were expanded when they were steered, so they are
-   * sent the way `prompt` sends text after those steps (`prepareRunWithoutInputHandlers`): `before_agent_start` runs
+   * sent through the same `_startRun` handoff as `prompt` after those steps: `before_agent_start` runs
    * again and its system prompt, messages and tools apply, but the input handlers do not run a second time. When the
    * SDK no longer has what that needs, or a step before the run throws, they go through the public `prompt` instead,
    * with a warning. Bounded as a prompt is, and refused with the queue untouched while the session still streams or
@@ -1268,23 +1182,30 @@ export class RealPiAdapter implements PiAdapter {
     const images = pictures.length === 0 ? undefined : pictures;
     await this.#bounded(sessionId, async () => {
       let fallbackReason = "are missing or changed shape";
-      let start: (() => Promise<void>) | undefined;
       if (internals !== undefined) {
-        // Only the steps before the run fall back; a failure of the run itself is the run's, reported as a prompt's is.
+        // SAFETY: Pi's public prompt always runs input handlers, even with expansion off. Enter where
+        // prompt hands off the expanded text. Pi owns compaction, before_agent_start, image processing,
+        // tools, Stop and retries. As for a queued custom message, auth is enforced at request time.
+        // The handoff and the point after which retrying could duplicate a send are pinned in sdk-compatibility.
+        const pending = internals._pendingNextTurnMessages;
+        let started = false;
         try {
-          start = await prepareRunWithoutInputHandlers(session, internals, text, images);
+          if (!session.model) throw new Error("no model is selected for this session");
+          await internals._startRun(
+            { messageType: "user", prompt: text, ...(images === undefined ? {} : { images }) },
+            () => { started = true; },
+          );
+          return;
         } catch (error) {
+          if (started || internals._agentRunAbortRequested || this.#aborted.has(sessionId)) throw error;
+          // _prepareRun replaces the array before applying the tool loadout. A failure there must
+          // preserve the messages it consumed, including any queued during before_agent_start.
+          if (internals._pendingNextTurnMessages !== pending) {
+            internals._pendingNextTurnMessages.unshift(...pending);
+          }
           fallbackReason = `failed (${error instanceof Error ? error.message : String(error)})`;
         }
       }
-      if (start !== undefined) {
-        await start();
-        return;
-      }
-      // SAFETY: the fallback when the session's private members `prepareRunWithoutInputHandlers` mirrors from SDK
-      // 1.0.2 are missing, changed shape, or throw before the run starts. The public `prompt` runs the extensions'
-      // input handlers a second time on text they already handled, but the same text and pictures are sent, so
-      // nothing is lost, and the run keeps its `before_agent_start` system prompt.
       this.#warnPromptFallback(fallbackReason);
       await session.prompt(text, { expandPromptTemplates: false, ...(images === undefined ? {} : { images }) });
     });
@@ -1295,7 +1216,7 @@ export class RealPiAdapter implements PiAdapter {
     if (this.#promptFallbackWarned) return;
     this.#promptFallbackWarned = true;
     process.emitWarning(
-      `the Pi SDK session's private members a queued steer is sent with (mirrored from SDK 1.0.2) ${reason}; ` +
+      `the Pi SDK session's private members used to start a queued steer (SDK 1.10.0) ${reason}; ` +
         "queued steers go through prompt() again, so extensions' input handlers run on them twice",
     );
   }
