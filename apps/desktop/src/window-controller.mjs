@@ -177,7 +177,13 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     : { applied: ["size"], unsupported: [POSITION_UNSUPPORTED] };
 
   function ensureModel(window) {
-    if (model === undefined) model = initialWindowMode({ bounds: window.getBounds(), workArea: workAreaFor(window) });
+    if (model === undefined) {
+      model = initialWindowMode({
+        bounds: window.getBounds(),
+        workArea: workAreaFor(window),
+        alwaysOnTop: support.alwaysOnTop && window.isAlwaysOnTop(),
+      });
+    }
   }
 
   function rememberNormalBounds(window) {
@@ -213,7 +219,23 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     return electronWindowState(window, { backend, mode: model?.mode ?? null, support, ...parts });
   }
 
-  return {
+  // Some window managers apply a pin asynchronously. Windows can ignore it entirely in full screen.
+  // Avoid even a redundant write: it could arrive after a later request for the opposite state.
+  async function applyPin(window, value) {
+    if (window.isAlwaysOnTop() === value) return;
+    try {
+      window.setAlwaysOnTop(value);
+    } catch {
+      // As with an ignored request, the caller reports what the desktop actually kept.
+      return;
+    }
+    for (let remaining = settleMs ?? 500; remaining > 0 && window.isAlwaysOnTop() !== value; remaining -= 25) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+      if (getWindow() !== window) return;
+    }
+  }
+
+  const controller = {
     backend,
     support,
 
@@ -230,10 +252,16 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       // Refused rather than coerced into `normal`: silently growing a window somebody asked to shrink is worse than not
       // moving it.
       if (action === undefined) return refuse(`"${String(mode)}" is not a window mode this build knows`);
-      if (exitFullScreen) await applyFullScreen(window, false, settleMs);
+      if (exitFullScreen) {
+        await applyFullScreen(window, false, settleMs);
+        if (getWindow() !== window) return refuse("the window changed");
+      }
       ensureModel(window);
       step(window, action);
-      if (reassertPin && support.alwaysOnTop) window.setAlwaysOnTop(model.alwaysOnTop);
+      if (reassertPin && support.alwaysOnTop) {
+        await applyPin(window, model.alwaysOnTop);
+        if (getWindow() !== window) return refuse("the window changed");
+      }
       return state(window, geometryParts);
     },
 
@@ -244,9 +272,13 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (!support.alwaysOnTop) return refuse(`${PIN_UNSUPPORTED.reason}; the window was left as it was`);
       ensureModel(window);
       // Pinning changes stacking only. Reapplying the mode's bounds would undo a drag of the Orb or bar.
-      model = nextWindowMode(model, { type: "set-always-on-top", value });
-      window.setAlwaysOnTop(model.alwaysOnTop);
-      return state(window, { applied: ["pin"], unsupported: [] });
+      await applyPin(window, value);
+      if (getWindow() !== window) return refuse("the window changed");
+      const answer = state(window, { applied: ["pin"], unsupported: [] });
+      // Compact mode reasserts this value on restore. It must never replay a request the desktop ignored.
+      model = nextWindowMode(model, { type: "set-always-on-top", value: answer.alwaysOnTop });
+      if (answer.alwaysOnTop === value) return answer;
+      return refuse(value ? "the desktop did not pin this window" : "the desktop did not unpin this window");
     },
 
     async focus() {
@@ -278,6 +310,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
         step(window, { type: "expand" });
       }
       await applyFullScreen(window, value, settleMs);
+      if (getWindow() !== window) return refuse("the window changed");
       return state(window, { applied: ["fullscreen"], unsupported: [] });
     },
 
@@ -349,6 +382,25 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       rememberNormalBounds(window);
     },
   };
+
+  // A mode change can restore the remembered pin, and a pin can still be settling when the next
+  // request arrives. Keep geometry and stacking changes in order and tied to the requesting window.
+  let pending;
+  for (const name of ["setMode", "setPinned", "setFullscreen", "restore", "restoreIfCollapsed", "resizePreset"]) {
+    const verb = controller[name];
+    controller[name] = (...args) => {
+      const window = getWindow();
+      const run = () => getWindow() === window ? verb(...args) : refuse("the window changed");
+      const turn = pending === undefined ? verb(...args) : pending.then(run, run);
+      pending = turn;
+      const release = () => {
+        if (pending === turn) pending = undefined;
+      };
+      turn.then(release, release);
+      return turn;
+    };
+  }
+  return controller;
 }
 
 /** The methods every backend answers asynchronously, routed by `withFallbackController`. */
