@@ -43,10 +43,10 @@ function editTarget(request: string) {
 // targets is not a correction, and a source branch is not a second destination.
 export function ambiguousBranchEdit(text: string): boolean {
   const words = text.normalize().trim().replace(/[.!?…]+$/u, "");
-  const clauses = words.matchAll(/(?:^|[\s,])(?:(?:on|trên)\s+(?:(branch|nhánh)\s+)?|(branch|nhánh)\s+)([\w./-]+)(?=[\s,;:!?…]|$)/giu);
+  const clauses = words.matchAll(/(?:^|[\s,])(?:(?:on|trên)\s+(?:(?:the\s+)?(branch|nhánh)\s+)?|(branch|nhánh)\s+)([\w./-]+)(?=[\s,;:!?…]|$)/giu);
   const targets = [...clauses].filter((match) => {
     const prefix = words.slice(0, match.index).trim();
-    return !/(?:^|[\s,])(?:from|based|based on|against|từ|dựa|dựa trên)(?: the)?$/iu.test(prefix);
+    return !/(?:^|[\s,])(?:from|based|based on|against|compare (?:it )?(?:to|with)|từ|dựa|dựa trên|so sánh với)(?: the)?$/iu.test(prefix);
   });
   const first = targets[0];
   const last = targets.at(-1);
