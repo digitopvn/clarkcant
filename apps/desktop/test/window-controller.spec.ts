@@ -113,6 +113,58 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     expect(window.calls).toEqual(["setAlwaysOnTop true", "setAlwaysOnTop false"]);
   });
 
+  it.each([true, false])("does not apply an ignored full-screen pin request (%s) on the next restore", async (value) => {
+    const window = fakeBrowserWindow({ bounds: NORMAL });
+    const controller = controllerFor(window);
+    const { setAlwaysOnTop } = window;
+    setAlwaysOnTop(!value);
+    window.setAlwaysOnTop = (next) => {
+      if (!window.isFullScreen()) setAlwaysOnTop(next);
+    };
+    await controller.setFullscreen(true);
+    const answer = await controller.setPinned(value);
+    await controller.setFullscreen(false);
+    await controller.setMode("orb");
+    const restored = await controller.setMode("normal", { reassertPin: true });
+    expect({ answer, restored }).toMatchObject({
+      answer: { ok: false, refused: expect.stringMatching(/pin/i) },
+      restored: { ok: true, bounds: NORMAL, alwaysOnTop: !value },
+    });
+  });
+
+  it("waits for a window manager that applies pin and unpin asynchronously", async () => {
+    const window = fakeBrowserWindow();
+    const controller = controllerFor(window);
+    const { setAlwaysOnTop } = window;
+    window.setAlwaysOnTop = (value) => queueMicrotask(() => setAlwaysOnTop(value));
+    expect(await controller.setPinned(true)).toMatchObject({ ok: true, alwaysOnTop: true });
+    expect(await controller.setPinned(false)).toMatchObject({ ok: true, alwaysOnTop: false });
+  });
+
+  it("keeps a pre-existing pin when the desktop throws on unpin", async () => {
+    const window = fakeBrowserWindow();
+    const controller = controllerFor(window);
+    const { setAlwaysOnTop } = window;
+    setAlwaysOnTop(true);
+    window.setAlwaysOnTop = () => { throw new Error("denied"); };
+    expect(await controller.setPinned(false)).toMatchObject({ ok: false });
+    window.setAlwaysOnTop = setAlwaysOnTop;
+    await controller.setMode("orb");
+    expect(await controller.setMode("normal", { reassertPin: true })).toMatchObject({ alwaysOnTop: true });
+  });
+
+  it("does not carry a pending pin to a replacement window", async () => {
+    const first = fakeBrowserWindow();
+    first.setAlwaysOnTop = () => undefined;
+    let current = first;
+    const controller = createElectronGeometryController({ getWindow: () => current, workAreaFor: () => WORK_AREA, settleMs: 10 });
+    const pending = controller.setPinned(true);
+    current = fakeBrowserWindow();
+    first.isAlwaysOnTop = () => { throw new Error("window destroyed"); };
+    expect(await pending).toMatchObject({ ok: false });
+    expect(await controller.setMode("compact", { reassertPin: true })).toMatchObject({ alwaysOnTop: false });
+  });
+
   it.each(["pin", "restore"])("keeps the rounded normal size after a full-screen %s", async (action) => {
     const window = fakeBrowserWindow({ bounds: NORMAL });
     const controller = controllerFor(window);

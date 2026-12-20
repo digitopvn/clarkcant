@@ -170,6 +170,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
   /** `undefined` until the first request or resize, when it is learned from the window rather than assumed. */
   let model;
   let lastNormal;
+  let pinRequest = 0;
 
   /** What a geometry change asks for in this session. */
   const geometryParts = support.position
@@ -177,7 +178,13 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     : { applied: ["size"], unsupported: [POSITION_UNSUPPORTED] };
 
   function ensureModel(window) {
-    if (model === undefined) model = initialWindowMode({ bounds: window.getBounds(), workArea: workAreaFor(window) });
+    if (model === undefined) {
+      model = initialWindowMode({
+        bounds: window.getBounds(),
+        workArea: workAreaFor(window),
+        alwaysOnTop: support.alwaysOnTop && window.isAlwaysOnTop(),
+      });
+    }
   }
 
   function rememberNormalBounds(window) {
@@ -244,9 +251,22 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (!support.alwaysOnTop) return refuse(`${PIN_UNSUPPORTED.reason}; the window was left as it was`);
       ensureModel(window);
       // Pinning changes stacking only. Reapplying the mode's bounds would undo a drag of the Orb or bar.
-      model = nextWindowMode(model, { type: "set-always-on-top", value });
-      window.setAlwaysOnTop(model.alwaysOnTop);
-      return state(window, { applied: ["pin"], unsupported: [] });
+      const request = ++pinRequest;
+      const failure = value ? "the desktop did not pin this window" : "the desktop did not unpin this window";
+      try {
+        window.setAlwaysOnTop(value);
+      } catch {
+        return refuse(failure);
+      }
+      // Some window managers apply a pin asynchronously. Windows can ignore it entirely in full screen.
+      for (let remaining = settleMs ?? 500; remaining > 0 && window.isAlwaysOnTop() !== value; remaining -= 25) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+        if (getWindow() !== window || pinRequest !== request) return refuse("the window or pin request changed");
+      }
+      const answer = state(window, { applied: ["pin"], unsupported: [] });
+      // Compact mode reasserts this value on restore. It must never replay a request the desktop ignored.
+      model = nextWindowMode(model, { type: "set-always-on-top", value: answer.alwaysOnTop });
+      return answer.alwaysOnTop === value ? answer : refuse(failure);
     },
 
     async focus() {
