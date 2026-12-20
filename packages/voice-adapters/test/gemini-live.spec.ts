@@ -145,6 +145,82 @@ describe("the setup message", () => {
 });
 
 describe("the credential", () => {
+  it("only opens the replacement when a connecting listener starts a new session", async () => {
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const requested: string[] = [];
+    const states: VoiceState[] = [];
+    const sockets: FakeSocket[] = [];
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    let replacing = false;
+    let replacement!: Promise<void>;
+    adapter.onStateChange((state) => {
+      if (state !== "connecting" || replacing) return;
+      replacing = true;
+      void adapter.disconnect();
+      replacement = adapter.connect({ sessionId: "second", tokenProvider: () => {
+        requested.push("second");
+        return credential;
+      } });
+    });
+    adapter.onStateChange((state) => states.push(state));
+    const original = adapter.connect({ sessionId: "first", tokenProvider: async () => {
+      requested.push("first");
+      return "obsolete";
+    } });
+    await expect(original).rejects.toThrow(/disconnect/);
+    const before = sockets.length;
+    supply(CREDENTIAL);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect({ requested, states, before, total: sockets.length }).toEqual({
+      requested: ["second"], states: ["idle", "ended", "connecting"], before: 0, total: 1,
+    });
+    sockets[0]!.open();
+    sockets[0]!.deliver({ setupComplete: {} });
+    await replacement;
+    expect(states).toEqual(["idle", "ended", "connecting", "listening"]);
+    await adapter.disconnect();
+  });
+
+  it("closes a socket replaced during construction before it can complete another session", async () => {
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const sockets: FakeSocket[] = [];
+    let replacement!: Promise<void>;
+    const adapter = new GeminiLiveAdapter({
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        if (sockets.length === 1) {
+          void adapter.disconnect();
+          replacement = adapter.connect({ sessionId: "second", tokenProvider: () => credential });
+        }
+        return socket;
+      },
+    });
+    const original = adapter.connect({ sessionId: "first", tokenProvider: async () => "obsolete" });
+    await expect(original).rejects.toThrow(/disconnect/);
+    const old = sockets[0]!;
+    old.open();
+    old.deliver({ setupComplete: {} });
+    expect({ closed: old.closed, sent: old.sent.length, state: adapter.state }).toEqual({
+      closed: true, sent: 0, state: "connecting",
+    });
+    supply(CREDENTIAL);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    sockets[1]!.open();
+    sockets[1]!.deliver({ setupComplete: {} });
+    await replacement;
+    expect(adapter.state).toBe("listening");
+    await adapter.disconnect();
+  });
+
   it("disconnects while the credential is pending and never opens a socket with the late result", async () => {
     let supply!: (value: string) => void;
     const credential = new Promise<string>((resolve) => { supply = resolve; });

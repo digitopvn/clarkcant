@@ -61,6 +61,8 @@ export interface LiveSocket {
 
 export type LiveSocketFactory = (url: string) => LiveSocket;
 
+type PendingSetup = { resolve: () => void; reject: (cause: Error) => void };
+
 export interface GeminiLiveOptions {
   /** Model id without the `models/` prefix. */
   model?: string;
@@ -160,6 +162,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #drain: { deadline: number; timer: ReturnType<typeof setTimeout> } | undefined;
   #sessionId = "";
   #state: VoiceState = "idle";
+  #stateVersion = 0;
   #inputTooLong = false;
   #muted = false;
   #sequence = 0;
@@ -183,7 +186,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * Both halves are kept: a socket that errors or closes before setup completes has to fail the
    * caller rather than leaving `connect` awaiting a readiness that will never arrive.
    */
-  #pendingReady: { resolve: () => void; reject: (cause: Error) => void } | undefined;
+  #pendingReady: PendingSetup | undefined;
 
   constructor(options: GeminiLiveOptions = {}) {
     this.#model = options.model ?? DEFAULT_LIVE_MODEL;
@@ -245,7 +248,7 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
       const pending = { resolve, reject };
       this.#pendingReady = pending;
       this.#setState("connecting");
-      void this.#open(input.tokenProvider).catch(() => {
+      void this.#open(pending, input.tokenProvider).catch(() => {
         if (this.#pendingReady !== pending) return;
         // The transport's error can include the credential-bearing URL.
         this.#retire("failed", "live voice connection failed during setup");
@@ -253,14 +256,15 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
     });
   }
 
-  async #open(tokenProvider: () => Promise<string>): Promise<void> {
-    const pending = this.#pendingReady;
-    if (pending === undefined) return;
+  async #open(pending: PendingSetup, tokenProvider: () => Promise<string>): Promise<void> {
+    // A connecting listener may have already replaced this attempt.
+    if (this.#pendingReady !== pending) return;
     const credential = await tokenProvider();
     if (this.#pendingReady !== pending) return;
     if (credential === "") return this.#retire("failed", "no credential was provided for the live session");
 
     const socket = this.#createSocket(`${this.#endpoint}?key=${encodeURIComponent(credential)}`);
+    if (this.#pendingReady !== pending) return socket.close();
     this.#socket = socket;
     this.#wireSocket(socket);
   }
@@ -546,7 +550,12 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
   #setState(next: VoiceState, repeat = false): void {
     if (this.#state === next && !repeat) return;
     this.#state = next;
-    for (const listener of this.#stateListeners) listener(next);
+    // A listener can start a new connection that returns to the very same state.
+    const version = ++this.#stateVersion;
+    for (const listener of this.#stateListeners) {
+      if (this.#stateVersion !== version) break;
+      listener(next);
+    }
   }
 
   #utteranceId(role: VoiceRole): string {
