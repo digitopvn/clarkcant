@@ -322,6 +322,50 @@ test("speaking about four screenshots stores the corrected order once and preser
   }
 });
 
+for (const input of ["mouse", "keyboard", "touch"] as const) {
+  test(`a pending ${input} correction keeps all files when speech ends before release`, async ({ page }) => {
+    const whilePaused = await holdVoiceAudio(page);
+    await openApp(page);
+    const draft = "Keep my typed question";
+    await page.locator("[data-composer]").fill(draft);
+    await attach(page, [TEXT, IMAGE]);
+    await page.getByRole("button", { name: "Chọn tệp khi nói" }).click();
+    const picker = page.getByRole("group", { name: /Trong khi nói/u });
+    const correction = picker.getByRole("button", { name: IMAGE.name, exact: true });
+    const touch = input === "touch" ? await page.context().newCDPSession(page) : undefined;
+    await whilePaused(async () => {
+      await picker.getByRole("button", { name: TEXT.name, exact: true }).click();
+      if (touch) {
+        const box = (await correction.boundingBox())!;
+        await touch.send("Input.dispatchTouchEvent", {
+          type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+        });
+      } else if (input === "mouse") {
+        await correction.hover();
+        await page.mouse.down();
+      } else {
+        await correction.focus();
+        await page.keyboard.down("Space");
+      }
+      await expect(correction).toHaveAttribute("aria-pressed", "false");
+    });
+    // Native click follows release. Wait for the node's proposal with the second button still held.
+    const result = page.locator('[data-voice-attachments="used"], [data-voice-attachments="kept"]');
+    await expect(result).toHaveCount(1, { timeout: 20_000 });
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else if (input === "mouse") await page.mouse.up();
+    else await page.keyboard.up("Space");
+    expect(await result.getAttribute("data-voice-attachments")).toBe("kept");
+    await expect(page.getByText(/Lựa chọn đã thay đổi/u)).toBeVisible();
+    await page.locator("[data-voice-end]").click();
+    await expect(chips(page).locator(".cc-chip-name")).toHaveText([TEXT.name, IMAGE.name]);
+    await expect(page.locator("[data-composer]")).toHaveValue(draft);
+    await page.reload();
+    await expect(page.locator("[data-composer]")).toBeVisible();
+    await expect(page.locator('[data-role="user"] [data-attachment-block]')).toHaveCount(0);
+  });
+}
+
 test("choosing files while speaking keeps only the corrected picks when the pointer finishes elsewhere", async ({ page }) => {
   const whilePaused = await holdVoiceAudio(page);
   await openApp(page);
@@ -346,7 +390,15 @@ test("choosing files while speaking keeps only the corrected picks when the poin
     await expect(file("D.png")).toHaveAttribute("aria-pressed", "true");
     await file("D.png").press("Space");
     await file("B.png").click();
+    // Moving focus or releasing outside the pressed button cancels activation without a correction.
+    await file("D.png").focus();
+    await page.keyboard.down("Space");
+    await file("B.png").focus();
+    await page.keyboard.up("Space");
+    await file("D.png").hover();
+    await page.mouse.down();
     await file("C.png").hover();
+    await page.mouse.up();
     await expect(file("C.png")).toHaveAttribute("aria-pressed", "false");
     await expect(file("D.png")).toHaveAttribute("aria-pressed", "false");
     await expect(file("A.png")).toHaveAccessibleDescription("Vị trí 1 trong 2 tệp");
