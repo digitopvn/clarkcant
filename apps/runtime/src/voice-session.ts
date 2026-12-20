@@ -75,6 +75,7 @@ import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFile
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
+import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -1498,6 +1499,18 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       } else if (retryId && retryId !== projectRetryId()) return staleCorrection();
       if (correctionId && (correctionId !== onset.project?.messageId || correctionId !== projectRetryId())) {
         return staleCorrection();
+      }
+      // A status check neither answers a card nor supersedes a pending edit. Like a direct app
+      // command, keep it off the model queue and don't displace a selection receipt in history.
+      if (!projectMode && !selection && !pickContextCurrent && !correctionId && !retryId && asksWorkProgress(text)) {
+        if (!currentSession() || muted) return;
+        const status = spokenWorkProgress(options.services, askIn, locale(), {
+          approval: promptsNow().approval !== undefined || hasPendingApproval(options.services, askIn, now()),
+          reply: outstandingAnswers.size > 0,
+        });
+        send({ type: "transcript", role: "assistant", text: status, final: true });
+        say(status);
+        return;
       }
       if (checkingSymbol) {
         checkingSymbol.controller.abort();

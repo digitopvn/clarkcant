@@ -427,20 +427,20 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
-  describe("choosing a job to cancel", () => {
+  describe("checking or cancelling live work", () => {
     let previous: ReturnType<typeof nodeWork>;
     let finishReport: () => Promise<void>;
-    function startJob(title: string) {
+    function startJob(title: string, conversationId: string = CONVERSATION, state: "running" | "queued" = "running") {
       let finish!: () => void;
       const done = new Promise<void>((resolve) => { finish = resolve; });
       const accepted = nodeWork().submitBackground({
-        conversationId: CONVERSATION, title, requestText: title,
+        conversationId, title, requestText: title,
         run(signal) {
           signal.addEventListener("abort", finish, { once: true });
           return done;
         },
       });
-      expect(accepted).toMatchObject({ accepted: true, state: "running" });
+      expect(accepted).toMatchObject({ accepted: true, state });
       return () => { finish(); return done; };
     }
     beforeEach(() => {
@@ -455,6 +455,88 @@ describe("one spoken turn with selected files", () => {
     });
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
+    });
+
+    it("answers spoken progress before a pending reply, once and only for this conversation", async () => {
+      startJob("Private finance", "another-conversation");
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        sayFor(adapter, "Explain recursion.");
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        const jobs = nodeWork().list();
+        const history = messagesSince(services.runtime.db, CONVERSATION, 0);
+        const words = "Đang làm tới đâu rồi?";
+        adapter.emitTranscript(words, "user");
+        await client.waitFor((m) => !m.binary && m.control["text"] === words, "interim");
+        expect(adapter.spoken).toEqual([]);
+        adapter.emitTranscript("", "user", true);
+        await expect.poll(() => adapter.spoken).toEqual(["Có 2 việc đang chạy."]);
+        adapter.emitTranscript(words, "user", true, { utteranceId: "session:u1", fragmentIndex: 0 });
+        await finishReport();
+        sayFor(adapter, "Clark ơi, làm đến đâu rồi?");
+        await expect.poll(() => adapter.spoken).toEqual(["Có 2 việc đang chạy.", "Có 1 việc đang chạy."]);
+        expect(nodeWork().list()).toEqual(jobs.filter((job) => job.title !== "Private report"));
+        expect(messagesSince(services.runtime.db, CONVERSATION, 0)).toEqual(history);
+        expect(JSON.stringify(client.received)).not.toContain("Private");
+        release();
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Done."), "first reply");
+        expect(requests).toEqual(["Explain recursion."]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
+    it("keeps the work choice open when asked for progress", async () => {
+      gatewayOptions.speechLocale = () => "en";
+      const { client, questions } = await openLookup("initial");
+      sayFor(adapter, "Cancel that job, please.");
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      const card = pendingForConversation(questions)[0]!;
+      sayFor(adapter, "How is the work going?");
+      await expect.poll(() => adapter.spoken[1]).toBe("2 jobs are running.");
+      expect(pendingForConversation(questions)).toEqual([card]);
+      expect(nodeWork().list()).toHaveLength(2);
+      sayFor(adapter, "Skip.");
+      await expect.poll(() => pendingForConversation(questions)).toEqual([]);
+      expect(nodeWork().list()).toHaveLength(2);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("counts queued work but keeps progress silent when the person has started speaking again", async () => {
+      startJob("Private finance", "another-conversation");
+      startJob("Private waiting", CONVERSATION, "queued");
+      const { start, transcript } = transcriptSource("dedicated");
+      const { client } = await openLookup("initial");
+      start();
+      transcript("Tiến độ thế nào rồi?", true);
+      start();
+      const status = "Có 2 việc đang chạy và 1 việc đang chờ.";
+      await client.waitFor((m) => !m.binary && m.control["final"] === true && m.control["text"] === status, "progress caption");
+      expect(adapter.spoken).toEqual([]);
+      expect(nodeWork().list()).toHaveLength(4);
+      expect(spokenTurns()).toEqual([]);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("withholds progress for a conversation owned by another node", async () => {
+      const other = "conv_other";
+      createConversation(services.runtime.db, { conversationId: other, homeNodeId: "another-node", at: AT });
+      startJob("Private finance", other);
+      const client = connect(url);
+      await client.opened;
+      client.auth(token, other);
+      await client.control("ready");
+      sayFor(adapter, "Any progress?");
+      await expect.poll(() => adapter.spoken).toEqual(["Mình chưa xác minh được tiến độ trong cuộc trò chuyện này."]);
+      expect(nodeWork().list()).toHaveLength(3);
+      expect(messagesSince(services.runtime.db, other, 0)).toEqual([]);
+      client.ws.close();
+      await client.closed;
     });
 
     it.each(["during speech", "behind an earlier reply"])(
@@ -717,6 +799,27 @@ describe("one spoken turn with selected files", () => {
     };
     return { requests, release };
   }
+
+  it("reports foreground progress without steering, and sends a compound request through normally", async () => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      sayFor(adapter, "How's the work going?");
+      await expect.poll(() => adapter.spoken).toEqual(["I'm still working on your request."]);
+      const next = "How is the work going? Include a diagram too.";
+      sayFor(adapter, next);
+      release();
+      await expect.poll(() => requests).toEqual(["Explain recursion.", next]);
+      await expect.poll(() => adapter.spoken.at(-1)).toMatch(/^Done\./u);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
 
   it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
     const { client, questions } = await openLookup("initial");
@@ -1327,6 +1430,15 @@ describe("one spoken turn with selected files", () => {
     await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
     await expect.poll(spokenTurns).toEqual([{ text: "So sánh bốn tệp này", refs }, { text: "Cảm ơn", refs: [] }]);
     expect(receipts(client)).toHaveLength(1);
+  });
+
+  it("keeps a progress question with an explicitly selected file on the attachment path", async () => {
+    const ref = await upload("report.txt");
+    const client = await openSelection([ref.attachmentId]);
+    await client.control("ready");
+    await sayAndWait(client, "How is the work going?");
+    expect(receipts(client)).toHaveLength(1);
+    expect(spokenTurns()).toEqual([{ text: "How is the work going?", refs: [ref] }]);
   });
 
   const incomplete = "Thêm mấy ảnh này vào. của";
@@ -3070,6 +3182,18 @@ describe("approving a command by voice", () => {
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
   });
 
+  it("reports a waiting approval as progress without answering it or reading the operation again", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "decision recorded" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    sayFor(adapter, "Đang làm tới đâu rồi?");
+    await client.waitFor(said("Mình đang chờ bạn xác nhận."), "pending approval");
+    expect(calls).toEqual([]);
+    sayFor(adapter, "không cho phép");
+    await client.waitFor(said("decision recorded"), "the refusal");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "denied", digest: PROPOSAL.digest }]);
+  });
+
   it.each(["Do not run commands.", "Không chạy lệnh."])(
     "keeps an approval pending until an explicit decision after %s", async (restriction) => {
       const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "declined" }));
@@ -3578,6 +3702,35 @@ describe("a spoken command to the application", () => {
     expect(adapter.spoken).toEqual([notice]);
     expect(turns).toEqual([request]);
     expect(executableFrames(client)).toEqual([]);
+  });
+
+  it("checks progress without interrupting a pending Pi edit or dispatching it again", async () => {
+    const adapter = new FakeAdapter();
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    const turns: string[] = [];
+    let signal: AbortSignal | undefined;
+    const client = await opened({
+      answer: async ({ text, symbolSignal }) => {
+        turns.push(text);
+        signal = symbolSignal;
+        await held;
+        return { reply: "Edit response", recordedMessages: 0 };
+      },
+    }, adapter);
+    const request = "Ask Pi to edit the selected file to return null";
+    try {
+      say(adapter, request);
+      await expect.poll(() => signal?.aborted).toBe(false);
+      say(adapter, "Đang làm tới đâu rồi?");
+      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      resume();
+    }
+    await client.waitFor((m) => !m.binary && m.control["text"] === "Edit response", "original edit reply");
+    expect(turns).toEqual([request]);
+    expect(conversationActionRunning(CONVERSATION)).toBe(false);
   });
 
   it("answers with the intent frame and never asks the agent", async () => {
