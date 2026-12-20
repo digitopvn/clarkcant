@@ -2961,6 +2961,13 @@ describe("the instruction the live session runs under", () => {
     expect(defaults?.systemInstruction).toMatch(/đọc nguyên văn/i);
   });
 
+  it("limits only the isolated microphone socket to a short discarded response", () => {
+    const mic = voiceAdapterDefaults({ model: "gemini-live-1" }, "microphone");
+    expect(mic).toMatchObject({ model: "gemini-live-1", systemInstruction: expect.stringContaining("say only OK") });
+    expect(voiceAdapterDefaults({}, "reader")?.systemInstruction).toMatch(/đọc nguyên văn/i);
+    expect(voiceAdapterDefaults({ model: "gemini-3.8-live" }, "microphone")?.systemInstruction).toMatch(/giữ im lặng/i);
+  });
+
   it("still pins the model it was configured with", () => {
     expect(voiceAdapterDefaults({ model: "gemini-live-test-model" })).toMatchObject({
       model: "gemini-live-test-model",

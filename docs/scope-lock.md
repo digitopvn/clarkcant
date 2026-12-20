@@ -37,7 +37,7 @@ Initial audience: one owner with one or more machines/VPSes. The architecture ha
 | Computer Use | Optional first-party driver packs: macOS desktop + Linux virtual desktop; core keeps lease, permissions, cancellation |
 | Auth | Open trusted setup from the workspace or chat and return there after required browser or OS consent |
 | Onboarding | Two paths: quick play with a clearly labeled sample, or needs-based setup; no long questionnaire |
-| Voice | Gemini Live (`gemini-3.8-live`) behind a node-side WebSocket proxy on a verified account; same command gateway; voice does not restart when Pi reloads. Provider changed away from GPT-Live per [ADR-001](research/adr-001-gemini-live-provider.md) |
+| Voice | Gemini Live (`gemini-live-1`) behind a node-side WebSocket proxy on a verified account; same command gateway; voice does not restart when Pi reloads. Provider changed away from GPT-Live per [ADR-001](research/adr-001-gemini-live-provider.md) |
 | Personalization | Preferences/skills/recipes/widgets/extensions; scope/source/undo; no hidden memory |
 
 ## 4. IN — foundation beta acceptance targets

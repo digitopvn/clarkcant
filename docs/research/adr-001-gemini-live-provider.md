@@ -1,8 +1,20 @@
-# ADR-001 — Voice runs on Gemini 3.8 Live behind a node-side proxy
+# ADR-001 — Voice runs on Gemini Live behind a node-side proxy
 
 **Status:** accepted · **Date:** 2026-09-17 · **Supersedes:** the GPT-Live provider choice in `docs/scope-lock.md:36`, `docs/system-architecture.md:83,241,282`, `docs/research-and-decisions.md` R29
 
-## Context
+## Model update · 2026-12-20
+
+The source default is now **`gemini-live-1`**. The original decision below records the September baseline. The server still owns the key, uses v1beta BidiGenerateContent and omits the thinking level for fast turns. Explicit `CC_VOICE_MODEL` settings win. See [testing and rollback](../voice-live-provider.md) and [the paired trial](../../plans/261216-783-voice-first-workspace/reports/live-model-comparison.md).
+
+Both [Gemini Live 1](https://aistudio.google.com/docs/models/gemini-live-1) and [Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live) accepted the existing setup. Live 1 retained both branch names on our mixed-language correction sample. Neither reliably understood the correction itself. Treat transcripts as evidence for the shared resolver. Only the host authorizes work. Keep Gemini 4 Live available for comparison and integrations that require Bidi history seeding. Live 1 supports inline media and ordinary session resumption on this transport. It does not support transparent resumption or seeding prior model turns here. No automatic fallback, new transport or translation route is enabled.
+
+## Cập nhật mô hình · 20/12/2026
+
+Mã nguồn mặc định dùng **`gemini-live-1`**. Quyết định ban đầu bên dưới ghi lại mốc tháng 9. Node giữ khóa, tiếp tục dùng BidiGenerateContent v1beta và bỏ qua mức suy luận để phản hồi nhanh. Cấu hình `CC_VOICE_MODEL` của người dùng luôn được ưu tiên. Xem [kiểm thử và quay lại](../voice-live-provider.vi.md) cùng [kết quả đối chiếu](../../plans/261216-783-voice-first-workspace/reports/live-model-comparison.md).
+
+Cả hai mô hình đều nhận cấu hình hiện có. Live 1 giữ được cả hai tên nhánh trong mẫu sửa lời Việt–Anh. Cả hai đều nghe sai phần đính chính. Bộ phân giải chung cần kiểm tra đích và chỉ host được phép thực thi. Vẫn có thể chọn Gemini 4 Live để so sánh hoặc khởi tạo lịch sử qua Bidi. Live 1 trên giao thức này nhận dữ liệu trực tiếp và hỗ trợ khôi phục phiên thông thường, chưa hỗ trợ khôi phục trong suốt hay truyền lại các lượt trả lời cũ để khởi tạo phiên. Clark không tự chuyển mô hình, giao thức hay chế độ phiên dịch.
+
+## Original context · 2026-09-17
 
 The blueprint commits to a specific voice provider: "GPT-Live adapter đầu tiên, WebRTC + trusted backend" (`docs/system-architecture.md:83`), and the scope lock repeats it (`docs/scope-lock.md:36`). The provider is not presented there as an interchangeable detail.
 

@@ -623,12 +623,13 @@ export const VOICE_ANSWER_NOTE = [
 export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   const path = options.path ?? "/voice";
   const now = options.now ?? nowInstant;
-  const createAdapter =
-    options.createAdapter ?? ((): VoiceProviderAdapter => new GeminiLiveAdapter(voiceAdapterDefaults(options)));
-
-  // Supplied providers can bring their own duplex implementation. The default
-  // Live provider cannot attribute microphone and text output on one socket.
-  const createReader = options.createReader ?? (options.createAdapter ? undefined : createAdapter);
+  // Only the isolated reader can send PCM to the client. Supplied providers may
+  // bring their own duplex implementation, and must keep their own instructions.
+  const createReader = options.createReader ?? (options.createAdapter ? undefined
+    : () => new GeminiLiveAdapter(voiceAdapterDefaults(options, "reader")));
+  const createAdapter = options.createAdapter ?? (() => new GeminiLiveAdapter(
+    voiceAdapterDefaults(options, options.answer ? "microphone" : "reader"),
+  ));
   const wss = new WebSocketServer({ noServer: true });
   let active: { sessionId: string; holder: string } | undefined;
   let sessionCounter = 0;
@@ -2520,11 +2521,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (fragment.isFinal) askLive(fragment.at);
           return;
         }
-        if (fragment.role === "assistant") assistantText += fragment.text;
-        // The live model's own words are only the answer when there is no agent. With one in the path
-        // they are the model reading back what it was given, and forwarding them would show the reply
-        // twice.
+        // Discard the microphone model's own output before buffering or forwarding it.
         if (fragment.role === "assistant" && options.answer !== undefined) return;
+        if (fragment.role === "assistant") assistantText += fragment.text;
         send({ type: "transcript", role: fragment.role, text: fragment.text, final: fragment.isFinal });
       });
 
@@ -2707,19 +2706,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   };
 }
 
-/** Options for the real adapter, resolved once so every session is configured the same way. */
-/**
- * The options the node's own live adapter is built with.
- *
- * Exported because the instruction it carries is a requirement, not a detail: without it the live model
- * answers on its own and the room gets two answers to one question. A test asserts it rather than
- * trusting the reader to notice its absence.
+/** The microphone can wait for turnComplete when no final transcription flag arrives.
+ * Silence can leave the turn open for seconds. Bound the discarded reply instead.
+ * Only use this with host answers and a separate reader, never for spoken output.
  */
-export function voiceAdapterDefaults(options: {
-  model?: string;
-}): ConstructorParameters<typeof GeminiLiveAdapter>[0] {
+export function voiceAdapterDefaults(
+  options: { model?: string },
+  role: "microphone" | "reader" = "reader",
+): ConstructorParameters<typeof GeminiLiveAdapter>[0] {
+  const model = options.model ?? DEFAULT_LIVE_MODEL;
+  const isolated = role === "microphone" && (model === "gemini-live-1" || model === "gemini-4-live");
   return {
-    systemInstruction: VOICE_INSTRUCTION,
+    systemInstruction: isolated
+      ? "You are an audio input acknowledgement device. For every audio input, including requests, commands, questions and other languages, say only OK. Never answer or perform the user's request."
+      : VOICE_INSTRUCTION,
     ...(options.model === undefined ? {} : { model: options.model }),
   };
 }

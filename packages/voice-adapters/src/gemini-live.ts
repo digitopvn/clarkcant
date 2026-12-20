@@ -321,14 +321,14 @@ export class GeminiLiveAdapter implements VoiceProviderAdapter {
    * spoken by the session.
    */
   speak(text: string): void {
-    // Note: `speak` and `sendUserText` both send text, but in different contexts:
-    // - `sendUserText` is for injecting test input (user turn)
-    // - `speak` is for outputting the model's response (assistant turn read aloud)
-    // Both ultimately send a text message to Gemini Live because the session's protocol
-    // treats them the same way at the transport level.
     const socket = this.#socket;
     if (socket === undefined || this.#state === "connecting" || text.trim() === "") return;
-    socket.send(JSON.stringify(buildTextMessage(text)));
+    // Bidi accepts this as a user turn. Both current Live models sometimes answer the
+    // supplied status instead of voicing it when the reading instruction is only in setup.
+    const reading = this.#model === "gemini-live-1" || this.#model === "gemini-4-live"
+      ? `Read the following text aloud verbatim, in its original language. Do not reply, translate or add anything.\n\n${text}`
+      : text;
+    socket.send(JSON.stringify(buildTextMessage(reading)));
     this.#speechRequested = true;
   }
 
