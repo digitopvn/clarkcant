@@ -62,7 +62,15 @@ const panel = `<!doctype html>
   </footer>
 </main>`;
 
-/** One decision on one verified revision, in a dedicated offline page owned by the probe. */
+/** @typedef {{ x: number, y: number, width: number, height: number }} ReviewArea */
+
+/**
+ * One decision on one verified revision, in a dedicated offline page owned by the probe.
+ * @param {import("playwright").Page} page
+ * @param {{ dataUrl: string, digest: string, width: number, height: number, maskCount: number,
+ *   action?: "share" | "save", destination?: string, language: "vi" | "en",
+ *   crop?: ReviewArea, rejected?: boolean, withoutSidebar?: ReviewArea, preferWithoutSidebar?: boolean }} frame
+ */
 export async function reviewFrame(page, {
   dataUrl, digest, width, height, maskCount, action, destination, language, crop = undefined, rejected = false,
   withoutSidebar = undefined, preferWithoutSidebar = false,
