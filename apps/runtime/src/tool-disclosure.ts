@@ -224,7 +224,7 @@ function lookupPhrasing(line: string): string {
 
 /** A drive scope must belong directly to an affirmative search, never to an alternative or exclusion. */
 function separateSearch(line: string): boolean {
-  const request = line.trim().replace(/^(?:(?:hey )?clark )?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
+  const request = line.trim().replace(/^(?:(?:hey )?clark (?:oi )?)?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
   if (searchQualification.test(line)) return false;
   const object = request.replace(/^(?:search for|look for|find|locate|tim kiem|tim) /u, "");
   if (object === request) return false;
