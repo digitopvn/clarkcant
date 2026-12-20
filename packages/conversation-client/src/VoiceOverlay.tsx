@@ -287,7 +287,7 @@ export function VoiceOverlay({
   const [state, setState] = useState<VoiceState>("connecting");
   const [muted, setMuted] = useState(false);
   const [repliesMuted, setRepliesMuted] = useState(readQuietPreference);
-  const quiet = useRef(repliesMuted);
+  const [soundReady, setSoundReady] = useState(false);
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
   const fileNoteId = useId();
@@ -365,6 +365,7 @@ export function VoiceOverlay({
     opening.current?.abort();
     const session = sessionRef.current;
     sessionRef.current = undefined;
+    setSoundReady(false);
     void session?.end().catch(() => undefined);
     setMuted(false);
   }, []);
@@ -389,11 +390,12 @@ export function VoiceOverlay({
     setUtterances([]);
     levels.current = new Array(WAVEFORM_BARS).fill(0);
     setState("connecting");
+    setSoundReady(false);
 
     void client
       .openVoiceSession({
         conversationId,
-        repliesMuted: quiet.current,
+        repliesMuted,
         signal,
         ...(selectedProject && { project: selectedProject }),
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
@@ -481,7 +483,7 @@ export function VoiceOverlay({
           return;
         }
         sessionRef.current = session;
-        session.setRepliesMuted(quiet.current);
+        setSoundReady(true);
         // Before the first captured audio leaves the page: the session resolves in the same turn capture starts, and
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
@@ -507,9 +509,10 @@ export function VoiceOverlay({
   }, [client, endSession]);
 
   const toggleReplies = (): void => {
-    const next = !quiet.current;
-    quiet.current = next;
-    sessionRef.current?.setRepliesMuted(next);
+    const session = sessionRef.current;
+    if (!session) return;
+    const next = !repliesMuted;
+    session.setRepliesMuted(next);
     setRepliesMuted(next);
     quietWindows.set(window, next);
     try {
@@ -771,7 +774,7 @@ export function VoiceOverlay({
               aria-pressed={repliesMuted}
               aria-label={t("voice.quietReplies")}
               title={t("voice.quietReplies")}
-              disabled={!live}
+              disabled={!live || !soundReady}
               onClick={toggleReplies}
             >
               <span className="cc-voice-action-icon" aria-hidden="true">
