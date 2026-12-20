@@ -76,7 +76,7 @@ import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voi
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
-import { additiveVoiceInstruction } from "./voice-steering.ts";
+import { additiveVoiceInstruction, missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -1209,6 +1209,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         (conversationId && options.pendingFor?.(conversationId)) || onset.workQuestionId || isWorkStopRequest(text))) {
         return unfinished();
       }
+      if (!playbackOnly && !projectMode && missingVoiceAdditionTarget(heard)) return unfinished();
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;

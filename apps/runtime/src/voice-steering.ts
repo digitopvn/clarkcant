@@ -18,6 +18,13 @@ export function voiceAddition(text: string): VoiceAddition | undefined {
   return;
 }
 
+/** "To" may be a homophone of "too" or the start of a different target. Neither reading is safe to dispatch. */
+export function missingVoiceAdditionTarget(text: string): boolean {
+  const words = text.normalize().trim().replace(/[.!?…。]+$/u, "").trimEnd();
+  const prefix = words.replace(/\s+(?:to|for|cho)$/iu, "");
+  return prefix !== words && !!voiceAddition(prefix);
+}
+
 export function additiveVoiceInstruction(text: string): string | undefined {
   return voiceAddition(text)?.instruction;
 }

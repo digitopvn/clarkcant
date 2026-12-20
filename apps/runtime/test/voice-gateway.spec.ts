@@ -841,6 +841,25 @@ describe("one spoken turn with selected files", () => {
     return { requests, release };
   }
 
+  it.each(["Add unit tests to.", "Please include unit tests for…", "À thêm unit test cho", "Kiểm tra cả trường hợp biên cho."])(
+    "keeps a spoken addition with a missing target local (%s)", async (text) => {
+      gatewayOptions.speechLocale = () => "en";
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        sayFor(adapter, text);
+        await expect.poll(() => requests.length > 0 || client.received.some((frame) =>
+          !frame.binary && frame.control["type"] === "error" && frame.control["code"] === "VOICE_ANSWER_FAILED")).toBe(true);
+        expect(requests).toEqual([]);
+        expect(adapter.spoken).toEqual([]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
   it.each(["on connect", "while speaking"])("does not fork or steer another voice session's task %s", async (when) => {
     gatewayOptions.speechLocale = () => "en";
     const { client } = await openLookup("initial");
