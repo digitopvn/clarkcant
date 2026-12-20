@@ -315,6 +315,16 @@ describe("reviewing a recorded README draft", () => {
     expect(view(reversible, "vi")).toContain('data-readme-undo="true">Hoàn tác chỉnh sửa trong bản sao riêng</button>');
   });
 
+  it.each([
+    ["en", "Undo was requested for the edit in the separate checkout.", "Check README again", "to see the result."],
+    ["vi", "Đã yêu cầu hoàn tác chỉnh sửa trong bản sao riêng.", "Kiểm tra lại README", "để xem kết quả."],
+  ] as const)("shows the Undo request as a receipt and leaves only a recheck in %s", (locale, receipt, check, result) => {
+    const html = view({ status: "undoing", digest: binding.digest }, locale);
+    expect(html).toContain(`${receipt} ${check} ${result}`);
+    expect(html).toContain(`data-readme-review="undoing" aria-disabled="false">${check}</button>`);
+    expect(html).not.toContain("data-readme-undo");
+  });
+
   it("clears the diff on press and lets the person check an unconfirmed result without resending Undo", () => {
     expect(view({ status: "sending" })).toContain('data-readme-review="sending" aria-disabled="true"');
     for (const review of [
