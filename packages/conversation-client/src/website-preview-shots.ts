@@ -2,7 +2,7 @@ import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
-import type { WebsiteReviews } from "./website-reviews.ts";
+import type { DashboardPair, WebsiteReviews } from "./website-reviews.ts";
 
 export interface WebsitePreviewActions {
   conversationId: string;
@@ -21,6 +21,7 @@ const FILENAMES = {
 };
 export type WebsiteShot = { slot: keyof typeof FILENAMES; preview: WebsitePreviewBinding };
 export interface WebsiteSubmission {
+  dashboardAfter?: WebsiteShot["slot"];
   /** Only the composer keeps the files alive. Each position can recognize its chip, never retrieve the file. */
   files: readonly WeakSet<Blob>[];
   pending: () => boolean;
@@ -28,11 +29,12 @@ export interface WebsiteSubmission {
 }
 
 /** A remounted row may still see the chip list from before addFiles dispatched its first update. */
-function beginSubmission(files: readonly WeakSet<Blob>[]) {
+function beginSubmission(files: readonly WeakSet<Blob>[], source?: DashboardPair) {
   let pending = true;
   const listeners = new Set<() => void>();
   const submitted: WebsiteSubmission = {
     files,
+    ...(source && { dashboardAfter: source.first.slot }),
     pending: () => pending,
     subscribe(listener) {
       if (pending) listeners.add(listener);
@@ -73,36 +75,61 @@ export async function attachWebsiteShots(
   taskId: string, shots: readonly WebsiteShot[], current: () => WebsitePreviewActions, signal: AbortSignal,
   onReadFailure?: (shot: WebsiteShot) => void,
   onSubmit?: (submitted: WebsiteSubmission) => void,
+  source?: DashboardPair,
 ): Promise<File[] | undefined> {
   if (!validWebsiteSelection(shots)) throw new GatewayError(410, "PREVIEW_UNAVAILABLE", "Invalid screenshot selection");
-  const owner = () => {
+  const initial = current();
+  const revision = initial.reviews?.composerRevision();
+  // This one explicit attachment choice never becomes a public retake target.
+  const chosen = source ? [source.first, shots[0]!] : shots;
+  const files: File[] = [];
+  const owner = (queued = false) => {
     signal.throwIfAborted();
     const actions = current();
-    if (shots.some(({ preview }) => actions.conversationId !== preview.conversationId || Date.parse(preview.expiresAt) <= Date.now())) {
+    const ownBatch = queued && actions.chips.length === files.length &&
+      actions.chips.every(({ localImage }, index) => localImage === files[index]);
+    if (source && (shots.length !== 1 || shots[0]!.slot !== "single" ||
+      !actions.reviews || actions.reviews !== initial.reviews || actions.reviews.composerRevision() !== revision ||
+      (!ownBatch && (actions.chips !== initial.chips || actions.chips.length)) || actions.replying ||
+      actions.reviews.forDashboard(taskId, shots[0]!.preview) !== source)) {
+      throw new GatewayError(409, "PREVIEW_CHANGED", "Screenshot selection or draft changed");
+    }
+    if (chosen.some(({ preview }) => actions.conversationId !== preview.conversationId || Date.parse(preview.expiresAt) <= Date.now())) {
       throw new GatewayError(410, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
     }
     return actions;
   };
-  const files: File[] = [];
-  for (const shot of shots) {
+  for (const shot of chosen) {
     const start = owner();
-    if (start.chips.length + shots.length > ATTACHMENT_LIMITS.maxPerMessage) return;
+    if (start.chips.length + chosen.length > ATTACHMENT_LIMITS.maxPerMessage) return;
     try {
       const png = await start.read(taskId, shot.preview, signal);
-      files.push(new File([png], FILENAMES[shot.slot], { type: "image/png" }));
+      const name = source && shot.slot === "single" ? "dashboard.png" : FILENAMES[shot.slot];
+      files.push(new File([png], name, { type: "image/png" }));
     } catch (cause) {
       if (!signal.aborted) onReadFailure?.(shot);
       throw cause;
     }
   }
   const composer = owner();
-  if (composer.chips.length + shots.length > ATTACHMENT_LIMITS.maxPerMessage) return;
-  const batch = onSubmit && beginSubmission(files.map((file) => new WeakSet<Blob>([file])));
+  if (composer.chips.length + chosen.length > ATTACHMENT_LIMITS.maxPerMessage) return;
+  const batch = onSubmit && beginSubmission(files.map((file) => new WeakSet<Blob>([file])), source);
   if (batch) onSubmit?.(batch.submitted);
   try {
-    await composer.addFiles(files);
+    if (!source) await composer.addFiles(files);
+    else await composer.addFiles(files, async (target) => {
+      // The public upload can stall. Re-read the exact approved digest from the host before storing the dashboard.
+      try {
+        const active = owner(true);
+        if (target !== active.conversationId) return false;
+        await active.read(taskId, shots[0]!.preview, signal);
+        return owner(true).conversationId === target;
+      } catch {
+        return false;
+      }
+    });
   } finally {
-    // Once handed off, the upload outlives the submitting row's abort signal.
+    // The composer settles any submitted chips, even if the row was unmounted.
     batch?.settle();
   }
   return files;
