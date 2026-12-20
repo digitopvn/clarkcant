@@ -332,6 +332,12 @@ export function useAppIntentSurfaces({
       // Wait for the last explicit resize before deciding whether dismissal should
       // return to the Orb. An older response cannot release a newer request.
       const request = cancelPendingSettings("window");
+      // Escape may already have sent the old return to the shell. Let it settle
+      // before issuing the next resize, even on hosts that overlap requests.
+      if (returning.current) {
+        await returning.current;
+        if (request !== surfaceRequest.current) throw new Error(t("intents.confirmFailed"));
+      }
       setPendingMode(request);
       const result = type === "fullscreen" || type === "windowed"
         ? await requestFullScreen(type === "fullscreen")
@@ -390,6 +396,8 @@ export function useAppIntentSurfaces({
       // distinct from `goHome`, which leaves it.
       showConversation: () => {
         cancelPendingSettings();
+        // An explicit return to the workspace needs the window that Settings borrowed.
+        setSettingsWindow(undefined);
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
@@ -593,9 +601,17 @@ export function useAppIntentSurfaces({
       // Only the logo is carried out before the node answers. Leaving the start screen for itself leaves nothing behind,
       // so there is nothing to say when the node could not be told.
       const leftConversation = kind === "nav.home" && conversationId !== undefined;
+      // A notification or another navigation can take focus while the gear waits for the node.
+      const surfaceAtClick = surfaceRequest.current;
       void clickAppIntent(kind, {
         ask: () => client.sendAppIntent(request),
-        run: runIntent,
+        run: (decision) => {
+          if (kind === "settings.open" && surfaceAtClick !== surfaceRequest.current) {
+            setIntentNotice(t("intents.settingsSuperseded"));
+            return;
+          }
+          runIntent(decision);
+        },
         onLookupFailed: () => setIntentNotice(t("intents.commandLookupFailed")),
         ...(leftConversation
           ? { onUnrecorded: () => setIntentNotice(t(replying ? "intents.newConversationKeptReplying" : "intents.newConversationKept")) }

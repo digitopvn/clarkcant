@@ -314,6 +314,15 @@ export function VoiceOverlay({
       expandButton.current?.focus({ preventScroll: true });
     }
   }, [nativeCollapsed]);
+  const wasInSettings = useRef(false);
+  useEffect(() => {
+    // The portal replaced the original voice button. Restore focus after the modal's
+    // cleanup, unless another dialog took its place.
+    if (wasInSettings.current && !settingsHost && !document.activeElement?.closest('[aria-modal="true"]')) {
+      expandButton.current?.focus({ preventScroll: true });
+    }
+    wasInSettings.current = !!settingsHost;
+  }, [settingsHost]);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
