@@ -68,6 +68,24 @@ Một lần thử trước đóng với mã 1006 sau 421,071 giây và năm lư�
 - **Bài thử kết thúc với mã lỗi 1.** Giới hạn cục bộ là 300.000 cho tổng bộ đếm, 8.000.000 byte và 95 lượt. Cộng trường tổng cuối mỗi lượt được 302.459. Nhận 6.699.062 byte. Bộ giới hạn dừng ngay sau lượt 72. Đây là giới hạn của chương trình thử, không có bằng chứng Google báo hết hạn mức.
 - Đã chứng minh chuyển kết nối giữa hai lượt và nhớ ngữ cảnh ở cấp dịch vụ. Chưa chứng minh Clark có thể tự khôi phục giữa câu, giữ tác vụ qua mất mạng hay chạy liên tục 8 giờ. Cần thử lại với ngân sách phù hợp và kiểm tra từng phản hồi nghe được, ngắt mạng khi đang sửa lời, theo dõi lệnh trùng và tác vụ bị mất.
 
+## Từ câu nói đến ảnh Multix
+
+Trên `7149a8c4`, micro thử của Chromium phát tệp PCM 16 kHz một lần vào gateway dùng Gemini Live 1. Mỗi lượt bắt đầu ở hội thoại trống. Số giây dưới đây gồm chuẩn bị ứng dụng, nhận dạng và lấy ảnh công khai từ Internet. Đây không phải độ trễ trả lời bằng giọng nói.
+
+| Đầu vào tổng hợp | Thời điểm có hai ảnh công khai | Kết quả |
+| --- | ---: | --- |
+| “Chụp vài ảnh trang web và bảng điều khiển của dự án Multix.” | 24,363 giây | Một tác vụ, hai ảnh đúng sau tải lại |
+| “Take a few screenshots of the Multix website and the dashboard.” | 24,341 giây | Một tác vụ, hai ảnh đúng sau tải lại |
+| “Chụp một vài screenshot của Multix website và Multix dashboard để đưa vào README.” với An đọc tiếng Việt và David đọc các cụm tiếng Anh | 26,576 giây | Một tác vụ, nhận đủ ý về README, cả hai ảnh công khai khớp SHA-256 và điểm ảnh sau tải lại. Chờ duyệt riêng cho dashboard. |
+
+Khi Microsoft An đọc toàn bộ câu pha hai ngôn ngữ, bộ mặc định và [Transcribe Live 1](https://aistudio.google.com/docs/models/gemini-transcribe-live-1) đều nghe sai tên dự án và README, không tạo tác vụ. Với hai giọng ghép, bộ nhận dạng riêng có một lần hiểu đủ, có ảnh sau 25,683 giây nhưng công cụ kiểm thử mất nội dung phản hồi mạng khi đối chiếu. Lần sau mất đầu câu, không tạo tác vụ. Hai lượt thử tiếng Việt ngắn trước đó cũng chưa hoàn thành đối chiếu ảnh của trình duyệt. Tách các lần chưa xác minh được khỏi các lần sai mục tiêu.
+
+Giữ `gemini-live-1` mặc định. [#1035](https://github.com/digitopvn/clarkcant/pull/1035) cho phép chọn `CC_VOICE_RECOGNIZER=gemini-transcribe-live-1` khi cần thử thêm. Tùy chọn này gửi thêm một luồng âm thanh và có thể tăng phí. Chưa có bằng chứng để bật mặc định. [Chi tiết bản nháp và hoàn tác](multix-local-alpha.md) được kiểm tra ở các lượt riêng.
+
+## Kiểm tra lại phiên liên tục
+
+Lượt bổ sung với khoảng cách 66 giây dừng ở lượt 19 sau khoảng 1.254 giây. Có văn bản nhưng không có byte âm thanh. [#1031](https://github.com/digitopvn/clarkcant/pull/1031) xử lý lỗi phát và giữ câu trả lời dạng chữ, không tự chạy lại tác vụ. Chưa đạt mục tiêu phiên dài và chưa đo trên nhóm người thật.
+
 ## Chi phí và giới hạn
 
 Theo [giá Live 1](https://aistudio.google.com/docs/models/gemini-live-1) và [giá 4 Live](https://aistudio.google.com/docs/models/gemini-4-live), giá niêm yết âm thanh vào và ra lần lượt là 3 và 12 USD mỗi triệu token. Tổng token do API báo trong bốn lượt đọc là 1.840 và 10.523. Một số tổng không khớp chi tiết theo loại đầu vào và đầu ra. Không suy ra hóa đơn hoặc tỷ lệ tiết kiệm từ những tổng này. Cần đối chiếu số liệu tính phí, gồm cả phản hồi bị bỏ trên kết nối nghe.
