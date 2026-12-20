@@ -142,6 +142,19 @@ it("requires a local accepted text request from the owner before retrying a dash
   expect(requestRetry({}, "conv_elsewhere")).toBeUndefined();
 });
 
+it("reads the dashboard crop preference only from the local owner's accepted text", () => {
+  const text = "Thử lại ảnh dashboard, bỏ thanh bên.";
+  const accepted = (fields: Partial<MessageRecord>, target: string = conversationId) =>
+    acceptedWebsiteReviewIntent(services.conductor, conversationId, principalId, message(text, fields), target);
+  for (const surface of ["voice", "composer"] as const) {
+    expect(accepted({ surface })).toEqual({ dashboardRetry: true, withoutSidebar: true });
+  }
+  expect(accepted({ authorNodeId: "node_foreign" as never })).toBeUndefined();
+  expect(accepted({ origin: "mcp" })).toBeUndefined();
+  expect(accepted({}, "conv_elsewhere")).toBeUndefined();
+  expect(websiteReviewSchema.safeParse({ ...review, preferWithoutSidebar: true }).success).toBe(false);
+});
+
 it("reports one outcome per dashboard attempt even if the same completion is delivered twice", () => {
   const taskId = services.conductor.newId("task");
   reportDashboardReview(services, taskId, conversationId, "vi");
@@ -192,7 +205,10 @@ it("keeps dashboard retries on both message routes and voice out of the model wi
       expect(chunks.join("")).toContain("Chưa thử lại ảnh dashboard");
     } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
   }
-  for (const text of ["Thử lại ảnh dashboard.", "Retry the dashboard screenshot and share it."]) {
+  for (const text of [
+    "Thử lại ảnh dashboard.", "Retry the dashboard screenshot and share it.",
+    "Thử lại ảnh dashboard, bỏ sidebar.", "Retry the dashboard screenshot without the sidebar.",
+  ]) {
     const answer = await answerSpokenSentence(services, {
       conversationId, text, at: services.conductor.now(), websiteReview: review,
     });

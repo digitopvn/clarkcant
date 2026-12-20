@@ -65,7 +65,7 @@ async function saveReviewed(output, image, signal) {
 }
 
 /** Render only decoded pixels in a separate offline page. Never run review code on the signed-in origin. */
-async function reviewImage(page, artifact, { signal, language }, action, destination) {
+async function reviewImage(page, artifact, { signal, language, preferWithoutSidebar = false }, action, destination) {
   const browser = page.context().browser();
   if (!browser) throw new Error("The review browser is unavailable.");
   if (artifact.width !== 1280 || artifact.height !== 720 || "mask" in artifact) {
@@ -77,6 +77,7 @@ async function reviewImage(page, artifact, { signal, language }, action, destina
     throw new Error("The private image could not be verified.");
   }
   const withoutSidebar = suggestedDashboardCrop(artifact);
+  let suggestOnOpen = action === "share" && preferWithoutSidebar === true;
   let base = original, image = original, crop, rectangles = [], rejected = false;
   while (!signal.aborted && !page.isClosed()) {
     const decision = await reviewFrame(page, {
@@ -84,7 +85,10 @@ async function reviewImage(page, artifact, { signal, language }, action, destina
       width: image.width, height: image.height, digest: image.digest, maskCount: rectangles.length,
       language, action, destination, crop, rejected,
       withoutSidebar: image === original ? withoutSidebar : undefined,
+      preferWithoutSidebar: suggestOnOpen,
     });
+    // Returning to the original after Undo or a rejected edit must respect the owner's choice.
+    suggestOnOpen = false;
     if (signal.aborted || page.isClosed() || decision.type === "cancel" || decision.digest !== image.digest) return;
     if (action && decision.type === action && rectangles.length && !rejected) {
       return { image, maskCount: rectangles.length };
@@ -133,9 +137,9 @@ export async function reviewProtectedCapture(page, artifact, { signal, language,
 }
 
 // The dashboard path has no directory grant. Only the exact revision approved for this destination can leave.
-export async function reviewDashboardCapture(page, artifact, { signal, language, destination }) {
+export async function reviewDashboardCapture(page, artifact, { signal, language, destination, preferWithoutSidebar = false }) {
   if (!destination) return;
-  const reviewed = await reviewImage(page, artifact, { signal, language }, "share", destination);
+  const reviewed = await reviewImage(page, artifact, { signal, language, preferWithoutSidebar }, "share", destination);
   if (!reviewed || signal.aborted) return;
   const { bytes, contentType, digest, width, height } = reviewed.image;
   if (contentType !== "image/png") return;

@@ -2110,6 +2110,8 @@ describe("a spoken website review request", () => {
   it.each([
     "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.",
     "Thử lại ảnh dashboard.",
+    "Thử lại ảnh dashboard, bỏ thanh bên.",
+    "Retry the dashboard screenshot without the sidebar.",
   ])("binds %s to the exact displayed pair", async (text) => {
     const { adapter, client, requests, freeze, answered } = await openReview();
     sayFor(adapter, text);

@@ -259,8 +259,11 @@ it("releases only the final masked PNG after a trusted share for the displayed c
       maskCount: 1, action: "share", destination, language: "en",
     })).toEqual({ type: "cancel" });
 
-    const canceled = reviewDashboardCapture(page, frame, { signal, language: "vi", destination });
+    const canceled = reviewDashboardCapture(page, frame, { signal, language: "vi", destination, preferWithoutSidebar: true });
     await page.getByText(/Ứng dụng có quyền truy cập/).waitFor();
+    expect(await page.locator("#instructions").textContent()).toContain("Chưa xác định được thanh bên");
+    expect(await page.locator("#sidebar, #share, #save").count()).toBe(0);
+    expect(await page.locator("#selection").isVisible()).toBe(false);
     const crop = page.getByRole("button", { name: "Cắt ảnh", exact: true });
     await crop.press("Enter");
     const apply = page.getByRole("button", { name: "Áp dụng cắt ảnh" });

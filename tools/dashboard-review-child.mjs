@@ -38,7 +38,9 @@ async function review(start, destination, signal, cancel, authorize) {
       nodeId, signInUrl, documentUrl, accountSelector, signedOutSelector, captureAllowed: true, signal,
     }, authorize);
     // Keep the terminal in raw mode so cancellation stays local to this review.
-    if (result.ok && !signal.aborted) return await localReview(result.artifact, { signal, language, destination });
+    if (result.ok && !signal.aborted) return await localReview(result.artifact, {
+      signal, language, destination, preferWithoutSidebar: start.preferWithoutSidebar,
+    });
   } finally {
     terminal.off("close", cancel);
     terminal.close();

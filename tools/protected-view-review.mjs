@@ -65,7 +65,7 @@ const panel = `<!doctype html>
 /** One decision on one verified revision, in a dedicated offline page owned by the probe. */
 export async function reviewFrame(page, {
   dataUrl, digest, width, height, maskCount, action, destination, language, crop = undefined, rejected = false,
-  withoutSidebar = undefined,
+  withoutSidebar = undefined, preferWithoutSidebar = false,
 }) {
   const prefix = /^data:image\/(?:png|webp);base64,/.exec(dataUrl);
   if (page.url() !== "about:blank" || !prefix) return { type: "cancel" };
@@ -74,7 +74,7 @@ export async function reviewFrame(page, {
   try {
     await page.setContent(panel);
     return await page.evaluate(showPreview, {
-      dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar,
+      dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar, preferWithoutSidebar,
     });
   } catch {
     if (page.isClosed()) return { type: "cancel" };
@@ -83,7 +83,9 @@ export async function reviewFrame(page, {
   }
 }
 
-async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar }) {
+async function showPreview({
+  dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar, preferWithoutSidebar,
+}) {
   const { document } = globalThis;
   const byId = (id) => document.getElementById(id);
   const preview = byId("preview");
@@ -263,11 +265,14 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     cropButton.onclick = (event) => {
       if (event.isTrusted && !crop && !maskCount && !drag) toggleCrop();
     };
-    sidebarButton.onclick = (event) => {
-      if (!event.isTrusted || !withoutSidebar || crop || maskCount || cropping || pending()) return;
+    function suggestCrop() {
       toggleCrop();
       for (const field of fields) field.value = withoutSidebar[field.id];
       update();
+    }
+    sidebarButton.onclick = (event) => {
+      if (!event.isTrusted || !withoutSidebar || crop || maskCount || cropping || pending()) return;
+      suggestCrop();
       x.focus();
     };
     form.onsubmit = (event) => event.preventDefault();
@@ -296,6 +301,18 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     screen.onresize = screen.onscroll = globalThis.onresize = globalThis.onscroll = document.onvisibilitychange =
       () => drag ? clear() : update();
     document.querySelector("main").hidden = false;
+    if (preferWithoutSidebar && sharing && !crop && !maskCount && !rejected) {
+      if (withoutSidebar) {
+        suggestCrop();
+        byId("instructions").textContent = vi
+          ? "Kiểm tra khung gợi ý bỏ thanh bên. Bạn có thể sửa tọa độ trước khi áp dụng cắt ảnh."
+          : "Check the suggested crop without the sidebar. You can edit the coordinates before applying it.";
+      } else {
+        byId("instructions").textContent = vi
+          ? "Clark đã che nhãn tài khoản. Chưa xác định được thanh bên. Chọn Cắt ảnh để tự chọn vùng cần giữ."
+          : "The account label is covered. The sidebar couldn’t be located. Choose Crop to select the area to keep.";
+      }
+    }
     byId("title").focus();
     update();
     // A second press meant for the previous revision must not release a freshly replaced image.

@@ -31,8 +31,8 @@ export function websiteRetakeTurn(
       if (asked === "clarify" || !parsed.success || principalId !== services.runtime.identity.ownerPrincipalId) return unavailable;
       try {
         const accepted = acceptedWebsiteReviewIntent(conductor, message.conversationId, principalId, message.messageId, parsed.data.conversationId);
-        if (accepted && accepted !== "clarify" && "dashboardRetry" in accepted) {
-          return prepareDashboardRetry(services, parsed.data, en ? "en" : "vi") ?? unavailable;
+        if (accepted && accepted !== "clarify" && "dashboardRetry" in accepted && accepted.withoutSidebar === asked.withoutSidebar) {
+          return prepareDashboardRetry(services, parsed.data, en ? "en" : "vi", accepted.withoutSidebar) ?? unavailable;
         }
       } catch {
         // Missing local state or revoked access must not dispatch a new public capture.

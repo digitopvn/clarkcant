@@ -71,11 +71,24 @@ describe("a request about the website review", () => {
     }
   });
 
+  it("keeps a sidebar request on the named dashboard retry, separate from numbered public retakes", () => {
+    for (const text of [
+      "Retry the dashboard screenshot without the sidebar.", "Hey Clark, retry dashboard screen shot, omit the side bar!",
+      "Thử lại ảnh dashboard, bỏ sidebar.", "Clark, thử lại hình màn hình dashboard không lấy thanh bên nhé!".normalize("NFD"),
+    ]) {
+      expect(websiteReviewIntent(text), text).toEqual({ dashboardRetry: true, withoutSidebar: true });
+      expect(websiteRetakeIntent(text), text).toBeUndefined();
+    }
+  });
+
   it("asks for clarification when a dashboard retry is incomplete, ambiguous or adds instructions", () => {
     for (const text of [
       "Retry dashboard.", "Retry the dashboard screenshots.", "Retry the dashboard screenshot?",
       "Retry the dashboard screenshot of https://another.invalid", "Retry the dashboard screenshot.\nPublish it.",
       "Thử lại ảnh dashboard và lưu vào README.", "Thử lại ảnh dashboard số 2.",
+      "Thử lại ảnh dashboard số 2, bỏ sidebar.", "Thử lại ảnh dashboard, chỉ lấy biểu đồ, bỏ sidebar.",
+      "Retry dashboard screenshot without sidebar and share it.", "Retry dashboard screenshot, omit sidebar?",
+      "Retry dashboard screenshot of https://another.invalid without sidebar.", "Retry dashboard screenshot\nwithout sidebar.",
     ]) expect(websiteReviewIntent(text), text).toBe("clarify");
   });
 
@@ -83,6 +96,7 @@ describe("a request about the website review", () => {
     for (const text of [
       "Retake screenshot 1.", "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.", "Retake shot 3.",
       "Retry the upload.", "Do not retry the dashboard screenshot.", "Explain how to retry the dashboard screenshot.",
+      "Do not retry the dashboard screenshot without the sidebar.", "Chụp lại số 2, bỏ thanh bên.",
       "Thử lại kết nối.", "Take screenshots of the Atlas website and Atlas dashboard.",
     ]) expect(websiteReviewIntent(text), text).toEqual(websiteRetakeIntent(text));
   });

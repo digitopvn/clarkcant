@@ -14,6 +14,7 @@ const start = {
 
 it("shows only the project and exact destination in the owner's language", () => {
   expect(dashboardDestination(start)).toBe("Project Sổ tay\nConversation conv_42 · Task task_24 · Node node_local");
+  expect(dashboardDestination({ ...start, preferWithoutSidebar: true })).toBe(dashboardDestination(start));
   expect(dashboardDestination({ ...start, language: "vi" }))
     .toBe("Dự án Sổ tay\nCuộc trò chuyện conv_42 · Tác vụ task_24 · Máy node_local");
   for (const invalid of [
@@ -21,6 +22,8 @@ it("shows only the project and exact destination in the owner's language", () =>
     { conversationId: "conv_x\ntask_24" }, { nodeId: "node_" }, { taskId: "conv_42" }, { session: "session" },
     { language: "other" }, { type: "allow" }, { expectedAccount: "someone" }, { output: "file" },
     { captureAllowed: true }, { accountSelector: "" }, { documentUrl: "https://example.org/read" },
+    { preferWithoutSidebar: false }, { preferWithoutSidebar: "true" }, { preferWithoutSidebar: { x: 20, y: 20 } },
+    { preferWithoutSidebar: true, crop: { x: 20, y: 20 } }, { preferWithoutSidebar: true, share: true },
   ]) expect(dashboardDestination({ ...start, ...invalid })).toBeUndefined();
 });
 
