@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { captureProtectedDocument } from "../packs/browser-playwright/src/driver.ts";
 import { inspectReviewPng } from "../packs/browser-playwright/src/inspect-captures.ts";
+import { suggestedDashboardCrop } from "../packs/browser-playwright/src/protected-process.ts";
 import { reviewFrame } from "./protected-view-review.mjs";
 
 export async function grantOutputDirectory(directory) {
@@ -75,12 +76,14 @@ async function reviewImage(page, artifact, { signal, language }, action, destina
   if (!original?.ok || original.digest !== artifact.digest || original.sourceDigest !== artifact.digest) {
     throw new Error("The private image could not be verified.");
   }
+  const withoutSidebar = suggestedDashboardCrop(artifact);
   let base = original, image = original, crop, rectangles = [], rejected = false;
   while (!signal.aborted && !page.isClosed()) {
     const decision = await reviewFrame(page, {
       dataUrl: "data:" + image.contentType + ";base64," + Buffer.from(image.bytes).toString("base64"),
       width: image.width, height: image.height, digest: image.digest, maskCount: rectangles.length,
       language, action, destination, crop, rejected,
+      withoutSidebar: image === original ? withoutSidebar : undefined,
     });
     if (signal.aborted || page.isClosed() || decision.type === "cancel" || decision.digest !== image.digest) return;
     if (action && decision.type === action && rectangles.length && !rejected) {

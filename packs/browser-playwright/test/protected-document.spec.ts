@@ -12,7 +12,7 @@ import { reviewDashboardCapture } from "../../../tools/probe-protected-view.mjs"
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import * as pack from "../src/index.ts";
 import { checkedReview } from "../src/dashboard-review.ts";
-import { captureInProcess, checkedFrame, launchProtectedWorker } from "../src/protected-process.ts";
+import { captureInProcess, checkedFrame, launchProtectedWorker, suggestedDashboardCrop } from "../src/protected-process.ts";
 import {
   captureProtectedDocumentWithOperator as capture, type ProtectedDocumentInput,
 } from "../src/protected-document.ts";
@@ -118,6 +118,7 @@ it("does not export the operator harness or begin without a grant and a canonica
   expect(pack).not.toHaveProperty("captureInProcess");
   expect(pack).not.toHaveProperty("launchProtectedWorker");
   expect(pack).not.toHaveProperty("maskProtectedPng");
+  expect(pack).not.toHaveProperty("suggestedDashboardCrop");
   for (const overrides of [
     { captureAllowed: false }, { signal: AbortSignal.abort() }, { expectedAccount: " " },
     { documentUrl: "https://example.org/view" }, { signInUrl: other + "/sign-in" },
@@ -179,6 +180,7 @@ it("keeps the account covered across crop, mask, Undo and the final reviewed REA
   if (!result.ok) throw new Error(result.message);
   const { artifact } = result;
   expect(artifact).toMatchObject({ width: 1280, height: 720 });
+  expect(suggestedDashboardCrop(artifact)).toBeUndefined();
   const capturedRequests = requests.slice();
   expect(artifact.digest).toBe("sha256:" + createHash("sha256").update(artifact.bytes).digest("hex"));
   const browser = await chromium.launch({ chromiumSandbox: true });
@@ -271,6 +273,82 @@ it("keeps the account covered across crop, mask, Undo and the final reviewed REA
   expect(requests).toEqual(capturedRequests);
 });
 
+it("offers an editable crop without the sidebar only for the same masked dashboard frame", async () => {
+  dashboard = () => `<style>
+    body { margin: 0; background: #eee }
+    strong { display: block; padding: 12px; line-height: 40px }
+    nav { position: absolute; top: 80px; width: 224px; height: 560px; background: blue }
+    main { position: absolute; left: 248px; top: 80px; width: 992px; height: 560px; background: white }
+    figure { margin: 40px; height: 320px; background: #369 }
+  </style>${marker}<nav>Tools</nav><main><h1>Weekly report</h1><figure></figure></main>`;
+  const result = await captureInProcess(input({ signInUrl: origin + "/sign-in?operator=test" }), operatorEntry);
+  if (!result.ok) throw new Error(result.message);
+  const { artifact } = result;
+  expect(suggestedDashboardCrop(artifact)).toEqual({ x: 248, y: 80, width: 992, height: 560 });
+  expect(suggestedDashboardCrop({ ...artifact })).toBeUndefined();
+  const capturedRequests = requests.slice();
+  const browser = await chromium.launch({ chromiumSandbox: true });
+  try {
+    const page = await browser.newPage({ offline: true, serviceWorkers: "block", deviceScaleFactor: 1.25 });
+    page.setDefaultTimeout(8_000);
+    const options = { signal: AbortSignal.timeout(30_000), language: "vi", destination: "Local review" };
+    const review = reviewDashboardCapture(page, artifact, options);
+    const suggest = page.getByRole("button", { name: "Bỏ thanh bên", exact: true });
+    const apply = page.getByRole("button", { name: "Áp dụng cắt ảnh" });
+    const fields = () => page.locator("form input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+    await suggest.waitFor();
+    await suggest.evaluate((button) => (button as HTMLButtonElement).click());
+    expect(await fields()).toEqual(["", "", "", ""]);
+    await page.locator("#x").fill("1");
+    expect(await suggest.isDisabled()).toBe(true);
+    await page.locator("#clear").press("Enter");
+    await suggest.press("Enter");
+    expect(await fields()).toEqual(["248", "80", "992", "560"]);
+    expect(await page.locator("#selection").isVisible()).toBe(true);
+    await page.locator("#width").fill("980");
+    await apply.press("Enter");
+    await page.getByText(/980 × 560 px.*x 248, y 80/).waitFor();
+    expect(await page.locator("#save, #share").count()).toBe(0);
+    expect(await suggest.count()).toBe(0);
+    await page.getByRole("button", { name: "Hoàn tác cắt ảnh" }).press("Enter");
+    await page.getByText(/1280 × 720 px/).waitFor();
+    await suggest.press("Enter");
+    await apply.press("Enter");
+    await page.getByText(/992 × 560 px.*x 248, y 80/).waitFor();
+    for (const [field, value] of Object.entries({ x: 100, y: 140, width: 12, height: 10 })) {
+      await page.locator("#" + field).fill(String(value));
+    }
+    await page.locator("#apply").press("Enter");
+    await page.locator("#share:enabled").press("Enter");
+    const released = await review;
+    if (!released) throw new Error("The cropped dashboard was discarded.");
+    expect(released).toMatchObject({ width: 992, height: 560, maskCount: 1 });
+    expect(released.digest).toBe("sha256:" + createHash("sha256").update(released.png, "base64").digest("hex"));
+    const exact = await page.evaluate(async ({ source, output }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 992;
+      canvas.height = 560;
+      const context = canvas.getContext("2d")!;
+      const image = new Image();
+      image.src = "data:image/png;base64," + source;
+      await image.decode();
+      context.drawImage(image, -248, -80);
+      context.fillRect(100, 140, 12, 10);
+      const expected = context.getImageData(0, 0, 992, 560).data;
+      image.src = "data:image/png;base64," + output;
+      await image.decode();
+      context.clearRect(0, 0, 992, 560);
+      context.drawImage(image, 0, 0);
+      return image.naturalWidth === 992 && image.naturalHeight === 560 &&
+        context.getImageData(0, 0, 992, 560).data.every((value, index) => value === expected[index]);
+    }, { source: Buffer.from(artifact.bytes).toString("base64"), output: released.png });
+    expect(exact).toBe(true);
+    expect(requests).toEqual(capturedRequests);
+  } finally {
+    await browser.close();
+  }
+});
+
 it("sends only a one-shot handback request and a bounded verified frame across the child channel", async () => {
   const { signal, handback: _handback, captureAllowed: _grant, ...scope } = input({ signInUrl: origin + "/sign-in?operator=test" });
   const start = { type: "start" as const, scope, session: randomUUID() };
@@ -301,6 +379,13 @@ it("sends only a one-shot handback request and a bounded verified frame across t
     expect(JSON.stringify(messages).includes(secret)).toBe(false);
   }
   expect(checkedFrame(frame, start, permit, since)?.width).toBe(1280);
+  const rectangle = { x: 240, y: 80, width: 1040, height: 640 };
+  const hint = { rectangle, sourceDigest: frame.digest };
+  for (const withoutSidebar of [
+    null, { ...hint, sourceDigest: "sha256:" + "0".repeat(64) }, { ...hint, label: name },
+    ...[{ x: -1 }, { x: 1.25 }, { y: 81 }, { width: 1041 }, { height: 1 }, { x: 0, width: 1280 }, { extra: true }]
+      .map((changed) => ({ ...hint, rectangle: { ...rectangle, ...changed } })),
+  ]) expect(checkedFrame({ ...frame, withoutSidebar }, start, permit, since)).toBeUndefined();
   for (const changed of [
     { session: randomUUID() }, { permit: randomUUID() }, { capturedAt: new Date(since - 1000).toISOString() },
     { digest: "sha256:" + "0".repeat(64) }, { png: String(frame.png).slice(4) }, { request: {} },

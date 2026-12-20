@@ -2,11 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { protectedInputsSafe, type BrowserCaptureArtifact, type BrowserCaptureResult } from "./capture.ts";
+import { protectedInputsSafe, type BrowserCaptureArtifact } from "./capture.ts";
+import { dashboardContentBounds } from "./content-frame.ts";
 import { BrowserDriver } from "./driver.ts";
 import { managedProfileDescriptor } from "./index.ts";
 import { maskProtectedPng } from "./inspect-captures.ts";
-import { approved, protectedPage, refused, type ProtectedDocumentInput } from "./protected-process.ts";
+import { approved, protectedPage, refused, type ProtectedCaptureResult, type ProtectedDocumentInput } from "./protected-process.ts";
 
 export type { ProtectedDocumentInput } from "./protected-process.ts";
 
@@ -241,10 +242,10 @@ type Operator = (page: Page) => Promise<void>;
 export async function captureProtectedDocumentWithOperator(
   request: ProtectedDocumentInput & { sessionId?: string },
   operator?: Operator,
-): Promise<BrowserCaptureResult> {
+): Promise<ProtectedCaptureResult> {
   const input = { ...request };
   let browser: Browser | undefined;
-  let result = refused();
+  let result: ProtectedCaptureResult = refused();
   try {
     const urls = approved(input);
     if (!urls || input.captureAllowed !== true || input.signal.aborted || typeof input.handback !== "function") return refused();
@@ -296,7 +297,7 @@ export async function captureProtectedDocumentWithOperator(
       const account = await watchAccount(page, session, input, login);
       if (!account) return refused();
       const allowed = () => !signal.aborted && request.captureAllowed === true;
-      const { observation } = await driver.observe();
+      const { observation, captureRegions } = await driver.observe();
       if (!allowed() || !await account.current(false)) return refused();
       const capture = await driver.captureArtifact({
         targetId: target.targetId, observationId: observation.observationId, leaseEpoch: observation.leaseEpoch,
@@ -309,7 +310,14 @@ export async function captureProtectedDocumentWithOperator(
       // work and release only the verified masked frame, never the original or the mask coordinates.
       if (!artifact || !allowed() || !await gate.refresh()) return refused();
       const fresh = await watchAccount(page, session, input, login);
-      if (allowed() && isDeepStrictEqual(account.region, fresh?.region)) result = { ok: true, artifact };
+      if (allowed() && isDeepStrictEqual(account.region, fresh?.region)) {
+        // The reviewed 1280 × 720 viewport has one image pixel per observed CSS pixel.
+        // The final server read verifies the account only. Never use its layout for this frame.
+        const { observationId, zoom, viewport } = artifact.provenance;
+        const withoutSidebar = observationId === observation.observationId && zoom === 1 && viewport.scale === 1
+          ? dashboardContentBounds(captureRegions) : undefined;
+        result = { ok: true, artifact, ...(withoutSidebar && { withoutSidebar }) };
+      }
     } finally {
       await driver.close();
     }
