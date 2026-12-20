@@ -13,10 +13,10 @@ import {
 import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId, planReadmeImages } from "@clarkcant/project-work";
 import { effectsForTask, getProject, getTask, oneRow, parseJson } from "@clarkcant/storage";
 
-import { attachmentRefsForMessage, readAttachmentBytes, resolveAttachmentRefs } from "./attachments.ts";
+import { attachmentBytesMatch, readAttachmentBytes } from "./attachments.ts";
 import { ownerHostText } from "./host-text.ts";
 import { currentReadmeSource, ownedReadmeSourcePath } from "./readme-images-task.ts";
-import { readmeRequest } from "./readme-images-tool.ts";
+import { currentReadmeSelection, readmeRequest } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -40,7 +40,7 @@ export function recordedDraft(deps: TaskServiceDeps, ownerPrincipalId: string, t
     version: 1, conversationId, runId: run.runId, taskRevision: run.taskRevision, digest,
   });
   if (!binding.success) return;
-  return { task, request, run, binding: binding.data, endedAt, effect };
+  return { task, request, refs: selection.refs, run, binding: binding.data, endedAt, effect };
 }
 
 export function verifiedReadmeRun(
@@ -151,11 +151,10 @@ export async function reviewReadmeDraft(
     if (!draft) return unavailable;
     const pending = previousUndo(services, taskId, binding);
     if (pending && pending.status !== "unavailable") return pending;
-    const { request, run, repoPath } = draft;
+    const { request, refs, run, repoPath } = draft;
     // The checkout can still be inspected when the original branch has moved or the owner has local edits.
-    // Do not spend the one reversal on a known-ineligible source.
     const checkpoint = readReadmeRecovery(runtime.db, taskId);
-    const [result, eligible] = await Promise.all([
+    const [result, sourceReady] = await Promise.all([
       checkReadmeDiff(run, {
         taskId, runId: binding.runId, taskRevision: binding.taskRevision,
         repoPath, worktreesDir: join(runtime.dataDir, "worktrees"),
@@ -163,8 +162,20 @@ export async function reviewReadmeDraft(
       !pending && checkpoint?.effectId === draft.effect.effectId &&
         currentReadmeSource(host, draft.task, request, AbortSignal.timeout(10_000)).then(() => true, () => false),
     ]);
-    if (result.status === "unavailable") return unavailable;
-    if (readableDraft(services, taskId, binding)?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
+    if (result.status === "unavailable" || result.recorded.digest !== binding.digest) return unavailable;
+    const sameDraft = () => {
+      const current = readableDraft(services, taskId, binding);
+      return current?.repoPath === repoPath && isDeepStrictEqual(current.request, request) && isDeepStrictEqual(current.refs, refs);
+    };
+    if (!sameDraft()) return unavailable;
+    // Git can outlast the source lookup. Check the original bytes last, then recheck the
+    // binding and grants before offering the single Undo, even if the checkout still matches.
+    const hasImages = () => currentReadmeSelection(conductor, binding.conversationId, runtime.identity.ownerPrincipalId, refs);
+    let eligible = false;
+    if (result.status === "current" && sourceReady && hasImages()) {
+      eligible = await attachmentBytesMatch(runtime.dataDir, refs, AbortSignal.timeout(10_000));
+      if (!sameDraft()) return unavailable;
+    }
     const settled = previousUndo(services, taskId, binding);
     if (settled && settled.status !== "unavailable") return settled;
     if (result.status === "stale") {
@@ -173,7 +184,7 @@ export async function reviewReadmeDraft(
         ...(includeGitObservation && !settled ? { gitObservation: draftObservation(draft) } : {}) };
     }
     if (result.files.length !== request.count + 1) return unavailable;
-    const recovery = eligible && !settled ? readReadmeRecovery(runtime.db, taskId) : undefined;
+    const recovery = eligible && !settled && hasImages() ? readReadmeRecovery(runtime.db, taskId) : undefined;
     return readmeReviewResponseSchema.parse({
       status: "current", digest: binding.digest, baseSha: request.head,
       ...(recovery && isDeepStrictEqual(recovery, checkpoint) ? { undoAvailable: true } : {}),
@@ -202,9 +213,8 @@ export async function previewReadmeDraft(
     const checkpoint = readReadmeRecovery(db, taskId);
     if (!draft || !checkpoint || checkpoint.effectId !== draft.effect.effectId) return unavailable;
 
-    const refs = attachmentRefsForMessage({ db, conversationId, messageId: draft.request.messageId });
-    const live = resolveAttachmentRefs({ db, principalId, conversationId, ids: refs.map((ref) => ref.attachmentId) });
-    if (!live.ok || !isDeepStrictEqual(live.refs, refs) || refs.length !== draft.request.count) return unavailable;
+    const { refs } = draft;
+    if (!currentReadmeSelection(services.conductor, conversationId, principalId, refs)) return unavailable;
     // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
     // even if the original repository has since moved to another branch.
     const sources = [];
@@ -244,7 +254,8 @@ export async function undoReadmeDraft(
     const prior = previousUndo(services, taskId, binding);
     if (prior) return prior;
     const draft = recordedDraft(conductor, ownerPrincipalId, taskId, binding.conversationId);
-    if (!draft || !isDeepStrictEqual(draft.binding, binding) || !draft.task.resources) return unavailable;
+    if (!draft || !isDeepStrictEqual(draft.binding, binding) || !draft.task.resources ||
+      !currentReadmeSelection(conductor, binding.conversationId, ownerPrincipalId, draft.refs)) return unavailable;
     const project = getProject(conductor.db, draft.request.projectId);
     if (!project) return unavailable;
     const id = readmeUndoId(taskId);

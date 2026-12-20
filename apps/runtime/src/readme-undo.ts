@@ -10,6 +10,7 @@ import { attachmentBytesMatch } from "./attachments.ts";
 import {
   changeReadmeDraft, currentReadmeSource, hasDraftGrant, ownedReadmeSourcePath, type DraftGrant, type ImageDraftHost,
 } from "./readme-images-task.ts";
+import { currentReadmeSelection } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
 import { readmeUndoId, recordedDraft } from "./readme-review.ts";
 import { readSelectedImages } from "./selected-images.ts";
@@ -33,7 +34,8 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
     if (read.kind !== "execute") return;
     const repoPath = ownedReadmeSourcePath(host, draft.task, draft.request, "write");
     const checkpoint = readReadmeRecovery(deps.db, taskId);
-    if (!checkpoint || checkpoint.effectId !== draft.effect.effectId) return;
+    if (!checkpoint || checkpoint.effectId !== draft.effect.effectId ||
+      !currentReadmeSelection(deps, conversationId, principalId, draft.refs)) return;
     return { draft, repoPath, checkpoint };
   };
   const original = validate();
