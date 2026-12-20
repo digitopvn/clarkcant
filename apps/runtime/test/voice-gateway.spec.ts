@@ -2894,6 +2894,38 @@ describe("a spoken sentence the agent answers", () => {
       }
     }
 
+    it.each(["final", "mute", "cold"] as const)("only prepares an empty reply connection after provisional words (%s)", async (mode) => {
+      const mic = new FakeAdapter();
+      const candidate = new Reader();
+      let reads = 0;
+      const client = await opened({
+        ...(mode === "cold" ? {} : { prepareReply: true }),
+        createReader: () => { reads++; return candidate; },
+        answer: async () => ({ reply: REPLY, recordedMessages: 1 }),
+      }, mic);
+      try {
+        mic.activity({ kind: "start", sample: 0 });
+        expect(reads).toBe(0);
+        mic.emitTranscript("Explain", "user", false);
+        mic.emitTranscript(" recursion", "user", false);
+        expect(reads).toBe(mode === "cold" ? 0 : 1);
+        expect(candidate.spoken).toEqual([]);
+        if (mode === "mute") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => candidate.disconnected).toBe(1);
+          expect(candidate.spoken).toEqual([]);
+          return;
+        }
+        mic.emitTranscript("", "user", true);
+        await expect.poll(() => candidate.spoken).toEqual([REPLY]);
+        expect(reads).toBe(1);
+        expect(candidate.connected).toBe(1);
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
     async function queueReply(path: "shared" | "isolated", delayMs = 0) {
       const mic = new FakeAdapter();
       const progress = path === "isolated" ? new Reader() : mic;

@@ -1,6 +1,7 @@
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 
 type ReadingOutcome = "completed" | "failed" | "interrupted";
+const PREPARATION_MS = 5_000;
 
 /**
  * One approved text per connection. The microphone connection has no reliable
@@ -14,7 +15,13 @@ export function createReplyReader(options: {
   play: (pcm: Uint8Array) => void;
   settled: (outcome: ReadingOutcome) => void;
 }) {
-  type Reading = { adapter: VoiceProviderAdapter; timer: NodeJS.Timeout };
+  type Reading = {
+    adapter: VoiceProviderAdapter;
+    timer: NodeJS.Timeout;
+    expiresAt: number;
+    text: string | undefined;
+    claim: (text: string) => void;
+  };
   let active: Reading | undefined;
   function stop() {
     const reading = active;
@@ -24,15 +31,33 @@ export function createReplyReader(options: {
     return reading.adapter.disconnect().catch(() => undefined);
   }
 
-  function read(text: string) {
+  function open(text?: string) {
     const adapter = options.create();
-    const reading: Reading = { adapter, timer: setTimeout(() => finish("failed"), options.timeoutMs) };
+    const timeout = () => finish("failed");
+    const reading: Reading = {
+      adapter, text,
+      expiresAt: performance.now() + PREPARATION_MS,
+      timer: setTimeout(timeout, text === undefined ? PREPARATION_MS : options.timeoutMs),
+      claim(approved) {
+        reading.text = approved;
+        clearTimeout(reading.timer);
+        reading.timer = setTimeout(timeout, options.timeoutMs);
+        submit();
+      },
+    };
     active = reading;
+    let ready = false;
     let submitted = false;
     function finish(outcome: ReadingOutcome) {
       if (active !== reading) return;
       void stop();
-      options.settled(outcome);
+      if (reading.text !== undefined) options.settled(outcome);
+    }
+    function submit() {
+      if (active !== reading || !ready || submitted || reading.text === undefined) return;
+      if (adapter.pendingOutput) return finish("failed");
+      submitted = true;
+      adapter.speak(reading.text);
     }
     adapter.onStateChange((state) => {
       if (state === "ended" || state === "failed" || state === "reconnecting") finish("failed");
@@ -40,16 +65,38 @@ export function createReplyReader(options: {
     });
     adapter.onPlaybackInterrupted?.(() => finish("interrupted"));
     adapter.onAudio((pcm) => {
-      if (active !== reading || !submitted || adapter.pendingOutput !== "speech") return;
+      if (active !== reading) return;
+      // Unsolicited audio means this connection cannot isolate a future reply.
+      if (!submitted) return finish("failed");
+      if (adapter.pendingOutput !== "speech") return;
       reading.timer.refresh();
       options.play(pcm);
     });
     void adapter.connect({ sessionId: options.sessionId, tokenProvider: options.tokenProvider }).then(() => {
-      if (active !== reading) return;
-      if (adapter.pendingOutput) return finish("failed");
-      submitted = true;
-      adapter.speak(text);
+      ready = true;
+      submit();
     }).catch(() => finish("failed"));
   }
-  return { read, stop, busy: () => active !== undefined };
+
+  function prepare() {
+    if (active) return;
+    try {
+      open();
+    } catch {
+      void stop();
+    }
+  }
+  const busy = () => active?.text !== undefined;
+  function discardPreparation() {
+    if (!busy()) return stop();
+    return undefined;
+  }
+  function read(text: string) {
+    if (busy()) return;
+    // A delayed timer must not extend the lifetime of an unused connection.
+    if (active && performance.now() >= active.expiresAt) void stop();
+    if (active) active.claim(text);
+    else open(text);
+  }
+  return { prepare, discardPreparation, read, stop, busy };
 }
