@@ -215,3 +215,75 @@ test("a microphone session carries audio both ways and records the transcript", 
   });
   await page.screenshot({ path: join(EVIDENCE, "voice-03-recorded-after-reload.png"), fullPage: true });
 });
+
+test("quiet replies keep the microphone and transcript live across an explicit reopen", async ({ page }) => {
+  await openApp(page);
+  const open = page.locator('[data-voice-open="true"]');
+  const voice = page.locator("[data-voice-state]");
+  const mic = voice.locator("[data-voice-mute]");
+  const sound = voice.locator("[data-voice-reply-sound]");
+  const end = voice.locator("[data-voice-end]");
+  let sessions = 0;
+  let closed = 0;
+  let outputFrames = 0;
+  let drained = 0;
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/voice") return;
+    sessions += 1;
+    socket.on("close", () => { closed += 1; });
+    if (sessions !== 2) return;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") outputFrames += 1;
+    });
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("playback-drained")) return;
+      const report = JSON.parse(payload);
+      if (report.type === "playback-drained" && report.version === 1) drained = report.through;
+    });
+  });
+
+  await open.click();
+  await expect(mic).toBeEnabled({ timeout: 15_000 });
+  await mic.press("Space");
+  await expect(mic).toHaveAttribute("data-muted", "true");
+  await expect(sound).toBeVisible();
+  await expect(sound).toHaveRole("button");
+  await expect(sound).toHaveAccessibleName(/\S/);
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await sound.press("Enter");
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(mic).toHaveAttribute("data-muted", "true");
+  await end.click();
+  await expect(voice).toBeHidden();
+  await expect.poll(() => closed).toBe(1);
+  expect(sessions).toBe(1);
+
+  // Start quiet from the first frame, without racing a keypress against the fixture's short tone.
+  await open.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(mic).toHaveAttribute("data-muted", "false");
+  await expect(voice.locator("[data-voice-transcript]")).toContainText(FIXTURE_SPOKEN, { timeout: 20_000 });
+  const answer = voice.locator("[data-voice-transcript-agent]");
+  await expect(answer).toContainText(AGENT_REPLY, { timeout: 20_000 });
+  await expect(answer).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(answer).toBeInViewport();
+  for (const control of [mic, sound, end, voice.locator("[data-voice-type-instead]")]) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await page.screenshot({ path: join(EVIDENCE, "voice-quiet-replies.png") });
+  await expect.poll(() => outputFrames > 1 && drained === outputFrames).toBe(true);
+  await expect(voice).toHaveAttribute("data-voice-audio-frames", "0");
+
+  // Only newly arriving frames can play after sound returns. Both controls use the same live socket.
+  const quietThrough = drained;
+  await sound.press("Space");
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(mic).toHaveAttribute("data-muted", "false");
+  await expect(voice).toHaveAttribute("data-voice-audio-frames", /^[1-9]\d*$/, { timeout: 20_000 });
+  const scheduled = Number(await voice.getAttribute("data-voice-audio-frames"));
+  expect(scheduled).toBeLessThanOrEqual(outputFrames - quietThrough);
+  expect(sessions).toBe(2);
+  await end.click();
+  await expect.poll(() => closed).toBe(2);
+});

@@ -145,6 +145,8 @@ export interface VoiceProject {
 }
 
 export interface StartVoiceSessionOptions {
+  /** Suppress output before even the first audio frame can arrive. */
+  repliesMuted?: boolean;
   /** The node's base URL, as the client already uses it for HTTP. */
   nodeBaseUrl: string;
   token: string;
@@ -180,6 +182,8 @@ export interface VoiceSession {
   /** Whether the transcript of this session will be stored by the node. */
   readonly willRecord: boolean;
   setMuted(muted: boolean): void;
+  /** Silence local playback only. The microphone, transcript and turn remain live. */
+  setRepliesMuted(muted: boolean): void;
   /** Toggle one candidate in selection order. A false result leaves the selection unchanged. */
   pickAttachment?(attachmentId: string, eventTime?: number): boolean;
   /**
@@ -262,6 +266,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
   let state: VoiceState = "connecting";
   let muted = false;
+  let repliesMuted = options.repliesMuted === true;
   let closed = false;
 
   const setState = (next: VoiceState): void => {
@@ -326,6 +331,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     nextPlaybackAt = 0;
   };
 
+  const reportDrained = (): void => {
+    if (!closed && reportPlayback && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "playback-drained", version: VOICE_PLAYBACK_VERSION, through: receivedThrough }));
+    }
+  };
+
   const play = (pcm: Int16Array): void => {
     const buffer = context.createBuffer(1, pcm.length, OUTPUT_SAMPLE_RATE_HZ);
     const channel = buffer.getChannelData(0);
@@ -342,10 +353,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     playing.add(source);
     source.onended = () => {
       // A stopped source can finish after another reply has started. Only the live queue can drain.
-      if (!playing.delete(source) || playing.size || decoding || closed || !reportPlayback) return;
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "playback-drained", version: VOICE_PLAYBACK_VERSION, through: receivedThrough }));
-      }
+      if (playing.delete(source) && !playing.size && !decoding) reportDrained();
     };
     framesReceived += 1;
     events.onAudioFrame?.(framesReceived);
@@ -449,6 +457,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         if (captureStarted && !capturing) return;
         const generation = playbackGeneration;
         receivedThrough += 1;
+        if (repliesMuted) {
+          reportDrained();
+          return;
+        }
         decoding += 1;
         void audioFrom(event.data).then((pcm) => {
           if (generation !== playbackGeneration) return;
@@ -783,6 +795,13 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       if (selected) picks.ids.add(attachmentId);
       else picks.ids.delete(attachmentId);
       return true;
+    },
+    setRepliesMuted(next: boolean): void {
+      if (closed || repliesMuted === next) return;
+      repliesMuted = next;
+      if (!next || (!playing.size && !decoding)) return;
+      stopPlayback();
+      reportDrained();
     },
     setMuted(next: boolean): void {
       if (photoEdit) {

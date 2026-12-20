@@ -76,7 +76,7 @@ export const VOICE_CSS = `
 .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-wave { height: 22px; width: 100%; }
 .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-controls {
   padding: 0 var(--cc-space-sm) var(--cc-space-sm); gap: var(--cc-space-md);
-  /* Icon buttons are narrower than labelled ones, and the row still has to hold three of them. */
+  /* Keep every control on the bar when labels collapse. */
   flex-wrap: nowrap;
 }
 /* Move the waveform next to the mic state to leave room for the final reply in the same bar. */
@@ -194,6 +194,18 @@ export const VOICE_CSS = `
   border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-pill);
   background: var(--cc-elevated); color: var(--cc-text); font-size: 18px;
   transition: border-color var(--cc-motion-micro) var(--cc-motion-easing), color var(--cc-motion-micro) var(--cc-motion-easing);
+}
+.cc-voice [data-voice-reply-sound][aria-pressed="true"] .cc-voice-action-icon {
+  color: var(--cc-accent); border-color: currentColor; background: color-mix(in oklab, var(--cc-accent) 10%, transparent);
+}
+@media (max-width: 540px) {
+  .cc-voice-scrim .cc-voice .cc-voice-controls:has([data-voice-reply-sound]) {
+    padding-inline: var(--cc-space-xs); gap: var(--cc-space-xs);
+  }
+  .cc-voice-controls:has([data-voice-reply-sound]) .cc-voice-action {
+    flex: 1 1 0; padding-inline: 0; min-width: 0; overflow-wrap: anywhere;
+  }
+  .cc-voice-controls:has([data-voice-reply-sound]) .cc-voice-action-icon { width: 44px; height: 44px; }
 }
 .cc-voice-action:hover:not(:disabled) .cc-voice-action-icon { border-color: var(--cc-accent); }
 .cc-voice-action:disabled { cursor: default; opacity: 0.5; }
