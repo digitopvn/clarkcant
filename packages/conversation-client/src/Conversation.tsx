@@ -398,6 +398,7 @@ export function Conversation({
     requestMode: desktop.ask,
     currentMode: desktop.currentMode,
     windowMode: desktop.mode,
+    fullScreen: desktop.fullScreen,
     t: localeState.t,
     client,
     conversationId,

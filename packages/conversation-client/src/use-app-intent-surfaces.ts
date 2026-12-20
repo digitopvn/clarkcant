@@ -111,6 +111,7 @@ export interface AppIntentSurfacesDeps {
   requestMode: (action: WindowModeAction) => Promise<WindowModeAnswer>;
   currentMode: RefObject<WindowMode | undefined>;
   windowMode: WindowMode | undefined;
+  fullScreen: boolean;
   /**
    * The translator, passed rather than read via `useT()`: this hook runs in `Conversation`'s own
    * body, before its `<LocaleProvider>` mounts.
@@ -185,6 +186,7 @@ export function useAppIntentSurfaces({
   requestMode,
   currentMode,
   windowMode,
+  fullScreen,
   client,
   conversationId,
   replying = false,
@@ -207,8 +209,8 @@ export function useAppIntentSurfaces({
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
-  const [settingsWindow, setSettingsWindow] = useState<"opening" | "orb" | "compact" | "closing">();
-  const expanding = useRef<Promise<WindowModeAnswer>>(undefined);
+  const [settingsWindow, setSettingsWindow] = useState<"opening" | "orb" | "compact" | "keep" | "closing">();
+  const expanding = useRef<{ origin: "orb" | "compact"; result: Promise<WindowModeAnswer> }>(undefined);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [themeGalleryRequest, setThemeGalleryRequest] = useState(0);
   const [widgetLibrary, setWidgetLibrary] = useState<WidgetLibraryState>(CLOSED_LIBRARY);
@@ -226,14 +228,22 @@ export function useAppIntentSurfaces({
   const [liveRefresh, setLiveRefresh] = useState(0);
   const bumpLiveRefresh = useCallback(() => setLiveRefresh((count) => count + 1), []);
 
-  // Settings and the inbox are both modals, and modals do not nest: opening one closes the other.
+  // A resize can outlive the request for Settings. Only the latest surface may take focus.
+  const cancelPendingSettings = useCallback(() => {
+    if (!expanding.current) return;
+    expanding.current = undefined;
+    setSettingsWindow(undefined);
+  }, []);
+
   const openSettings = useCallback(async (tab?: SettingsTab): Promise<void> => {
-    const origin = currentMode.current;
+    const origin = expanding.current?.origin ?? currentMode.current;
     if (origin === "orb" || origin === "compact") {
       setSettingsWindow("opening");
-      // A second utterance can arrive while the desktop is still resizing.
-      expanding.current ??= requestMode({ type: "expand" });
-      const result = await expanding.current;
+      // Further tab requests share the resize, but only the newest one may select a tab.
+      const opening = { origin, result: expanding.current?.result ?? requestMode({ type: "expand" }) } as const;
+      expanding.current = opening;
+      const result = await opening.result;
+      if (expanding.current !== opening) throw new Error(t("intents.settingsSuperseded"));
       expanding.current = undefined;
       if (!result.ok || result.mode !== "normal" || currentMode.current !== "normal") {
         setSettingsWindow(undefined);
@@ -249,25 +259,29 @@ export function useAppIntentSurfaces({
   // Settings can hand off to the library or inbox. Leave that surface usable until it too closes.
   const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen;
   useLayoutEffect(() => {
-    if (settingsWindow !== "orb" && settingsWindow !== "compact") return;
-    if (windowMode !== "normal") {
+    if (!settingsWindow || settingsWindow === "opening" || settingsWindow === "closing") return;
+    if (windowMode === "orb" || windowMode === "compact") {
       // A newer host action owns the window. Never bring back a hidden modal on the next restore.
-      if (windowMode === "orb" || windowMode === "compact") setUiCheckOpen(false);
+      setUiCheckOpen(false);
       setSettingsWindow(undefined);
+    } else if (settingsWindow === "keep" || fullScreen || windowMode === "expanded") {
+      // Full screen is independent of the named mode. Keep the controls in the dialog until dismissal.
+      setSettingsWindow(panelOpen ? "keep" : undefined);
     } else if (!panelOpen) {
       setSettingsWindow("closing");
       void requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" })
         .then(() => setSettingsWindow(undefined));
     }
-  }, [panelOpen, requestMode, settingsWindow, windowMode]);
+  }, [fullScreen, panelOpen, requestMode, settingsWindow, windowMode]);
 
-  const openWidgetLibrary = useCallback((mode: "browse" | "develop"): void => {
+  const openWidgetLibrary = useCallback((mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): void => {
     // Modals do not nest (see openSettings/openInbox below and WidgetLibrarySurface's own note on the same rule):
     // the library is a `role="dialog" aria-modal="true"` surface itself, so it closes the inbox rather than
     // stacking a second dialog with its own Escape and Tab trap over the first.
+    cancelPendingSettings();
     setInboxOpen(false);
-    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode }));
-  }, []);
+    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }));
+  }, [cancelPendingSettings]);
 
   /**
    * Everything an intent can reach.
@@ -309,18 +323,23 @@ export function useAppIntentSurfaces({
         return result.readBack;
       },
       openInbox: (target?: string) => {
+        cancelPendingSettings();
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         // Only a notification's own target is kept; any other opening starts at the top of the list, as before.
         setInboxTarget(target);
         setInboxOpen(true);
       },
-      goHome: restartSession,
+      goHome: () => {
+        cancelPendingSettings();
+        restartSession();
+      },
       openFilePicker: () => attachmentInput.current?.click(),
       endVoice: () => setVoiceOpen(false),
       // Closes whatever is on top of the conversation, without touching the conversation itself —
       // distinct from `goHome`, which leaves it.
       showConversation: () => {
+        cancelPendingSettings();
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
@@ -340,14 +359,7 @@ export function useAppIntentSurfaces({
           throw new Error(modelSwitchFailure(t, cause), { cause });
         }
       },
-      openWidgetLibrary: (mode: "browse" | "develop", target?: { definitionId?: string; family?: string }) => {
-        // Same rule as the imperative `openWidgetLibrary` above, for the path a click, a typed command or voice
-        // reaches this through instead: opening the library while the inbox is open would stack two modals.
-        setInboxOpen(false);
-        setWidgetLibrary((current) =>
-          applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }),
-        );
-      },
+      openWidgetLibrary,
       ...(openVoice === undefined ? {} : { openVoice }),
       ...(stopTurn === undefined ? {} : { stopTurn }),
       ...(askAboutLatestNotice === undefined ? {} : { askAboutLatestNotice }),
@@ -389,6 +401,8 @@ export function useAppIntentSurfaces({
         : {}),
     };
   }, [
+    cancelPendingSettings,
+    openWidgetLibrary,
     openSettings,
     requestMode,
     attachmentInput,

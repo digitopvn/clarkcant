@@ -38,7 +38,7 @@ function token(): string {
   return parsed.localToken;
 }
 
-type BridgeShape = "current" | "older" | "refusing" | "refuse-expand";
+type BridgeShape = "current" | "older" | "refusing" | "refuse-expand" | "delayed-expand";
 
 /**
  * A stand-in for the preload bridge, installed before the client loads.
@@ -57,6 +57,11 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
         calls.push(["setCompactMode", action]);
         const compact = (action as { type: string }).type === "enter-compact";
         if (kind === "refuse-expand" && !compact) return { ok: false, refused: "cannot expand this window" };
+        if (kind === "delayed-expand" && !compact) {
+          await new Promise<void>((resolve) => { scope.__releaseExpand = resolve; });
+          // publishWindowMode sends the settled state before answering the renderer.
+          (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode: "normal", fullScreen: false, minimized: false });
+        }
         return {
           ok: true, mode: compact ? "compact" : "normal", alwaysOnTop: false,
           bounds: { x: 0, y: 0, width: compact ? 68 : 1100, height: compact ? 56 : 760 },
@@ -64,6 +69,10 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
       },
     };
     if (kind !== "older") {
+      bridge.onNotificationClicked = (callback: () => void) => {
+        scope.__notificationClicked = callback;
+        return () => { scope.__notificationClicked = undefined; };
+      };
       bridge.setWindowMode = async (mode: string) => {
         calls.push(["setWindowMode", mode]);
         if (kind === "refusing") return { ok: false, refused: "the Orb is unavailable" };
@@ -104,11 +113,11 @@ async function windowCalls(page: Page): Promise<unknown[]> {
   return await page.evaluate(() => (window as unknown as { __windowCalls: unknown[] }).__windowCalls);
 }
 
-async function pushMode(page: Page, mode: "compact" | "orb" | "normal"): Promise<void> {
-  await page.evaluate((next) => {
+async function pushMode(page: Page, mode: "compact" | "orb" | "normal", fullScreen = false): Promise<void> {
+  await page.evaluate((state) => {
     const push = (window as unknown as { __pushWindowState: (payload: unknown) => void }).__pushWindowState;
-    push({ ok: true, fullScreen: false, minimized: false, mode: next });
-  }, mode);
+    push({ ok: true, minimized: false, ...state });
+  }, { mode, fullScreen });
 }
 
 const minimize = (page: Page) => page.locator('[data-desktop-minimize="true"]');
@@ -223,6 +232,70 @@ test("the silent Orb opens Settings by keyboard and returns focus without starti
     ["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }],
     ["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }],
   ]);
+});
+
+test("a notification opened during a slow Orb expansion keeps the inbox in front", async ({ page }) => {
+  await installBridge(page, "delayed-expand");
+  await openApp(page);
+  await page.locator("[data-desktop-compact]").click();
+  await page.locator("[data-desktop-settings]").click();
+  await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
+  // The native notification restores the window before sending the click. Its restore
+  // can settle before an older mode request finishes reading back the compositor state.
+  await pushMode(page, "normal");
+  await page.evaluate(() => (window as unknown as { __notificationClicked: () => void }).__notificationClicked());
+  const inbox = page.locator('[data-inbox-panel="ready"]');
+  await expect(inbox).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __releaseExpand: () => void }).__releaseExpand());
+  await expect(page.locator(".cc-shell")).not.toHaveAttribute("data-settings-window", "true");
+  await expect(inbox).toBeVisible();
+  await expect(page.locator("#cc-tab-experience")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-composer]")).toBeVisible();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+});
+
+test("a newer spoken return to the conversation cancels a pending Settings opening", async ({ page, request }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  await installBridge(page, "delayed-expand");
+  await openApp(page);
+  await scriptVoice(request, "quay lại cuộc trò chuyện");
+  await page.locator("button[data-voice-open]").click();
+  await whilePaused(async () => {
+    // A header press can still be waiting for its intent when the shell collapses.
+    await page.locator("[data-voice-minimize]").click();
+    await page.route("**/app-intents", async (route) => {
+      const response = await route.fetch();
+      await pushMode(page, "orb");
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.locator("[data-settings]").click();
+    await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
+  });
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tôi quay lại cuộc trò chuyện", { timeout: 20_000 });
+  await page.locator("[data-voice-mute]").click();
+  await page.evaluate(() => (window as unknown as { __releaseExpand: () => void }).__releaseExpand());
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  await expect(page.locator("[data-composer]")).toBeAttached();
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-composer]")).toBeVisible();
+});
+
+test("a newer full-screen change survives dismissing Settings opened from the Orb", async ({ page }) => {
+  await installBridge(page, "current");
+  await openApp(page);
+  await page.locator("[data-desktop-compact]").click();
+  await page.locator("[data-desktop-settings]").click();
+  await expect(page.locator("#cc-tab-experience")).toBeVisible();
+  // The desktop keeps the named mode normal when the OS enters full screen.
+  await pushMode(page, "normal", true);
+  await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
+  expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
 });
 
 test("a refused expansion leaves the Orb usable and no hidden Settings behind", async ({ page }) => {
