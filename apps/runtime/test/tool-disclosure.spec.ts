@@ -723,6 +723,22 @@ describe("the model turn applies the plan through the adapter", () => {
     expect(ran).toEqual(["create_automation", "run_command"]);
   });
 
+  it("keeps ordinary checkout work available while named or delayed edits stay scoped", () => {
+    for (const text of [
+      "Fix the bug in the repo.", "Please update tests inside the project", "Sửa lỗi trong repo", "Sửa bài kiểm tra trong dự án.",
+    ]) expect(localProjectRequest(text), text).toBeUndefined();
+
+    for (const text of [
+      "Find the repo", "Fix the bug in repo Unknown.", "Fix the bug in the Missing repo.",
+      "Sửa lỗi trong dự án Pine hoặc Cedar", "Edit the file in the local repo",
+      "Find the project and fix the bug in the repo", "Locate Pine and fix the bug in the repo",
+      "Sửa dự án Pine rồi sửa lỗi trong repo", "Fix a bug in the repo ./tools",
+    ]) expect(localProjectRequest(text), text).toBe("lookup");
+
+    expect(localProjectRequest("In ten minutes fix the bug in the repo.")).toBe("timer");
+    expect(localProjectRequest("Mỗi giờ sửa lỗi trong repo.")).toBe("timer");
+  });
+
   it("keeps lookup, reminder and general search authority separate", () => {
     expect(localProjectRequest("Locate the Aurora project")).toBe("lookup");
     expect(localProjectRequest("Locate the North-East-Regional-Analytics-SDK-v2 project please.")).toBe("lookup");

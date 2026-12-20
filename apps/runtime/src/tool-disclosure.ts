@@ -260,6 +260,16 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const lookup = / (?:find|locate|look for|search for|tim|tim kiem) (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) /u.test(line);
   const namedFirst = lookupBeforeMarker(text, line);
   const location = / (?:where (?:is|are|can i find)|location of|o dau|nam o dau|duong dan) /u.test(line);
+  // An ordinary edit in an unnamed checkout can wait for the coding capability.
+  // A second target, path, discovery request or timer still needs the project boundary.
+  if (edit && targeted && !local && !namedEdit && !lookup && !namedFirst && !location) {
+    const bare = / (?:in|inside|trong|tai) (?:the )?(?:project|repo|repository|du an) $/u.exec(line);
+    if (bare && /^[\p{L}\p{M}\p{N} ]+[.!?]?$/u.test(text.trim())) {
+      const before = line.slice(0, bare.index + 1);
+      if (!searchQualification.test(before) &&
+          !/ (?:project|repository|repo|du an|kho git|find|locate|search|look for|tim|kiem tra vi tri) /u.test(before)) return;
+    }
+  }
   if (lookup || namedFirst || location || edit && targeted || local && / (?:find|locate|search|look for|check|tim|them|kiem tra) /u.test(line)) return "lookup";
   return undefined;
 }
