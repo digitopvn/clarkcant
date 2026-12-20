@@ -24,6 +24,26 @@ function sidebar({ role }: BrowserCaptureRegion): boolean {
   return role === "navigation" || role === "complementary";
 }
 
+/** Suggest one complete main landmark beside a separate sidebar. The owner still inspects
+ * the selection before applying it. A landmark cannot establish that the pixels are safe. */
+export function dashboardContentBounds(regions: BrowserCaptureRegion[] | undefined): Bounds | undefined {
+  if (!regions || regions.length >= 128) return;
+  const [main, other] = regions.filter(({ role }) => role === "main");
+  if (!main || other || main.clipped || main.bounds.width < 2 || main.bounds.height < 2) return;
+  const frame = main.bounds;
+  let beside = false;
+  for (const part of regions) {
+    const { bounds } = part;
+    if (overlaps(frame, bounds)) {
+      if (sidebar(part) || part.clipped || !contains(frame, bounds)) return;
+    } else if (sidebar(part) && !part.clipped && bounds.y < bottom(frame) && frame.y < bottom(bounds) &&
+      bounds.width < frame.width) {
+      beside = true;
+    }
+  }
+  return beside ? { ...frame } : undefined;
+}
+
 // The headline may precede main or have no main at all. In the latter case require an aligned paragraph
 // below the headline, so a row of cards or an isolated heading cannot stand in for an introduction.
 function overview(regions: BrowserCaptureRegion[], main: Bounds | undefined, view: Bounds, controls: Bounds[]): Rectangle | undefined {

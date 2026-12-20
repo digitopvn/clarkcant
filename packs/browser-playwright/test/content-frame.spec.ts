@@ -7,7 +7,7 @@ import { observationIdSchema, type AutomationAction } from "@clarkcant/contracts
 import { afterAll, beforeAll, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { contentFrame } from "../src/content-frame.ts";
+import { contentFrame, dashboardContentBounds } from "../src/content-frame.ts";
 import { createDriver, type BrowserDriver, type BrowserCaptureRegion, type ObserveResult } from "../src/driver.ts";
 
 const { it, settled } = trackedTests(60_000);
@@ -16,7 +16,7 @@ const server = createServer((request, response) => {
   const content = `<h1>Welcome</h1><p>First paragraph</p><p>Second paragraph</p><h2>More</h2>`;
   const guide = `<div class="layout">
     <aside><h2>On this page</h2></aside>
-    ${request.url === "/column" ? `<main class="column">${content}</main>` : `<main><article>${content}</article></main>`}
+    ${request.url === "/column" || request.url === "/dashboard" ? `<main class="column">${content}</main>` : `<main><article>${content}</article></main>`}
     <nav>Contents</nav>
   </div>`;
   const lead = `<div><h1>Welcome</h1><p>Read the guide</p></div>`;
@@ -70,7 +70,7 @@ const server = createServer((request, response) => {
   response.end(`<!doctype html><style>
     * { margin: 0 }
     button { ${paint ?? ""} }
-    .layout, main { position: relative; height: 110vh }
+    .layout, main { position: relative; height: ${request.url === "/dashboard" ? "520px" : "110vh"} }
     body > main > h1 + p { height: 100vh }
     header { height: 240px }
     .lead { display: flex; gap: 40px; height: ${request.url === "/overlapping-cards" ? 120 : 220}px }
@@ -128,6 +128,23 @@ async function open(path: string) {
   if (!observed.captureRegions?.length || !observed.observation.viewport) throw new Error("no layout");
   return { observed, regions: observed.captureRegions, viewport: observed.observation.viewport };
 }
+
+it("suggests only complete content beside a sidebar and refuses ambiguous, overlapping or clipped landmarks", async () => {
+  const { regions } = await open("/dashboard");
+  const main = regions.find(({ role }) => role === "main")!;
+  const left = regions.find(({ role }) => role === "navigation")!;
+  const right = regions.find(({ role }) => role === "complementary")!;
+  expect(dashboardContentBounds(regions)).toEqual(main.bounds);
+  expect(dashboardContentBounds([main, left])).toEqual(main.bounds);
+  expect(dashboardContentBounds([main, right])).toEqual(main.bounds);
+  expect(dashboardContentBounds([main])).toBeUndefined();
+  expect(dashboardContentBounds([left, right])).toBeUndefined();
+  expect(dashboardContentBounds([...regions, main])).toBeUndefined();
+  expect(dashboardContentBounds([...regions, { ...left, bounds: { ...left.bounds, width: left.bounds.width + 1 } }])).toBeUndefined();
+  expect(dashboardContentBounds([main, { ...left, bounds: { ...left.bounds, y: 0, height: main.bounds.y } }])).toBeUndefined();
+  expect(dashboardContentBounds((await open("/column")).regions)).toBeUndefined();
+  expect(dashboardContentBounds([main, ...Array<BrowserCaptureRegion>(127).fill(left)])).toBeUndefined();
+});
 
 it("ends an overview before the next paragraph whether the headline is above or inside main", async () => {
   const { observed, viewport, regions } = await open("/home");

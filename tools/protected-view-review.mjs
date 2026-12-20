@@ -45,6 +45,7 @@ const panel = `<!doctype html>
   </figure>
   <form autocomplete="off" aria-describedby="instructions">
     <button id="crop" type="button" aria-pressed="false"></button>
+    <button id="sidebar" type="button"></button>
     <label><span id="left"></span><input id="x" type="number" required min="0"></label>
     <label><span id="top"></span><input id="y" type="number" required min="0"></label>
     <label><span id="wide"></span><input id="width" type="number" required min="1"></label>
@@ -64,6 +65,7 @@ const panel = `<!doctype html>
 /** One decision on one verified revision, in a dedicated offline page owned by the probe. */
 export async function reviewFrame(page, {
   dataUrl, digest, width, height, maskCount, action, destination, language, crop = undefined, rejected = false,
+  withoutSidebar = undefined,
 }) {
   const prefix = /^data:image\/(?:png|webp);base64,/.exec(dataUrl);
   if (page.url() !== "about:blank" || !prefix) return { type: "cancel" };
@@ -71,7 +73,9 @@ export async function reviewFrame(page, {
   if (digest !== hash && digest !== "sha256:" + hash) return { type: "cancel" };
   try {
     await page.setContent(panel);
-    return await page.evaluate(showPreview, { dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected });
+    return await page.evaluate(showPreview, {
+      dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar,
+    });
   } catch {
     if (page.isClosed()) return { type: "cancel" };
     // Playwright diagnostics can contain private data.
@@ -79,7 +83,7 @@ export async function reviewFrame(page, {
   }
 }
 
-async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected }) {
+async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected, withoutSidebar }) {
   const { document } = globalThis;
   const byId = (id) => document.getElementById(id);
   const preview = byId("preview");
@@ -113,6 +117,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     left: vi ? "Trái (x)" : "Left (x)", top: vi ? "Trên (y)" : "Top (y)",
     wide: vi ? "Chiều rộng" : "Width", tall: vi ? "Chiều cao" : "Height",
     crop: vi ? "Cắt ảnh" : "Crop", clear: vi ? "Xóa tọa độ" : "Clear", apply: vi ? "Che vùng" : "Add mask",
+    sidebar: vi ? "Bỏ thanh bên" : "Without sidebar",
     undo: !maskCount && crop ? (vi ? "Hoàn tác cắt ảnh" : "Undo crop") : (vi ? "Bỏ che vùng cuối" : "Undo last mask"),
     confirm: sharing ? (vi ? "Chia sẻ bản xem trước với cuộc trò chuyện này" : "Share preview with this conversation")
       : (vi ? "Lưu ảnh" : "Save image"),
@@ -143,6 +148,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
   const selection = byId("selection");
   const cropButton = byId("crop");
   if (crop || maskCount) cropButton.remove();
+  const sidebarButton = byId("sidebar");
+  if (!withoutSidebar || crop || maskCount) sidebarButton.remove();
   const form = document.querySelector("form");
   const fields = [...form.querySelectorAll("input")];
   const [x, y, w, h] = fields;
@@ -177,6 +184,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
       byId("clear").disabled = (!pending() && !canKeep()) || !!drag;
       byId("clear").textContent = canKeep() ? (vi ? "Giữ ảnh trước" : "Keep previous image") : labels.clear;
       cropButton.disabled = !!drag || (!cropping && pending());
+      sidebarButton.disabled = cropping || pending();
       byId("apply").disabled = selection.hidden || !!drag;
       byId("undo").disabled = (!maskCount && !crop) || pending();
       confirm.disabled = !ready();
@@ -240,8 +248,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     preview.onlostpointercapture = (event) => { if (drag?.pointerId === event.pointerId) clear(); };
     preview.ondragstart = preview.oncontextmenu = (event) => event.preventDefault();
     form.oninput = update;
-    cropButton.onclick = (event) => {
-      if (!event.isTrusted || crop || maskCount || drag) return;
+    function toggleCrop() {
       cropping = !cropping;
       cropButton.setAttribute("aria-pressed", String(cropping));
       cropButton.textContent = cropping ? (vi ? "Hủy cắt" : "Cancel crop") : labels.crop;
@@ -252,6 +259,16 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
         : labels.instructions;
       selection.classList.toggle("crop", cropping);
       clear();
+    }
+    cropButton.onclick = (event) => {
+      if (event.isTrusted && !crop && !maskCount && !drag) toggleCrop();
+    };
+    sidebarButton.onclick = (event) => {
+      if (!event.isTrusted || !withoutSidebar || crop || maskCount || cropping || pending()) return;
+      toggleCrop();
+      for (const field of fields) field.value = withoutSidebar[field.id];
+      update();
+      x.focus();
     };
     form.onsubmit = (event) => event.preventDefault();
     byId("apply").onclick = (event) => { event.preventDefault(); if (event.isTrusted) apply(); };

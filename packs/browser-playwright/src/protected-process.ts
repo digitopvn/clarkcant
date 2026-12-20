@@ -23,9 +23,12 @@ export interface ProtectedDocumentInput extends Scope {
 // The only records on this single-use channel. No Playwright objects, callbacks, errors or free-form replies.
 type Start = { type: "start"; session: string; scope: Scope };
 type Allow = { type: "allow"; session: string; permit: string };
+type Bounds = BrowserCaptureArtifact["provenance"]["bounds"];
+export type ProtectedCaptureResult = BrowserCaptureResult & { withoutSidebar?: Bounds };
 type Frame = {
   type: "frame"; session: string; permit: string; png: string; digest: string;
   observationId: string; capturedAt: string; layoutRevision: string;
+  withoutSidebar?: { sourceDigest: string; rectangle: Bounds };
 };
 type Reply = { type: "handback"; session: string } | { type: "refused" } | Frame;
 const LIMIT_MS = 5 * 60_000;
@@ -57,22 +60,38 @@ export function approved(input: Scope) {
   return approvedDashboardScope(input);
 }
 
+// Keep layout hints local to the exact masked image. They are neither part of a public
+// capture receipt nor passed to the runtime when the person shares a reviewed revision.
+const suggestions = new WeakMap<BrowserCaptureArtifact, NonNullable<Frame["withoutSidebar"]>>();
+
+export function suggestedDashboardCrop(artifact: BrowserCaptureArtifact) {
+  const hint = suggestions.get(artifact);
+  return hint && hint.sourceDigest === artifact.digest ? { ...hint.rectangle } : undefined;
+}
+
 // Reconstruct the fixed viewport provenance on both sides. Only release a frame that matches the
 // driver's original receipt exactly, including the target allocated before login and a fresh observation.
 export function checkedFrame(value: unknown, start: Start, permit: string, since: number): BrowserCaptureArtifact | undefined {
   if (!value || typeof value !== "object") return;
-  const { png, digest, observationId, capturedAt, layoutRevision } = value as Frame;
+  const { png, digest, observationId, capturedAt, layoutRevision, withoutSidebar } = value as Frame;
   const frame: Frame = { type: "frame", session: start.session, permit, png, digest, observationId, capturedAt, layoutRevision };
+  const width = 1280, height = 720;
+  if (withoutSidebar !== undefined) {
+    if (!withoutSidebar?.rectangle) return;
+    const { x, y, width: w, height: h } = withoutSidebar.rectangle;
+    if (![x, y, w, h].every(Number.isSafeInteger) || x < 0 || y < 0 || w < 2 || h < 2 ||
+        x + w > width || y + h > height || w >= width) return;
+    frame.withoutSidebar = { sourceDigest: digest, rectangle: { x, y, width: w, height: h } };
+  }
   if (!isDeepStrictEqual(value, frame) || typeof png !== "string" || png.length > 4 * Math.ceil(MAX_CAPTURE_BYTES / 3) ||
     typeof observationId !== "string" || !observationId.startsWith("obs_") || !UUID.test(observationId.slice(4)) ||
     typeof capturedAt !== "string" || capturedAt.length !== 24 || !instantSchema.safeParse(capturedAt).success ||
     Date.parse(capturedAt) < since || Date.parse(capturedAt) > Date.now() ||
     typeof layoutRevision !== "string" || !/^\d{1,10}\.\d{1,10}\.[a-f0-9]{64}$/.test(layoutRevision)) return;
   const bytes = Buffer.from(png, "base64");
-  const width = 1280, height = 720;
   if (bytes.length > MAX_CAPTURE_BYTES || bytes.toString("base64") !== png || !completePng(bytes, width, height) ||
     "sha256:" + createHash("sha256").update(bytes).digest("hex") !== digest) return;
-  return {
+  const artifact: BrowserCaptureArtifact = {
     bytes, width, height, contentType: "image/png", digest: digestSchema.parse(digest),
     provenance: {
       targetId: automationTargetIdSchema.parse("tgt_protected_" + start.session),
@@ -82,6 +101,8 @@ export function checkedFrame(value: unknown, start: Start, permit: string, since
       scroll: { x: 0, y: 0 }, zoom: 1, layoutRevision,
     },
   };
+  if (frame.withoutSidebar) suggestions.set(artifact, frame.withoutSidebar);
+  return artifact;
 }
 
 export function protectedWorkerEnvironment(): NodeJS.ProcessEnv {
@@ -173,7 +194,7 @@ export function captureInProcess(input: ProtectedDocumentInput, entry: URL): Pro
 
 /** Lives only in the browser process. A disconnect or invalid transition destroys this session. */
 export function serveProtectedSession(
-  capture: (input: ProtectedDocumentInput & { sessionId: string }) => Promise<BrowserCaptureResult>,
+  capture: (input: ProtectedDocumentInput & { sessionId: string }) => Promise<ProtectedCaptureResult>,
 ): void {
   if (!process.connected) return;
   const stop = new AbortController();
@@ -207,6 +228,7 @@ export function serveProtectedSession(
       const frame: Frame = {
         type: "frame", session: start.session, permit, png: Buffer.from(bytes).toString("base64"),
         digest, observationId, capturedAt, layoutRevision,
+        ...(result.withoutSidebar && { withoutSidebar: { sourceDigest: digest, rectangle: result.withoutSidebar } }),
       };
       if (isDeepStrictEqual(checkedFrame(frame, start, permit, since), result.artifact)) return reply(frame);
     }
