@@ -69,7 +69,7 @@ Thử riêng #767 trên bản kết hợp `e29c98d6`, Windows, SQLite tạm và 
 
 ### Lời gọi và tiếng vọng
 
-Trong phiên thoại đang mở ở `96dbcf34`, “Clark ơi” được chép là “cờ lạc ơi”. Host chỉ coi đây là cách gọi khi đứng riêng, không dùng để sửa tên trong lệnh. Đã nghe “Mình đây” sau 2.322,7 ms và “I'm here” sau 2.479,5 ms với câu gọi tiếng Anh. Phiên thử tách biệt với Pi và giữ việc nền. Trong kiểm thử tự động, đã tái hiện mất lời đáp ban đầu khi micro nghe lại lời chào, kể cả khi tác vụ vừa kết thúc giữa hai mảnh chép lời. Trên bản kết hợp `edafa42a`, 584 bài trong sáu bộ, kiểm tra kiểu, lint và 15 quy tắc đều đạt. Còn thiếu kiểm chứng âm học với loa thật.
+Trong phiên thoại đang mở ở `96dbcf34`, “Clark ơi” được chép là “cờ lạc ơi”. Host chỉ coi đây là cách gọi khi đứng riêng, không dùng để sửa tên trong lệnh. Đã nghe “Mình đây” sau 2.322,7 ms và “I'm here” sau 2.479,5 ms với câu gọi tiếng Anh. Phiên thử tách biệt với Pi và giữ việc nền. Trong kiểm thử tự động, đã tái hiện mất lời đáp ban đầu khi micro nghe lại lời chào, kể cả khi tác vụ vừa kết thúc giữa hai mảnh chép lời. Trên bản kết hợp cục bộ `edafa42a`, 584 bài trong sáu bộ, kiểm tra kiểu, lint và 15 quy tắc đều đạt. Còn thiếu kiểm chứng âm học với loa thật.
 
 ### Điều chỉnh việc đang làm
 
@@ -77,7 +77,7 @@ Thử [#1025](https://github.com/digitopvn/clarkcant/pull/1025) trên `9d0d6dd1`
 
 Ở bản trước, có lần Live 1 chép “Add unit tests too.” thành “Add unit tests to.”. Clark đã gọi Pi lần thứ hai. Bốn bài hồi quy mới thất bại trước khi sửa và đạt sau khi sửa. Câu còn thiếu đích nay được yêu cầu nói lại. Lần phát lại qua dịch vụ cho ra “too” đúng chính tả, nên bằng chứng cho cách xử lý bản chép thiếu đích đến từ kiểm thử gateway. Một câu dài có nhiều khoảng nghỉ cũng từng bị tách thành hai yêu cầu. Cần tiếp tục kiểm tra ranh giới câu trên giọng thật.
 
-Thử lại trên bản kết hợp `edafa42a` với đề bài tiếng Anh và câu “À thêm unit test luôn nhé.” bằng giọng Microsoft An. Live 1 ghi đúng câu bổ sung. Hai câu nói vào một lượt Pi, một lần đưa vào hàng đợi khi lượt đó còn hoạt động. Chưa chạy bộ test do Pi tạo trong thử nghiệm này. Trên `main` sau [#1025](https://github.com/digitopvn/clarkcant/pull/1025) tại `2d8fd10c`, 467 bài trong năm bộ liên quan đều đạt.
+Thử lại trên bản kết hợp `edafa42a` với đề bài tiếng Anh và câu “À thêm unit test luôn nhé.” bằng giọng Microsoft An. Live 1 ghi đúng câu bổ sung. Hai câu nói vào một lượt Pi, một lần đưa vào hàng đợi khi lượt đó còn hoạt động. Lời đáp có nhắc tới unit test. Chưa xác minh Pi đã tạo hoặc chạy bộ kiểm thử. Trên `main` sau [#1025](https://github.com/digitopvn/clarkcant/pull/1025) tại `2d8fd10c`, 467 bài trong năm bộ liên quan đều đạt.
 
 ### Thời gian chờ nghe câu trả lời
 
