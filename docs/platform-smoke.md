@@ -155,6 +155,9 @@ With voice already active in the Orb or compact bar, say “Open Settings”. Ch
 and End controls remain available. Try both dismissing Settings with voice still active and ending
 voice first. In the latter case the Orb should stay silent. If the window manager denies expansion,
 check for a visible reason and usable controls. A newer window action takes precedence over restoration.
+Also test a small remembered window. When the shell restores less than 320 pixels of width or
+360 of height, expect an explanation and a return to the original controls. Expand and resize
+the window, then reopen Settings. Check that muting replies leaves the microphone unchanged.
 
 Compare the actual restored bounds across several cycles. At 150% scale on Windows, Electron 44.3.0 can round a size by one device-independent pixel on the first restore. Check for cumulative movement separately.
 

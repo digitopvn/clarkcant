@@ -29,6 +29,9 @@ import { nodeViewRefusalText } from "./node-view-refusal.ts";
 /** The kinds whose outcome the model note beside the composer already shows, success or failure. */
 const MODEL_SWITCH_KINDS: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["model.cycle", "model.select"]);
 
+// Allow a narrow sheet, but leave room for its header, scrollable tabs and live voice controls.
+const SETTINGS_WINDOW_MINIMUM = { width: 320, height: 360 };
+
 /** The node's own reason when it gave one, the generic sentence otherwise. */
 function modelSwitchFailure(t: (key: MessageKey) => string, cause: unknown): string {
   return cause instanceof Error && cause.message !== "" ? cause.message : t("intents.modelSwitchFailed");
@@ -211,6 +214,8 @@ export function useAppIntentSurfaces({
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
   const [settingsWindow, setSettingsWindow] = useState<"opening" | "orb" | "compact" | "keep" | "closing">();
   const expanding = useRef<{ origin: "orb" | "compact"; result: Promise<WindowModeAnswer> }>(undefined);
+  const returning = useRef<Promise<WindowModeAnswer>>(undefined);
+  const surfaceRequest = useRef(0);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [themeGalleryRequest, setThemeGalleryRequest] = useState(0);
   const [widgetLibrary, setWidgetLibrary] = useState<WidgetLibraryState>(CLOSED_LIBRARY);
@@ -230,26 +235,48 @@ export function useAppIntentSurfaces({
 
   // A resize can outlive the request for Settings. Only the latest surface may take focus.
   const cancelPendingSettings = useCallback(() => {
+    const request = ++surfaceRequest.current;
+    // A newer destination (e.g. a notification) needs the window even if the old
+    // collapse is already on its way to the shell and can no longer be cancelled.
+    void returning.current?.then(() => {
+      if (surfaceRequest.current === request && (currentMode.current === "orb" || currentMode.current === "compact")) {
+        void requestMode({ type: "expand" });
+      }
+    });
     if (!expanding.current) return;
     expanding.current = undefined;
     setSettingsWindow(undefined);
-  }, []);
+  }, [currentMode, requestMode]);
 
   const openSettings = useCallback(async (tab?: SettingsTab): Promise<void> => {
+    const request = ++surfaceRequest.current;
+    const closing = returning.current;
+    if (closing) {
+      // The old normal read-back is provisional until the return to the Orb/bar settles.
+      await closing;
+      if (surfaceRequest.current !== request) throw new Error(t("intents.settingsSuperseded"));
+    }
     const origin = expanding.current?.origin ?? currentMode.current;
     if (origin === "orb" || origin === "compact") {
       setSettingsWindow("opening");
       // Further tab requests share the resize, but only the newest one may select a tab.
-      const opening = { origin, result: expanding.current?.result ?? requestMode({ type: "expand" }) } as const;
-      expanding.current = opening;
-      const result = await opening.result;
-      if (expanding.current !== opening) throw new Error(t("intents.settingsSuperseded"));
+      expanding.current ??= { origin, result: requestMode({ type: "expand" }) };
+      const result = await expanding.current.result;
+      if (surfaceRequest.current !== request) throw new Error(t("intents.settingsSuperseded"));
       expanding.current = undefined;
       if (!result.ok || result.mode !== "normal" || currentMode.current !== "normal") {
         setSettingsWindow(undefined);
         throw new Error(result.ok ? t("intents.settingsWindowUnavailable") : result.refused);
       }
       setSettingsWindow(origin);
+      // Normal mode restores the actual previous bounds, which may be as small as the Orb.
+      // With no panel opened the ordinary dismissal path returns to the original controls.
+      if (result.bounds.width < SETTINGS_WINDOW_MINIMUM.width || result.bounds.height < SETTINGS_WINDOW_MINIMUM.height) {
+        throw new Error(t("intents.settingsWindowTooSmall"));
+      }
+    } else if (closing) {
+      // The shell did not collapse. Keep the live controls inside Settings without shrinking on dismissal.
+      setSettingsWindow("keep");
     }
     setInboxOpen(false);
     setSettingsTab(tab);
@@ -269,8 +296,11 @@ export function useAppIntentSurfaces({
       setSettingsWindow(panelOpen ? "keep" : undefined);
     } else if (!panelOpen) {
       setSettingsWindow("closing");
-      void requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" })
-        .then(() => setSettingsWindow(undefined));
+      returning.current = requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" });
+      void returning.current.then(() => {
+        returning.current = undefined;
+        setSettingsWindow(undefined);
+      });
     }
   }, [fullScreen, panelOpen, requestMode, settingsWindow, windowMode]);
 
@@ -294,8 +324,12 @@ export function useAppIntentSurfaces({
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
     const changeMode = async (type: "expand" | "enter-compact"): Promise<void> => {
+      const request = surfaceRequest.current;
       const result = await requestMode({ type });
       if (!result.ok) throw new Error(result.refused);
+      if (type === "expand" && result.mode === "normal" && request === surfaceRequest.current) {
+        setSettingsWindow((mode) => mode === "compact" || mode === "orb" ? "keep" : mode);
+      }
     };
     // Minimize and full screen need a shell new enough to have them; an older one leaves both intents refused.
     const windowControls = hasWindowControls();

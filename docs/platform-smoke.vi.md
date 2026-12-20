@@ -156,6 +156,9 @@ thanh thu gọn, nói “Mở Settings”. Kiểm tra vẫn dùng được nút 
 Cài đặt khi phiên thoại còn chạy, rồi thử kết thúc phiên trước khi đóng. Ở lần sau, Orb phải
 giữ im lặng. Nếu hệ điều hành từ chối mở rộng cửa sổ, kiểm tra lý do hiển thị và các nút còn
 dùng được. Nếu người dùng đã đổi chế độ cửa sổ, ưu tiên lựa chọn mới nhất.
+Thử cả trường hợp kích thước cửa sổ đã lưu quá nhỏ. Nếu cửa sổ khôi phục rộng dưới 320 hoặc
+cao dưới 360 điểm ảnh, kiểm tra lời giải thích và các nút ban đầu. Mở rộng, kéo cửa sổ lớn
+hơn rồi mở lại Cài đặt. Kiểm tra rằng tắt tiếng trả lời vẫn giữ nguyên trạng thái micro.
 
 So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. Trên Windows ở mức thu phóng 150%, Electron 44.3.0 có thể làm tròn kích thước lệch một điểm ảnh độc lập với thiết bị trong lần mở lại đầu tiên. Hãy kiểm tra riêng xem sai lệch có tích lũy hay không.
 

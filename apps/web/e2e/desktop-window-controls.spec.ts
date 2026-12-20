@@ -38,7 +38,7 @@ function token(): string {
   return parsed.localToken;
 }
 
-type BridgeShape = "current" | "older" | "refusing" | "refuse-expand" | "delayed-expand";
+type BridgeShape = "current" | "older" | "refusing" | "refuse-expand" | "delayed-expand" | "delayed-return" | "tiny-normal" | "narrow-normal";
 
 /**
  * A stand-in for the preload bridge, installed before the client loads.
@@ -62,9 +62,13 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
           // publishWindowMode sends the settled state before answering the renderer.
           (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode: "normal", fullScreen: false, minimized: false });
         }
+        const size = compact ? { width: 68, height: 56 }
+          : kind === "tiny-normal" ? { width: 148, height: 148 }
+          : kind === "narrow-normal" ? { width: 320, height: 360 }
+          : { width: 1100, height: 760 };
         return {
           ok: true, mode: compact ? "compact" : "normal", alwaysOnTop: false,
-          bounds: { x: 0, y: 0, width: compact ? 68 : 1100, height: compact ? 56 : 760 },
+          bounds: { x: 0, y: 0, ...size },
         };
       },
     };
@@ -76,6 +80,10 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
       bridge.setWindowMode = async (mode: string) => {
         calls.push(["setWindowMode", mode]);
         if (kind === "refusing") return { ok: false, refused: "the Orb is unavailable" };
+        if (kind === "delayed-return" && !scope.__releaseReturn) {
+          await new Promise<void>((resolve) => { scope.__releaseReturn = resolve; });
+          (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode, fullScreen: false, minimized: false });
+        }
         return { ok: true, mode, bounds: { x: 0, y: 0, width: 148, height: 148 }, alwaysOnTop: false };
       };
       bridge.minimizeWindow = async () => {
@@ -255,29 +263,107 @@ test("a notification opened during a slow Orb expansion keeps the inbox in front
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
 });
 
+async function pressSettingsAsWindowCollapses(page: Page): Promise<void> {
+  // A header press can still be waiting for its intent when the shell collapses.
+  await page.locator("[data-voice-minimize]").click();
+  await page.route("**/app-intents", async (route) => {
+    const response = await route.fetch();
+    await pushMode(page, "orb");
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.locator("[data-settings]").click();
+  await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
+}
+
 test("a newer spoken return to the conversation cancels a pending Settings opening", async ({ page, request }) => {
   const whilePaused = await holdVoiceAudio(page);
   await installBridge(page, "delayed-expand");
   await openApp(page);
   await scriptVoice(request, "quay lại cuộc trò chuyện");
   await page.locator("button[data-voice-open]").click();
-  await whilePaused(async () => {
-    // A header press can still be waiting for its intent when the shell collapses.
-    await page.locator("[data-voice-minimize]").click();
-    await page.route("**/app-intents", async (route) => {
-      const response = await route.fetch();
-      await pushMode(page, "orb");
-      await route.fulfill({ response });
-    }, { times: 1 });
-    await page.locator("[data-settings]").click();
-    await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
-  });
+  await whilePaused(() => pressSettingsAsWindowCollapses(page));
   await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tôi quay lại cuộc trò chuyện", { timeout: 20_000 });
   await page.locator("[data-voice-mute]").click();
   await page.evaluate(() => (window as unknown as { __releaseExpand: () => void }).__releaseExpand());
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
   await expect(page.locator("[data-composer]")).toBeAttached();
   await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-composer]")).toBeVisible();
+});
+
+async function askToReopenDuringReturn(page: Page, request: APIRequestContext): Promise<void> {
+  const whilePaused = await holdVoiceAudio(page);
+  await installBridge(page, "delayed-return");
+  await openApp(page);
+  let heardSettings = false;
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/voice") return;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload) as { type: string; decision?: { intent?: { kind: string } } };
+      if (frame.type === "app-intent" && frame.decision?.intent?.kind === "settings.open") heardSettings = true;
+    });
+  });
+  await scriptVoice(request, "mở settings");
+  await page.locator("button[data-voice-open]").click();
+  await whilePaused(async () => {
+    await pressSettingsAsWindowCollapses(page);
+    await page.locator("[data-modal] [data-voice-reply-sound]").click();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => windowCalls(page)).toContainEqual(["setWindowMode", "orb"]);
+  });
+  await expect.poll(() => heardSettings, { timeout: 20_000 }).toBe(true);
+  // The fixture repeats the utterance. Let this request alone prove the reopening.
+  await page.locator("[data-voice-mute]").click();
+}
+
+test("a spoken reopening waits for the previous return to the Orb", async ({ page, request }) => {
+  await askToReopenDuringReturn(page, request);
+  await page.evaluate(() => (window as unknown as { __releaseReturn: () => void }).__releaseReturn());
+  await expect.poll(() => windowCalls(page)).toEqual([
+    ["setCompactMode", { type: "expand" }], ["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }],
+  ]);
+  await expect(page.locator("#cc-tab-experience")).toBeVisible();
+  await expect(page.locator("[data-modal] [data-voice-reply-sound]")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-modal] [data-voice-mute]")).toHaveAttribute("data-muted", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-voice-minimize]")).toBeFocused();
+  await page.locator("[data-voice-minimize]").click();
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await page.locator("[data-voice-end]").click();
+});
+
+test("a notification supersedes the spoken reopening during a slow return to the Orb", async ({ page, request }) => {
+  await askToReopenDuringReturn(page, request);
+  await pushMode(page, "normal");
+  await page.evaluate(() => (window as unknown as { __notificationClicked: () => void }).__notificationClicked());
+  const inbox = page.locator('[data-inbox-panel="ready"]');
+  await expect(inbox).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __releaseReturn: () => void }).__releaseReturn());
+  await expect.poll(async () => (await windowCalls(page))[2]).toEqual(["setCompactMode", { type: "expand" }]);
+  await expect(inbox).toBeVisible();
+  await expect(page.locator("#cc-tab-experience")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-composer]")).toBeVisible();
+});
+
+test("an explicit spoken expansion keeps the window open after Settings closes", async ({ page, request }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  await installBridge(page, "current");
+  await openApp(page);
+  await scriptVoice(request, "mở rộng cửa sổ");
+  await page.locator("button[data-voice-open]").click();
+  await whilePaused(async () => {
+    await pressSettingsAsWindowCollapses(page);
+    await expect(page.locator("#cc-tab-experience")).toBeVisible();
+  });
+  await expect.poll(async () => (await windowCalls(page))[1], { timeout: 20_000 }).toEqual(["setCompactMode", { type: "expand" }]);
+  await page.locator("[data-modal] [data-voice-mute]").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cc-shell")).not.toHaveAttribute("data-settings-window", "true");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
   await page.locator("[data-voice-end]").click();
   await expect(page.locator("[data-composer]")).toBeVisible();
 });
@@ -503,6 +589,31 @@ async function askOrbForSettings(page: Page, request: APIRequestContext, shape: 
   });
   return () => voiceSockets;
 }
+
+test("normal mode with unusably small bounds returns to the live Orb with a reason", async ({ page, request }) => {
+  const voiceSockets = await askOrbForSettings(page, request, "tiny-normal");
+  const refusal = page.getByRole("alert");
+  await expect(refusal).toContainText("Cửa sổ quá nhỏ", { timeout: 20_000 });
+  await refusal.click({ trial: true });
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "orb");
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await page.locator("[data-voice-mute]").click();
+  await page.locator("[data-voice-end]").click();
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+  expect(voiceSockets()).toBe(1);
+});
+
+test("a narrow normal window still fits the Settings tabs and voice controls", async ({ page, request }) => {
+  await askOrbForSettings(page, request, "narrow-normal");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal", { timeout: 20_000 });
+  await page.setViewportSize({ width: 320, height: 360 });
+  await page.locator("[data-modal] [data-voice-mute]").click();
+  for (const control of ["#cc-tab-experience", "[data-voice-mute]", "[data-voice-reply-sound]", "[data-voice-end]"]) {
+    await expect(page.locator(control)).toBeInViewport({ ratio: 1 });
+    await page.locator(control).click({ trial: true });
+  }
+  await page.locator("[data-voice-end]").click();
+});
 
 test("a rejected spoken expansion shows the reason over the voice bar and leaves End reachable", async ({ page, request }) => {
   await askOrbForSettings(page, request, "refuse-expand");
