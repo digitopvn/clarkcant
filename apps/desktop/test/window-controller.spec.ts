@@ -110,6 +110,27 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     expect(await controller.setPinned(true)).toMatchObject({ ok: true, alwaysOnTop: true, applied: ["pin"] });
     expect(await controller.setPinned(false)).toMatchObject({ ok: true, alwaysOnTop: false });
     expect(await controller.setPinned("yes")).toEqual({ ok: false, refused: "pinned must be true or false" });
+    expect(window.calls).toEqual(["setAlwaysOnTop true", "setAlwaysOnTop false"]);
+  });
+
+  it.each(["pin", "restore"])("keeps the rounded normal size after a full-screen %s", async (action) => {
+    const window = fakeBrowserWindow({ bounds: NORMAL });
+    const controller = controllerFor(window);
+    const { getBounds, setBounds } = window;
+    // Full screen reports the whole display and ignores attempts to resize the underlying window.
+    window.getBounds = () => window.isFullScreen() ? { ...WORK_AREA, height: 1080 } : getBounds();
+    window.setBounds = (bounds) => {
+      if (!window.isFullScreen()) setBounds({ ...bounds, width: bounds.width + 1, height: bounds.height + 1 });
+    };
+    await controller.setMode("orb");
+    const rounded = { ...NORMAL, width: 1101, height: 761 };
+    expect(await controller.restore()).toMatchObject({ bounds: rounded });
+    await controller.setFullscreen(true);
+    if (action === "pin") await controller.setPinned(true);
+    else await controller.restore();
+    await controller.setFullscreen(false);
+    await controller.setMode("orb");
+    expect(await controller.restore()).toMatchObject({ bounds: rounded });
   });
 
   it("restore refuses until the shell has moved the window, then restores it", async () => {
@@ -216,6 +237,20 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     await controller.setMode("compact");
     const normal = await controller.restore();
     expect(normal).toMatchObject({ bounds: { ...NORMAL, x: WORK_AREA.width - NORMAL.width } });
+  });
+
+  it("pinning a dragged Orb leaves it and the next restore on the new display", async () => {
+    const second = { ...WORK_AREA, x: WORK_AREA.width };
+    const window = fakeBrowserWindow({ bounds: { ...NORMAL, x: 200 } });
+    const controller = createElectronGeometryController({
+      getWindow: () => window,
+      workAreaFor: (target) => target.getBounds().x >= second.x ? second : WORK_AREA,
+    });
+    await controller.setMode("orb");
+    const moved = { ...window.getBounds(), x: 2500 };
+    window.setBounds(moved);
+    expect(await controller.setPinned(true)).toMatchObject({ alwaysOnTop: true, bounds: moved });
+    expect(await controller.restore()).toMatchObject({ bounds: { ...NORMAL, x: second.x } });
   });
 
   it("a named size changes the size and leaves the mode alone", async () => {

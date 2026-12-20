@@ -206,7 +206,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     // A resize event can run inside setBounds or arrive later. Keep the request separate from either event.
     const requested = model.bounds;
     window.setBounds(requested);
-    if (model.mode === "normal") lastNormal = { requested, actual: window.getBounds() };
+    if (model.mode === "normal" && !window.isFullScreen()) lastNormal = { requested, actual: window.getBounds() };
   }
 
   function state(window, parts = { applied: [], unsupported: [] }) {
@@ -243,7 +243,8 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (typeof value !== "boolean") return refuse("pinned must be true or false");
       if (!support.alwaysOnTop) return refuse(`${PIN_UNSUPPORTED.reason}; the window was left as it was`);
       ensureModel(window);
-      step(window, { type: "set-always-on-top", value });
+      // Pinning changes stacking only. Reapplying the mode's bounds would undo a drag of the Orb or bar.
+      model = nextWindowMode(model, { type: "set-always-on-top", value });
       window.setAlwaysOnTop(model.alwaysOnTop);
       return state(window, { applied: ["pin"], unsupported: [] });
     },
