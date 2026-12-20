@@ -286,7 +286,7 @@ async function main(options: ProbeArguments, dir: string): Promise<void> {
       record(
         "custom-resource-loader",
         "pass",
-        "DefaultResourceLoader constructed with an explicit cwd and reloaded without touching global discovery",
+        "DefaultResourceLoader reloaded in a temporary working directory with ambient skills and extensions disabled",
         ["loader.reload() resolved"],
       );
     } catch (cause) {
