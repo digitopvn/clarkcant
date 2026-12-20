@@ -16,6 +16,7 @@ export class VoiceAttachmentPicks {
   #through = 0;
   #sequence = 0;
   #first: { sample: number; at: number } | undefined;
+  #lastLowerBound = 0;
   #lastUpperBound: number | undefined;
   #speechStart: number | undefined;
   #speechEnded = false;
@@ -32,7 +33,7 @@ export class VoiceAttachmentPicks {
     this.#through += bytes / 2;
     // A button press between two chunks may fall anywhere in the next chunk.
     if (this.#first) this.#lastUpperBound ??= this.#through;
-    return this.#frozen || this.#fresh();
+    return this.#fresh();
   }
 
   activity(event: VoiceActivity): boolean {
@@ -62,10 +63,12 @@ export class VoiceAttachmentPicks {
     if (!parsed.success || this.#frozen || this.#speechEnded || !this.#fresh()) return false;
     const { attachmentId, since, through, sequence, selected } = parsed.data;
     const ref = this.#available.get(attachmentId);
-    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < (this.#first?.sample ?? 0) ||
+    // Consecutive worklet markers can still describe DOM presses delivered out of order.
+    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < this.#lastLowerBound ||
       through !== this.#through || sequence !== this.#sequence + 1 ||
       selected === this.#chosen.has(attachmentId)) return false;
     this.#first ??= { sample: since, at: performance.now() };
+    this.#lastLowerBound = since;
     this.#lastUpperBound = undefined;
     this.#sequence = sequence;
     if (selected) this.#chosen.set(attachmentId, ref);
@@ -102,7 +105,7 @@ export class VoiceAttachmentPicks {
 
   confirm(input: unknown): boolean {
     const parsed = voiceAttachmentPicksFrozenSchema.safeParse(input);
-    if (!this.#speechEnded || !this.#respond || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
+    if (!this.#speechEnded || !this.#respond || !this.#fresh() || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
     const ids = parsed.data.attachmentIds;
     if (ids.length !== this.#chosen.size || ![...this.#chosen.keys()].every((id, i) => id === ids[i])) return false;
     this.#respond(true);

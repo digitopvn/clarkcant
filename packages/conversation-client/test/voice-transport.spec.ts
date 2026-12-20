@@ -912,6 +912,26 @@ describe("choosing files while speaking", () => {
     await session.end();
   });
 
+  it("discards the whole selection when a correction predates a press in the same audio chunk", async () => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    const errors: string[] = [];
+    const used: (readonly string[])[] = [];
+    const session = await open(h, files, { onError: (message) => errors.push(message), onAttachmentsUsed: (ids) => used.push(ids) });
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    h.capture(new Float32Array(2048));
+    now.mockReturnValue(300);
+    expect(session.pickAttachment?.("att_a", 150)).toBe(true);
+    expect(session.pickAttachment?.("att_b", 250)).toBe(true);
+    expect(session.pickAttachment?.("att_a", 200)).toBe(false);
+    h.deliver(freeze(2, ["att_a", "att_b"]));
+    h.deliver(receipt(["att_a", "att_b"]));
+    expect(h.sent.map((frame) => frame.type)).toEqual(["auth", "attachment-pick", "attachment-pick"]);
+    expect(errors).toEqual([CATALOGS.vi["voice.picksChanged"]]);
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(used).toEqual([]);
+    await session.end();
+  });
+
   it("rejects even a matching freeze while the worklet marker is pending", async () => {
     const h = harness(1, { attachmentPickVersion: 1, autoEchoPicks: false });
     const errors: string[] = [];
