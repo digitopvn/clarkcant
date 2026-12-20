@@ -110,6 +110,8 @@ Nếu thấy nút **Rà soát bản vá này**, chỉ chọn khi bạn muốn Cl
 
 Thẻ nhận xét cho biết bản sửa gốc, phiên bản Pi đã đọc, tên mô hình, số token và chi phí ước tính nếu có. Sau khi sửa tiếp hoặc commit, chọn **Đối chiếu phiên bản Git** trên thẻ này. Nhận xét chỉ áp dụng cho HEAD và mã thay đổi đã rà soát. Nhận xét không có giá trị phê duyệt và Pi không thể sửa tệp hay chạy kiểm thử trong lúc rà soát. Nếu bị gián đoạn, hãy đối chiếu lại, mở bản vá hiện tại và yêu cầu rà soát lần nữa.
 
+Sau khi sửa tiếp tệp đó, chọn **Xem bản vá hiện tại** trên thẻ nhận xét cũ. Phần **Thay đổi kể từ lần rà soát này** cho biết những dòng bạn đã sửa, kể cả khi chưa commit. Bên dưới là toàn bộ bản vá so với commit gốc. Nếu đã khôi phục tệp đúng như bản gốc, bạn có thể xem riêng những dòng vừa hoàn tác. Không còn bản vá hiện tại để gửi đi. Clark so sánh trên máy và giữ tối đa tám bản vá đã rà soát trong bộ nhớ, mỗi bản mười phút. Sau khi khởi động lại, khi hết hạn hoặc khi không thể so sánh, hãy xem bản vá hiện tại và yêu cầu rà soát lại nếu cần.
+
 ## Kiểm tra câu trả lời đến sớm
 
 [Cổng giọng nói](../apps/runtime/src/voice-session.ts) mặc định giữ kết nối micro để nhận dạng và dự phòng. Clark không phát âm thanh sinh ra trên kết nối này. Khi có câu trả lời cần đọc, [bộ đọc](../apps/runtime/src/live-reply-reader.ts) mở một kết nối riêng đến mô hình Live đã cấu hình cho đúng đoạn văn bản đó. Bộ đọc không nhận âm thanh micro. Việc mở kết nối cần thêm thời gian và có thể tiêu tốn thêm hạn mức của nhà cung cấp. Hãy thử cả nhận dạng trực tiếp bằng Live và bộ nhận dạng riêng.

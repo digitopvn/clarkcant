@@ -396,6 +396,19 @@ The origin stays with the work it started:
   untrusted plain text (up to 8,000 UTF-16 code units). Compare both `headSha` and `digest` from a fresh
   Git check with the reviewed pair. The status from `diff-status` refers to the original edit, which
   may predate the reviewed revision.
+- To compare with that review, request `selected-patch?includeReview=1&sinceReview=<workId>` with the
+  same body as the current preview. Encode the work ID from the review card (1–128 characters).
+  The optional `sinceReview` field on an available preview describes the earlier revision. Both
+  `available` and `same` include its `workId`, `headSha` and `digest`. Verify these against the card and
+  the outer identifiers against the current check. Only inner `available` includes a plain text
+  `patch` (up to 32 KiB) from the reviewed Git text to the current text without surrounding lines.
+  `same` means identical Git text. It never renews a stale review. An absent field or inner
+  `unavailable` means no comparison. Neither prevents inspection of the outer patch. A changed
+  checkout or revoked access during the read withholds both patches.
+- Only with that opt-in, outer `restored` returns `headSha`, `digest`, `observedAt` and an available
+  `sinceReview` showing the reversal. There is no outer `patch` or `canReview`. This requires a clean
+  checkout and selected file bytes matching the base blob exactly. Without a verified reversal a
+  clean copy returns `unavailable`. The host limits the whole read to 26 seconds.
 - A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
   `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
   original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
