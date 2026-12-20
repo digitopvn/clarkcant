@@ -132,7 +132,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     { text: string; messageId?: string; userText?: string } | undefined;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
-    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]>; lookupOnly?: true } | undefined;
+    { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]>; scopedModel?: true } | undefined;
   /**
    * A deterministic composer the host may provide.
    *
@@ -807,7 +807,7 @@ export async function handleUserMessage(
   const local = input.resolveAccepted || correction ? undefined : deps.resolveLocalProject?.(input, userMessage, locale);
   // A fresh lookup carries its own files. Only a clarification above uses the
   // stricter projectLookupOnly flag, which cannot open attachments.
-  if ((local?.timer || local?.lookupOnly) && deps.respondWithModel) {
+  if ((local?.timer || local?.scopedModel) && deps.respondWithModel) {
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, deps.respondWithModel, locale, local.timer);
   }
   const accepted = input.resolveAccepted?.(userMessage);

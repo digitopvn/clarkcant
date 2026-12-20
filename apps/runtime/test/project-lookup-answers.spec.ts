@@ -494,6 +494,19 @@ for (const stream of [false, true]) {
     expect(await apiMessage("Search all drives for the Pine project.", stream)).toMatchObject({ resolution: "task-dispatched" });
   });
 
+  it(`keeps a combined website and project request off the ${route} API runner`, async () => {
+    installTaskRunner(services.conductor);
+    const text = "Capture the website of the local Pine project and update README";
+    expect(await apiMessage(text, stream)).toMatchObject({ resolution: "clarification", taskId: null });
+    const adapter = await model({ callTool: search, reply: "Unable to capture the site." });
+    expect(await apiMessage(text, stream)).toMatchObject({ resolution: "model", taskId: null });
+    expect(adapter.allPrompts()).toHaveLength(1);
+    expect(scans).toBe(0);
+    expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+    expect(transcript()).not.toContain("outside-marker");
+  });
+
   it(`clarifies a ${route} API project request without a model instead of parking or delegating it`, async () => {
     expect(await apiMessage("Tìm dự án Pine trên máy.", stream)).toMatchObject({ resolution: "clarification", taskId: null });
     expect(latestReply()).toMatch(/thư mục được phép|approved folder/u);
