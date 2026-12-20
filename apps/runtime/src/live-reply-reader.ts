@@ -1,5 +1,7 @@
 import type { VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 
+type ReadingOutcome = "completed" | "failed" | "interrupted";
+
 /**
  * One approved text per connection. The microphone connection has no reliable
  * way to correlate returned PCM with an input. Never forward its audio here.
@@ -10,7 +12,7 @@ export function createReplyReader(options: {
   tokenProvider: () => Promise<string>;
   timeoutMs: number;
   play: (pcm: Uint8Array) => void;
-  settled: (completed: boolean) => void;
+  settled: (outcome: ReadingOutcome) => void;
 }) {
   type Reading = { adapter: VoiceProviderAdapter; timer: NodeJS.Timeout };
   let active: Reading | undefined;
@@ -24,19 +26,19 @@ export function createReplyReader(options: {
 
   function read(text: string) {
     const adapter = options.create();
-    const reading: Reading = { adapter, timer: setTimeout(() => finish(false), options.timeoutMs) };
+    const reading: Reading = { adapter, timer: setTimeout(() => finish("failed"), options.timeoutMs) };
     active = reading;
     let submitted = false;
-    function finish(completed: boolean) {
+    function finish(outcome: ReadingOutcome) {
       if (active !== reading) return;
       void stop();
-      options.settled(completed);
+      options.settled(outcome);
     }
     adapter.onStateChange((state) => {
-      if (state === "ended" || state === "failed" || state === "reconnecting") finish(false);
-      if (state === "listening" && submitted && !adapter.pendingOutput) finish(true);
+      if (state === "ended" || state === "failed" || state === "reconnecting") finish("failed");
+      if (state === "listening" && submitted && !adapter.pendingOutput) finish("completed");
     });
-    adapter.onPlaybackInterrupted?.(() => finish(false));
+    adapter.onPlaybackInterrupted?.(() => finish("interrupted"));
     adapter.onAudio((pcm) => {
       if (active !== reading || !submitted || adapter.pendingOutput !== "speech") return;
       reading.timer.refresh();
@@ -44,10 +46,10 @@ export function createReplyReader(options: {
     });
     void adapter.connect({ sessionId: options.sessionId, tokenProvider: options.tokenProvider }).then(() => {
       if (active !== reading) return;
-      if (adapter.pendingOutput) return finish(false);
+      if (adapter.pendingOutput) return finish("failed");
       submitted = true;
       adapter.speak(text);
-    }).catch(() => finish(false));
+    }).catch(() => finish("failed"));
   }
   return { read, stop, busy: () => active !== undefined };
 }

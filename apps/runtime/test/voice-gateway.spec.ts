@@ -427,20 +427,20 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
-  describe("choosing a job to cancel", () => {
+  describe("checking or cancelling live work", () => {
     let previous: ReturnType<typeof nodeWork>;
     let finishReport: () => Promise<void>;
-    function startJob(title: string) {
+    function startJob(title: string, conversationId: string = CONVERSATION, state: "running" | "queued" = "running") {
       let finish!: () => void;
       const done = new Promise<void>((resolve) => { finish = resolve; });
       const accepted = nodeWork().submitBackground({
-        conversationId: CONVERSATION, title, requestText: title,
+        conversationId, title, requestText: title,
         run(signal) {
           signal.addEventListener("abort", finish, { once: true });
           return done;
         },
       });
-      expect(accepted).toMatchObject({ accepted: true, state: "running" });
+      expect(accepted).toMatchObject({ accepted: true, state });
       return () => { finish(); return done; };
     }
     beforeEach(() => {
@@ -455,6 +455,88 @@ describe("one spoken turn with selected files", () => {
     });
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
+    });
+
+    it("answers spoken progress before a pending reply, once and only for this conversation", async () => {
+      startJob("Private finance", "another-conversation");
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply();
+      try {
+        sayFor(adapter, "Explain recursion.");
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        const jobs = nodeWork().list();
+        const history = messagesSince(services.runtime.db, CONVERSATION, 0);
+        const words = "Đang làm tới đâu rồi?";
+        adapter.emitTranscript(words, "user");
+        await client.waitFor((m) => !m.binary && m.control["text"] === words, "interim");
+        expect(adapter.spoken).toEqual([]);
+        adapter.emitTranscript("", "user", true);
+        await expect.poll(() => adapter.spoken).toEqual(["Có 2 việc đang chạy."]);
+        adapter.emitTranscript(words, "user", true, { utteranceId: "session:u1", fragmentIndex: 0 });
+        await finishReport();
+        sayFor(adapter, "Clark ơi, làm đến đâu rồi?");
+        await expect.poll(() => adapter.spoken).toEqual(["Có 2 việc đang chạy.", "Có 1 việc đang chạy."]);
+        expect(nodeWork().list()).toEqual(jobs.filter((job) => job.title !== "Private report"));
+        expect(messagesSince(services.runtime.db, CONVERSATION, 0)).toEqual(history);
+        expect(JSON.stringify(client.received)).not.toContain("Private");
+        release();
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Done."), "first reply");
+        expect(requests).toEqual(["Explain recursion."]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
+    it("keeps the work choice open when asked for progress", async () => {
+      gatewayOptions.speechLocale = () => "en";
+      const { client, questions } = await openLookup("initial");
+      sayFor(adapter, "Cancel that job, please.");
+      await expect.poll(() => adapter.spoken.length).toBe(1);
+      const card = pendingForConversation(questions)[0]!;
+      sayFor(adapter, "How is the work going?");
+      await expect.poll(() => adapter.spoken[1]).toBe("2 jobs are running.");
+      expect(pendingForConversation(questions)).toEqual([card]);
+      expect(nodeWork().list()).toHaveLength(2);
+      sayFor(adapter, "Skip.");
+      await expect.poll(() => pendingForConversation(questions)).toEqual([]);
+      expect(nodeWork().list()).toHaveLength(2);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("counts queued work but keeps progress silent when the person has started speaking again", async () => {
+      startJob("Private finance", "another-conversation");
+      startJob("Private waiting", CONVERSATION, "queued");
+      const { start, transcript } = transcriptSource("dedicated");
+      const { client } = await openLookup("initial");
+      start();
+      transcript("Tiến độ thế nào rồi?", true);
+      start();
+      const status = "Có 2 việc đang chạy và 1 việc đang chờ.";
+      await client.waitFor((m) => !m.binary && m.control["final"] === true && m.control["text"] === status, "progress caption");
+      expect(adapter.spoken).toEqual([]);
+      expect(nodeWork().list()).toHaveLength(4);
+      expect(spokenTurns()).toEqual([]);
+      client.ws.close();
+      await client.closed;
+    });
+
+    it("withholds progress for a conversation owned by another node", async () => {
+      const other = "conv_other";
+      createConversation(services.runtime.db, { conversationId: other, homeNodeId: "another-node", at: AT });
+      startJob("Private finance", other);
+      const client = connect(url);
+      await client.opened;
+      client.auth(token, other);
+      await client.control("ready");
+      sayFor(adapter, "Any progress?");
+      await expect.poll(() => adapter.spoken).toEqual(["Mình chưa xác minh được tiến độ trong cuộc trò chuyện này."]);
+      expect(nodeWork().list()).toHaveLength(3);
+      expect(messagesSince(services.runtime.db, other, 0)).toEqual([]);
+      client.ws.close();
+      await client.closed;
     });
 
     it.each(["during speech", "behind an earlier reply"])(
@@ -705,18 +787,40 @@ describe("one spoken turn with selected files", () => {
     expect(rejected.message).toMatch(/thư mục được phép|approved folder/u);
   }
 
-  function delayReply() {
+  function delayReply(replyFor: (text: string) => string = () => "Done.") {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const requests: string[] = [];
     services.conductor.respondWithModel = async ({ text }) => {
       requests.push(text);
       await held;
-      const reply = "Done.";
+      const reply = replyFor(text);
       return { text: reply, segments: [{ kind: "text", text: reply }], provider: "test", model: "test", elapsedMs: 1 };
     };
     return { requests, release };
   }
+
+  it("reports foreground progress without steering, and sends a compound request through normally", async () => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply((text) => text === "Explain recursion." ? "First reply." : "Done.");
+    try {
+      sayFor(adapter, "Explain recursion.");
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      sayFor(adapter, "How's the work going?");
+      await expect.poll(() => adapter.spoken).toEqual(["I'm still working on your request."]);
+      const next = "How is the work going? Include a diagram too.";
+      sayFor(adapter, next);
+      release();
+      await expect.poll(() => requests).toEqual(["Explain recursion.", next]);
+      await expect.poll(() => adapter.spoken.at(-1)).toMatch(/^Done\./u);
+      expect(adapter.spoken).toHaveLength(2);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
 
   it.each(["~/private-marker", "Thử lại."])("keeps a queued folder correction local when a delayed reply lands before %s", async (correction) => {
     const { client, questions } = await openLookup("initial");
@@ -767,6 +871,93 @@ describe("one spoken turn with selected files", () => {
       })),
     };
   }
+
+  it.each(["idle", "speaking again", "muted", "new request"] as const)(
+    "plays a delayed answer after a dedicated progress check only while still idle (%s)", async (state) => {
+      const { start, transcript } = transcriptSource("dedicated");
+      const { client } = await openLookup("initial");
+      const { requests, release } = delayReply((text) => text === "Explain recursion." ? "Done." : "Second reply.");
+      try {
+        start();
+        transcript("Explain recursion.", true);
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        start();
+        transcript("Đang làm tới đâu rồi?", true);
+        await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        adapter.startSpeaking(new Uint8Array([1, 2]));
+        adapter.finishSpeaking();
+        await client.waitFor((m) => m.binary, "spoken progress");
+        client.send({ type: "playback-drained", version: 1, through: 1 });
+        if (state === "speaking again") start();
+        if (state === "muted") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => adapter.muted).toBe(true);
+        }
+        if (state === "new request") {
+          start();
+          transcript("Explain iteration.", true);
+          await client.waitFor((m) => !m.binary && m.control["text"] === "Explain iteration." && m.control["final"] === true, "next request");
+        }
+        release();
+        await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Done."), "original reply");
+        if (state === "new request") {
+          await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Second reply."), "next reply");
+          expect(requests).toEqual(["Explain recursion.", "Explain iteration."]);
+        }
+        const speak = state === "idle" || state === "new request";
+        const expected = state === "new request" ? /^Second reply\./u : /^Done\./u;
+        expect(adapter.spoken.slice(1)).toEqual(speak ? [expect.stringMatching(expected)] : []);
+        adapter.startSpeaking(new Uint8Array([3, 4]));
+        adapter.finishSpeaking();
+        client.send({ type: "end" });
+        await client.control("ended");
+        expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual(speak ? [[1, 2], [3, 4]] : [[1, 2]]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("reads the current question once the dedicated progress check finishes speaking", async () => {
+    const { start, transcript } = transcriptSource("dedicated");
+    const { client, questions } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    const answer = gatewayOptions.answer!;
+    gatewayOptions.answer = async (input) => {
+      const result = await answer(input);
+      if (!result) return;
+      const asked = createQuestion(questions, { kind: "text", question: "Which branch?" });
+      if (!asked.ok) throw new Error(asked.message);
+      return { ...result, pendingInteraction: voiceQuestion(asked.interaction) };
+    };
+    try {
+      start();
+      transcript("Explain recursion.", true);
+      await expect.poll(() => requests).toEqual(["Explain recursion."]);
+      start();
+      transcript("Any progress?", true);
+      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      release();
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("Which branch?"), "current question");
+      expect(adapter.spoken).toHaveLength(1);
+      adapter.sendAudioBack(new Uint8Array([3, 4]));
+      adapter.finishSpeaking();
+      expect(adapter.spoken[1]).toContain("Which branch?");
+      adapter.startSpeaking(new Uint8Array([5, 6]));
+      adapter.finishSpeaking();
+      await client.waitFor((m) => m.binary && m.bytes[0] === 5, "spoken question");
+      expect(client.received.filter((m) => m.binary).map((m) => [...m.bytes])).toEqual([[1, 2], [3, 4], [5, 6]]);
+      expect(pendingForConversation(questions)).toMatchObject([{ status: "waiting" }]);
+      expect(requests).toEqual(["Explain recursion."]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
 
   async function verifyPine(questions: ReturnType<typeof interactionDepsFor>) {
     services.projects.roots = () => [dir];
@@ -1329,6 +1520,15 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   });
 
+  it("keeps a progress question with an explicitly selected file on the attachment path", async () => {
+    const ref = await upload("report.txt");
+    const client = await openSelection([ref.attachmentId]);
+    await client.control("ready");
+    await sayAndWait(client, "How is the work going?");
+    expect(receipts(client)).toHaveLength(1);
+    expect(spokenTurns()).toEqual([{ text: "How is the work going?", refs: [ref] }]);
+  });
+
   const incomplete = "Thêm mấy ảnh này vào. của";
   const correction = "Thêm mấy ảnh vừa rồi vào README của Atlas.";
 
@@ -1415,7 +1615,7 @@ describe("one spoken turn with selected files", () => {
     expect(spokenTurns()).toEqual([{ text: "Retake screenshot 1.", refs: [] }]);
   });
 
-  async function askWithImages(text = incomplete) {
+  async function openWithImages() {
     for (const name of ["Atlas", "Research and Development"]) {
       const path = join(dir, name);
       mkdirSync(path);
@@ -1428,6 +1628,11 @@ describe("one spoken turn with selected files", () => {
     const client = await openSelection(ids);
     await client.control("ready");
     clock = instantSchema.parse("2026-09-17T03:01:00.000Z");
+    return { client, refs, ids };
+  }
+
+  async function askWithImages(text = incomplete) {
+    const { client, refs, ids } = await openWithImages();
     await sayAndWait(client, text);
     await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: ids } });
     expect(spokenTurns()).toEqual([{ text, refs }]);
@@ -1436,6 +1641,33 @@ describe("one spoken turn with selected files", () => {
     const taskId = readmeTaskId(identity.nodeId, identity.ownerPrincipalId, CONVERSATION, original!.messageId);
     return { client, refs, taskId };
   }
+
+  it.each(["during", "after"])("keeps one image correction across a progress check %s the original reply", async (when) => {
+    const { client, refs } = await openWithImages();
+    const answer = gatewayOptions.answer!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    gatewayOptions.answer = async (input) => {
+      const reply = await answer(input);
+      await held;
+      return reply;
+    };
+    try {
+      sayFor(adapter, incomplete);
+      await client.control("attachments-used");
+      if (when === "during") await sayAndWait(client, "Any progress?");
+      release();
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("2 ảnh vào đâu?"), "image clarification");
+      adapter.finishSpeaking();
+      if (when === "after") await sayAndWait(client, "Any progress?");
+      await sayAndWait(client, correction);
+      await sayAndWait(client, correction);
+      expect(spokenTurns()).toEqual([{ text: incomplete, refs }, { text: correction, refs }, { text: correction, refs: [] }]);
+      expect(receipts(client)).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
 
   it.each([
     { request: incomplete, prompt: /2 ảnh vào đâu\?.*mấy ảnh vừa rồi.*tên dự án/u, text: correction },
@@ -1512,6 +1744,14 @@ describe("one spoken turn with selected files", () => {
     expect(effectsForTask(db, taskId)).toEqual([]);
     expect(receipts(client)).toHaveLength(1);
   }
+
+  it("does not extend the original image expiry across a progress check", async () => {
+    const request = await askWithImages();
+    clock = instantSchema.parse("2026-09-17T03:01:59.000Z");
+    await sayAndWait(request.client, "Any progress?");
+    clock = instantSchema.parse("2026-09-17T03:02:00.000Z");
+    await expectRejectedCorrection(request);
+  });
 
   it.each(["expired", "revoked", "modified"])("rejects a correction when the original selection is %s", async (reason) => {
     const request = await askWithImages();
@@ -2499,6 +2739,127 @@ describe("a spoken sentence the agent answers", () => {
     adapter.emitTranscript("", "user", true);
   };
 
+  describe("a foreground reply during progress", () => {
+    class Reader extends FakeAdapter {
+      pendingOutput: "speech" | undefined;
+      override speak(text: string) {
+        this.pendingOutput = "speech";
+        super.speak(text);
+      }
+      override finishSpeaking() {
+        this.pendingOutput = undefined;
+        super.finishSpeaking();
+      }
+    }
+
+    async function queueReply(path: "shared" | "isolated", delayMs = 0) {
+      const mic = new FakeAdapter();
+      const progress = path === "isolated" ? new Reader() : mic;
+      const result = path === "isolated" ? new Reader() : mic;
+      let reads = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const requests: string[] = [];
+      const client = await opened({
+        ...(path === "isolated" && { createReader: () => reads++ === 0 ? progress : result }),
+        answer: async ({ text }) => {
+          requests.push(text);
+          await held;
+          return { reply: "Finished.", recordedMessages: 1 };
+        },
+      }, mic);
+      try {
+        say(mic, "Explain recursion.");
+        await expect.poll(() => requests).toEqual(["Explain recursion."]);
+        say(mic, "Any progress?");
+        await expect.poll(() => progress.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        progress.startSpeaking(new Uint8Array([1, 2]));
+        await client.waitFor((m) => m.binary, "first progress frame");
+        if (delayMs) vi.advanceTimersByTime(delayMs);
+        release();
+        await client.waitFor((m) => !m.binary && m.control["text"] === "Finished.", "foreground reply");
+        expect(result.spoken).not.toContain("Finished.");
+        return { mic, progress, result, requests, client, readCount: () => reads };
+      } finally {
+        release();
+      }
+    }
+
+    describe.each(["shared", "isolated"] as const)("%s playback", (path) => {
+      it.each(["complete", "barge-in", "stop", "mute"])("respects the active audio boundary on %s", async (event) => {
+        const { mic, progress, result, requests, client } = await queueReply(path);
+        if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
+        if (event === "stop") say(mic, "Stop");
+        const interrupted = event === "barge-in" || event === "stop";
+        if (interrupted) await client.control("playback-interrupted");
+        if (event === "mute") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => mic.muted).toBe(true);
+        }
+        progress.sendAudioBack(new Uint8Array([3, 4]));
+        progress.finishSpeaking();
+        if (event === "complete") {
+          await expect.poll(() => result.spoken.at(-1)).toBe("Finished.");
+          result.startSpeaking(new Uint8Array([5, 6]));
+          result.finishSpeaking();
+        }
+        client.send({ type: "end" });
+        await client.control("ended");
+        const frames = client.received.filter((m) => m.binary).map((m) => [...m.bytes]);
+        const expected = interrupted ? [[1, 2]] : [[1, 2], [3, 4]];
+        if (event === "complete") expected.push([5, 6]);
+        expect(frames).toEqual(expected);
+        expect(result.spoken.filter((text) => text === "Finished.")).toHaveLength(event === "complete" ? 1 : 0);
+        expect(requests).toEqual(["Explain recursion."]);
+        if (path === "isolated") expect(mic.spoken).toEqual([]);
+      });
+    });
+
+    const failures = ["disconnect", "timeout", "both readers fail", "interruption", "expired", "input lost", "mute", "barge-in", "stop"];
+    it.each(failures)("only reads a current answer once after status reader failure (%s)", async (event) => {
+      const timeout = event === "timeout";
+      if (timeout) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      if (event === "expired") vi.useFakeTimers({ toFake: ["performance"] });
+      try {
+        const { mic, progress, result, requests, client, readCount } = await queueReply("isolated", timeout ? 1_000 : 0);
+        if (event === "input lost") mic.loseConnection();
+        if (event === "barge-in") mic.activity({ kind: "start", sample: 16_000 });
+        if (event === "stop") say(mic, "Stop");
+        if (event === "barge-in" || event === "stop") await client.control("playback-interrupted");
+        if (event === "mute") {
+          client.send({ type: "mute", muted: true });
+          await expect.poll(() => mic.muted).toBe(true);
+        }
+        if (event === "expired") vi.advanceTimersByTime(30_001);
+        if (event === "interruption") progress.interrupt();
+        if (timeout) vi.advanceTimersByTime(29_000);
+        else progress.loseConnection();
+        progress.sendAudioBack(new Uint8Array([3, 4]));
+        progress.finishSpeaking();
+        const eligible = timeout || event === "disconnect" || event === "both readers fail";
+        expect(readCount()).toBe(eligible ? 2 : 1);
+        if (eligible) {
+          await expect(client.control("error")).resolves.toMatchObject({ control: { code: "VOICE_ANSWER_FAILED" } });
+          expect(result.spoken).toEqual(["Finished."]);
+          if (event === "both readers fail") result.loseConnection();
+          else {
+            result.startSpeaking(new Uint8Array([5, 6]));
+            result.finishSpeaking();
+          }
+        }
+        client.send({ type: "end" });
+        await client.control("ended");
+        const frames = client.received.filter((m) => m.binary).map((m) => [...m.bytes]);
+        expect(frames).toEqual(timeout || event === "disconnect" ? [[1, 2], [5, 6]] : [[1, 2]]);
+        expect(readCount()).toBe(eligible ? 2 : 1);
+        expect(requests).toEqual(["Explain recursion."]);
+        expect(mic.spoken).toEqual([]);
+      } finally {
+        if (vi.isFakeTimers()) vi.useRealTimers();
+      }
+    });
+  });
+
   async function answerDuringProviderSpeech() {
     const adapter = new FakeAdapter();
     const requests: string[] = [];
@@ -3070,6 +3431,18 @@ describe("approving a command by voice", () => {
     expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "granted", digest: PROPOSAL.digest }]);
   });
 
+  it("reports a waiting approval as progress without answering it or reading the operation again", async () => {
+    const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "decision recorded" }));
+    sayFor(adapter, "clone giúp tui một repo");
+    await client.waitFor(asked, "the approval question");
+    sayFor(adapter, "Đang làm tới đâu rồi?");
+    await client.waitFor(said("Mình đang chờ bạn xác nhận."), "pending approval");
+    expect(calls).toEqual([]);
+    sayFor(adapter, "không cho phép");
+    await client.waitFor(said("decision recorded"), "the refusal");
+    expect(calls).toEqual([{ approvalId: PROPOSAL.approvalId, decision: "denied", digest: PROPOSAL.digest }]);
+  });
+
   it.each(["Do not run commands.", "Không chạy lệnh."])(
     "keeps an approval pending until an explicit decision after %s", async (restriction) => {
       const { adapter, client, calls } = await withProposal(async () => ({ ok: true, message: "declined" }));
@@ -3578,6 +3951,35 @@ describe("a spoken command to the application", () => {
     expect(adapter.spoken).toEqual([notice]);
     expect(turns).toEqual([request]);
     expect(executableFrames(client)).toEqual([]);
+  });
+
+  it("checks progress without interrupting a pending Pi edit or dispatching it again", async () => {
+    const adapter = new FakeAdapter();
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    const turns: string[] = [];
+    let signal: AbortSignal | undefined;
+    const client = await opened({
+      answer: async ({ text, symbolSignal }) => {
+        turns.push(text);
+        signal = symbolSignal;
+        await held;
+        return { reply: "Edit response", recordedMessages: 0 };
+      },
+    }, adapter);
+    const request = "Ask Pi to edit the selected file to return null";
+    try {
+      say(adapter, request);
+      await expect.poll(() => signal?.aborted).toBe(false);
+      say(adapter, "Đang làm tới đâu rồi?");
+      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      resume();
+    }
+    await client.waitFor((m) => !m.binary && m.control["text"] === "Edit response", "original edit reply");
+    expect(turns).toEqual([request]);
+    expect(conversationActionRunning(CONVERSATION)).toBe(false);
   });
 
   it("answers with the intent frame and never asks the agent", async () => {
