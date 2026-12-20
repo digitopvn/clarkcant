@@ -38,7 +38,7 @@ function token(): string {
   return parsed.localToken;
 }
 
-type BridgeShape = "current" | "older" | "refusing" | "refuse-expand" | "delayed-expand" | "delayed-return" | "tiny-normal" | "narrow-normal";
+type BridgeShape = "current" | "older" | "refusing" | "refuse-expand" | "delayed-expand" | "delayed-return" | "delayed-fullscreen" | "tiny-normal" | "narrow-normal";
 
 /**
  * A stand-in for the preload bridge, installed before the client loads.
@@ -97,12 +97,17 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
       };
       bridge.minimizeWindow = async () => {
         calls.push(["minimizeWindow"]);
+        if (kind === "refusing") return { ok: false, refused: "this window cannot be minimized" };
         return { ok: true, fullScreen: false, minimized: true };
       };
       bridge.setFullScreen = async (value: unknown) => {
         calls.push(["setFullScreen", value]);
-        if (kind === "refusing") return { ok: false, refused: "this window cannot go full screen" };
-        const state = { ok: true, fullScreen: value === true, minimized: false };
+        const outcome = kind === "delayed-fullscreen"
+          ? await new Promise<string>((resolve) => { scope.__releaseFullScreen = resolve; })
+          : kind === "refusing" ? "refused" : "accepted";
+        if (outcome === "refused") return { ok: false, refused: "this window cannot go full screen" };
+        // The desktop's bounded wait can also finish with the old flag still set.
+        const state = { ok: true, fullScreen: outcome === "accepted" && value === true, minimized: false };
         // The main process pushes the same state from the window's own enter/leave events.
         (scope.__pushWindowState as ((payload: unknown) => void) | undefined)?.(state);
         return state;
@@ -362,16 +367,21 @@ test("a notification supersedes the spoken reopening during a slow return to the
   await expect(page.locator("[data-composer]")).toBeVisible();
 });
 
-test("an explicit spoken expansion keeps the window open after Settings closes", async ({ page, request }) => {
+async function speakWhileSettingsOpen(page: Page, request: APIRequestContext, shape: BridgeShape, words: string): Promise<void> {
   const whilePaused = await holdVoiceAudio(page);
-  await installBridge(page, "current");
+  await installBridge(page, shape);
   await openApp(page);
-  await scriptVoice(request, "mở rộng cửa sổ");
+  await scriptVoice(request, words);
   await page.locator("button[data-voice-open]").click();
   await whilePaused(async () => {
     await pressSettingsAsWindowCollapses(page);
+    if (shape === "delayed-expand") await releaseExpand(page);
     await expect(page.locator("#cc-tab-experience")).toBeVisible();
   });
+}
+
+test("an explicit spoken expansion keeps the window open after Settings closes", async ({ page, request }) => {
+  await speakWhileSettingsOpen(page, request, "current", "mở rộng cửa sổ");
   await expect.poll(async () => (await windowCalls(page))[1], { timeout: 20_000 }).toEqual(["setCompactMode", { type: "expand" }]);
   await page.locator("[data-modal] [data-voice-mute]").click();
   await page.keyboard.press("Escape");
@@ -383,16 +393,7 @@ test("an explicit spoken expansion keeps the window open after Settings closes",
 
 for (const outcome of ["accepted", "refused", "repeated"] as const) {
   test(`dismissing Settings waits for a spoken expansion that is ${outcome}`, async ({ page, request }) => {
-    const whilePaused = await holdVoiceAudio(page);
-    await installBridge(page, "delayed-expand");
-    await openApp(page);
-    await scriptVoice(request, "mở rộng cửa sổ");
-    await page.locator("button[data-voice-open]").click();
-    await whilePaused(async () => {
-      await pressSettingsAsWindowCollapses(page);
-      await releaseExpand(page);
-      await expect(page.locator("#cc-tab-experience")).toBeVisible();
-    });
+    await speakWhileSettingsOpen(page, request, "delayed-expand", "mở rộng cửa sổ");
     const expand = ["setCompactMode", { type: "expand" }];
     const commands = outcome === "repeated" ? [expand, expand, expand] : [expand, expand];
     await expect.poll(() => windowCalls(page), { timeout: 20_000, intervals: [50] }).toEqual(commands);
@@ -456,6 +457,45 @@ test("a newer full-screen change survives dismissing Settings opened from the Or
   await expect(page.locator("[data-composer]")).toBeFocused();
   await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
   expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
+});
+
+for (const outcome of ["accepted", "refused", "unchanged"] as const) {
+  test(`dismissing Settings waits for a spoken fullscreen request that is ${outcome}`, async ({ page, request }) => {
+    await speakWhileSettingsOpen(page, request, "delayed-fullscreen", "phóng to toàn màn hình");
+    const commands = [["setCompactMode", { type: "expand" }], ["setFullScreen", true]];
+    await expect.poll(() => windowCalls(page), { timeout: 20_000, intervals: [50] }).toEqual(commands);
+    await page.locator("[data-modal] [data-voice-mute]").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-modal]")).toHaveCount(0);
+    expect(await windowCalls(page)).toEqual(commands);
+    await page.evaluate((answer) => (window as unknown as { __releaseFullScreen: (result: string) => void }).__releaseFullScreen(answer), outcome);
+    const shell = page.locator(".cc-shell");
+    await expect(shell).not.toHaveAttribute("data-settings-window", "true");
+    if (outcome === "accepted") {
+      await expect(shell).toHaveAttribute("data-window-mode", "normal");
+      await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
+      expect(await windowCalls(page)).toEqual(commands);
+    } else {
+      await expect(shell).toHaveAttribute("data-window-mode", "orb");
+      await expect(page.getByRole("alert")).toContainText(outcome === "refused" ? "this window cannot go full screen" : "Không xác nhận được lệnh");
+      expect(await windowCalls(page)).toEqual([...commands, ["setWindowMode", "orb"]]);
+    }
+    await expect(page.locator("[data-voice-mute]")).toHaveAttribute("data-muted", "true");
+    await page.locator("[data-voice-end]").click();
+  });
+}
+
+test("a spoken taskbar minimization reports a shell refusal without resizing", async ({ page, request }) => {
+  await installBridge(page, "refusing");
+  await openApp(page);
+  await scriptVoice(request, "thu nhỏ cửa sổ xuống thanh tác vụ");
+  await page.locator("button[data-voice-open]").click();
+  await expect.poll(() => windowCalls(page), { timeout: 20_000, intervals: [50] }).toEqual([["minimizeWindow"]]);
+  await page.locator("[data-voice-mute]").click();
+  await expect(page.locator("[data-intent-notice]")).toHaveText("this window cannot be minimized");
+  await expect(page.locator("[data-intent-notice]")).toBeVisible();
+  await page.locator("[data-voice-end]").click();
+  expect(await windowCalls(page)).toEqual([["minimizeWindow"]]);
 });
 
 test("a refused expansion leaves the Orb usable and no hidden Settings behind", async ({ page }) => {

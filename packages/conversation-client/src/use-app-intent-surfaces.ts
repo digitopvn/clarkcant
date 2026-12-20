@@ -328,15 +328,22 @@ export function useAppIntentSurfaces({
    */
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
-    const changeMode = async (type: "expand" | "enter-compact"): Promise<void> => {
+    const changeMode = async (type: "expand" | "enter-compact" | "fullscreen" | "windowed"): Promise<void> => {
       // Wait for the last explicit resize before deciding whether dismissal should
       // return to the Orb. An older response cannot release a newer request.
       const request = cancelPendingSettings("window");
       setPendingMode(request);
-      const result = await requestMode({ type });
+      const result = type === "fullscreen" || type === "windowed"
+        ? await requestFullScreen(type === "fullscreen")
+        : await requestMode({ type });
       setPendingMode((pending) => pending === request ? undefined : pending);
       if (!result.ok) throw new Error(result.refused);
-      if (type === "expand" && result.mode === "normal" && request === surfaceRequest.current) {
+      // The OS can finish its bounded wait without actually changing the fullscreen flag.
+      const applied = "fullScreen" in result
+        ? result.fullScreen === (type === "fullscreen")
+        : result.mode === (type === "expand" ? "normal" : "compact");
+      if (!applied) throw new Error(t("intents.confirmFailed"));
+      if (type !== "enter-compact" && request === surfaceRequest.current) {
         setSettingsWindow((mode) => mode === "compact" || mode === "orb" ? "keep" : mode);
       }
     };
@@ -434,12 +441,13 @@ export function useAppIntentSurfaces({
        */
       ...(windowControls
         ? {
-            minimiseWindow: () => {
-              void requestMinimize();
+            // The taskbar does not own the window's size. Preserve its usual return on dismissal.
+            minimiseWindow: async () => {
+              const result = await requestMinimize();
+              if (!result.ok) throw new Error(result.refused);
+              if (!result.minimized) throw new Error(t("intents.confirmFailed"));
             },
-            setFullScreen: (value: boolean) => {
-              void requestFullScreen(value);
-            },
+            setFullScreen: (value: boolean) => changeMode(value ? "fullscreen" : "windowed"),
           }
         : {}),
     };
