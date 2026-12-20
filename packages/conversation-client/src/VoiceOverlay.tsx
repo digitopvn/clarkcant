@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
@@ -121,11 +121,12 @@ export function VoiceReviewOutcome({ latest, problem, nativeCollapsed }: {
 
 type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
 
-function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
+function VoiceFilePicker({ files, noteId, listening, frozen, presses, onPick }: {
   files: VoiceFiles;
   noteId: string;
   listening: boolean;
   frozen: boolean;
+  presses: RefObject<Set<number | "Space">>;
   onPick: (id: string, eventTime: number) => boolean;
 }): ReactElement {
   const t = useT();
@@ -133,6 +134,18 @@ function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
   const [changes, setChanges] = useState(0);
   const limit = changes >= VOICE_ATTACHMENT_PICK_LIMIT;
   const disabled = !listening || frozen || limit;
+  // Keep activation on native click. A drag can end outside the picker without clicking anything.
+  useEffect(() => {
+    const held = presses.current;
+    const release = (event: PointerEvent) => { held.delete(event.pointerId); };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      held.clear();
+    };
+  }, [presses]);
   return (
     <>
       <p className="cc-voice-sub" role="status" id={noteId} data-voice-attachments="pending">
@@ -150,6 +163,16 @@ function VoiceFilePicker({ files, noteId, listening, frozen, onPick }: {
               autoFocus={index === 0}
               aria-pressed={position >= 0}
               aria-disabled={disabled}
+              onPointerDown={(event) => {
+                if (!disabled && event.button === 0) presses.current.add(event.pointerId);
+              }}
+              onKeyDown={(event) => {
+                if (!disabled && event.key === " ") presses.current.add("Space");
+              }}
+              onKeyUp={(event) => {
+                if (event.key === " ") presses.current.delete("Space");
+              }}
+              onBlur={() => { presses.current.delete("Space"); }}
               aria-description={fillMessage(t("composer.attachments.position"), {
                 index: position >= 0 ? position + 1 : index + 1,
                 count: position >= 0 ? picks.length : files.attachmentIds.length,
@@ -294,6 +317,7 @@ export function VoiceOverlay({
   const [soundReady, setSoundReady] = useState(false);
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
+  const pickPresses = useRef(new Set<number | "Space">());
   const fileNoteId = useId();
   const projectNoteId = useId();
   const endButton = useRef<HTMLButtonElement>(null);
@@ -422,6 +446,7 @@ export function VoiceOverlay({
         events: {
           onState: setState,
           onWebsiteEditUnavailable: () => setEditUnavailable(true),
+          isAttachmentPickPending: () => pickPresses.current.size > 0,
           onPicksFrozen: () => setPicksFrozen(true),
           onAttachmentsUsed: (attachmentIds) => {
             // The receipt only clears the original chip ids, even when the overlay has just closed.
@@ -744,6 +769,7 @@ export function VoiceOverlay({
               noteId={fileNoteId}
               listening={state === "listening" && !muted && frames.captured > 0}
               frozen={picksFrozen}
+              presses={pickPresses}
               onPick={(id, eventTime) => sessionRef.current?.pickAttachment?.(id, eventTime) === true}
             />
           ) : selectedFiles !== undefined && (

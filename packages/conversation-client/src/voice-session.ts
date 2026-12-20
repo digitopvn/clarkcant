@@ -66,6 +66,8 @@ export interface VoiceSessionEvents {
   /** Older nodes can still carry ordinary speech and numbered retakes. */
   onWebsiteEditUnavailable?(): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
+  /** A native button press can still be waiting for release before the click changes the file order. */
+  isAttachmentPickPending?(): boolean;
   /** The first request's file order is fixed. Storage still needs a separate receipt. */
   onPicksFrozen?(): void;
   /** Only the matching receipt for this request, once, in the order the person chose. */
@@ -562,7 +564,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           const request = voiceAttachmentFreezeSchema.safeParse(control);
           const attachmentIds = [...picks.ids];
           // A correction may already be crossing the wire. Never confirm an earlier or reordered selection.
-          if (!request.success || request.data.sequence !== picks.sequence || picks.pending.length
+          if (!request.success || request.data.sequence !== picks.sequence || picks.pending.length || events.isAttachmentPickPending?.()
             || picks.firstAt === undefined || performance.now() - picks.firstAt > 15_000
             || !sameAttachmentIds(attachmentIds, request.data.attachmentIds)) {
             fail(CATALOGS[readStoredLocale()]["voice.picksChanged"]);

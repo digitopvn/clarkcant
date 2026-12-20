@@ -932,6 +932,29 @@ describe("choosing files while speaking", () => {
     await session.end();
   });
 
+  it("rejects a matching freeze during a correction press before its click reaches the worklet", async () => {
+    const h = harness(1, { attachmentPickVersion: 1 });
+    const errors: string[] = [];
+    const used: (readonly string[])[] = [];
+    let pressing = false;
+    const session = await open(h, files, {
+      isAttachmentPickPending: () => pressing,
+      onError: (message) => errors.push(message),
+      onAttachmentsUsed: (ids) => used.push(ids),
+    });
+    h.capture(new Float32Array(2048));
+    expect(session.pickAttachment?.("att_a")).toBe(true);
+    pressing = true;
+    h.deliver(freeze(1, ["att_a"]));
+    pressing = false;
+    h.deliver(receipt(["att_a"]));
+    expect(h.sent.map((frame) => frame.type)).toEqual(["auth", "attachment-pick"]);
+    expect(errors).toEqual([CATALOGS.vi["voice.picksChanged"]]);
+    expect(h.tracks[0]?.stopped).toBe(1);
+    expect(used).toEqual([]);
+    await session.end();
+  });
+
   it("rejects even a matching freeze while the worklet marker is pending", async () => {
     const h = harness(1, { attachmentPickVersion: 1, autoEchoPicks: false });
     const errors: string[] = [];
