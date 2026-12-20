@@ -19,6 +19,7 @@ const panel = `<!doctype html>
     border: 1px solid #27292d; background: #101318; padding: 8px; border-radius: 12px }
   canvas { max-width: 100%; max-height: 100%; cursor: crosshair; touch-action: none; user-select: none }
   #selection { position: fixed; pointer-events: none; outline: 2px dashed white; background: #000b }
+  #selection.crop { background: transparent; box-shadow: 0 0 0 2px #111317 }
   form { align-items: end }
   label { flex: 1 1 5rem; min-width: 0; font-size: 13px }
   input, button { border-radius: 8px; border: 1px solid #858994; height: 44px; font: inherit; color: inherit }
@@ -43,6 +44,7 @@ const panel = `<!doctype html>
     <div id="selection" hidden></div>
   </figure>
   <form autocomplete="off" aria-describedby="instructions">
+    <button id="crop" type="button" aria-pressed="false"></button>
     <label><span id="left"></span><input id="x" type="number" required min="0"></label>
     <label><span id="top"></span><input id="y" type="number" required min="0"></label>
     <label><span id="wide"></span><input id="width" type="number" required min="1"></label>
@@ -61,7 +63,7 @@ const panel = `<!doctype html>
 
 /** One decision on one verified revision, in a dedicated offline page owned by the probe. */
 export async function reviewFrame(page, {
-  dataUrl, digest, width, height, maskCount, action, destination, language,
+  dataUrl, digest, width, height, maskCount, action, destination, language, crop = undefined, rejected = false,
 }) {
   const prefix = /^data:image\/(?:png|webp);base64,/.exec(dataUrl);
   if (page.url() !== "about:blank" || !prefix) return { type: "cancel" };
@@ -69,7 +71,7 @@ export async function reviewFrame(page, {
   if (digest !== hash && digest !== "sha256:" + hash) return { type: "cancel" };
   try {
     await page.setContent(panel);
-    return await page.evaluate(showPreview, { dataUrl, digest, width, height, maskCount, action, destination, language });
+    return await page.evaluate(showPreview, { dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected });
   } catch {
     if (page.isClosed()) return { type: "cancel" };
     // Playwright diagnostics can contain private data.
@@ -77,7 +79,7 @@ export async function reviewFrame(page, {
   }
 }
 
-async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language }) {
+async function showPreview({ dataUrl, digest, width, height, maskCount, action, destination, language, crop, rejected }) {
   const { document } = globalThis;
   const byId = (id) => document.getElementById(id);
   const preview = byId("preview");
@@ -101,13 +103,17 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
   document.title = vi ? "Xem trước ảnh riêng tư" : "Private screenshot preview";
   const labels = {
     title: document.title,
-    instructions: vi ? "Clark đã che nhãn tài khoản. Kiểm tra toàn ảnh. Kéo hoặc nhập tọa độ từ góc trên bên trái để che thêm."
-      : "The account label is covered. Check the whole image. Drag or enter pixel coordinates from the top left to cover more.",
-    size: width + " × " + height + " px  ·  " + maskCount + (vi ? " vùng bạn đã che" : maskCount === 1 ? " mask added by you" : " masks added by you"),
+    instructions: (vi ? "Clark đã che nhãn tài khoản. " : "The account label is covered. ") +
+      (crop ? (vi ? "Kéo hoặc nhập tọa độ từ góc trên bên trái của ảnh đã cắt để che thêm."
+        : "Drag or enter mask coordinates from the top left of the crop.")
+        : (vi ? "Kéo hoặc nhập tọa độ từ góc trên bên trái để che thêm."
+          : "Drag or enter mask coordinates from the top left.")),
+    size: width + " × " + height + " px" + (crop ? (vi ? " từ " : " from ") + "x " + crop.x + ", y " + crop.y : "") +
+      "  ·  " + maskCount + (vi ? " vùng bạn đã che" : maskCount === 1 ? " mask added by you" : " masks added by you"),
     left: vi ? "Trái (x)" : "Left (x)", top: vi ? "Trên (y)" : "Top (y)",
     wide: vi ? "Chiều rộng" : "Width", tall: vi ? "Chiều cao" : "Height",
-    clear: vi ? "Xóa tọa độ" : "Clear", apply: vi ? "Che vùng" : "Add mask",
-    undo: vi ? "Bỏ che vùng cuối" : "Undo last mask",
+    crop: vi ? "Cắt ảnh" : "Crop", clear: vi ? "Xóa tọa độ" : "Clear", apply: vi ? "Che vùng" : "Add mask",
+    undo: !maskCount && crop ? (vi ? "Hoàn tác cắt ảnh" : "Undo crop") : (vi ? "Bỏ che vùng cuối" : "Undo last mask"),
     confirm: sharing ? (vi ? "Chia sẻ bản xem trước với cuộc trò chuyện này" : "Share preview with this conversation")
       : (vi ? "Lưu ảnh" : "Save image"),
     cancel: allowed ? (vi ? "Hủy" : "Cancel") : (vi ? "Đóng và bỏ ảnh" : "Done and discard"),
@@ -135,6 +141,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
   if (allowed) confirm.id = action;
   else confirm.remove();
   const selection = byId("selection");
+  const cropButton = byId("crop");
+  if (crop || maskCount) cropButton.remove();
   const form = document.querySelector("form");
   const fields = [...form.querySelectorAll("input")];
   const [x, y, w, h] = fields;
@@ -142,18 +150,21 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
   y.max = height - 1;
 
   return new Promise((resolve) => {
-    let drag, armed = false, pressed = false;
+    let drag, armed = false, pressed = false, cropping = false;
     const pending = () => !!drag || fields.some((field) => field.value || field.validity.badInput);
-    const valid = () => fields.every((field) => field.validity.valid && Number.isSafeInteger(field.valueAsNumber));
+    const valid = () => fields.every((field) => field.validity.valid && Number.isSafeInteger(field.valueAsNumber)) &&
+      (!cropping || w.valueAsNumber < width || h.valueAsNumber < height);
+    const screen = globalThis.visualViewport;
     const fullyVisible = () => {
       const box = preview.getBoundingClientRect();
-      return !document.hidden && box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 &&
-        box.right <= globalThis.innerWidth && box.bottom <= globalThis.innerHeight;
+      return !document.hidden && box.width > 0 && box.height > 0 && box.left >= screen.offsetLeft && box.top >= screen.offsetTop &&
+        box.right <= screen.offsetLeft + screen.width && box.bottom <= screen.offsetTop + screen.height;
     };
-    const ready = () => allowed && armed && !pending() && fullyVisible();
+    const ready = () => allowed && !rejected && armed && !pending() && fullyVisible();
     function update() {
       w.max = width - Number(x.value);
       h.max = height - Number(y.value);
+      w.min = h.min = cropping ? 2 : 1;
       selection.hidden = !valid();
       if (!selection.hidden) {
         const box = preview.getBoundingClientRect();
@@ -163,19 +174,25 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
         });
       }
       byId("clear").disabled = !pending() || !!drag;
+      cropButton.disabled = !!drag || (!cropping && pending());
       byId("apply").disabled = selection.hidden || !!drag;
-      byId("undo").disabled = !maskCount || pending();
+      byId("undo").disabled = (!maskCount && !crop) || pending();
       confirm.disabled = !ready();
       if (confirm.disabled) pressed = false;
-      const message = pending()
+      const message = cropping
+        ? (vi ? "Chọn vùng nhỏ hơn ảnh gốc, ít nhất 2 × 2 px. Sau khi cắt, bạn vẫn cần che thêm."
+          : "Keep a smaller region of at least 2 × 2 px. You’ll still need to add a mask.")
+        : pending()
         ? (vi ? "Dùng số nguyên trong phạm vi ảnh hoặc xóa tọa độ." : "Use whole pixels within the image or clear the coordinates.")
+        : rejected ? (vi ? "Không áp dụng được thay đổi. Ảnh trước vẫn còn. Hãy chọn vùng khác có chi tiết."
+          : "The edit left no detail or made no change. Your previous image is intact. Select another area.")
         : allowed && !fullyVisible() ? visibilityHint
         : idleHint;
       if (message !== hint.textContent) hint.textContent = message;
     }
     function finish(decision) {
       clearTimeout(timer);
-      globalThis.onresize = globalThis.onscroll = document.onkeydown = document.onvisibilitychange = null;
+      screen.onresize = screen.onscroll = globalThis.onresize = globalThis.onscroll = document.onkeydown = document.onvisibilitychange = null;
       preview.width = 0;
       document.body.replaceChildren();
       resolve(decision);
@@ -187,7 +204,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     }
     function apply() {
       if (!drag && valid()) {
-        finish({ type: "mask", rectangle: { x: x.valueAsNumber, y: y.valueAsNumber,
+        finish({ type: cropping ? "crop" : "mask", digest, rectangle: { x: x.valueAsNumber, y: y.valueAsNumber,
           width: w.valueAsNumber, height: h.valueAsNumber } });
       }
     }
@@ -204,25 +221,42 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
       update();
     }
     preview.onpointerdown = (event) => {
-      if (event.button !== 0 || !event.isPrimary || pending() || !fullyVisible()) return;
+      if (!event.isTrusted || event.button !== 0 || !event.isPrimary || pending() || !fullyVisible()) return;
       preview.setPointerCapture(event.pointerId);
       drag = event;
       draw(event);
     };
-    preview.onpointermove = (event) => { if (drag?.pointerId === event.pointerId) draw(event); };
+    preview.onpointermove = (event) => { if (event.isTrusted && drag?.pointerId === event.pointerId) draw(event); };
     preview.onpointerup = (event) => {
-      if (drag?.pointerId !== event.pointerId) return;
+      if (!event.isTrusted || drag?.pointerId !== event.pointerId) return;
       draw(event);
       drag = undefined;
-      if (w.valueAsNumber && h.valueAsNumber) apply();
-      else clear();
+      if (!w.valueAsNumber || !h.valueAsNumber) clear();
+      else if (cropping) update();
+      else apply();
     };
     preview.onlostpointercapture = (event) => { if (drag?.pointerId === event.pointerId) clear(); };
     preview.ondragstart = preview.oncontextmenu = (event) => event.preventDefault();
     form.oninput = update;
-    form.onsubmit = (event) => { event.preventDefault(); apply(); };
+    cropButton.onclick = (event) => {
+      if (!event.isTrusted || crop || maskCount || drag) return;
+      cropping = !cropping;
+      cropButton.setAttribute("aria-pressed", String(cropping));
+      cropButton.textContent = cropping ? (vi ? "Hủy cắt" : "Cancel crop") : labels.crop;
+      byId("apply").textContent = cropping ? (vi ? "Áp dụng cắt ảnh" : "Apply crop") : labels.apply;
+      byId("instructions").textContent = cropping
+        ? (vi ? "Kéo hoặc nhập tọa độ từ góc trên bên trái của ảnh gốc để chọn vùng cần giữ."
+          : "Drag or enter coordinates from the top left of the source image to select what to keep.")
+        : labels.instructions;
+      selection.classList.toggle("crop", cropping);
+      clear();
+    };
+    form.onsubmit = (event) => event.preventDefault();
+    byId("apply").onclick = (event) => { event.preventDefault(); if (event.isTrusted) apply(); };
     byId("clear").onclick = clear;
-    byId("undo").onclick = () => { if (maskCount > 0 && !pending()) finish({ type: "undo" }); };
+    byId("undo").onclick = (event) => {
+      if (event.isTrusted && (maskCount > 0 || crop) && !pending()) finish({ type: "undo", digest });
+    };
     byId("cancel").onclick = () => finish({ type: "cancel" });
     document.onkeydown = (event) => {
       if (event.key === "Escape") finish({ type: "cancel" });
@@ -236,7 +270,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
         finish({ type: action, digest });
       }
     };
-    globalThis.onresize = globalThis.onscroll = document.onvisibilitychange = () => drag ? clear() : update();
+    screen.onresize = screen.onscroll = globalThis.onresize = globalThis.onscroll = document.onvisibilitychange =
+      () => drag ? clear() : update();
     document.querySelector("main").hidden = false;
     byId("title").focus();
     update();

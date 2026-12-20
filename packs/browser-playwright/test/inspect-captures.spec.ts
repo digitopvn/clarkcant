@@ -201,6 +201,31 @@ it("returns the reviewed mask as a PNG for a PNG-only attachment even if WebP wo
   expect(await canvasPng(image.bytes)).toBe(await canvasPng(frame.bytes, [[0, 0, 300, 24]]));
 });
 
+it("binds a review crop to its exact source and rejects stale, malformed or uniform selections", async () => {
+  const signal = AbortSignal.timeout(15_000);
+  const rectangle = { x: 18, y: 23, width: 374, height: 153 };
+  const crop = { sourceDigest: frame.digest, space: "image-px" as const, rectangle };
+  const image = await inspectReviewPng(browser, frame, signal, crop);
+  if (!image?.ok) throw new Error("Expected a verified crop.");
+  expect(image).toMatchObject({ sourceDigest: frame.digest, width: 374, height: 153, contentType: "image/png" });
+  expect(image.digest).toBe(withBytes(image.bytes).digest);
+  expect(image.digest).not.toBe(frame.digest);
+  const invalid = [
+    { ...crop, sourceDigest: blank.digest },
+    ...[{ x: -1 }, { x: 1.5 }, { width: 0 }, { height: NaN }, { y: Infinity }, { width: 583 }, { height: 218 },
+      { x: 0, y: 0, width: frame.width, height: frame.height }].map((change) =>
+      ({ ...crop, rectangle: { ...rectangle, ...change } })),
+  ];
+  for (const attempt of invalid) {
+    expect(await inspectReviewPng(browser, frame, signal, attempt)).toEqual({
+      ok: false, sourceDigest: frame.digest, reason: "invalid",
+    });
+  }
+  expect(await inspectReviewPng(browser, frame, signal, {
+    ...crop, rectangle: { x: 0, y: 200, width: 300, height: 40 },
+  })).toEqual({ ok: false, sourceDigest: frame.digest, reason: "blank" });
+});
+
 it("compares and optimizes the masked image and refuses uniform input or output", async () => {
   const rectangles = [{ x: 0, y: 0, width: 300, height: 24 }];
   const masked = (image: BrowserCaptureArtifact, boxes = rectangles) => ({

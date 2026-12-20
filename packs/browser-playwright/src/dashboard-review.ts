@@ -112,7 +112,8 @@ export function checkedReview(message: unknown, session: string): Reviewed | und
   if (!message || typeof message !== "object") return;
   const { png, digest, width, height, maskCount } = message as Omit<Reviewed, "bytes"> & { png: string };
   if (!isDeepStrictEqual(message, { type: "reviewed", session, png, digest, width, height, maskCount }) ||
-    width !== 1280 || height !== 720 || !Number.isSafeInteger(maskCount) || maskCount < 1 || maskCount > 128 ||
+    !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 2 || height < 2 || width > 1280 || height > 720 ||
+    !Number.isSafeInteger(maskCount) || maskCount < 1 || maskCount > 128 ||
     typeof png !== "string" || png.length > 4 * Math.ceil(MAX_CAPTURE_BYTES / 3)) return;
   const bytes = Buffer.from(png, "base64");
   if (bytes.length > MAX_CAPTURE_BYTES || bytes.toString("base64") !== png || !completePng(bytes, width, height) ||

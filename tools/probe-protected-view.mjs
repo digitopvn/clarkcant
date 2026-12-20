@@ -67,24 +67,54 @@ async function saveReviewed(output, image, signal) {
 async function reviewImage(page, artifact, { signal, language }, action, destination) {
   const browser = page.context().browser();
   if (!browser) throw new Error("The review browser is unavailable.");
-  const rectangles = [];
+  if (artifact.width !== 1280 || artifact.height !== 720 || "mask" in artifact) {
+    throw new Error("The private image could not be verified.");
+  }
+  // This is the driver's account-masked frame. Undo can never reach the signed-in page.
+  const original = await inspectReviewPng(browser, artifact, signal);
+  if (!original?.ok || original.digest !== artifact.digest || original.sourceDigest !== artifact.digest) {
+    throw new Error("The private image could not be verified.");
+  }
+  let base = original, image = original, crop, rectangles = [], rejected = false;
   while (!signal.aborted && !page.isClosed()) {
-    const mask = { sourceDigest: artifact.digest, space: "image-px", rectangles };
-    const image = await inspectReviewPng(browser, rectangles.length ? { ...artifact, mask } : artifact, signal);
-    if (!image?.ok || image.sourceDigest !== artifact.digest || signal.aborted) {
-      throw new Error("The private image could not be verified.");
-    }
     const decision = await reviewFrame(page, {
       dataUrl: "data:" + image.contentType + ";base64," + Buffer.from(image.bytes).toString("base64"),
       width: image.width, height: image.height, digest: image.digest, maskCount: rectangles.length,
-      language, action, destination,
+      language, action, destination, crop, rejected,
     });
-    if (signal.aborted || page.isClosed() || decision.type === "cancel") return;
-    if (decision.type === "mask" && rectangles.length < 128) rectangles.push(decision.rectangle);
-    else if (decision.type === "undo" && rectangles.length) rectangles.pop();
-    else if (action && decision.type === action && rectangles.length > 0 && decision.digest === image.digest) {
+    if (signal.aborted || page.isClosed() || decision.type === "cancel" || decision.digest !== image.digest) return;
+    if (action && decision.type === action && rectangles.length && !rejected) {
       return { image, maskCount: rectangles.length };
-    } else return;
+    }
+    rejected = false;
+    if (decision.type === "undo" && !rectangles.length && crop) {
+      crop = undefined;
+      image = base = original;
+      continue;
+    }
+    const cropping = decision.type === "crop" && !crop && !rectangles.length;
+    let next = rectangles;
+    if (decision.type === "mask" && rectangles.length < 128) next = [...rectangles, decision.rectangle];
+    else if (decision.type === "undo" && rectangles.length) next = rectangles.slice(0, -1);
+    else if (!cropping) return;
+    const source = { sourceDigest: base.digest, space: "image-px" };
+    const edited = cropping
+      ? await inspectReviewPng(browser, base, signal, { ...source, rectangle: decision.rectangle })
+      : next.length ? await inspectReviewPng(browser, { ...base, mask: { ...source, rectangles: next } }, signal) : base;
+    if (signal.aborted || page.isClosed()) return;
+    if (!edited || (edited !== base && edited.sourceDigest !== base.digest) || edited.reason === "unavailable") {
+      throw new Error("The private image could not be verified.");
+    }
+    if (!edited.ok || edited.digest === image.digest) {
+      rejected = true;
+      continue;
+    }
+    if (cropping) {
+      crop = decision.rectangle;
+      base = edited;
+    }
+    image = edited;
+    rectangles = next;
   }
 }
 
