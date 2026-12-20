@@ -426,6 +426,28 @@ describe("while Ask Clark is reading the inbox", () => {
 });
 
 describe("a command typed while a reply is being written", () => {
+  it("drops a notice decision that arrives after leaving the conversation during a reply", async () => {
+    let finish!: (decision: unknown) => void;
+    const lookup = new Promise<unknown>((resolve) => { finish = resolve; });
+    const { render, streams, asked, pending, ran, notices, draft, cleared } = harness([], () => lookup, { live: true });
+    const reply = render().send("Tell me a story");
+    draft.value = "Hỏi Clark về thông báo mới nhất";
+    const command = render().send(draft.value);
+    expect(asked).toHaveLength(1);
+    render().restartSession();
+    draft.value = "A draft in the next conversation";
+    const previousClears = cleared.length;
+    finish({ kind: "intent", intent: { kind: "inbox.ask" }, requiresConfirmation: false, readBack: "hỏi" });
+    await command;
+    expect(pending).toEqual([]);
+    expect(ran).toEqual([]);
+    expect(notices).toEqual([]);
+    expect(draft.value).toBe("A draft in the next conversation");
+    expect(cleared).toHaveLength(previousClears);
+    streams[0]?.();
+    await reply;
+  });
+
   it("sends /settings to the node's app-intent decision and runs the Settings it answers", async () => {
     const decision = { kind: "intent", intent: { kind: "settings.tab", tab: "memory" }, requiresConfirmation: false, readBack: "x" };
     const { render, streams, asked, pending, cleared, notices, draft } = harness([], async () => decision);

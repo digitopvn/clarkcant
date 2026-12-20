@@ -310,9 +310,12 @@ export function useTurnSend({
           });
           return;
         }
+        const sameTurn = watchNewStart();
         const decision = await client
           .sendAppIntent({ text: trimmed, source: "chat", conversationId })
           .catch(() => undefined);
+        // The decision belongs to the turn that requested it, including its draft and notices.
+        if (!sameTurn()) return;
         /*
          * `/settings` is an app intent and comes back as one. Any other slash command is answered in the
          * conversation, which has to wait for this reply: it stays in the draft, and the person is told why, rather than
