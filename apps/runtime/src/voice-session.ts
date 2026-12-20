@@ -81,7 +81,7 @@ import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./inter
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
-import { isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
@@ -1143,15 +1143,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
     };
 
-    const discardPicks = (): void => {
+    const discardPicks = (clarification?: string): void => {
       if (closing) return;
       closing = true;
       selectionFailed = true;
       picks?.cancel();
       selectionLifetime.abort();
-      const message = locale() === "en"
+      const message = clarification ?? (locale() === "en"
         ? "I couldn’t match the files to this sentence. Your files are still in the composer. Choose them again as you speak."
-        : "Mình chưa xác định được tệp cho câu này. Các tệp vẫn ở ô soạn tin. Bạn hãy chọn lại khi nói.";
+        : "Mình chưa xác định được tệp cho câu này. Các tệp vẫn ở ô soạn tin. Bạn hãy chọn lại khi nói.");
       send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message });
       ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
     };
@@ -1165,7 +1165,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (closing) return;
         if (!refs || !selection || !pickContextCurrent?.()) return discardPicks();
         selection = { ...selection, refs };
-      }).catch(discardPicks);
+      }).catch(() => discardPicks());
     };
 
     /** Who heard a transcript that came from the live session itself. */
@@ -1254,6 +1254,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       if (!playbackOnly && !projectMode && missingVoiceAdditionTarget(heard)) return unfinished();
       if (pickContextCurrent && (playbackOnly || !pickContextCurrent())) return discardPicks();
+      // Attachment turns bypass the project resolver. Withhold the receipt until the target is clear.
+      if (!playbackOnly && selection && (ambiguousBranchEdit(heard) || (heard !== text && ambiguousBranchEdit(text)))) {
+        return discardPicks(locale() === "en"
+          ? "I heard more than one branch. Your files are still in the composer. Repeat the edit with just one branch."
+          : "Mình nghe thấy nhiều tên nhánh. Tệp vẫn ở ô soạn tin. Hãy nói lại yêu cầu sửa với đúng một nhánh.");
+      }
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
       dispatchedEpoch = onset.epoch;

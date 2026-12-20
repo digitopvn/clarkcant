@@ -31,15 +31,35 @@ export function requestedBranch(text: string, reference?: VoiceProject["referenc
   return { branch: ending[1]!, request: words.slice(0, ending.index).trim() };
 }
 
-// With a chip, accept only the edit and a single spoken identifier. Location clauses could
-// contradict the selection. Do not delete them and then search the project that was left over.
-export function selectedIdentifier(request: string) {
+function editTarget(request: string) {
   // The Vietnamese imperative “giao” can be transcribed as its homophone “dao”. This prefix
   // is only skipped for local lookup. Never rewrite the transcript or infer an agent assignment.
   const direct = request.replace(/^(?:please|hãy)\s+/iu, "")
     .replace(/^(?:giao|dao|nhờ|ask|have)\s+[\w.-]+(?:\s+code)?\s+(?:to\s+)?/iu, "");
-  const match = /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct);
-  const name = match?.[1];
+  return /^(?:fix|change|edit|replace|rename|update|refactor|modify|sửa|sua|thay|đổi|cập nhật)\s+(.+)$/iu.exec(direct)?.[1];
+}
+
+// A unique spelling says nothing about which branch to edit. An unknown word between
+// targets is not a correction, and a source branch is not a second destination.
+export function ambiguousBranchEdit(text: string): boolean {
+  const words = text.normalize().trim().replace(/[.!?…]+$/u, "");
+  const last = [...words.matchAll(/(?:^|[\s,])(?:branch|nhánh)\s+([\w./-]+)(?=[\s,;:!?…]|$)/giu)].at(-1);
+  if (!last || requestedBranch(words.slice(0, last.index + last[0].length))) return false;
+  const before = words.slice(0, last.index).trim();
+  const first = /(?:^|\s)(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?([\w./-]+)(?=[\s,;:]|$)/iu.exec(before);
+  if (!first || first[1] === last[1]) return false;
+  const between = before.slice(first.index + first[0].length).trim();
+  if (/(?:^|\s)(?:from|into|to|based on|against|từ|sang|vào|dựa trên)(?: the)?$/iu.test(between)) return false;
+  const request = before.slice(0, first.index).trim()
+    .replace(/^clark(?:\s+ơi)?,?\s+/iu, "")
+    .replace(/^(?:in (?:the )?(?:project|repository|repo)|trong dự án)\s+\S+\s+/iu, "");
+  return !!editTarget(request);
+}
+
+// With a chip, accept only the edit and a single spoken identifier. Location clauses could
+// contradict the selection. Do not delete them and then search the project that was left over.
+export function selectedIdentifier(request: string) {
+  const name = editTarget(request);
   if (!name || !/^[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z0-9_]+){0,7}$/u.test(name) ||
       /(?:^|\s)(?:project|repository|repo|in|inside|within|from|for|under|at|of|trong|cua|tai|and|then|va|roi)(?:\s|$)/iu.test(name)) return;
   return name.toLowerCase().replace(/\s+/gu, "");
@@ -114,13 +134,17 @@ export function spokenSymbolTurn(
   services: Host, text: string, collisions: ReturnType<typeof spokenSymbolCollisions> | undefined, signal?: AbortSignal,
   voiceProject?: VoiceProject,
 ): Pick<UserMessageInput, "resolveAccepted" | "referenceBlocks"> {
-  if (!voiceProject && (!collisions?.length || !isSymbolEdit(text))) return {};
+  const ambiguous = !voiceProject && ambiguousBranchEdit(text);
+  if (!voiceProject && !ambiguous && (!collisions?.length || !isSymbolEdit(text))) return {};
   const requested = voiceProject && requestedBranch(text, voiceProject.reference);
   const note = requested && selectedIdentifier(requested.request) ? voiceProject?.heads.get(requested.branch) : undefined;
   return {
     ...(voiceProject ? { referenceBlocks: [{ type: "reference" as const, reference: voiceProject.reference, ...(note && { note }) }] } : {}),
     async resolveAccepted(message) {
       const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
+      if (ambiguous) return { text: en
+        ? "I heard more than one branch. Repeat the edit with just one branch. No work started."
+        : "Mình nghe thấy nhiều tên nhánh. Hãy nói lại yêu cầu sửa với đúng một nhánh. Chưa chạy tác vụ." };
       const unclear = { text: voiceProject ? voiceProjectRetry(en) : en
         ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
         : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };

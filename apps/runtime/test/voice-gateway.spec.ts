@@ -1750,6 +1750,30 @@ describe("one spoken turn with selected files", () => {
     },
   );
 
+  it("keeps the files when the branch for a spoken edit is unclear", async () => {
+    const dispatched: string[] = [];
+    const answer = gatewayOptions.answer!;
+    gatewayOptions.answer = (input) => { dispatched.push(input.text); return answer(input); };
+    const file = await upload("api.txt");
+    const client = await openSelection([file.attachmentId]);
+    await client.control("ready");
+    sayFor(adapter, "Giao Claude sửa get user I D trên main, A0, nhánh dev.");
+    const first = await client.waitFor((msg) => !msg.binary &&
+      ["error", "attachments-used"].includes(String(msg.control["type"])), "branch clarification");
+    expect(first).toMatchObject({ control: {
+      type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: expect.stringMatching(/một nhánh|one branch/iu),
+    } });
+    await client.closed;
+    expect(dispatched).toEqual([]);
+    expect(receipts(client)).toEqual([]);
+    expect(spokenTurns()).toEqual([]);
+    const retry = await openSelection([file.attachmentId]);
+    await retry.control("ready");
+    sayFor(adapter, "Describe this file.");
+    await expect(retry.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: [file.attachmentId] } });
+    await expect.poll(spokenTurns).toEqual([{ text: "Describe this file.", refs: [file] }]);
+  });
+
   it("stores the exact order once, even when the next sentence arrives while the files are being checked", async () => {
     const files = await Promise.all(["a.txt", "b.txt", "c.txt", "d.txt"].map((name) => upload(name)));
     const refs = files.reverse();

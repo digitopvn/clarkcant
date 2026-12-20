@@ -14,7 +14,7 @@ import {
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
 import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
-import { buildRecognitionContext, GeminiTranscribeLiveAdapter, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
+import { buildRecognitionContext, GeminiTranscribeLiveAdapter, normalizeTranscript, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
 
@@ -30,7 +30,7 @@ import { retainReviewedPatch, reviewedPatch } from "../src/reviewed-patches.ts";
 import { answerQuestionForNode, appendHostReply, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { askQuestionAgain, createQuestion, pendingForConversation } from "../src/interactions.ts";
-import { spokenSymbolAnswer, symbolSpeech } from "../src/spoken-symbol-turn.ts";
+import { spokenSymbolAnswer, spokenSymbolTurn, symbolSpeech } from "../src/spoken-symbol-turn.ts";
 import { prepareVoiceProject } from "../src/voice-project.ts";
 import { recoverUnfinishedWork } from "../src/work-recovery.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
@@ -145,6 +145,49 @@ it("does not substitute a project, a branch, an unverified correction or just th
     expect(result.reply).not.toContain("legacy.ts");
   }
   noWork();
+});
+
+for (const symbols of [[], ["getUserId"]]) {
+  it("withholds an edit with competing branches when the vocabulary has " + symbols.length + " matching spellings", async () => {
+    const context = buildRecognitionContext({ symbols });
+    const reached: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      reached.push(text);
+      throw new Error("An ambiguous branch reached the model");
+    };
+    for (const heard of [
+      "Giao Claude sửa get user ID trên nhánh main, A0, nhánh dev.",
+      "Giao Claude sửa get user I D trên main, A0, nhánh dev.",
+      "Clark ơi, giao Claude sửa get user I D trên main, A0, nhánh dev, nhớ thêm unit test luôn.",
+      "Fix fetchUser on branch main or branch release/v2 and add tests.",
+      "Trong dự án Atlas sửa getUserId trên main rồi nhánh dev.".normalize("NFD"),
+      "Ask Claude to fix getUserId in project Atlas on branch feature/test-a or branch feature/test-A.",
+    ]) {
+      const text = normalizeTranscript(heard, context).text;
+      const symbolCollisions = spokenSymbolCollisions(text, context);
+      expect(symbolCollisions).toEqual([]);
+      const result = await answerSpokenSentence(services, { conversationId, text, at: services.conductor.now(), symbolCollisions });
+      expect(reached).toEqual([]);
+      expect(result.reply).toContain("một nhánh");
+      expect(result.pendingInteraction).toBeUndefined();
+      expect(messagesSince(services.runtime.db, conversationId, 0).at(-2)?.blocks[0]).toMatchObject({ type: "text", content: text });
+    }
+    noWork();
+  });
+}
+
+it("preserves comparisons, explicit corrections and literal branch or symbol names", () => {
+  for (const text of [
+    "Compare the fix on branch main with branch dev.",
+    "So sánh bản sửa trên nhánh main và nhánh dev.",
+    "Giao Claude sửa get user ID trên nhánh main, à không, nhánh dev.",
+    "Fix getUserId on branch main, I mean branch dev.",
+    "Fix getUserId on branch main, I mean branch dev, and add tests.",
+    "Fix A0 on branch dev.",
+    "Fix getUserId on branch A0.",
+    "Fix getUserId on branch main, branch main.",
+    "Fix getUserId on branch dev using the version from branch main.",
+  ]) expect(spokenSymbolTurn(services, text, undefined).resolveAccepted, text).toBeUndefined();
 });
 
 it("reads only the case differences, requires a whole number and never sends paths to the reader", async () => {
