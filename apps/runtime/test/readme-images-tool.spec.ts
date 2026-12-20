@@ -469,7 +469,7 @@ async function reopenDraft() {
 const noGallery = { version: 1, status: "unavailable" };
 
 it("previews only the ordered README gallery from a current owner review after restart", async () => {
-  const { db, task, binding, tree, files, dataDir, preview, undoTasks } = await reopenDraft();
+  const { db, task, binding, tree, files, dataDir, check, preview, undoTasks } = await reopenDraft();
   const path = `/tasks/${task.taskId}/readme-preview`;
   expect(isPersonOnlyRoute("POST", path)).toBe(true);
   for (const surface of ["relay", "cli-api", "mcp"]) {
@@ -519,6 +519,7 @@ it("previews only the ordered README gallery from a current owner review after r
   writeFileSync(added, bytes);
   const blob = join(blobsDir(dataDir), ref.blobRef);
   writeFileSync(blob, png(230));
+  expect((await check()).body).not.toHaveProperty("undoAvailable", true);
   expect((await preview()).body).toEqual(noGallery);
   writeFileSync(blob, bytes);
   db.prepare("UPDATE attachments SET principal_id = 'other' WHERE attachment_id = ?").run(ref.attachmentId);
@@ -748,6 +749,35 @@ it("allows only a person to undo the reviewed draft once after restart, even wit
   }
 });
 
+for (const missing of ["attachment grant", "image file"]) {
+  it(`preserves the one Undo until the original ${missing} is available again`, async () => {
+    const { db, task, binding, files, tree, dataDir, check, preview, undo, undoTasks } = await reopenDraft();
+    const { ref } = files[1]!;
+    const blob = join(blobsDir(dataDir), ref.blobRef);
+    const applied = readFileSync(join(tree, "README.md"));
+    const owner = db.prepare("UPDATE attachments SET principal_id = ? WHERE attachment_id = ?");
+    if (missing === "attachment grant") expect(owner.run("other", ref.attachmentId).changes).toBe(1);
+    else renameSync(blob, blob + ".saved");
+
+    const review = readmeReviewResponseSchema.parse((await check()).body);
+    expect(review).toMatchObject({ status: "current", digest: binding.digest });
+    expect(review).not.toHaveProperty("undoAvailable", true);
+    expect((await preview()).body).toEqual(noGallery);
+    expect((await undo()).body).toEqual({ status: "unavailable" });
+    expect(undoTasks()).toEqual([]);
+    expect(effectsForTask(db, task.taskId)).toHaveLength(1);
+    expect(readFileSync(join(tree, "README.md"))).toEqual(applied);
+
+    if (missing === "attachment grant") expect(owner.run(services.runtime.identity.ownerPrincipalId, ref.attachmentId).changes).toBe(1);
+    else renameSync(blob + ".saved", blob);
+    expect((await preview()).body).toMatchObject({ status: "current", digest: binding.digest });
+    expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
+    expect(await dispatcher.drain(60_000)).toBe(true);
+    expect(undoTasks()).toMatchObject([{ state: "succeeded" }]);
+    expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(original);
+  });
+}
+
 it("keeps a legacy draft reviewable without offering undo or creating a reversal task", async () => {
   const { db, task, binding, tree, check, preview, undo, undoTasks } = await reopenDraft();
   const applied = readFileSync(join(tree, "README.md"), "utf8");
@@ -761,7 +791,7 @@ it("keeps a legacy draft reviewable without offering undo or creating a reversal
   expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(applied);
 });
 
-for (const change of ["attachment", "source HEAD", "local-write policy"]) {
+for (const change of ["attachment", "attachment grant", "source HEAD", "local-write policy"]) {
   it(`refuses undo when the ${change} changes while approval is pending`, async () => {
     const { db, binding, atlas, tree, files, dataDir, check, preview, undo, undoTasks } = await reopenDraft();
     const applied = readFileSync(join(tree, "README.md"), "utf8");
@@ -778,7 +808,9 @@ for (const change of ["attachment", "source HEAD", "local-write policy"]) {
     );
     if (!approval) throw new Error("Undo did not request approval");
     if (change === "attachment") writeFileSync(join(blobsDir(dataDir), files[2]!.ref.blobRef), png(230));
-    else if (change === "source HEAD") {
+    else if (change === "attachment grant") {
+      expect(db.prepare("DELETE FROM attachments WHERE attachment_id = ?").run(files[2]!.ref.attachmentId).changes).toBe(1);
+    } else if (change === "source HEAD") {
       git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "next");
     } else localWrite("deny");
     const { ownerPrincipalId: principalId, nodeId } = services.runtime.identity;
