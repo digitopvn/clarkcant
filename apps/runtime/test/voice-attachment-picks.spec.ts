@@ -57,3 +57,29 @@ it.each(["elapsed time", "audio", "at the limit"])("keeps the first press's dead
   expect(await result).toEqual(reason === "at the limit" ? [b] : undefined);
   expect(picks.confirm(confirmation)).toBe(false);
 });
+
+it.each(["endpoint", "confirmation", "each within budget"])("enforces each wait even when the timer cannot run (%s)", async (phase) => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const picks = new VoiceAttachmentPicks([a]);
+  const frames: unknown[] = [];
+  try {
+    expect(picks.pick(first)).toBe(true);
+    expect(picks.audio(4096 * 2)).toBe(true);
+    expect(picks.activity({ kind: "start", sample: 0 })).toBe(true);
+    const result = picks.freeze((frame) => { frames.push(frame); return true; });
+    now.mockReturnValue(phase === "endpoint" ? 4001 : 3900);
+    const ended = picks.activity({ kind: "end", sample: 4096 });
+    now.mockReturnValue(phase === "confirmation" ? 7901 : 7800);
+    const accepted = picks.confirm({
+      type: "attachment-picks-frozen", version: 1, sequence: 1, attachmentIds: [a.attachmentId],
+    });
+    picks.cancel();
+    expect(ended).toBe(phase !== "endpoint");
+    expect(frames).toHaveLength(phase === "endpoint" ? 0 : 1);
+    expect(accepted).toBe(phase === "each within budget");
+    expect(await result).toEqual(accepted ? [a] : undefined);
+  } finally {
+    picks.cancel();
+    now.mockRestore();
+  }
+});

@@ -8,6 +8,7 @@ import type { VoiceActivity } from "@clarkcant/voice-adapters";
 
 // A provider final may arrive late. Bound explicit picks by elapsed time and audio, independently.
 const WINDOW_MS = 15_000;
+const RESPONSE_MS = 4000;
 
 /** Single socket, single utterance. Keep the selected revisions, never a pointer or audio history. */
 export class VoiceAttachmentPicks {
@@ -21,6 +22,7 @@ export class VoiceAttachmentPicks {
   #speechStart: number | undefined;
   #speechEnded = false;
   #frozen = false;
+  #responseDeadline = Infinity;
   #propose: (() => void) | undefined;
   #respond: ((matched: boolean) => void) | undefined;
 
@@ -54,7 +56,9 @@ export class VoiceAttachmentPicks {
   }
 
   #fresh(): boolean {
-    return !this.#first || (performance.now() - this.#first.at <= WINDOW_MS &&
+    const now = performance.now();
+    // Timers may fire late on a busy node. A delayed frame cannot extend either wait.
+    return !this.#first || (now <= this.#responseDeadline && now - this.#first.at <= WINDOW_MS &&
       this.#through - this.#first.sample <= WINDOW_MS * 16);
   }
 
@@ -83,7 +87,8 @@ export class VoiceAttachmentPicks {
     this.#frozen = true;
     const refs = [...this.#chosen.values()];
     return new Promise((resolve) => {
-      let timeout = setTimeout(() => this.cancel(), 4000);
+      this.#responseDeadline = performance.now() + RESPONSE_MS;
+      let timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
       this.#respond = (matched) => {
         clearTimeout(timeout);
         this.#respond = undefined;
@@ -92,7 +97,8 @@ export class VoiceAttachmentPicks {
       };
       this.#propose = () => {
         clearTimeout(timeout);
-        timeout = setTimeout(() => this.cancel(), 4000);
+        this.#responseDeadline = performance.now() + RESPONSE_MS;
+        timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
         if (!send({
           type: "freeze-attachment-picks", version: VOICE_ATTACHMENT_PICK_VERSION,
           sequence: this.#sequence, attachmentIds: [...this.#chosen.keys()],
