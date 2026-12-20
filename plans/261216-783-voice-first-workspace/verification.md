@@ -18,6 +18,8 @@ UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn
 
 Ở UX-15, [xem bản vá tại máy](https://github.com/digitopvn/clarkcant/issues/969#issuecomment-7830544374) và [yêu cầu Pi rà soát](https://github.com/digitopvn/clarkcant/issues/976#issuecomment-7831455553) đã qua trên hai bản gộp tương ứng. Phiên Pi riêng không có công cụ. Sau khi sửa tiếp và commit, nhận xét A đã cũ và nhận xét mới khớp B. Pi đối chiếu từng bản với commit gốc. Từ [#990](https://github.com/digitopvn/clarkcant/issues/989#issuecomment-7880060560), trên máy có thể so sánh trực tiếp A với B trong thời hạn lưu bản vá. [#795](https://github.com/digitopvn/clarkcant/issues/795) còn mở cho phối hợp Claude Code với Codex và điều khiển phiên. Chưa xác nhận hồi quy đầy đủ trên Windows ở `8a9b962d`.
 
+[Ghi nhận bổ sung ngày 20/12](reports/alpha-verification-dec20.md) cho UX-03, UX-05 và UX-15 bao gồm chuyển yêu cầu bổ sung vào đúng lượt Pi và trường hợp lời nói bị cắt. [Kết nối qua mốc 60 phút](reports/live-model-comparison.md) dừng do giới hạn của bộ thử. Chưa tính đạt về giọng thật, ngân sách hoặc âm thanh có nghĩa.
+
 | Ca | Mốc | Chủ trì | Kết quả phải quan sát |
 | --- | --- | --- | --- |
 | UX-01 | M5 | #786 | Từ chối mic, thả ảnh, giữ bản nháp qua đăng nhập |
@@ -43,7 +45,7 @@ UX-05 từng [dừng nhầm cả hai tiến trình](https://github.com/digitopvn
 
 ## M1 · Thử hội thoại liên tục
 
-Đây là các phép thử bổ sung cho 20 hành trình trên, theo [kế hoạch M1](phase-09-voice-agent.md). Tất cả còn chờ bằng chứng trên bản tích hợp. Thử với chat đóng rồi mở lại, đối chiếu cùng yêu cầu bằng văn bản, tiếng Việt, tiếng Anh và câu nói xen hai ngôn ngữ. Ghi riêng kết quả của bộ thử, âm thanh tổng hợp và người thật.
+Đây là các phép thử bổ sung cho 20 hành trình trên, theo [kế hoạch M1](phase-09-voice-agent.md). Đã có [bằng chứng từng phần trên bản tích hợp](reports/alpha-verification-dec20.md#kết-quả-sau-khi-tích-hợp). Chưa có hành trình nào trong 20 hành trình đạt đủ điều kiện phát hành. Thử với chat đóng rồi mở lại, đối chiếu cùng yêu cầu bằng văn bản, tiếng Việt, tiếng Anh và câu nói xen hai ngôn ngữ. Ghi riêng kết quả của bộ thử, âm thanh tổng hợp và người thật.
 
 | Phần cần kiểm tra | Cách thử | Kết quả cần đối chiếu |
 | --- | --- | --- |

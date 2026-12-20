@@ -53,6 +53,51 @@ Sau [#997](https://github.com/digitopvn/clarkcant/pull/997) tại `e6e40f97`, Cl
 
 Thử riêng #767 trên bản kết hợp `e29c98d6`, Windows, SQLite tạm và một việc đo âm thanh đang chạy trên máy. Không cấu hình Pi trong phép thử này. Trước khi sửa đường đọc, đã có mẫu phụ đề đúng nhưng tiếng trả lời lại hứa theo dõi. Sau khi sửa, không đặt biến chọn mô hình hoặc bộ nhận dạng. Hỏi “Đang làm tới đâu rồi?” và “How is the work going?” trong hai phiên. Nghe lại cả hai bản ghi xác nhận “Có một việc đang chạy.” và “One job is running.” Máy phát tiếng sau 2.282 và 2.484 ms tính từ cuối lời ước tính. Từ bản chép lời cuối đến phụ đề trả lời mất 0,1 ms mỗi lượt. Không có việc, lệnh, xác nhận hay tác động mới. Việc ban đầu vẫn chạy. Hai câu tổng hợp chưa xác nhận độ chính xác khi nhiều tác nhân đang làm việc.
 
+## Kết quả sau khi tích hợp
+
+| Bản đã chạy | Đã kiểm tra | Điều chưa kết luận |
+| --- | --- | --- |
+| [#1013](https://github.com/digitopvn/clarkcant/pull/1013) tại `5d982af1`, gộp thành `14ab167e` | `verify:full` mất 2.813,47 giây. Kiểm tra kiểu, lint, 15 quy tắc và 10.501 bài Vitest đạt. Có 40 bài bỏ qua và một bài chưa viết. Ba nhóm widget đạt 58, 13 và 8 bài. Chromium đạt 628 bài, bỏ qua 6 bài cần bật riêng. Sau khi gộp có 659 bài liên quan đạt, build thành công. | Chỉ báo cáo toàn bộ bộ thử cho đúng bản trước khi gộp đã chạy. Không gán kết quả này cho các thay đổi sau đó. |
+| [#1015](https://github.com/digitopvn/clarkcant/pull/1015) đến [#1018](https://github.com/digitopvn/clarkcant/pull/1018) tại `1aa3d837` | 521 bài trong 8 bộ, 3 ca Chromium, 15 quy tắc và build đạt. Có thể dạy tên dự án đã chọn, chặn chuyển nhầm lượt Pi, kiểm tra vùng bỏ thanh bên và giữ thứ tự chọn theo lúc nói. | Bí danh dự án chưa phải từ điển tự học. Vẫn cần thử trường hợp trùng tên trên dữ liệu có quyền. |
+| [#1019](https://github.com/digitopvn/clarkcant/pull/1019) tại `36c9ebd8` | Lặp lại hai câu hỏi tiến độ kể trên qua Live 1. Tiếng Việt mất 2.306,4 ms, tiếng Anh mất 2.185,4 ms đến tiếng đầu tiên. Từ bản chép cuối đến phụ đề mất 0,3 và 0,1 ms. Đã nghe hai tệp WAV. Mỗi lượt giữ đúng một việc đang chạy, không tạo việc hoặc quyết định mới. | Hỏi tiến độ đã tránh gọi Pi. Nhận dạng và đọc vẫn chiếm phần lớn thời gian. |
+| [#1020](https://github.com/digitopvn/clarkcant/pull/1020) đến [#1023](https://github.com/digitopvn/clarkcant/pull/1023) tại `693282d2` | 927 bài trong 13 bộ, 5 ca Chromium, 15 quy tắc và build đạt. Build còn cảnh báo gói lớn hơn 500 kB. Đã kiểm tra tra cứu lịch sự, thao tác chọn kết thúc muộn, thứ tự ảnh và hạn đóng kết nối. | Trình duyệt dùng nguồn thoại kiểm thử cho thao tác chọn. Chưa đạt bằng chứng về người dùng hoặc loa thật. |
+| [#1024](https://github.com/digitopvn/clarkcant/pull/1024) tại `00ae29bb` | 76 bài trong 4 bộ đạt. Trước khi ghi README, host phải xác minh lại đích và quyền với ảnh. Thử Chromium trên nhánh riêng với hai kho Git cục bộ đã chặn trường hợp trùng dự án và giữ bản sửa mới hơn của người dùng. | Quyền đăng nhập dashboard thật của Multix vẫn còn thiếu. |
+
+## Kiểm chứng bổ sung ngày 20/12
+
+[Thử Live 1 và 4 Live qua cùng cổng thoại](live-model-comparison.md) ghi riêng số liệu của micro và đầu đọc. Bài thử dài hơn một giờ đã nối lại với Google, sau đó dừng vì chạm ngưỡng token của chương trình thử. Hai lượt có quá ít dữ liệu âm thanh. Vẫn cần kiểm tra khôi phục trong ứng dụng.
+
+### Lời gọi và tiếng vọng
+
+Trong phiên thoại đang mở ở `96dbcf34`, “Clark ơi” được chép là “cờ lạc ơi”. Host chỉ coi đây là cách gọi khi đứng riêng, không dùng để sửa tên trong lệnh. Đã nghe “Mình đây” sau 2.322,7 ms và “I'm here” sau 2.479,5 ms với câu gọi tiếng Anh. Phiên thử tách biệt với Pi và giữ việc nền. Trong kiểm thử tự động, đã tái hiện mất lời đáp ban đầu khi micro nghe lại lời chào, kể cả khi tác vụ vừa kết thúc giữa hai mảnh chép lời. Trên bản kết hợp `edafa42a`, 584 bài trong sáu bộ, kiểm tra kiểu, lint và 15 quy tắc đều đạt. Còn thiếu kiểm chứng âm học với loa thật.
+
+### Điều chỉnh việc đang làm
+
+Thử [#1025](https://github.com/digitopvn/clarkcant/pull/1025) trên `9d0d6dd1` bằng hai bản ghi tiếng Anh tổng hợp, gateway cục bộ tách riêng, Live 1 và Pi với DeepSeek V4 Flash. Lượt đầu yêu cầu thiết kế thuật toán xếp việc. Lượt sau nói “Add unit tests.”. Host ghi nhận hai câu, một lượt Pi, một lần đưa yêu cầu bổ sung vào đúng lượt và không tạo tác vụ, lệnh hay tác động mới. Phép thử này không cung cấp công cụ ghi tệp. Chưa chứng minh agent đã viết hoặc chạy test. Khi Pi trả lời xong trước bản chép thứ hai, yêu cầu bổ sung bị bỏ qua.
+
+Ở bản trước, có lần Live 1 chép “Add unit tests too.” thành “Add unit tests to.”. Clark đã gọi Pi lần thứ hai. Bốn bài hồi quy mới thất bại trước khi sửa và đạt sau khi sửa. Câu còn thiếu đích nay được yêu cầu nói lại. Lần phát lại qua dịch vụ cho ra “too” đúng chính tả, nên bằng chứng cho cách xử lý bản chép thiếu đích đến từ kiểm thử gateway. Một câu dài có nhiều khoảng nghỉ cũng từng bị tách thành hai yêu cầu. Cần tiếp tục kiểm tra ranh giới câu trên giọng thật.
+
+Thử lại trên bản kết hợp `edafa42a` với đề bài tiếng Anh và câu “À thêm unit test luôn nhé.” bằng giọng Microsoft An. Live 1 ghi đúng câu bổ sung. Hai câu nói vào một lượt Pi, một lần đưa vào hàng đợi khi lượt đó còn hoạt động. Chưa chạy bộ test do Pi tạo trong thử nghiệm này. Trên `main` sau [#1025](https://github.com/digitopvn/clarkcant/pull/1025) tại `2d8fd10c`, 467 bài trong năm bộ liên quan đều đạt.
+
+### Thời gian chờ nghe câu trả lời
+
+Thử [#1027](https://github.com/digitopvn/clarkcant/pull/1027) trên mã của `5e41b1b9` với hai câu hỏi tiến độ ở trên. Bật hoặc bỏ `CC_VOICE_PREPARE_REPLY=1`, khởi động lại gateway cho từng lượt. Mỗi lượt dùng cùng nguồn PCM tổng hợp theo ngôn ngữ, một tác vụ cục bộ đang chạy, không có Pi. Đo từ cuối bản ghi đến âm thanh đầu tiên vượt ngưỡng. Ghi thời điểm bắt đầu kết nối bằng bộ đo đặt ngoài ứng dụng. Trình tự là Việt thường, Việt mở sớm, Anh mở sớm, Anh thường, Việt mở sớm, Việt thường, Anh thường, Anh mở sớm.
+
+| Cách mở kết nối đọc | Việt (ms) | Anh (ms) | Trung bình từ cuối câu (ms) | Trung bình từ phụ đề (ms) |
+| --- | --- | --- | --- | --- |
+| Theo yêu cầu | 2.843,9 và 2.211,2 | 2.459,0 và 2.353,9 | 2.467,0 | 870,9 |
+| Mở sớm | 1.934,8 và 1.921,7 | 1.995,0 và 1.902,4 | 1.938,5 | 375,2 |
+
+Cả tám lượt có phụ đề đúng, nhận được âm thanh và dùng hai kết nối mỗi lượt. Mỗi kết nối đọc dành cho đúng một câu trả lời mà host đã duyệt. Không có lượt nào dưới 1,5 giây. Mẫu nhỏ này chưa đo được số kết nối thừa khi người nói ngập ngừng, bỏ câu hoặc yêu cầu không cần trả lời. Giữ mặc định mở khi cần đọc.
+
+## Thử lại trong năm phút
+
+1. Dùng Node 24, chạy `corepack pnpm install --frozen-lockfile` rồi `corepack pnpm dev:desktop`. Dùng tài khoản đã cấu hình. Chọn một kho Git thử nghiệm sạch và cho phép micro nếu muốn thử giọng nói. Dịch vụ thật có thể tốn hạn mức.
+2. Khi chưa có việc, nói “Đang làm tới đâu rồi?”. Đối chiếu với trạng thái hiện tại. Khi có việc, hỏi “How is the work going?”. Đảm bảo số tác vụ không tăng và kết quả việc ban đầu vẫn đến.
+3. Nói “Tìm giúp mình dự án Atlas.” với tên một dự án thử. Nếu có hai bản trùng tên, Clark cần làm rõ trước khi chọn. Kiểm tra không có tác vụ chỉnh sửa mới.
+4. Chọn các ảnh theo thứ tự, nói “Thêm mấy ảnh này vào README của Multix.” trong kho thử có quyền. Xem tên dự án và thứ tự ảnh trước khi chấp nhận. Nếu đã có bản nháp hợp lệ, kiểm tra khác biệt, hoàn tác một lần rồi xem `git status --short`. Không dùng dữ liệu riêng tư để thử.
+5. Để so sánh hai mô hình, đặt `CC_VOICE_MODEL=gemini-4-live` cho tiến trình máy chủ, khởi động lại và dùng cùng bản ghi. Bỏ biến và khởi động lại để dùng Live 1. Không bật lại tác vụ vừa chạy chỉ để đo tốc độ.
+
 ## M5 · Kích thước cửa sổ và ghim
 
 Sau [#1004](https://github.com/digitopvn/clarkcant/pull/1004) và [#1008](https://github.com/digitopvn/clarkcant/pull/1008), kiểm tra lại bằng Electron 44.3.0 trên Windows, tỉ lệ 150% và một màn hình. Không còn tích lũy sai lệch sau 18 lần chuyển chế độ. Yêu cầu ghim bị từ chối trong toàn màn hình không làm cửa sổ tự ghim sau khi khôi phục. [Kết quả trên main](https://github.com/digitopvn/clarkcant/issues/1005#issuecomment-7882088388) tại `de11b929` có 319 bài đạt và hai bài bỏ qua. [#1012](https://github.com/digitopvn/clarkcant/pull/1012) tại `ef5494ad` thêm đường mở Cài đặt từ Orb. Cả 42 ca trình duyệt dùng cầu nối desktop đều đạt mà không thử lại. Cần kiểm tra thêm cửa sổ thật trên các hệ điều hành khác.
