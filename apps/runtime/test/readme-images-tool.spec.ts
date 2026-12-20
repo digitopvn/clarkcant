@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,8 +69,8 @@ function git(cwd: string, ...args: string[]) {
   }).trim();
 }
 
-function repository(projects: ProjectFinderDeps, name: string) {
-  const path = join(dir, "projects", name);
+function repository(projects: ProjectFinderDeps, name: string, root = join(dir, "projects")) {
+  const path = join(root, name);
   mkdirSync(path, { recursive: true });
   git(path, "init", "--initial-branch=main");
   writeFileSync(join(path, "README.md"), original);
@@ -89,11 +89,11 @@ function localWrite(decision: "execute" | "ask" | "deny") {
   if (!stored.ok) throw new Error(stored.message);
 }
 
-function setupHost(decision: "execute" | "ask" | "deny" = "execute", leaseTtlMs?: number) {
+function setupHost(decision: "execute" | "ask" | "deny" = "execute", leaseTtlMs?: number, roots = [join(dir, "projects")]) {
   const { conductor, runtime } = services;
   const { db, dataDir, identity: { nodeId, ownerPrincipalId: principalId } } = runtime;
   const projects: ProjectFinderDeps = {
-    ...conductor, roots: () => [join(dir, "projects")], home: () => dir, ignore: () => [],
+    ...conductor, roots: () => roots, home: () => dir, ignore: () => [],
   };
   const worktreesDir = join(dataDir, "worktrees");
   const deps = { conductor, ownedRoots: projects.roots, worktreesDir: () => worktreesDir };
@@ -286,6 +286,64 @@ it("clarifies overlapping project names before interpreting optional words in th
   }
   expect.soft(tasks()).toEqual([]);
   expect(await dispatcher.drain(30_000)).toBe(true);
+});
+
+for (const change of ["duplicate name", "reassigned alias"]) {
+  it(`rejects a stale README destination after a second workspace root gains a ${change} during approval`, async () => {
+    const secondRoot = join(dir, "secondary");
+    const { projects, db, files, tasks, atlas, principalId, nodeId } = setupHost("ask", undefined, [join(dir, "projects"), secondRoot]);
+    const alias = change === "reassigned alias";
+    const project = getProject(db, atlas.projectId)!;
+    if (alias) upsertProject(db, { ...project, aliases: ["Maps"] });
+    const sent = await requestDraft(`Add these two images to the ${alias ? "Maps" : "Atlas"} README.`,
+      files.slice(0, 2).map(({ ref }) => ref.attachmentId));
+    expect(sent.body).toMatchObject({ resolution: "task-dispatched" });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    const taskId = tasks()[0]!.task_id;
+    expect(getTask(db, taskId)).toMatchObject({ state: "waiting_approval", origin: { readmeImages: { projectId: atlas.projectId } } });
+    const approval = oneRow<{ approval_id: string; operation_digest: string }>(
+      db, "SELECT approval_id, operation_digest FROM approvals WHERE task_id = ? AND decision = 'pending'", taskId,
+    );
+    if (!approval) throw new Error("Expected a pending write approval");
+    const other = repository(projects, alias ? "Orion" : "Atlas", secondRoot);
+    if (alias) {
+      upsertProject(db, project);
+      upsertProject(db, { ...getProject(db, other.projectId)!, aliases: ["Maps"] });
+    }
+    expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
+      taskId, approvalId: approval.approval_id, decision: "granted",
+      decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,
+    })).toMatchObject({ ok: true, redispatched: true });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, taskId)?.state).toBe("failed");
+    expect(effectsForTask(db, taskId)).toEqual([]);
+    for (const { path } of [atlas, other]) {
+      expect(git(path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+      expect(git(path, "status", "--porcelain")).toBe("");
+    }
+  });
+}
+
+it("refuses the draft if a decoded attachment is withdrawn before the write", async () => {
+  const { projects, db, files, tasks, atlas, worktreesDir } = setupHost();
+  const sent = await requestDraft("Add these two images to the Atlas README.", files.slice(0, 2).map(({ ref }) => ref.attachmentId));
+  expect(sent.body).toMatchObject({ resolution: "task-dispatched" });
+  const taskId = tasks()[0]!.task_id;
+  const tree = managedWorktreePath(worktreesDir, taskId, atlas.path);
+  const roots = projects.roots;
+  let withdrawn = false;
+  // Source verification runs again after decoding. Leave the blob and original message intact.
+  projects.roots = () => {
+    if (!withdrawn && existsSync(join(tree, "README.md"))) {
+      withdrawn = db.prepare("DELETE FROM attachments WHERE attachment_id = ?").run(files[1]!.ref.attachmentId).changes === 1;
+    }
+    return roots();
+  };
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(withdrawn).toBe(true);
+  expect(getTask(db, taskId)?.state).toBe("failed");
+  expect(effectsForTask(db, taskId)).toEqual([]);
+  expect(git(atlas.path, "status", "--porcelain")).toBe("");
 });
 
 it("does not inspect or draft the repository if read permission is revoked before write approval", async () => {
@@ -606,6 +664,26 @@ for (const boundary of ["queued", "running", "verifying"] as const) {
   });
 }
 
+it("keeps the original image order and reverses only the reviewed checkout after another root gains the same name", async () => {
+  const { binding, atlas, tree, files, roots, preview, undo, undoTasks } = await reopenDraft();
+  const secondRoot = join(dir, "secondary");
+  mkdirSync(secondRoot);
+  roots([join(dir, "projects"), secondRoot]);
+  const other = repository(services.projects, "Atlas", secondRoot);
+  const gallery = readmeGalleryResponseSchema.parse((await preview()).body);
+  if (gallery.status !== "current") throw new Error("The original review was lost.");
+  expect(gallery.images.map(({ attachmentId }) => attachmentId)).toEqual(files.map(({ ref }) => ref.attachmentId));
+  expect(gallery.images.map(({ path }) => readFileSync(join(tree, path)))).toEqual(files.map(({ bytes }) => bytes));
+  expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
+  expect(await dispatcher.drain(60_000)).toBe(true);
+  expect(undoTasks()).toMatchObject([{ state: "succeeded", resources: [{ kind: "repository", path: atlas.path }] }]);
+  for (const path of [tree, atlas.path, other.path]) {
+    expect(readFileSync(join(path, "README.md"), "utf8")).toBe(original);
+    expect(git(path, "status", "--porcelain", "--ignored")).toBe("");
+  }
+  expect(git(other.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+});
+
 it("allows only a person to undo the reviewed draft once after restart, even with concurrent requests", async () => {
   const { db, task, binding, atlas, tree, undoTasks, check, preview, undo } = await reopenDraft();
   const { digest, runId, taskRevision } = binding;
@@ -879,7 +957,7 @@ it("respects a local-write denial before creating a worktree", async () => {
   expect(git(atlas.path, "status", "--porcelain")).toBe("");
 });
 
-for (const change of ["attachment", "branch", "task branch"]) {
+for (const change of ["attachment", "branch", "task branch", "checkout identity"]) {
   it(`refuses the approved edit if the ${change} changed while waiting`, async () => {
     const { atlas, run, db, files, dataDir, principalId, nodeId } = setup("ask");
     const task = await run();
@@ -890,7 +968,13 @@ for (const change of ["attachment", "branch", "task branch"]) {
     if (!approval) throw new Error("The README task did not request approval");
     if (change === "attachment") writeFileSync(join(blobsDir(dataDir), files[2]!.ref.blobRef), png(230));
     else if (change === "branch") git(atlas.path, "switch", "-q", "-c", "another-branch");
-    else git(atlas.path, "branch", managedBranchFor(task.taskId));
+    else if (change === "checkout identity") {
+      const parked = join(dir, "previous");
+      renameSync(atlas.path, parked);
+      git(dir, "clone", "--no-hardlinks", parked, atlas.path);
+      expect(git(atlas.path, "rev-parse", "HEAD")).toBe(atlas.head);
+      expect(git(atlas.path, "branch", "--show-current")).toBe("main");
+    } else git(atlas.path, "branch", managedBranchFor(task.taskId));
     expect(decideTaskApprovalForNode({ coordination: services.conductor, dispatch: dispatcher.dispatch }, {
       taskId: task.taskId, approvalId: approval.approval_id, decision: "granted",
       decidingPrincipal: { kind: "user", principalId, nodeId }, seenOperationDigest: approval.operation_digest,

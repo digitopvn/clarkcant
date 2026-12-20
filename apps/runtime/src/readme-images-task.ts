@@ -10,7 +10,9 @@ import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@
 
 import { attachmentBytesMatch } from "./attachments.ts";
 import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
-import { mayReadDraft, ownsReadmeProject, readmeRequest, type ImageRequest } from "./readme-images-tool.ts";
+import {
+  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeRequest, type ImageRequest,
+} from "./readme-images-tool.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
 
@@ -55,6 +57,8 @@ export function mayWriteDraft(input: DraftAdmission, operationDigest: string): b
   if (!mayReadDraft(deps, principalId, task.taskId)) return false;
   const selected = readmeRequest(deps, task.conversationId, request.messageId, principalId);
   return selected?.taskId === task.taskId && selected.selection === request.selection && selected.count === request.count &&
+    currentReadmeSelection(deps, task.conversationId, principalId, selected.refs) &&
+    readmeDestination(deps, selected.text, selected.count) === request.projectId &&
     hasDraftGrant(input, operationDigest);
 }
 
