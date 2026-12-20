@@ -212,6 +212,9 @@ async function showPreview({
     function clear() {
       drag = undefined;
       form.reset();
+      if (cropping) byId("instructions").textContent = vi
+        ? "Kéo hoặc nhập tọa độ từ góc trên bên trái của ảnh gốc để chọn vùng cần giữ."
+        : "Drag or enter coordinates from the top left of the source image to select what to keep.";
       update();
     }
     function apply() {
@@ -255,10 +258,7 @@ async function showPreview({
       cropButton.setAttribute("aria-pressed", String(cropping));
       cropButton.textContent = cropping ? (vi ? "Hủy cắt" : "Cancel crop") : labels.crop;
       byId("apply").textContent = cropping ? (vi ? "Áp dụng cắt ảnh" : "Apply crop") : labels.apply;
-      byId("instructions").textContent = cropping
-        ? (vi ? "Kéo hoặc nhập tọa độ từ góc trên bên trái của ảnh gốc để chọn vùng cần giữ."
-          : "Drag or enter coordinates from the top left of the source image to select what to keep.")
-        : labels.instructions;
+      if (!cropping) byId("instructions").textContent = labels.instructions;
       selection.classList.toggle("crop", cropping);
       clear();
     }
