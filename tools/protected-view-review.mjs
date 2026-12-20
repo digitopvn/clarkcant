@@ -12,7 +12,7 @@ const panel = `<!doctype html>
   main:not([hidden]) { display: grid; grid-template-rows: auto minmax(128px, 1fr) auto auto;
     height: 100dvh; padding: 20px 24px; gap: 16px; max-width: 1600px; margin: auto }
   header, form, footer { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
-  h1 { font-size: 20px; margin: 0; outline: none }
+  h1 { font-size: 20px; margin: 0 0 8px; width: fit-content }
   p, label, #size { color: #a0a2ab; margin: 0 }
   #size { margin-left: auto; font-variant-numeric: tabular-nums }
   figure { min-width: 0; margin: 0; display: flex; align-items: center; justify-content: center;
@@ -160,6 +160,7 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
       return !document.hidden && box.width > 0 && box.height > 0 && box.left >= screen.offsetLeft && box.top >= screen.offsetTop &&
         box.right <= screen.offsetLeft + screen.width && box.bottom <= screen.offsetTop + screen.height;
     };
+    const canKeep = () => rejected && !cropping && !pending();
     const ready = () => allowed && !rejected && armed && !pending() && fullyVisible();
     function update() {
       w.max = width - Number(x.value);
@@ -173,7 +174,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
           width: w.value * box.width / width + "px", height: h.value * box.height / height + "px",
         });
       }
-      byId("clear").disabled = !pending() || !!drag;
+      byId("clear").disabled = (!pending() && !canKeep()) || !!drag;
+      byId("clear").textContent = canKeep() ? (vi ? "Giữ ảnh trước" : "Keep previous image") : labels.clear;
       cropButton.disabled = !!drag || (!cropping && pending());
       byId("apply").disabled = selection.hidden || !!drag;
       byId("undo").disabled = (!maskCount && !crop) || pending();
@@ -184,8 +186,8 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
           : "Keep a smaller region of at least 2 × 2 px. You’ll still need to add a mask.")
         : pending()
         ? (vi ? "Dùng số nguyên trong phạm vi ảnh hoặc xóa tọa độ." : "Use whole pixels within the image or clear the coordinates.")
-        : rejected ? (vi ? "Không áp dụng được thay đổi. Ảnh trước vẫn còn. Hãy chọn vùng khác có chi tiết."
-          : "The edit left no detail or made no change. Your previous image is intact. Select another area.")
+        : rejected ? (vi ? "Không áp dụng được thay đổi. Hãy chọn vùng khác có chi tiết hoặc giữ ảnh trước."
+          : "The edit left no detail or made no change. Choose another area or keep the previous image.")
         : allowed && !fullyVisible() ? visibilityHint
         : idleHint;
       if (message !== hint.textContent) hint.textContent = message;
@@ -253,7 +255,11 @@ async function showPreview({ dataUrl, digest, width, height, maskCount, action, 
     };
     form.onsubmit = (event) => event.preventDefault();
     byId("apply").onclick = (event) => { event.preventDefault(); if (event.isTrusted) apply(); };
-    byId("clear").onclick = clear;
+    byId("clear").onclick = (event) => {
+      if (!event.isTrusted) return;
+      if (canKeep()) finish({ type: "keep", digest });
+      else clear();
+    };
     byId("undo").onclick = (event) => {
       if (event.isTrusted && (maskCount > 0 || crop) && !pending()) finish({ type: "undo", digest });
     };

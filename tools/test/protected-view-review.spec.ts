@@ -218,6 +218,18 @@ it("releases only the final masked PNG after a trusted share for the displayed c
 
     await addMask(page);
     await page.locator("#share:enabled").waitFor();
+    // A redundant edit must preserve the accepted mask until the person actively returns to it.
+    const before = await page.locator("#preview").evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL());
+    await addMask(page);
+    await page.getByText(/made no change/).waitFor();
+    expect(await share.isDisabled()).toBe(true);
+    const keep = page.getByRole("button", { name: "Keep previous image" });
+    await keep.evaluate((button) => (button as HTMLButtonElement).click());
+    expect(await share.isDisabled()).toBe(true);
+    await keep.press("Enter");
+    await keep.waitFor({ state: "detached" });
+    await page.locator("#share:enabled").waitFor();
+    expect(await page.locator("#preview").evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL())).toBe(before);
     await share.evaluate((button) => (button as HTMLButtonElement).click());
     await page.locator("#x").fill("1");
     expect(await share.isDisabled()).toBe(true);

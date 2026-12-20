@@ -86,6 +86,11 @@ async function reviewImage(page, artifact, { signal, language }, action, destina
     if (action && decision.type === action && rectangles.length && !rejected) {
       return { image, maskCount: rectangles.length };
     }
+    if (rejected && decision.type === "keep") {
+      // Re-render the same verified revision. A separate, newly armed decision is still required.
+      rejected = false;
+      continue;
+    }
     rejected = false;
     if (decision.type === "undo" && !rectangles.length && crop) {
       crop = undefined;
