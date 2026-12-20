@@ -1,10 +1,16 @@
 import { websiteReviewSchema, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
+import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { readTabEdits, saveTabEdit, type WebsiteReviewTab } from "./website-review-tab.ts";
 
 export interface WebsiteReviewSelection {
   review: WebsiteReview;
   current: () => boolean;
+}
+
+export interface DashboardPair {
+  review: WebsiteReview;
+  first: WebsiteShot;
 }
 
 export interface WebsiteEditSelection {
@@ -32,7 +38,7 @@ export function websiteReviewKey(taskId: string, cardId: string, shots: readonly
   return JSON.stringify([taskId, cardId, shots]);
 }
 
-/** One conversation's edits survive virtualization. Only visible, verified previews can supply a target. */
+/** One conversation's edits survive virtualization. Only visible, verified previews can supply voice targets. */
 export function createWebsiteReviews(conversationId: string | undefined, tab?: WebsiteReviewTab) {
   const saved = new Map<string, {
     expires: number;
@@ -53,11 +59,36 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
   }
   const open = new Map<HTMLElement, {
     expires: number;
-    review: WebsiteReview | undefined;
+    pair: DashboardPair | undefined;
     edit: Pick<WebsiteEditSelection, "revision" | "apply"> | undefined;
   }>();
   let generation = 0;
   function invalidate(): void { generation += 1; }
+  let composerRevision = 0;
+  const listeners = new Set<() => void>();
+  function subscribePairs(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
+  function notifyPairs() { for (const listener of listeners) listener(); }
+  function visibilityChanged() {
+    invalidate();
+    notifyPairs();
+  }
+
+  // The explicit button names the retained shot even when both open cards won't fit on one screen.
+  // Never infer a pair from saved edits, stale cards, or another request in the same conversation.
+  function forDashboard(taskId: string, dashboard: WebsitePreviewBinding): DashboardPair | undefined {
+    if (dashboard.conversationId !== conversationId || Date.parse(dashboard.expiresAt) <= Date.now()) return;
+    let match: DashboardPair | undefined;
+    for (const [element, { pair }] of open) {
+      if (!pair || pair.review.taskId !== taskId || !element.isConnected || element.ownerDocument.hidden) continue;
+      if (match || pair.first.preview.expiresAt !== dashboard.expiresAt ||
+        pair.review.shots.some(({ digest }) => digest === dashboard.digest)) return;
+      match = pair;
+    }
+    return match;
+  }
 
   function save(taskId: string, cardId: string, history: readonly WebsiteShot[][], submitted?: WebsiteSubmission) {
     const now = Date.now();
@@ -94,11 +125,13 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
         version: 1, taskId, cardId, conversationId, revision: crypto.randomUUID(),
         shots: pair.map(({ slot, preview }) => ({ slot, digest: preview.digest })),
       }).data : undefined;
+    const readyPair = shots.length === 2 && verified ? { review: verified, first: shots[0]! } : undefined;
     open.set(list, {
       expires,
-      review: shots.length === 2 ? verified : undefined,
+      pair: readyPair,
       edit: verified && editor && { revision: verified.revision, apply: editor.apply },
     });
+    if (readyPair) notifyPairs();
     let showing = visible(list);
     if (showing) invalidate();
     // Leaving the viewport and coming back during speech must not revive the earlier selection.
@@ -110,11 +143,14 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
       }
     });
     observer?.observe(list);
-    list.ownerDocument.addEventListener("visibilitychange", invalidate);
+    list.ownerDocument.addEventListener("visibilitychange", visibilityChanged);
     return () => {
       observer?.disconnect();
-      if (open.delete(list) && showing) invalidate();
-      if (!open.size) list.ownerDocument.removeEventListener("visibilitychange", invalidate);
+      if (open.delete(list)) {
+        if (showing) invalidate();
+        if (readyPair) notifyPairs();
+      }
+      if (!open.size) list.ownerDocument.removeEventListener("visibilitychange", visibilityChanged);
     };
   }
 
@@ -125,9 +161,9 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
   }
 
   function capture(target?: HTMLElement): WebsiteReviewSelection | undefined {
-    const review = soleReview(target)?.review;
+    const review = soleReview(target)?.pair?.review;
     const captured = generation;
-    return review && { review, current: () => generation === captured && soleReview()?.review === review };
+    return review && { review, current: () => generation === captured && soleReview()?.pair?.review === review };
   }
 
   function captureEdit(): WebsiteEditSelection | undefined {
@@ -143,12 +179,16 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
       apply(change) {
         const allowed = current();
         used = true;
-        return allowed && (change === "undo" || !!entry.review) && edit.apply(change);
+        return allowed && (change === "undo" || !!entry.pair) && edit.apply(change);
       },
     };
   }
   const inUse = () => open.size > 0 || saved.size > 0;
-  return { nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit } as const;
+  return {
+    nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit, forDashboard, subscribePairs,
+    composerChanged: () => { composerRevision += 1; },
+    composerRevision: () => composerRevision,
+  } as const;
 }
 
 export type WebsiteReviews = ReturnType<typeof createWebsiteReviews> & { waitingForNode?: boolean };

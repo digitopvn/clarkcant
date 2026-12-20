@@ -11,7 +11,7 @@ import {
   attachWebsiteShots, editWebsiteShots, validWebsiteSelection, websiteAttachmentState, websiteShotReceipt,
   type WebsitePreviewActions, type WebsiteShot, type WebsiteSubmission,
 } from "./website-preview-shots.ts";
-import { websiteReviewKey } from "./website-reviews.ts";
+import { websiteReviewKey, type DashboardPair } from "./website-reviews.ts";
 
 export { websiteAttachmentState, type WebsitePreviewActions };
 
@@ -29,6 +29,8 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   const { websitePreview, websiteShots } = card;
   if (websiteShots && (websitePreview || card.outcome !== "succeeded" || card.evidence !== "verified")) return null;
   const shots: WebsiteShot[] = websiteShots ?? (websitePreview ? [{ slot: "single", preview: websitePreview }] : []);
+  const dashboard = !!websitePreview && card.outcome === "succeeded" && card.evidence === "verified" &&
+    card.changes.length === 1 && card.changes[0]?.target === "dashboard" && card.changes[0].kind === "read";
   if (!validWebsiteSelection(shots) || shots.some(({ preview }) => preview.conversationId !== actions.conversationId)) return null;
   // Singles and pairs share the registry. Opening either early would pin the unbound store.
   if (actions.reviews?.waitingForNode) {
@@ -42,7 +44,8 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
   }
   return (
     <ScreenshotReview
-      key={`${actions.reviews?.nodeId ?? ""}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
+      key={`${actions.reviews?.nodeId ?? ""}:${dashboard}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
+      dashboard={dashboard}
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}
@@ -63,7 +66,7 @@ export async function attachWebsitePreview(
 const PHASE = {
   closed: undefined, loading: "pending", ready: "success", attaching: "pending", draft: "needs-action",
   expired: "unavailable", unavailable: "unavailable", failed: "error", declined: "error", full: "needs-action",
-  blocked: "error", partial: "partial",
+  blocked: "error", partial: "partial", changed: "needs-action",
 } satisfies Record<string, SurfacePhase | undefined>;
 type State = keyof typeof PHASE;
 type ReadState = "ready" | "failed" | "unavailable";
@@ -91,7 +94,8 @@ const PAIR_COPY: Partial<Record<State, MessageKey>> = {
 const idle = () => false;
 const noSubscription = () => () => {};
 
-function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: PreviewProps & {
+function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard }: PreviewProps & {
+  dashboard: boolean;
   taskId: string;
   cardId: string;
   shots: WebsiteShot[];
@@ -99,6 +103,12 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const expires = Date.parse(shots[0]!.preview.expiresAt);
   const pair = shots.length === 2;
   const { reviews } = actions;
+  const source = useSyncExternalStore(
+    dashboard && reviews ? reviews.subscribePairs : noSubscription,
+    () => dashboard ? reviews?.forDashboard(taskId, shots[0]!.preview) : undefined,
+    () => undefined,
+  );
+  const [pendingPair, setPendingPair] = useState<DashboardPair>();
   const [{ history, submitted }, setReview] = useState<{
     history: readonly WebsiteShot[][];
     submitted: WebsiteSubmission | undefined;
@@ -115,10 +125,13 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const explanation = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
+  const secondButton = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (stage === "attaching" && receipt && receipt !== "attaching") {
-      if (receipt !== "declined" && document.activeElement === attachButton.current) toggle.current?.focus();
+      if (document.activeElement === secondButton.current ||
+        (receipt !== "declined" && document.activeElement === attachButton.current)) toggle.current?.focus();
+      setPendingPair(undefined);
       setStage(receipt === "declined" ? "declined" : "closed");
     }
   }, [stage, receipt]);
@@ -142,8 +155,9 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   const open = stage === "open" || stage === "attaching" || stage === "declined" || stage === "full";
   const busy = state === "attaching" || receipt === "attaching";
   const canAttach = open && reviewState === "ready" && !busy;
-  const name = (shot: WebsiteShot) => t(shot.slot === "single" ? "blocks.website.alt" : `blocks.website.${shot.slot}`);
-  const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot)}`;
+  const offeredPair = pendingPair ?? (canAttach && !actions.chips.length && !actions.replying ? source : undefined);
+  const name = (slot: WebsiteShot["slot"]) => t(slot === "single" ? "blocks.website.alt" : `blocks.website.${slot}`);
+  const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot.slot)}`;
   const attachedIndex = submitted?.files.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
   const list = useRef<HTMLOListElement>(null);
   const single = useRef<HTMLDivElement>(null);
@@ -187,7 +201,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     if (!pair && result !== "ready") setStage(result);
   }
 
-  async function attach(): Promise<void> {
+  async function attach(retain?: DashboardPair): Promise<void> {
     if (!canAttach || attaching.current) return;
     unregister.current?.();
     const controller = new AbortController();
@@ -195,6 +209,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
     // An empty chip snapshot can precede the first composer render, even after settlement.
     // Keep the weak matches until the person actually starts another attempt or edits the selection.
     if (submitted) setReview({ history, submitted: undefined });
+    setPendingPair(retain);
     setStage("attaching");
     let rejected: WebsiteShot | undefined;
     try {
@@ -204,16 +219,22 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
         (tracked) => {
           submission = tracked;
           reviews?.save(taskId, cardId, history, tracked);
-        });
+        }, retain);
       if (controller.signal.aborted) return;
       if (files) setReview({ history, submitted: submission });
-      else setStage("full");
+      else {
+        setPendingPair(undefined);
+        setStage("full");
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (document.activeElement === attachButton.current) toggle.current?.focus();
+      setPendingPair(undefined);
+      if (document.activeElement === attachButton.current || document.activeElement === secondButton.current) toggle.current?.focus();
       if (pair && rejected) {
         record(rejected, failure(cause));
         setStage("open");
+      } else if (retain && (rejected === retain.first || (cause instanceof GatewayError && cause.code === "PREVIEW_CHANGED"))) {
+        setStage("changed");
       } else setStage(failure(cause));
     } finally {
       attaching.current = undefined;
@@ -236,13 +257,19 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
   function statusMessage() {
     if (state === "closed") return null;
     if (state === "partial") {
+      if (submitted?.dashboardAfter) {
+        return fillMessage(t("blocks.website.partial"), {
+          name: attachedIndex === 0 ? name(submitted.dashboardAfter) : t("blocks.website.dashboard"),
+        });
+      }
       const shot = selected[attachedIndex];
-      return shot ? fillMessage(t("blocks.website.partial"), { name: name(shot) }) : null;
+      return shot ? fillMessage(t("blocks.website.partial"), { name: name(shot.slot) }) : null;
     }
     if (state === "blocked" && !selected.some(({ slot }) => reads[slot] === "ready")) {
       return t("blocks.website.noneReady");
     }
-    return t((both && PAIR_COPY[state]) || `blocks.website.${state}`);
+    const mixed = pendingPair || (submitted?.dashboardAfter && (inDraft || busy || state === "declined"));
+    return t(((both || mixed) && PAIR_COPY[state]) || `blocks.website.${state}`);
   }
   const message = statusMessage();
 
@@ -337,6 +364,14 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale }: Preview
               onClick={() => void attach()}
             >
               {t(both ? "blocks.website.pairAttach" : "blocks.website.attach")}
+            </button>
+          )}
+          {offeredPair && (
+            <button
+              ref={secondButton} type="button" className="cc-action" data-website-dashboard-second=""
+              aria-describedby={explanation} aria-disabled={busy} onClick={() => void attach(offeredPair)}
+            >
+              {fillMessage(t("blocks.website.attachDashboardSecond"), { name: name(offeredPair.first.slot) })}
             </button>
           )}
         </div>

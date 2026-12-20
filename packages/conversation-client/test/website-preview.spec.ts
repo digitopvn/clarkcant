@@ -494,6 +494,111 @@ function page(reply: () => Response | Promise<Response> = image, refuseUpload = 
   return { draw, requests, client };
 }
 
+describe("attaching a shared dashboard as the second screenshot", () => {
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  const dashboard: WebsiteShot = {
+    slot: "single",
+    preview: websitePreviewSchema.parse({
+      ...binding,
+      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    }),
+  };
+  const { taskId, cardId, websiteShots } = pair;
+
+  it("needs a unique, open, verified pair with matching task, conversation and deadline", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const match = () => reviews.forDashboard(taskId, dashboard.preview);
+    const mount = (shots: WebsiteShot[], ready = true) => reviews.register(reviewList().list, taskId, cardId, shots, ready);
+    for (const close of [mount(websiteShots, false), mount([overviewShot]), mount([dashboard])]) {
+      expect(match()).toBeUndefined();
+      close();
+    }
+    const close = mount(websiteShots);
+    const initial = match()!;
+    expect(initial.first).toEqual(overviewShot);
+    expect(reviews.forDashboard("task_other", dashboard.preview)).toBeUndefined();
+    for (const change of [{ conversationId: "conv_other" }, { expiresAt: new Date(0).toISOString() },
+      { digest: guide.digest }, { digest: binding.digest }]) {
+      expect(reviews.forDashboard(taskId, websitePreviewSchema.parse({ ...dashboard.preview, ...change }))).toBeUndefined();
+    }
+    const duplicate = mount(websiteShots);
+    expect(match()).toBeUndefined();
+    duplicate();
+    close();
+    expect(match()).toBeUndefined();
+    mount(websiteShots);
+    expect(match()).not.toBe(initial);
+  });
+
+  it.each([false, true])("uploads exactly the retained first PNG and dashboard in order (swapped: %s)", async (swap) => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const shots = swap ? websiteShots.toReversed() : websiteShots;
+    reviews.register(reviewList().list, taskId, cardId, shots, true);
+    const source = reviews.forDashboard(taskId, dashboard.preview)!;
+    let count = 0;
+    const { draw, requests } = page(() => count++ === 0 ? (swap ? guideImage() : image())
+      : new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } }));
+    const actions = { ...draw().actions!, reviews };
+    const signal = new AbortController().signal;
+    await expect(attachWebsiteShots(taskId, [shots[0]!, dashboard], () => actions, signal)).rejects.toThrow();
+    expect(requests).toHaveLength(0);
+    const files = await attachWebsiteShots(taskId, [dashboard], () => actions, signal, undefined, undefined, source);
+    expect(files?.map((file) => file.name)).toEqual([swap ? "website-guide.png" : "website-homepage.png", "dashboard.png"]);
+    expect(Buffer.from(await files![0]!.arrayBuffer())).toEqual(swap ? guidePng : png);
+    expect(Buffer.from(await files![1]!.arrayBuffer()).equals(bytes)).toBe(true);
+    expect(requests.map((request) => new URL(request.url).pathname.split("/").at(-1)))
+      .toEqual(["website-preview", "website-preview", "attachments", "attachments"]);
+    expect(reviews.forDashboard(taskId, dashboard.preview)).toBe(source);
+  });
+
+  it("keeps an existing attachment and rejects a stale or unbound choice before reading", async () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
+    const source = reviews.forDashboard(taskId, dashboard.preview)!;
+    const { draw, requests } = page();
+    const actions = { ...draw().actions!, reviews };
+    const chips: AttachmentChip[] = [{ id: "chip", filename: "own.png", mime: "image/png", sizeBytes: 10, state: "checking" }];
+    const attach = (current: WebsitePreviewActions, shot = dashboard) => attachWebsiteShots(taskId, [shot],
+      () => current, new AbortController().signal, undefined, undefined, source);
+    await expect(attach({ ...actions, chips })).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
+    await expect(attach(actions, guideShot)).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
+    await expect(attach({ ...actions, replying: true })).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
+    close();
+    await expect(attach(actions)).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
+    expect(chips).toHaveLength(1);
+    expect(requests).toHaveLength(0);
+  });
+
+  it.each(["draft", "chips", "reply", "conversation", "pair", "node", "revoked", "digest"])(
+    "stops before either upload on a late change to %s", async (change) => {
+      const reviews = createWebsiteReviews(binding.conversationId);
+      const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
+      const source = reviews.forDashboard(taskId, dashboard.preview)!;
+      let reads = 0;
+      const { draw, requests } = page(() => {
+        if (!reads++) return image();
+        if (change === "draft") reviews.composerChanged();
+        if (change === "chips") actions = { ...actions, chips: [...actions.chips] };
+        if (change === "reply") actions = { ...actions, replying: true };
+        if (change === "conversation") actions = { ...actions, conversationId: "conv_other" };
+        if (change === "node") actions = { ...actions, reviews: createWebsiteReviews(binding.conversationId) };
+        if (change === "pair") {
+          close();
+          reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
+        }
+        if (change === "revoked") return new Response(null, { status: 410 });
+        if (change === "digest") return guideImage();
+        return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+      });
+      let actions: WebsitePreviewActions = { ...draw().actions!, reviews };
+      await expect(attachWebsiteShots(taskId, [dashboard], () => actions, new AbortController().signal,
+        undefined, undefined, source)).rejects.toThrow();
+      expect(reads).toBe(2);
+      expect(requests).toHaveLength(2);
+    },
+  );
+});
+
 describe("reviewing a homepage and guide", () => {
   it.each([false, true])("keeps a remount busy before the first chip render until the upload settles (refused: %s)", async (refused) => {
     let started!: () => void;
