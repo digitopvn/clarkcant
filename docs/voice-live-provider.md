@@ -110,6 +110,8 @@ If **Review this patch** appears, choose it only if you want Clark to send the d
 
 The review card shows the original edit and the revision Pi read, along with the model, token count and any estimated cost. Choose **Compare Git revisions** on that card after another edit or commit. The findings apply only to the reviewed HEAD and diff digest. They grant no approval and Pi cannot change files or run tests during review. After an interruption, compare again, open the current patch and request a new review.
 
+After editing the same file, choose **Show current patch** on the earlier review card. **Changes since this review** shows the lines you changed, even before you commit. The full patch against the original commit follows. If you restore the exact original file, Clark can show the reversal alone. There is no current patch to send. This check stays local. Clark keeps up to eight reviewed patches in memory for ten minutes each. After a restart, expiry or an unsupported comparison, inspect the current patch and request a new review if needed.
+
 ## Check a quick reply
 
 The default [gateway](../apps/runtime/src/voice-session.ts) keeps the microphone available for transcription and failover. It never plays audio generated on that connection. After an approved answer arrives, the [reader](../apps/runtime/src/live-reply-reader.ts) opens a separate connection to the configured Live model for that one text. The reader receives no microphone frames. This adds connection setup time and can consume additional provider quota. Test both ordinary Live input and dedicated recognition.
