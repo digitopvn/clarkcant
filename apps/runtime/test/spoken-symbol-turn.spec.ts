@@ -160,6 +160,9 @@ for (const symbols of [[], ["getUserId"]]) {
       "Giao Claude sửa get user I D trên main, A0, nhánh dev.",
       "Clark ơi, giao Claude sửa get user I D trên main, A0, nhánh dev, nhớ thêm unit test luôn.",
       "Fix fetchUser on branch main or branch release/v2 and add tests.",
+      "Fix getUserId on branch main, A0, branch dev, branch main.",
+      "Fix getUserId on branch main, A0, on dev.",
+      "Sửa getUserId trên nhánh main, A0, trên dev.",
       "Trong dự án Atlas sửa getUserId trên main rồi nhánh dev.".normalize("NFD"),
       "Ask Claude to fix getUserId in project Atlas on branch feature/test-a or branch feature/test-A.",
     ]) {
@@ -187,6 +190,8 @@ it("preserves comparisons, explicit corrections and literal branch or symbol nam
     "Fix getUserId on branch A0.",
     "Fix getUserId on branch main, branch main.",
     "Fix getUserId on branch dev using the version from branch main.",
+    "Fix getUserId based on branch main on branch dev.",
+    "Sửa getUserId dựa trên nhánh main trên nhánh dev.",
   ]) expect(spokenSymbolTurn(services, text, undefined).resolveAccepted, text).toBeUndefined();
 });
 

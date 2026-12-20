@@ -43,14 +43,17 @@ function editTarget(request: string) {
 // targets is not a correction, and a source branch is not a second destination.
 export function ambiguousBranchEdit(text: string): boolean {
   const words = text.normalize().trim().replace(/[.!?…]+$/u, "");
-  const last = [...words.matchAll(/(?:^|[\s,])(?:branch|nhánh)\s+([\w./-]+)(?=[\s,;:!?…]|$)/giu)].at(-1);
-  if (!last || requestedBranch(words.slice(0, last.index + last[0].length))) return false;
-  const before = words.slice(0, last.index).trim();
-  const first = /(?:^|\s)(?:on|trên)\s+(?:(?:branch|nhánh)\s+)?([\w./-]+)(?=[\s,;:]|$)/iu.exec(before);
-  if (!first || first[1] === last[1]) return false;
-  const between = before.slice(first.index + first[0].length).trim();
-  if (/(?:^|\s)(?:from|into|to|based on|against|từ|sang|vào|dựa trên)(?: the)?$/iu.test(between)) return false;
-  const request = before.slice(0, first.index).trim()
+  const clauses = words.matchAll(/(?:^|[\s,])(?:(?:on|trên)\s+(?:(branch|nhánh)\s+)?|(branch|nhánh)\s+)([\w./-]+)(?=[\s,;:!?…]|$)/giu);
+  const targets = [...clauses].filter((match) => {
+    const prefix = words.slice(0, match.index).trim();
+    return !/(?:^|[\s,])(?:from|based|based on|against|từ|dựa|dựa trên)(?: the)?$/iu.test(prefix);
+  });
+  const first = targets[0];
+  const last = targets.at(-1);
+  if (!first || !last || !targets.some((target) => target[1] || target[2])) return false;
+  if (targets.every((target) => target[3] === first[3])) return false;
+  if (targets.length === 2 && requestedBranch(words.slice(0, last.index + last[0].length))) return false;
+  const request = words.slice(0, first.index).trim()
     .replace(/^clark(?:\s+ơi)?,?\s+/iu, "")
     .replace(/^(?:in (?:the )?(?:project|repository|repo)|trong dự án)\s+\S+\s+/iu, "");
   return !!editTarget(request);
