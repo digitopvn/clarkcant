@@ -887,7 +887,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-modal);
   box-shadow: var(--cc-shadow-modal, 0 24px 64px color-mix(in oklab, var(--cc-code) 70%, transparent));
   z-index: 81; overflow: hidden;
-  animation: cc-panel-in var(--cc-motion-panel) var(--cc-motion-easing);
+  animation: cc-modal-in var(--cc-motion-panel) var(--cc-motion-easing);
 }
 .cc-widget-library:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
 .cc-widget-library-head { display: flex; align-items: center; gap: var(--cc-space-md); padding: var(--cc-space-lg); border-bottom: var(--cc-line, 1px solid) var(--cc-border); }
