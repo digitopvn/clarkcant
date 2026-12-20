@@ -130,6 +130,8 @@ may act on; any other value of the header is ignored.
 
 ### Internal work controls on the node
 
+With voice on, ask “How is the work going?” as a standalone question. The host checks the running and queued work it can verify in the current conversation, even while the agent is busy. It can also report an outstanding reply or confirmation. This temporary status exchange does not submit a second task, answer a pending approval or replace a project selection. A question naming a particular task or submitted with files goes through normal routing. The spoken count does not establish that work on another node has finished.
+
 The app uses these two internal routes to inspect and stop work. Both are outside the stable API published in `/openapi.json`.
 
 | Method | Path | Result |
