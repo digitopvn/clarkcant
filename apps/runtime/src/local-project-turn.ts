@@ -8,7 +8,7 @@ import {
   findProjectById, indexedFolderOption, indexedFolderOptionById, indexedProjectIdAtLocation, matchesProjectName,
   relativePaths, type ProjectFinderDeps,
 } from "./project-finder.ts";
-import { namedTimerProject, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
+import { namedTimerProject, ownerProjectRequest, verifiedLocalCheckout } from "./scheduled-project-scope.ts";
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
 import { correctionBesideCommandLimit } from "./turn-command-limit.ts";
 
@@ -28,6 +28,10 @@ export function folderRetryId(projects: ProjectFinderDeps, questionId?: string) 
 /** Identify the host's prompt even before a spoken answer is complete enough to classify. */
 export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId: string) {
   const [previous] = latestMessages(projects.db, conversationId, 1);
+  return projectPrompt(projects, previous);
+}
+
+function projectPrompt(projects: ProjectFinderDeps, previous: MessageRecord | undefined) {
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
   if (!scope) return;
@@ -36,6 +40,22 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   const explicitOnly = previous.messageId.startsWith(scope + "_verified_") ||
     previous.blocks.some((block) => block.type === "system-card" && block.modelNote !== undefined);
   return { scope, messageId: previous.messageId, explicitOnly };
+}
+
+/** Only a direct search for this whole name can be corrected. The stored sentence may already
+ * be normalized, so it can bind a correction but never supply the spelling to save. */
+export function missedProjectName(projects: ProjectFinderDeps, owner: string, conversationId: string, alias: string) {
+  const [request, reply] = latestMessages(projects.db, conversationId, 2);
+  const prompt = projectPrompt(projects, reply);
+  if (prompt?.scope !== PROJECT_RETRY || prompt.explicitOnly || request?.blocks.length !== 1 ||
+      !ownerProjectRequest(projects, conversationId, owner, request.messageId)) return;
+  const [block] = request.blocks;
+  if (block?.type !== "text" || block.content.length > 512) return;
+  const words = block.content.trim().normalize().replace(/ +/gu, " ").toLowerCase();
+  const name = /^(?:(?:find|locate) (?:the )?(?:local )?(?:git )?(?:project|repository|repo)|tìm (?:dự án|kho git)) (.+?)(?: on this (?:machine|computer)| trên máy này)?[.!?]?$/u.exec(words)?.[1];
+  const confirmed = alias.trim().normalize().replace(/ +/gu, " ").toLowerCase();
+  if (name !== confirmed && name !== `"${confirmed}"` && name !== `“${confirmed}”`) return;
+  return { requestId: request.messageId, promptId: prompt.messageId };
 }
 
 /** Trim the rendered token only. The selected label still has to match the live name exactly. */

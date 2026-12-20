@@ -1232,8 +1232,8 @@ async function readSentMessage(
     return { kind: "slash", answer, messageId: appended.messageId };
   }
 
-  const alias = projectAliasTurn(services, principal.principalId, text, input.references, input.origin === "person" && !attachedFiles);
-  if (alias) return { kind: "message", attachmentRefs: attachments.refs, alias };
+  const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
+  if (alias) return { kind: "message", attachmentRefs: attachments.refs, ...alias };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
   const asked = typedAppIntent(services, conversationId, text, at);

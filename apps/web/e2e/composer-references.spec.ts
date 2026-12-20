@@ -256,6 +256,24 @@ test("a local project alias follows the chosen repository across reload and can 
     await expect(reply).toContainText("Đã bỏ tên gọi “Đám Mây” cho demo-app");
     await ask("xem tên gọi");
     await expect(reply).toContainText("demo-app chưa có tên gọi khác");
+
+    async function lookup() {
+      await composer(page).fill("Tìm dự án đám mây trên máy này.");
+      const sent = nextMessage(page);
+      await composer(page).press("Enter");
+      expect((await (await sent).response())?.status()).toBe(200);
+    }
+    await lookup();
+    await expect(reply).toContainText("chưa xác minh");
+    await ask("nhớ dự án này là “Đám Mây”");
+    await expect(reply).toContainText("bỏ tên gọi Đám Mây");
+    await page.reload();
+    await lookup();
+    await expect(reply).toContainText("Đã tìm thấy dự án Git “Đám Mây” tại “workspace/demo-app”");
+    await ask("bỏ tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã bỏ tên gọi “Đám Mây” cho demo-app");
+    await lookup();
+    await expect(reply).toContainText("chưa xác minh");
     expect(demoGit("status", "--porcelain")).toBe("");
   } finally {
     await rm(metadata, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
