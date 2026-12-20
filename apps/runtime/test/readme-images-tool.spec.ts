@@ -26,6 +26,7 @@ import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import { createReadmeImagesTool, ownsReadmeProject, readmeTaskId } from "../src/readme-images-tool.ts";
 import { readmeImagesTurn } from "../src/readme-images-turn.ts";
+import { undoReadmeDraft } from "../src/readme-review.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
@@ -777,6 +778,31 @@ for (const missing of ["attachment grant", "image file"]) {
     expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(original);
   });
 }
+
+it("does not spend Undo when an image disappears during the Git checks", async () => {
+  const { task, binding, files, tree, dataDir, undo, undoTasks } = await reopenDraft();
+  const applied = readFileSync(join(tree, "README.md"));
+  const blob = join(blobsDir(dataDir), files[1]!.ref.blobRef);
+  const roots = services.projects.roots;
+  const pending = undoReadmeDraft(services, task.taskId, binding);
+  // The initial root checks have run. Withdraw the original file when the host rechecks
+  // the project after Git inspection, leaving the attachment row and draft copy intact.
+  services.projects.roots = () => {
+    services.projects.roots = roots;
+    renameSync(blob, blob + ".saved");
+    return roots();
+  };
+  const result = await pending;
+  expect(existsSync(blob + ".saved")).toBe(true);
+  expect(result).toEqual({ status: "unavailable" });
+  expect(undoTasks()).toEqual([]);
+  expect(readFileSync(join(tree, "README.md"))).toEqual(applied);
+  renameSync(blob + ".saved", blob);
+  expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
+  expect(await dispatcher.drain(60_000)).toBe(true);
+  expect(undoTasks()).toMatchObject([{ state: "succeeded" }]);
+  expect(readFileSync(join(tree, "README.md"), "utf8")).toBe(original);
+});
 
 it("keeps a legacy draft reviewable without offering undo or creating a reversal task", async () => {
   const { db, task, binding, tree, check, preview, undo, undoTasks } = await reopenDraft();

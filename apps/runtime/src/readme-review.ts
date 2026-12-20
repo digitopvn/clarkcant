@@ -153,23 +153,29 @@ export async function reviewReadmeDraft(
     if (pending && pending.status !== "unavailable") return pending;
     const { request, refs, run, repoPath } = draft;
     // The checkout can still be inspected when the original branch has moved or the owner has local edits.
-    // Undo rebuilds the exact patch from the original attachments. Do not spend the one reversal
-    // while an image is unavailable, even if the checkout still has a matching copy.
     const checkpoint = readReadmeRecovery(runtime.db, taskId);
-    const signal = AbortSignal.timeout(10_000);
-    const hasImages = () => currentReadmeSelection(conductor, binding.conversationId, runtime.identity.ownerPrincipalId, refs);
-    const [result, eligible] = await Promise.all([
+    const [result, sourceReady] = await Promise.all([
       checkReadmeDiff(run, {
         taskId, runId: binding.runId, taskRevision: binding.taskRevision,
         repoPath, worktreesDir: join(runtime.dataDir, "worktrees"),
       }, conductor.now),
       !pending && checkpoint?.effectId === draft.effect.effectId &&
-        currentReadmeSource(host, draft.task, request, signal).then(
-          () => hasImages() && attachmentBytesMatch(runtime.dataDir, refs, signal), () => false,
-        ),
+        currentReadmeSource(host, draft.task, request, AbortSignal.timeout(10_000)).then(() => true, () => false),
     ]);
-    if (result.status === "unavailable") return unavailable;
-    if (readableDraft(services, taskId, binding)?.repoPath !== repoPath || result.recorded.digest !== binding.digest) return unavailable;
+    if (result.status === "unavailable" || result.recorded.digest !== binding.digest) return unavailable;
+    const sameDraft = () => {
+      const current = readableDraft(services, taskId, binding);
+      return current?.repoPath === repoPath && isDeepStrictEqual(current.request, request) && isDeepStrictEqual(current.refs, refs);
+    };
+    if (!sameDraft()) return unavailable;
+    // Git can outlast the source lookup. Check the original bytes last, then recheck the
+    // binding and grants before offering the single Undo, even if the checkout still matches.
+    const hasImages = () => currentReadmeSelection(conductor, binding.conversationId, runtime.identity.ownerPrincipalId, refs);
+    let eligible = false;
+    if (result.status === "current" && sourceReady && hasImages()) {
+      eligible = await attachmentBytesMatch(runtime.dataDir, refs, AbortSignal.timeout(10_000));
+      if (!sameDraft()) return unavailable;
+    }
     const settled = previousUndo(services, taskId, binding);
     if (settled && settled.status !== "unavailable") return settled;
     if (result.status === "stale") {
