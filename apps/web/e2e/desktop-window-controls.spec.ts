@@ -51,16 +51,24 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
   await page.addInitScript((kind: BridgeShape) => {
     const scope = window as unknown as Record<string, unknown>;
     const calls: unknown[] = [];
+    const expansions: Array<(accepted: boolean) => void> = [];
+    let pendingReturn: Promise<void> | undefined;
     scope.__windowCalls = calls;
+    scope.__releaseExpand = (accepted = true) => expansions.shift()?.(accepted);
     const bridge: Record<string, unknown> = {
       setCompactMode: async (action: unknown) => {
         calls.push(["setCompactMode", action]);
         const compact = (action as { type: string }).type === "enter-compact";
         if (kind === "refuse-expand" && !compact) return { ok: false, refused: "cannot expand this window" };
         if (kind === "delayed-expand" && !compact) {
-          await new Promise<void>((resolve) => { scope.__releaseExpand = resolve; });
+          const allowed = await new Promise<boolean>((resolve) => expansions.push(resolve));
+          if (!allowed) return { ok: false, refused: "cannot expand this window" };
           // publishWindowMode sends the settled state before answering the renderer.
           (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode: "normal", fullScreen: false, minimized: false });
+        } else if (pendingReturn) {
+          // A serial compositor applies later commands after the earlier collapse.
+          await pendingReturn;
+          (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode: compact ? "compact" : "normal", fullScreen: false, minimized: false });
         }
         const size = compact ? { width: 68, height: 56 }
           : kind === "tiny-normal" ? { width: 148, height: 148 }
@@ -81,7 +89,8 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
         calls.push(["setWindowMode", mode]);
         if (kind === "refusing") return { ok: false, refused: "the Orb is unavailable" };
         if (kind === "delayed-return" && !scope.__releaseReturn) {
-          await new Promise<void>((resolve) => { scope.__releaseReturn = resolve; });
+          pendingReturn = new Promise<void>((resolve) => { scope.__releaseReturn = resolve; });
+          await pendingReturn;
           (scope.__pushWindowState as (payload: unknown) => void)({ ok: true, mode, fullScreen: false, minimized: false });
         }
         return { ok: true, mode, bounds: { x: 0, y: 0, width: 148, height: 148 }, alwaysOnTop: false };
@@ -119,6 +128,10 @@ async function openApp(page: Page, compactPreview = false): Promise<void> {
 
 async function windowCalls(page: Page): Promise<unknown[]> {
   return await page.evaluate(() => (window as unknown as { __windowCalls: unknown[] }).__windowCalls);
+}
+
+async function releaseExpand(page: Page, accepted = true): Promise<void> {
+  await page.evaluate((allowed) => (window as unknown as { __releaseExpand: (ok: boolean) => void }).__releaseExpand(allowed), accepted);
 }
 
 async function pushMode(page: Page, mode: "compact" | "orb" | "normal", fullScreen = false): Promise<void> {
@@ -254,7 +267,7 @@ test("a notification opened during a slow Orb expansion keeps the inbox in front
   await page.evaluate(() => (window as unknown as { __notificationClicked: () => void }).__notificationClicked());
   const inbox = page.locator('[data-inbox-panel="ready"]');
   await expect(inbox).toBeVisible();
-  await page.evaluate(() => (window as unknown as { __releaseExpand: () => void }).__releaseExpand());
+  await releaseExpand(page);
   await expect(page.locator(".cc-shell")).not.toHaveAttribute("data-settings-window", "true");
   await expect(inbox).toBeVisible();
   await expect(page.locator("#cc-tab-experience")).toHaveCount(0);
@@ -284,7 +297,7 @@ test("a newer spoken return to the conversation cancels a pending Settings openi
   await whilePaused(() => pressSettingsAsWindowCollapses(page));
   await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tôi quay lại cuộc trò chuyện", { timeout: 20_000 });
   await page.locator("[data-voice-mute]").click();
-  await page.evaluate(() => (window as unknown as { __releaseExpand: () => void }).__releaseExpand());
+  await releaseExpand(page);
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
   await expect(page.locator("[data-composer]")).toBeAttached();
   await expect(page.locator("[data-modal]")).toHaveCount(0);
@@ -366,6 +379,67 @@ test("an explicit spoken expansion keeps the window open after Settings closes",
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
   await page.locator("[data-voice-end]").click();
   await expect(page.locator("[data-composer]")).toBeVisible();
+});
+
+for (const outcome of ["accepted", "refused", "repeated"] as const) {
+  test(`dismissing Settings waits for a spoken expansion that is ${outcome}`, async ({ page, request }) => {
+    const whilePaused = await holdVoiceAudio(page);
+    await installBridge(page, "delayed-expand");
+    await openApp(page);
+    await scriptVoice(request, "mở rộng cửa sổ");
+    await page.locator("button[data-voice-open]").click();
+    await whilePaused(async () => {
+      await pressSettingsAsWindowCollapses(page);
+      await releaseExpand(page);
+      await expect(page.locator("#cc-tab-experience")).toBeVisible();
+    });
+    const expand = ["setCompactMode", { type: "expand" }];
+    const commands = outcome === "repeated" ? [expand, expand, expand] : [expand, expand];
+    await expect.poll(() => windowCalls(page), { timeout: 20_000, intervals: [50] }).toEqual(commands);
+    await page.locator("[data-modal] [data-voice-mute]").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-modal]")).toHaveCount(0);
+    expect(await windowCalls(page)).toEqual(commands);
+    if (outcome === "repeated") {
+      // A refusal of the first spoken request must not restore the Orb over the next one.
+      await releaseExpand(page, false);
+      await expect(page.locator("[data-intent-notice]")).toHaveText("cannot expand this window");
+      expect(await windowCalls(page)).toEqual(commands);
+    }
+    const accept = outcome !== "refused";
+    await releaseExpand(page, accept);
+    const shell = page.locator(".cc-shell");
+    await expect(shell).not.toHaveAttribute("data-settings-window", "true");
+    await expect(shell).toHaveAttribute("data-window-mode", accept ? "normal" : "orb");
+    if (!accept) await expect(page.getByRole("alert")).toHaveText("cannot expand this window");
+    expect(await windowCalls(page)).toEqual(accept ? commands : [...commands, ["setWindowMode", "orb"]]);
+    await expect(page.locator("[data-voice-mute]")).toHaveAttribute("data-muted", "true");
+    await page.locator("[data-voice-end]").click();
+  });
+}
+
+test("a spoken compact request takes priority over a pending notification restore", async ({ page, request }) => {
+  const whilePaused = await holdVoiceAudio(page);
+  await installBridge(page, "delayed-return");
+  await openApp(page);
+  await scriptVoice(request, "thu về thanh voice");
+  await page.locator("button[data-voice-open]").click();
+  await whilePaused(async () => {
+    await pressSettingsAsWindowCollapses(page);
+    await expect(page.locator("#cc-tab-experience")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => windowCalls(page)).toContainEqual(["setWindowMode", "orb"]);
+    await pushMode(page, "normal");
+    await page.evaluate(() => (window as unknown as { __notificationClicked: () => void }).__notificationClicked());
+    await expect(page.locator('[data-inbox-panel="ready"]')).toBeVisible();
+  });
+  const compact = ["setCompactMode", { type: "enter-compact" }];
+  await expect.poll(async () => (await windowCalls(page))[2], { timeout: 20_000, intervals: [50] }).toEqual(compact);
+  await page.evaluate(() => (window as unknown as { __releaseReturn: () => void }).__releaseReturn());
+  await expect(page.locator(".cc-shell")).not.toHaveAttribute("data-settings-window", "true");
+  expect(await windowCalls(page)).toEqual([["setCompactMode", { type: "expand" }], ["setWindowMode", "orb"], compact]);
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "compact");
+  await page.locator("[data-voice-end]").click();
 });
 
 test("a newer full-screen change survives dismissing Settings opened from the Orb", async ({ page }) => {

@@ -216,6 +216,7 @@ export function useAppIntentSurfaces({
   const expanding = useRef<{ origin: "orb" | "compact"; result: Promise<WindowModeAnswer> }>(undefined);
   const returning = useRef<Promise<WindowModeAnswer>>(undefined);
   const surfaceRequest = useRef(0);
+  const [pendingMode, setPendingMode] = useState<number>();
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [themeGalleryRequest, setThemeGalleryRequest] = useState(0);
   const [widgetLibrary, setWidgetLibrary] = useState<WidgetLibraryState>(CLOSED_LIBRARY);
@@ -234,18 +235,22 @@ export function useAppIntentSurfaces({
   const bumpLiveRefresh = useCallback(() => setLiveRefresh((count) => count + 1), []);
 
   // A resize can outlive the request for Settings. Only the latest surface may take focus.
-  const cancelPendingSettings = useCallback(() => {
+  const cancelPendingSettings = useCallback((next: "navigation" | "window" = "navigation") => {
     const request = ++surfaceRequest.current;
     // A newer destination (e.g. a notification) needs the window even if the old
-    // collapse is already on its way to the shell and can no longer be cancelled.
-    void returning.current?.then(() => {
-      if (surfaceRequest.current === request && (currentMode.current === "orb" || currentMode.current === "compact")) {
-        void requestMode({ type: "expand" });
-      }
-    });
-    if (!expanding.current) return;
-    expanding.current = undefined;
-    setSettingsWindow(undefined);
+    // collapse is already on its way. An explicit mode request owns its own resize.
+    if (next === "navigation") {
+      void returning.current?.then(() => {
+        if (surfaceRequest.current === request && (currentMode.current === "orb" || currentMode.current === "compact")) {
+          void requestMode({ type: "expand" });
+        }
+      });
+    }
+    if (expanding.current) {
+      expanding.current = undefined;
+      setSettingsWindow(undefined);
+    }
+    return request;
   }, [currentMode, requestMode]);
 
   const openSettings = useCallback(async (tab?: SettingsTab): Promise<void> => {
@@ -294,7 +299,7 @@ export function useAppIntentSurfaces({
     } else if (settingsWindow === "keep" || fullScreen || windowMode === "expanded") {
       // Full screen is independent of the named mode. Keep the controls in the dialog until dismissal.
       setSettingsWindow(panelOpen ? "keep" : undefined);
-    } else if (!panelOpen) {
+    } else if (!panelOpen && pendingMode === undefined) {
       setSettingsWindow("closing");
       returning.current = requestMode({ type: settingsWindow === "orb" ? "enter-orb" : "enter-compact" });
       void returning.current.then(() => {
@@ -302,7 +307,7 @@ export function useAppIntentSurfaces({
         setSettingsWindow(undefined);
       });
     }
-  }, [fullScreen, panelOpen, requestMode, settingsWindow, windowMode]);
+  }, [fullScreen, panelOpen, pendingMode, requestMode, settingsWindow, windowMode]);
 
   const openWidgetLibrary = useCallback((mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): void => {
     // Modals do not nest (see openSettings/openInbox below and WidgetLibrarySurface's own note on the same rule):
@@ -324,8 +329,12 @@ export function useAppIntentSurfaces({
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
     const changeMode = async (type: "expand" | "enter-compact"): Promise<void> => {
-      const request = surfaceRequest.current;
+      // Wait for the last explicit resize before deciding whether dismissal should
+      // return to the Orb. An older response cannot release a newer request.
+      const request = cancelPendingSettings("window");
+      setPendingMode(request);
       const result = await requestMode({ type });
+      setPendingMode((pending) => pending === request ? undefined : pending);
       if (!result.ok) throw new Error(result.refused);
       if (type === "expand" && result.mode === "normal" && request === surfaceRequest.current) {
         setSettingsWindow((mode) => mode === "compact" || mode === "orb" ? "keep" : mode);
