@@ -29,6 +29,7 @@ import {
   turnInstructions,
 } from "../conditional-instructions.ts";
 import { type BrowserTaskToolDeps, personTextOf } from "../browser-task-tool.ts";
+import { acceptedHomepageTarget } from "../homepage-launch.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { readInbox } from "../inbox.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -360,6 +361,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
   const modelTurn = await createModelTurn({
     env: deps.env,
     cwd: process.cwd(),
+    homepageTarget: (input) => acceptedHomepageTarget(deps.runtime, input),
     model: chosenModel,
     fallbackModels: async () => await nodeFallbackModels(deps.services(), deps.env),
     // The interface language the person chose, for the errors a turn words itself (a failed model switch).
