@@ -17,11 +17,25 @@ function destination(raw: string): string | undefined {
   return value;
 }
 
+// Only a whole service name in a single open request is a shortcut. Never guess
+// a TLD, use a search result or infer a site from an assistant's suggestion.
+const homepages = new Map([
+  "www.google.com", "www.facebook.com", "github.com", "www.youtube.com",
+  "www.wikipedia.org", "www.linkedin.com", "www.instagram.com", "www.reddit.com",
+  "www.microsoft.com", "www.bing.com", "www.apple.com", "gitlab.com",
+].map((host) => [host.replace(/^www\./u, "").split(".")[0]!, "https://" + host + "/"] as const));
+
+export function knownHomepage(target: string): string | undefined {
+  return homepages.get(target.toLowerCase());
+}
+
 export function websiteDestination(raw: string): string | undefined {
   const match = /^(?:(?:hãy |giúp mình )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(words(raw));
   if (match) return destination(match[1]!);
   const plain = /^(?:mở|(?:please )?(?:open|visit)) (.+)$/iu.exec(words(raw))?.[1];
-  return plain && (plain.includes(".") || / website$/iu.test(plain)) ? destination(plain) : undefined;
+  if (!plain) return;
+  const name = destination(plain);
+  return name && (name.includes(".") || / website$/iu.test(plain) || knownHomepage(name)) ? name : undefined;
 }
 
 /** undefined is unrelated speech. An empty destination is a correction that cannot safely be applied. */
@@ -49,7 +63,7 @@ function launchAddress(command: string): string | undefined {
   return single.exec(line)?.[2];
 }
 
-function matchesDestination(target: string, name: string, params: Record<string, unknown>): boolean {
+export function matchesDestination(target: string, name: string, params: Record<string, unknown>): boolean {
   const key = target.toLowerCase().replace(/^www\./u, "");
   if (name === "ask_user_question" || name === "ask_user") return true;
   if (name === "run_command" && (params.secretRef || params.secretEnvVar)) return false;
@@ -59,6 +73,8 @@ function matchesDestination(target: string, name: string, params: Record<string,
   if (typeof address !== "string") return false;
   const host = /^https:\/\/(?:www\.)?([a-z0-9.-]+)\/?$/iu.exec(address)?.[1]?.toLowerCase();
   if (!host) return false;
+  const homepage = knownHomepage(target);
+  if (homepage) return host === new URL(homepage).hostname.replace(/^www\./u, "");
   if (key.includes(".")) return host === key;
   const [label, suffix, extra] = host.split(".");
   return extra === undefined && !!suffix && /^[a-z]{2,}$/u.test(suffix) && label === key.replaceAll(" ", "");
@@ -94,14 +110,14 @@ export class VoiceWebsiteRequest {
       if (this.#hold) return this.#hold.wait.then(() => claim(name, params));
       if (name && LOOKUPS.has(name)) return true;
       if (this.#sent) return false;
-      if (corrected && name && !matchesDestination(this.#destination, name, params ?? {})) {
+      if ((corrected || knownHomepage(this.#destination)) && name && !matchesDestination(this.#destination, name, params ?? {})) {
         this.#mismatch = true;
         return false;
       }
       this.#sent = true;
       return true;
     };
-    return { text, signal, beforeTool: claim, dispatched: () => this.#sent };
+    return { text, websiteTarget: this.#destination, signal, beforeTool: claim, dispatched: () => this.#sent };
   }
 
   /** Speech can begin before there is any text to classify. Never release an unfinished correction on timeout. */

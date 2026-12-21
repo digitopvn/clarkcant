@@ -69,6 +69,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
+import { homepageLaunch, homepageNote, homepageProposal, type HomepageLaunch } from "./homepage-launch.ts";
 import { workStopTarget } from "./work-stop-target.ts";
 import { type VoiceAddition, voiceAddition } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
@@ -453,6 +454,7 @@ interface Turn {
   /** The session's progressive plan before any restriction specific to this message. */
   plannedTools: readonly string[] | undefined;
   imageScope: ImageToolScope | undefined;
+  homepage?: HomepageLaunch | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
   widgetTarget: ModelTurnInput["widgetTarget"];
   workStop?: ReturnType<typeof workStopTarget>;
@@ -917,6 +919,10 @@ function toolReceipt(turn: Turn, name: string, params: Record<string, unknown>, 
 /** Recheck every live constraint after a voice hold, including a command limit set while speaking. */
 function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>): { text: string } | undefined {
   if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+  if (turn.homepage && !homepageProposal(turn.homepage, tool.name, params)) {
+    return { text: turn.homepage.issued ? "The browser request was already submitted. Do not repeat it." :
+      "Not started: only the single host-specified browser command is available. " + homepageNote(turn.homepage) };
+  }
   const { lookupOnly, unresolved } = turn.projectLookups;
   const restrictedLookup = lookupOnly || unresolved > 0;
   if (restrictedLookup) {
@@ -985,6 +991,8 @@ function withActivity(
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       const refusal = toolRefusal(turn, tool, params);
       if (refusal) return refusal;
+      // Use only the platform command built from the host's catalog, including in the approval and audit trail.
+      if (turn.homepage) params = { command: turn.homepage.command };
       const label = hostText(rowLanguage()).toolLabel(tool.name, tool.label);
       const heldForVoice = attempt && channelHold(turn, tool.name, label, params, rowLanguage(), gate);
       if (attempt && !heldForVoice) {
@@ -996,6 +1004,7 @@ function withActivity(
         attempt.dispatched ||= attempt.revision.dispatched?.() ?? true;
       }
       const restrictedLookup = turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0;
+      if (turn.homepage) turn.homepage.issued = true;
       // Even an unexpected attempt that declines must not lead to a different checkout or capture.
       if (tool.name === "draft_readme_images") turn.imageScope = "readme";
       if (tool.name === "capture_project_homepage") turn.imageScope = "website";
@@ -1031,7 +1040,7 @@ function withActivity(
         const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
         // A nonzero command exit returns a receipt instead of throwing. The live step
         // and the saved call must agree with the host's verdict for this run.
-        const status = answer.hostBlocks?.some((block) =>
+        const status = (tool.name === "start_browser_task" && answer.text.startsWith("Not started:")) || answer.hostBlocks?.some((block) =>
           block.type === "tool-activity" && block.name === tool.name && block.status === "failed") ? "failed" : "done";
         if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
           turn.onEvent?.({ type: "tool-end", toolCallId, status, result: answer.text });
@@ -1240,6 +1249,8 @@ export function createModelCatalogue(options: {
 export async function createModelTurn(options: {
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** Reads the exact accepted local message by id. Absent outside a host that can verify it. */
+  homepageTarget?: (input: ModelTurnInput) => string | undefined;
   /** Injected so a turn can be tested without a provider account. */
   adapter?: PiAdapter;
   /**
@@ -1619,6 +1630,7 @@ export async function createModelTurn(options: {
     // when progressive disclosure is off or its planner returns no change.
     const scope = turn.imageScope;
     let baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
+    if (turn.homepage) baseline = turn.registeredTools.filter((name) => name === "run_command");
     if (turn.commandLimit.forbidden) {
       // A mention of commands may have selected only the terminal family. Keep the
       // safe setup path available, still subject to image and execution restrictions.
@@ -2489,7 +2501,7 @@ export async function createModelTurn(options: {
     if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
     const run = turn.ended;
     if (turn.preparing) await turn.preparing;
-    if (turn.ended !== run || !turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.projectLookups.lookupOnly) return false;
+    if (turn.ended !== run || !turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.homepage || turn.projectLookups.lookupOnly) return false;
     // Preparation binds the channel, command limit and tool scope. Typed and spoken words cannot cross channels.
     const addition = voice && voiceAddition(text);
     if (voice) {
@@ -2674,7 +2686,7 @@ export async function createModelTurn(options: {
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
   const answerHeld = async (
     received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
-    providerAttempt: number, workStop: Turn["workStop"], attempt?: VoiceAttempt,
+    providerAttempt: number, workStop: Turn["workStop"], homepage: HomepageLaunch | undefined, attempt?: VoiceAttempt,
   ): Promise<ModelTurnReply> => {
     let input = received;
     if (!availability.available) {
@@ -2711,7 +2723,7 @@ export async function createModelTurn(options: {
      */
     const steerable =
       !projectLookups.lookupOnly && projectLookups.unresolved === 0 &&
-      !input.projectTimer && !input.widgetTarget && (input.note ?? "") === "" &&
+      !homepage && !input.projectTimer && !input.widgetTarget && (input.note ?? "") === "" &&
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
       input.attached !== true &&
@@ -2779,6 +2791,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.widgetTarget = input.widgetTarget;
+      turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;
       turn.toolSequence = 0;
@@ -2859,6 +2872,8 @@ export async function createModelTurn(options: {
         // A recognized lookup can use the selected image as context. Keep an earlier
         // clarification's restrictions when this message only answers its question.
         if (projectLookups.attachmentIds) turn.imageScope = undefined;
+        if (!refs.length && !turn.imageScope && !turn.workStop && !projectLookups.lookupOnly && !projectLookups.unresolved &&
+          !turn.commandLimit.forbidden) turn.homepage = homepage;
         attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
         const reading = Promise.all([
@@ -2935,6 +2950,7 @@ export async function createModelTurn(options: {
           : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
         [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
+          turn.homepage ? homepageNote(turn.homepage) : "",
           projectLookups.lookupOnly ? PROJECT_LOOKUP_NOTE : "",
           projectLookups.attachmentIds?.size ? "Use only the files attached to this request. For a question about their contents, read those files directly." : "",
           turn.projectTimer ? "The host verified the named local project. Use create_automation with the exact project name from the request and only read and local-write effects. Do not use a path, search, or delegate." : "",
@@ -3517,6 +3533,7 @@ export async function createModelTurn(options: {
         const workStop = input.channelAuthority?.standing === "participant" || input.projectLookupOnly ? undefined
           : workStopTarget(input, options.references?.workFor);
         const projectLookups = { unresolved: 0, lookupOnly: input.projectLookupOnly === true };
+        const acceptedHomepage = options.homepageTarget?.(input);
         const stopped = (): ModelTurnReply => {
           const { provider, id } = runningModel(input.conversationId);
           return { text: "", segments: [], provider, model: id, elapsedMs: Date.now() - startedAt, stopped: true };
@@ -3526,13 +3543,14 @@ export async function createModelTurn(options: {
           // same accepted message and Stop scope. Never retry an effect whose outcome is uncertain.
           const attempt = voiceAttemptFor(input, stop);
           if (attempt?.signal.aborted) return stopped();
+          const homepage = homepageLaunch(acceptedHomepage, attempt?.revision);
           if (attempt) commandLimit.forbidden ||= forbidsCommands(attempt.request.text);
           let reply: ModelTurnReply;
           try {
             reply = await answerHeld(attempt?.request ?? input, commandLimit, projectLookups, attempt?.signal ?? stop,
-              tried.length, workStop, attempt);
+              tried.length, workStop, homepage, attempt);
           } catch (cause) {
-            if (attempt?.dispatched) throw cause;
+            if (attempt?.dispatched || homepage?.issued) throw cause;
             if (attempt?.revision.signal.aborted) continue;
             if (attempt?.signal.aborted) return stopped();
             /*
