@@ -202,6 +202,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     ...(scripted === undefined ? {} : { createAdapter: () => scripted.createAdapter() }),
     ...(voiceModel === undefined ? {} : { model: voiceModel }),
     prepareReply: deps.env.CC_VOICE_PREPARE_REPLY === "1",
+    acknowledgeRequests: true,
     ...(voiceLiveUtterance === undefined ? {} : { voiceLiveUtterance }),
     ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
       onLiveUsage: (role, { promptTokenCount, responseTokenCount, totalTokenCount }) => {
