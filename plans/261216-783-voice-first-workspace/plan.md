@@ -4,7 +4,9 @@ title: ClarkCant qua giọng nói
 
 # ClarkCant qua giọng nói
 
-Cập nhật ngày 20/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
+Cập nhật ngày 21/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
+
+[Thử lại Voice Mode trong năm phút](reports/alpha-voice-dec21.md) sau khi đổi giọng, theo dõi công cụ trong Chat và sửa đích trước khi mở trang web. M1 còn thiếu kiểm chứng bằng người thật. Giữ điểm dừng sau Alpha để người dùng thử M0–M4.
 
 **Ưu tiên M1** là [trò chuyện với Clark trong khi việc vẫn chạy](phase-09-voice-agent.md). Thử hỏi tiến độ bằng tiếng Việt hoặc tiếng Anh khi Pi bận. [#1013](https://github.com/digitopvn/clarkcant/pull/1013) chọn `gemini-live-1` làm mặc định trên `main` sau [đối chiếu với Gemini 4 Live](reports/live-model-comparison.md). [#765](https://github.com/digitopvn/clarkcant/issues/765) còn mở. Độ trễ và sửa lời chưa đạt yêu cầu. [#1019](https://github.com/digitopvn/clarkcant/pull/1019) đã trả lời câu hỏi tiến độ từ trạng thái máy chủ. [Kết quả sau tích hợp và bài thử năm phút](reports/alpha-verification-dec20.md#kết-quả-sau-khi-tích-hợp) ghi riêng từng bản. Tiếp đến là sửa ý và điều chỉnh đúng việc, [từ điển cá nhân](https://github.com/digitopvn/clarkcant/issues/1009), rồi [tổng hợp bộ nhớ có thể hoàn tác](https://github.com/digitopvn/clarkcant/issues/1010). [#868](https://github.com/digitopvn/clarkcant/issues/868) vẫn chặn phát hành.
 

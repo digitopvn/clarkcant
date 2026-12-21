@@ -1,5 +1,7 @@
 # Ma trận nghiệm thu
 
+[Lượt kiểm tra ngày 21/12](reports/alpha-voice-dec21.md) bổ sung bằng chứng cho UX-01, UX-03 và UX-05 về giọng đã lưu, thay đổi đích và ngắt tiếng. Hai lần xác nhận trong cùng một lượt mất 2.065 và 2.257 ms từ khi dứt lời đến âm thanh đầu tiên. Chưa đạt mục tiêu 1.500 ms. Cần đo lại bằng người thật và trình duyệt mặc định.
+
 [Kết quả ngày 20/12](reports/alpha-verification-dec20.md) ghi phép thử chọn vùng, đo giọng nói và so sánh hai phiên bản của tệp. Các phép thử riêng này chưa đủ để đánh dấu đạt một hành trình phát hành.
 
 Mỗi dòng dưới đây còn chờ bằng chứng đầu cuối theo [#796](https://github.com/digitopvn/clarkcant/issues/796). Áp dụng quy tắc #784 cho mọi dòng. Đối chiếu chat với không gian làm việc trên cùng tác vụ. Chạy trên máy cá nhân, trình duyệt nối máy chủ và cặp máy độc lập khi phù hợp.
