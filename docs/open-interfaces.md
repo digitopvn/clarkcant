@@ -238,14 +238,14 @@ The origin stays with the work it started:
 - To watch the work behind a spoken reply in Chat, send `progressVersion: 1` and `conversationId` in the
   `/voice` auth frame. When `ready` echoes the version, [voice-progress](../packages/contracts/src/voice.ts)
   frames carry the conversation ID, the stored user message ID as `turnId` and one display event.
-  `begin` follows acceptance. Text and reasoning deltas and tool starts and ends follow in order when available.
-  `end` names the stored assistant message if there is one. Refresh the timeline then and discard transient
-  activity on disconnect. Never replay a tool, act on a progress frame or send its contents to speech.
-  Voice captions and playback omit command receipts and model notes. Chat retains the details.
   If the speaker changes the destination of an explicit website request before dispatch, Clark acknowledges
   the change aloud. With `progressRevisions: true` in auth, `revised` clears the draft for the same turn.
   Otherwise the node sends `end` then `begin`. Refresh Chat to show the correction. Once the action has
   started, Clark cannot retract it and asks for a fresh request.
+  `begin` follows acceptance. Text and reasoning deltas and tool starts and ends follow in order when available.
+  `end` names the stored assistant message if there is one. Refresh the timeline then and discard transient
+  activity on disconnect. Never replay a tool, act on a progress frame or send its contents to speech.
+  Voice captions and playback omit command receipts and model notes. Chat retains the details.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.
