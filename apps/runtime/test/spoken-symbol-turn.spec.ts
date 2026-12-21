@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -14,7 +14,7 @@ import {
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun, taskEventDocuments } from "@clarkcant/storage";
+import { allRows, createConversation, eventsSince, getTask, getWorkRun, listProjects, messagesSince, readCredential, recordRun, taskEventDocuments } from "@clarkcant/storage";
 import { buildRecognitionContext, GeminiTranscribeLiveAdapter, normalizeTranscript, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -27,7 +27,7 @@ import { nodeAllowedDataClasses } from "../src/bootstrap/model-bootstrap.ts";
 import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
 import { nodeWork } from "../src/work-supervisor.ts";
 import { STUB_MODEL, STUB_PROVIDER, startStubProvider, writeStubAgentDir } from "./stub-model-provider.ts";
-import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence, attachNodeVoice, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { retainReviewedPatch, reviewedPatch } from "../src/reviewed-patches.ts";
@@ -42,6 +42,8 @@ import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { createPatchReviewer } from "../src/selected-patch-review.ts";
 import { nodeWorkerModel } from "../src/worker-model.ts";
+import { runWorkerProcess } from "../src/worker-process.ts";
+import { createWorkJournal } from "../src/work-journal.ts";
 import { validSymbolEdit, symbolEditAttempt, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
@@ -531,7 +533,7 @@ function edit(text = piRequest) {
   return answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
 }
 
-it("steers only the root file of two dispatched edits and rechecks live authority and checkouts", async () => {
+async function startTwoPiEdits() {
   git("checkout", "-q", "dev");
   mkdirSync(join(path, "src"));
   git("mv", "account.ts", "src/legacy.js");
@@ -567,12 +569,27 @@ it("steers only the root file of two dispatched edits and rechecks live authorit
     storedCredential: (name) => name === STUB_PROVIDER ? "local-provider" : undefined,
   });
   const worktrees = join(dir, "worktrees");
+  const children: { taskId: string; child: ChildProcess }[] = [];
   const dispatcher = services.taskDispatch = createTaskDispatcher({
     conductor, workerModel, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots,
     ownedRoots: projects.roots, ownerPrincipalId: () => identity.ownerPrincipalId, worktreesDir: () => worktrees,
     allowedDataClasses: (chosen) => nodeAllowedDataClasses(services, chosen),
+    journal: createWorkJournal({ db, nodeId: identity.nodeId }),
+    runWorker: (options) => runWorkerProcess({
+      ...options,
+      onChild(child) {
+        children.push({ taskId: options.brief.taskId, child });
+        options.onChild?.(child);
+      },
+    }),
   });
   const detach = nodeWork().addSource(taskWorkSource(conductor, dispatcher));
+  const close = async () => {
+    release();
+    detach();
+    await dispatcher.drain(30_000);
+    await provider.close();
+  };
   try {
     for (const index of [0, 1]) {
       await selectSpelling(branchEdit, index);
@@ -592,6 +609,17 @@ it("steers only the root file of two dispatched edits and rechecks live authorit
     const changed = (cwd: string) => git("-C", cwd, "diff", "--name-only", base);
     expect(changed(rootDir)).toBe(root.file);
     expect(changed(nestedDir)).toBe(nested.file);
+    return { base, dispatcher, requests, children, root, nested, rootDir, leases, release, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+it("steers only the root file of two dispatched edits and rechecks live authority and checkouts", async () => {
+  const { conductor, runtime: { db, identity } } = services;
+  const { base, dispatcher, requests, root, nested, rootDir, leases, release, close } = await startTwoPiEdits();
+  try {
     const submit = async (text: string) => {
       const response = await handleRequest({ services }, {
         method: "POST", path: "/conversations/" + conversationId + "/messages", query: {},
@@ -638,10 +666,142 @@ it("steers only the root file of two dispatched edits and rechecks live authorit
     expect(git("status", "--porcelain")).toBe("");
     expect(git("rev-parse", "dev")).toBe(base);
   } finally {
+    await close();
+  }
+}, 100_000);
+
+it("keeps two Pi edits across voice reconnect and stops only the numbered worker after silencing playback", async () => {
+  const { db, identity } = services.runtime;
+  const { dispatcher, children, root, nested, requests, release, close } = await startTwoPiEdits();
+  const server = createServer();
+  const words: string[] = [];
+  const sockets: WebSocket[] = [];
+  const gateway = attachNodeVoice({
+    server, services, env: {},
+    fixtureVoice: {
+      service: { setWords: (text) => { words.push(text); } },
+      createAdapter: () => new FixtureLiveAdapter({ words: () => words.shift() }),
+    },
+  });
+  const open = async () => {
+    const ws = new WebSocket("ws://127.0.0.1:" + (server.address() as AddressInfo).port + "/voice");
+    sockets.push(ws);
+    const frames: Record<string, unknown>[] = [];
+    let audio = 0;
+    ws.on("message", (bytes, binary) => {
+      if (binary) audio += 1;
+      else frames.push(JSON.parse(bytes.toString()));
+    });
+    await once(ws, "open");
+    ws.send(JSON.stringify({ type: "auth", token: identity.localToken, conversationId, playbackVersion: 1 }));
+    await expect.poll(() => frames.find((row) => row["type"] === "ready"), { timeout: 10_000 }).toMatchObject({ playbackVersion: 1 });
+    return {
+      ws, frames, audio: () => audio,
+      reply: () => frames.findLast((row) => row["role"] === "assistant" && row["final"])?.["text"],
+      say(text: string) {
+        services.voiceFixture!.setWords(text);
+        for (let i = 0; i < 10; i++) ws.send(Buffer.alloc(3200));
+      },
+    };
+  };
+  const bothRunning = () => {
+    expect(children).toHaveLength(2);
+    expect(dispatcher.runningEdits!(conversationId).map((item) => item.runId).sort()).toEqual([root.runId, nested.runId].sort());
+    for (const { taskId, child } of children) {
+      expect(child.connected).toBe(true);
+      expect(getTask(db, taskId)?.state).toBe("running");
+      expect(getWorkRun(db, taskId)).toMatchObject({ state: "running", pid: child.pid });
+    }
+  };
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const first = await open();
+    first.say("Đang làm tới đâu rồi?");
+    await expect.poll(first.reply).toBe("Có 2 việc đang chạy.");
+    await expect.poll(first.audio).toBeGreaterThan(0);
+    bothRunning();
+    first.ws.close();
+    await once(first.ws, "close");
+    const second = await open();
+    bothRunning();
+
+    const pending = () => pendingForConversation(interactionDepsFor(services, conversationId));
+    second.say("Hủy việc đó đi.");
+    await expect.poll(second.reply).toContain("Bạn muốn hủy việc nào?");
+    await expect.poll(second.audio).toBeGreaterThan(0);
+    const card = pending()[0]!;
+    expect(card.options).toHaveLength(2);
+    expect(second.reply()).toBe(card.prompt);
+    expect(card.prompt).not.toContain("legacy.js");
+    bothRunning();
+
+    // The page has queued audio and has not reported a drain. Silence must leave the choice intact.
+    expect(second.frames.some((row) => row["type"] === "playback-interrupted")).toBe(false);
+    second.say("Dừng");
+    await expect.poll(() => second.frames.some((row) => row["text"] === "Dừng" && row["final"])).toBe(true);
+    expect(second.frames.filter((row) => row["type"] === "playback-interrupted")).toHaveLength(1);
+    expect(pending()).toEqual([card]);
+    bothRunning();
+
+    // Read the order shown to the person. Either child can reach the provider first.
+    const [keep, stop] = card.options[1]!.label.includes("src/legacy.js") ? [root, nested] : [nested, root];
+    expect(card.options[0]!.label).toContain(JSON.stringify(keep.file));
+    expect(card.options[1]!.label).toContain(JSON.stringify(stop.file));
+    second.say("Số hai.");
+    await expect.poll(second.reply).toBe("Đã yêu cầu dừng. Đang chờ việc kết thúc.");
+    expect(pending()).toEqual([]);
+    await expect.poll(() => dispatcher.holds(stop.taskId), { timeout: 15_000 }).toBe(false);
+    const stopped = children.find(({ taskId }) => taskId === stop.taskId)!.child;
+    expect(stopped.exitCode !== null || stopped.signalCode !== null).toBe(true);
+    expect(getTask(db, stop.taskId)?.state).toBe("cancelled");
+    expect(getWorkRun(db, stop.taskId)?.state).toBe("stopped");
+    expect(taskEventDocuments(db, { taskId: stop.taskId, kind: "task.state_changed", limit: 2 })).toMatchObject([
+      { event: "cancel.confirmed", state: "cancelled" }, { event: "cancel.requested", state: "cancel_requested" },
+    ]);
+    expect(dispatcher.runningEdits!(conversationId)).toEqual([keep]);
+    expect(keep.ready()).toBe(true);
+    expect(getTask(db, keep.taskId)?.state).toBe("running");
+    second.say("Tiến độ thế nào rồi?");
+    await expect.poll(second.reply).toBe("Có 1 việc đang chạy.");
+    second.ws.send(JSON.stringify({ type: "end" }));
+    await once(second.ws, "close");
+    expect(keep.ready()).toBe(true);
     release();
-    detach();
-    await dispatcher.drain(30_000);
-    await provider.close();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, keep.taskId)?.state).toBe("succeeded");
+    expect(getWorkRun(db, keep.taskId)?.state).toBe("done");
+    expect(children).toHaveLength(2);
+    expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(2);
+    expect([...requests.values()].map((turns) => turns.length)).toEqual([2, 2]);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally {
+    for (const ws of sockets) ws.terminate();
+    await gateway.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await close();
+  }
+}, 100_000);
+
+it("reaches both live Pi edits through a separate host emergency stop", async () => {
+  const { db, identity } = services.runtime;
+  const { dispatcher, children, close } = await startTwoPiEdits();
+  try {
+    const response = await handleRequest({ services }, {
+      method: "POST", path: "/stop", query: {}, body: "", headers: { authorization: "Bearer " + identity.localToken },
+    });
+    expect(response).toMatchObject({ status: 200, body: { ok: true, stopped: { tasks: 2 } } });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(children).toHaveLength(2);
+    for (const { taskId, child } of children) {
+      expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+      // Emergency Stop kills the workers directly. It does not send individual task cancellation requests.
+      expect(getWorkRun(db, taskId)?.state).toBe("stopped");
+      expect(getTask(db, taskId)?.state).toBe("failed");
+    }
+    expect(nodeWork().list({ conversationId })).toEqual([]);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally {
+    await close();
   }
 }, 100_000);
 
