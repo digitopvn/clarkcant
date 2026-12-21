@@ -166,6 +166,33 @@ import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import type { ViewDescriptor } from "./model-turn.ts";
 
+const ADJUSTMENT_NOTES =
+  "For reversible calculations use a slider or number input with adjust as the only step on input.change. " +
+  "Give each input its own pair of number keys with the same initial value within the bounds and step. " +
+  "Place on and feed beside props. Give calculations unique labels. " +
+  "Replace example facts with the person's own numbers. Example props: " +
+  JSON.stringify({
+    state: { units: { type: "number", initial: 2 }, prior: { type: "number", initial: 2 } },
+    layout: {
+      kind: "stack",
+      children: [
+        {
+          kind: "widget", widget: "canvas.input@1",
+          props: { kind: "slider", label: "Units", min: 1, max: 10, step: 1 },
+          on: [{ event: "input.change", steps: [{ op: "adjust", key: "units", previous: "prior" }] }],
+        },
+        {
+          kind: "widget", widget: "canvas.details@1",
+          props: { items: [{ label: "Unit price", value: "3 USD" }, { label: "Target", value: "5 units" }] },
+          feed: [
+            { op: "scale", key: "units", label: "Cost", factor: 3, unit: "USD" },
+            { op: "compare", key: "units", label: "Fit", expected: 5, equal: "On target", different: "Off target" },
+          ],
+        },
+      ],
+    },
+  });
+
 /**
  * Build the catalog, or nothing when this node holds no widget definitions.
  *
@@ -283,16 +310,19 @@ export function buildViewCatalog(
   if (compose === undefined) return simple;
 
   const overview = OVERVIEW;
+  const leaves = layoutLeafWidgets(compose.registry);
+  const supportsAdjustments = compose.registry.has(overview.id) && leaves.includes(INPUT.id) && leaves.includes(DETAILS.id);
   return [
     ...simple,
     {
       id: overview.id,
       label: overview.semanticDescription,
+      supportsAdjustments,
       notes:
         `For the composed overview, pass props.templateId as one of: ${COMPOSITION_TEMPLATES.map((template) => template.templateId).join(", ")}, ` +
         `and props.period as "week" or "month". Naming a template is what skips the selector. ` +
         `To arrange it yourself, pass props.layout instead of a template: a tree of ` +
-        `{"kind":"widget","widget":"<one of ${layoutLeafWidgets(compose.registry).join(", ")}>","props":{...},"label":"..."}, ` +
+        `{"kind":"widget","widget":"<one of ${leaves.join(", ")}>","props":{...},"label":"..."}, ` +
         `{"kind":"divider"}, and containers {"kind":"stack"|"row"|"grid"|"card"|"tabs"|"split"|"collapsible","label":"...","children":[...]} ` +
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
@@ -313,12 +343,9 @@ export function buildViewCatalog(
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +
-        `a list's title/subtitle/meta, or a chart's "series". For a reversible numeric edit use canvas.input@1 with kind slider (min/max) or number, ` +
-        `input.change with only {"op":"adjust","key":"length","previous":"priorLength"}. Declare both number keys with the same initial value and no other writers. ` +
-        `Use distinct names for each input. On canvas.details@1 keep source facts in props.items and add feed entries ` +
-        `{"op":"scale","key":"length","label":"Cost","factor":3,"unit":"USD"} or {"op":"compare","key":"length","label":"Fit","expected":5,"equal":"Fits","different":"Resize"}. ` +
-        `Use the person's numbers and unique labels. For unsupported calculations keep working parts and explain the manual step. A choice or input is placed only with an "on" rule; ` +
-        `with no props.state, a search box narrows every table by itself.`,
+        `a list's title/subtitle/meta, or a chart's "series". A choice or input is placed only with an "on" rule; ` +
+        `with no props.state, a search box narrows every table by itself.` +
+        (supportsAdjustments ? ` ${ADJUSTMENT_NOTES}` : ""),
       build: async (request) => {
         const templateId = request.props.templateId;
         const period = request.props.period;

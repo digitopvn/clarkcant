@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CompiledSection, type ConversationId, type GraphValues, type Instant, type Principal, graphFeedState, tableView } from "@clarkcant/contracts";
 import { FakePiAdapter, type WorkerBrief } from "@clarkcant/pi-adapter";
 import { findBundleForMessage, findCompositionByMessage, getDatasetForPrincipal, listDatasetsForPrincipal } from "@clarkcant/storage";
+import { CatalogRegistry } from "@clarkcant/widget-host";
 
 import { composeLayout } from "../src/compose-layout.ts";
 import { handleRequest } from "../src/gateway.ts";
@@ -54,13 +55,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function showView() {
+async function showView(registry = services.compose.registry) {
   const adapter = new ToolAdapter({ script: ["ok"] });
   const turn = await createModelTurn({
     env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
     cwd: dir,
     adapter,
-    views: () => buildViewCatalog(services.conductor, services.compose),
+    views: () => buildViewCatalog(services.conductor, { ...services.compose, registry }),
     keepStatedDataset: (input) => keepStatedDataset(services.compose, input),
   });
   await turn!.answer({ conversationId: CONVERSATION, principal, text: "So sánh kích thước ảnh", messageId: MESSAGE });
@@ -80,6 +81,43 @@ function stored() {
   if (spec === undefined) throw new Error("expected a composed surface");
   return spec;
 }
+
+function viewInstructions(tool: Awaited<ReturnType<typeof showView>>): string {
+  const { properties } = tool.parameters as { properties: { view: { description: string } } };
+  return properties.view.description;
+}
+
+describe("interactive calculations in the show_view brief", () => {
+  it("advertises linked controls to Pi and compiles the example the model sees", async () => {
+    const tool = await showView();
+    expect(tool.promptSnippet).toContain("interactive");
+    expect(tool.description).toContain(view);
+    const guidance = tool.promptGuidelines?.join(" ");
+    for (const term of [view, "props.layout", "props.state", "adjust", "undo", "scale", "compare", "Never use status or progress cards"]) {
+      expect(guidance).toContain(term);
+    }
+    const example = viewInstructions(tool).match(/Example props: (\{.+\})/u)?.[1];
+    if (!example) throw new Error("missing linked calculation example");
+    const result = await tool.execute({ view, props: JSON.parse(example) as unknown });
+    expect(result.text).toContain("Shown:");
+    const { graph } = stored();
+    expect(graph?.on[0]?.steps[0]?.op).toBe("adjust");
+    expect(graph?.feed.map((feed) => feed.op)).toEqual(["scale", "compare"]);
+  });
+
+  it.each([view, "canvas.input@1", "canvas.details@1"])("omits reversible calculations without %s", async (missing) => {
+    const registry = new CatalogRegistry();
+    for (const entry of services.compose.registry.entries()) {
+      if (entry.definition.id !== missing) registry.register(entry);
+    }
+    const tool = await showView(registry);
+    expect(tool.promptSnippet).not.toContain("interactive");
+    expect(tool.description).not.toContain(view);
+    expect(tool.promptGuidelines?.join(" ")).not.toContain("adjust");
+    expect(viewInstructions(tool)).not.toContain('"op":"adjust"');
+    expect(tool.promptGuidelines?.join(" ")).toContain("canvas.table@1");
+  });
+});
 
 describe("show_view with rows in a layout", () => {
   it("keeps a single owned dataset for both leaves and captures their stated rows", async () => {
