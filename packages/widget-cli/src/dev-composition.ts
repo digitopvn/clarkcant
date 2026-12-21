@@ -20,6 +20,7 @@ export function declaredCompositionInputs(definitionId: string): string[] {
   if (feed === undefined) return [];
   const inputs: string[] = [];
   if (feed.query) inputs.push("query");
+  if (feed.calculations) inputs.push("scale", "compare");
   if (feed.filterFields === "any") inputs.push("filter-equals (cột trong dataset)");
   else if (feed.filterFields.length > 0) inputs.push("filter-equals: " + feed.filterFields.join(", "));
   return inputs;

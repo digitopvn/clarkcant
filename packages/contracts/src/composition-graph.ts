@@ -1,6 +1,8 @@
 import { z } from "zod";
 
+import { checkField, checkFieldValue, fieldFromProps } from "./form-fields.ts";
 import { readMap } from "./map-view.ts";
+import { oneLineText } from "./text-rules.ts";
 
 /**
  * The state and event graph of a composed surface.
@@ -10,9 +12,9 @@ import { readMap } from "./map-view.ts";
  *
  * - **State**: a few named values, each with a type and a starting value.
  * - **On**: when a leaf reports one of the events its definition emits, a short list of steps writes state. The
- *   steps are the whole vocabulary: set, toggle, copy, append, remove, select-field, map-field, take and count.
+ *   steps are the whole vocabulary: set, toggle, copy, append, remove, select-field, map-field, adjust, take and count.
  * - **Feed**: a leaf reads state through one of the inputs its definition accepts: a table's or a list's query, or an
- *   exact-match filter on a table column, a list field or a chart's series.
+ *   exact-match filter on a table column, a list field or a chart's series, or a named calculation on a details card.
  *
  * A leaf never names a sibling. It says which state it writes and which state it reads, so two widgets are connected
  * only through a value the host holds, can check, can store with a revision and can describe to the agent.
@@ -38,9 +40,9 @@ export const MAX_GRAPH_EVENT_LIST = 5000;
 export const MAX_GRAPH_MAP_ENTRIES = 20;
 export const MAX_GRAPH_BYTES = 16 * 1024;
 
-export const GRAPH_STEP_OPS = ["set", "toggle", "copy", "append", "remove", "select-field", "map-field", "take", "count"] as const;
+export const GRAPH_STEP_OPS = ["set", "toggle", "copy", "append", "remove", "select-field", "map-field", "adjust", "take", "count"] as const;
 export type GraphStepOp = (typeof GRAPH_STEP_OPS)[number];
-export const GRAPH_FEED_OPS = ["query", "filter-equals"] as const;
+export const GRAPH_FEED_OPS = ["query", "filter-equals", "scale", "compare"] as const;
 export type GraphFeedOp = (typeof GRAPH_FEED_OPS)[number];
 
 /** What a field of an event carries. `value` is whatever the control holds: text, a number, true/false or a list. */
@@ -85,12 +87,14 @@ export const GRAPH_EVENTS: Readonly<Record<string, Readonly<Record<string, Graph
 
 interface GraphFeedSpec {
   query: boolean;
+  calculations?: boolean;
   /** Fields an exact-match filter may name; `any` is a table, whose columns are the dataset's. */
   filterFields: "any" | readonly string[];
 }
 
 /** The inputs a leaf may read state through, by definition. */
 export const GRAPH_FEEDS: Readonly<Record<string, GraphFeedSpec>> = {
+  "canvas.details@1": { query: false, filterFields: [], calculations: true },
   "canvas.table@1": { query: true, filterFields: "any" },
   "canvas.list@1": { query: true, filterFields: ["title", "subtitle", "meta"] },
   "canvas.line@1": { query: false, filterFields: ["series"] },
@@ -125,6 +129,7 @@ export const graphStepSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("append"), key: keySchema, field: fieldSchema }),
   z.strictObject({ op: z.literal("remove"), key: keySchema, field: fieldSchema }),
   z.strictObject({ op: z.literal("select-field"), key: keySchema, field: fieldSchema }),
+  z.strictObject({ op: z.literal("adjust"), key: keySchema, previous: keySchema }),
   z.strictObject({
     op: z.literal("map-field"),
     key: keySchema,
@@ -147,8 +152,33 @@ export type GraphRule = z.infer<typeof graphRuleSchema>;
 export const graphFeedSchema = z.discriminatedUnion("op", [
   z.strictObject({ sectionId: sectionIdSchema, op: z.literal("query"), key: keySchema }),
   z.strictObject({ sectionId: sectionIdSchema, op: z.literal("filter-equals"), field: fieldSchema, key: keySchema }),
+  z.strictObject({
+    sectionId: sectionIdSchema, op: z.literal("scale"), key: keySchema, label: oneLineText(80, true),
+    factor: z.number(), unit: oneLineText(16, true).optional(),
+  }),
+  z.strictObject({
+    sectionId: sectionIdSchema, op: z.literal("compare"), key: keySchema, label: oneLineText(80, true),
+    expected: z.number(), equal: oneLineText(120, true), different: oneLineText(120, true),
+  }),
 ]);
 export type GraphFeed = z.infer<typeof graphFeedSchema>;
+export type GraphCalculation = Extract<GraphFeed, { op: "scale" | "compare" }>;
+
+/** A derived value is never a second, independently writable piece of state. */
+export function graphCalculationValue(feed: GraphCalculation, value: number): number | string | undefined {
+  if (!Number.isFinite(value)) return undefined;
+  if (feed.op === "compare") return value === feed.expected ? feed.equal : feed.different;
+  const result = value * feed.factor;
+  return Number.isFinite(result) ? result : undefined;
+}
+
+function adjustmentProblem(props: Record<string, unknown> | undefined, value: unknown): string | undefined {
+  const field = props && fieldFromProps(props);
+  if (!field || (field.kind !== "slider" && field.kind !== "number")) return "adjust requires a slider or number input";
+  if (typeof value !== "number") return "adjust requires a number";
+  // A native range control uses step 1 by default. Check that same grid on the node.
+  return checkField(field)[0] ?? checkFieldValue(field.kind === "slider" ? { step: 1, ...field } : field, value);
+}
 
 export const compositionGraphSchema = z.strictObject({
   state: z.record(keySchema, graphStateDeclSchema),
@@ -252,6 +282,7 @@ export function checkCompositionGraph(
   };
 
   const seen = new Set<string>();
+  const adjustments = new Set<string>();
   value.on.forEach((rule, ruleIndex) => {
     const where = `on[${String(ruleIndex)}] (${rule.sectionId} ${rule.event})`;
     const definitionId = definitionOf.get(rule.sectionId);
@@ -281,6 +312,26 @@ export function checkCompositionGraph(
         return;
       }
       switch (step.op) {
+        case "adjust": {
+          if (rule.event !== "input.change" || rule.steps.length !== 1) {
+            problems.push(`${at} must be the only step of input.change`);
+          }
+          const initial = value.state[step.key]?.initial;
+          if (keyType !== "number" || typeOf(step.previous, at) !== "number" || step.key === step.previous ||
+              value.state[step.previous]?.initial !== initial) {
+            problems.push(`${at} needs two distinct numeric keys with the same starting value`);
+          }
+          const conflict = value.on.some((other) => other.steps.some((candidate) =>
+            candidate !== step && (candidate.key === step.key || candidate.key === step.previous ||
+              (candidate.op === "adjust" && (candidate.previous === step.key || candidate.previous === step.previous))),
+          ));
+          if (conflict) problems.push(`${at} must be the only writer of its current and previous values`);
+          const props = sections.find((section) => section.sectionId === rule.sectionId)?.props;
+          const problem = adjustmentProblem(props, initial);
+          if (problem) problems.push(`${at}: ${problem}`);
+          adjustments.add(step.key);
+          break;
+        }
         case "set": {
           const problem = graphValueProblem(keyType, step.value);
           if (problem !== undefined) problems.push(`${at} writes a value "${step.key}" cannot hold: ${problem}`);
@@ -344,6 +395,7 @@ export function checkCompositionGraph(
     });
   });
 
+  const names = new Set<string>();
   value.feed.forEach((feed, feedIndex) => {
     const where = `feed[${String(feedIndex)}] (${feed.sectionId} ${feed.op})`;
     const definitionId = definitionOf.get(feed.sectionId);
@@ -360,6 +412,16 @@ export function checkCompositionGraph(
     if (feed.op === "query") {
       if (!accepts.query) problems.push(`${where}: ${definitionId} has no query to read`);
       if (keyType !== undefined && keyType !== "string") problems.push(`${where} reads ${keyType} "${feed.key}" as a query; a query is text`);
+    } else if (feed.op === "scale" || feed.op === "compare") {
+      if (!accepts.calculations) problems.push(`${where}: calculations belong on canvas.details@1`);
+      if (!adjustments.has(feed.key)) problems.push(`${where} needs an adjust step for "${feed.key}" on a numeric input`);
+      if (names.has(feed.label)) problems.push(`${where}: give each calculation a distinct label`);
+      names.add(feed.label);
+      const initial = value.state[feed.key]?.initial;
+      if (typeof initial !== "number" || graphCalculationValue(feed, initial) === undefined) {
+        problems.push(`${where}: the calculation needs a finite starting result`);
+      }
+      if (feed.op === "compare" && feed.equal === feed.different) problems.push(`${where}: name the two outcomes differently`);
     } else {
       if (accepts.filterFields !== "any" && !accepts.filterFields.includes(feed.field)) {
         problems.push(`${where}: ${definitionId} filters only on ${accepts.filterFields.join(", ")}, not "${feed.field}"`);
@@ -441,6 +503,22 @@ export function applyGraphEvent(
     if (decl === undefined) return { ok: false, problem: `state "${step.key}" is not declared` };
     let written: GraphValue;
     switch (step.op) {
+      case "adjust": {
+        const previous = next[step.key];
+        const value = payload.value;
+        const problem = adjustmentProblem(input.props, value);
+        if (problem || typeof value !== "number" || typeof previous !== "number") {
+          return { ok: false, problem: problem ?? "adjust requires numeric values" };
+        }
+        for (const feed of graph.feed) {
+          if (feed.key === step.key && (feed.op === "scale" || feed.op === "compare") && graphCalculationValue(feed, value) === undefined) {
+            return { ok: false, problem: `"${feed.label}" has no finite result for this value` };
+          }
+        }
+        if (value !== previous) next[step.previous] = previous;
+        written = value;
+        break;
+      }
       case "set":
         written = step.value;
         break;
@@ -539,7 +617,7 @@ export function graphFeedState(
     const value = values[feed.key];
     if (feed.op === "query") {
       state.query = typeof value === "string" ? value : "";
-    } else if (filters(value)) {
+    } else if (feed.op === "filter-equals" && filters(value)) {
       exact[feed.field] = value as string | number | boolean;
     }
   }
@@ -550,7 +628,7 @@ export function graphFeedState(
     if (rule.sectionId !== section.sectionId) continue;
     const echo = GRAPH_EVENTS[section.definitionId]?.[rule.event]?.echo;
     if (echo === undefined) continue;
-    const step = rule.steps.find((candidate) => candidate.op === "select-field" && candidate.field === echo);
+    const step = rule.steps.find((candidate) => candidate.op === "adjust" || (candidate.op === "select-field" && candidate.field === echo));
     const media = rule.event === "media.select";
     if (step !== undefined) {
       const value = values[step.key];

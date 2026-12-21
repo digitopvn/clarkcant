@@ -313,7 +313,11 @@ export function buildViewCatalog(
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +
-        `a list's title/subtitle/meta, or a chart's "series". A choice or input is placed only with an "on" rule; ` +
+        `a list's title/subtitle/meta, or a chart's "series". For a reversible numeric edit use canvas.input@1 with kind slider (min/max) or number, ` +
+        `input.change with only {"op":"adjust","key":"length","previous":"priorLength"}. Declare both number keys with the same initial value and no other writers. ` +
+        `Use distinct names for each input. On canvas.details@1 keep source facts in props.items and add feed entries ` +
+        `{"op":"scale","key":"length","label":"Cost","factor":3,"unit":"USD"} or {"op":"compare","key":"length","label":"Fit","expected":5,"equal":"Fits","different":"Resize"}. ` +
+        `Use the person's numbers and unique labels. For unsupported calculations keep working parts and explain the manual step. A choice or input is placed only with an "on" rule; ` +
         `with no props.state, a search box narrows every table by itself.`,
       build: async (request) => {
         const templateId = request.props.templateId;

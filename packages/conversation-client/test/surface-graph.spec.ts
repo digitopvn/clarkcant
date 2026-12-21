@@ -57,6 +57,32 @@ describe("routing a leaf's report", () => {
     expect(sent).toEqual([wired]);
   });
 
+  it("keeps a live input owned elsewhere locked while a transcript snapshot allows a local preview", () => {
+    const view: CompositeSurfaceView = {
+      compositionId: "estimate", instanceId: "estimate-1", catalogDigest: "sha256:x", revision: 2,
+      initialState: { period: "week", timezone: "UTC" }, readOnly: true, actions: [],
+      sections: [{
+        ...section("input-1", "canvas.input@1", { label: "Quantity", kind: "number" }),
+        slot: "input", dataRefs: [], rows: [], textAlternative: "Quantity",
+      }],
+      graph: {
+        state: { units: { type: "number", initial: 4 }, before: { type: "number", initial: 4 } },
+        on: [{ sectionId: "input-1", event: "input.change", steps: [{ op: "adjust", key: "units", previous: "before" }] }],
+        feed: [],
+      },
+      graphState: { units: 6, before: 4 },
+    };
+    const locked = renderToStaticMarkup(createElement(MiniAppSurface, { view }));
+    expect(locked).toContain('value="6"');
+    expect(locked).toContain("disabled");
+    expect(locked).not.toContain("<button");
+    const snapshot = renderToStaticMarkup(createElement(MiniAppSurface, {
+      view: { ...view, capturedAt: "2026-12-20T12:00:00Z", graphState: undefined },
+    }));
+    expect(snapshot).toContain('value="4"');
+    expect(snapshot).not.toContain("disabled");
+  });
+
   it("restores a map and the notes it filters from the same saved selection", () => {
     const view: CompositeSurfaceView = {
       compositionId: "survey", instanceId: "survey-1", catalogDigest: "sha256:x", revision: 2,

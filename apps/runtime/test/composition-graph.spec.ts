@@ -220,6 +220,48 @@ describe("a person changing a linked surface", () => {
     expect(live.semanticState?.values).toEqual({ metric: "completed", query: "" });
   });
 
+  it("stores only validated adjustments and the actual prior value, rejecting stale undo and forged facts", async () => {
+    const source = leaf("canvas.input@1", { label: "Seconds", kind: "slider", min: 2, max: 20, step: 2 }, {
+      on: [{ event: "input.change", steps: [{ op: "adjust", key: "duration", previous: "prior" }] }],
+    });
+    const details = leaf("canvas.details@1", { items: [{ label: "Rate", value: "9 USD/s" }] }, {
+      feed: [
+        { op: "scale", key: "duration", label: "Cost", factor: 9, unit: "USD" },
+        { op: "compare", key: "duration", label: "Audio", expected: 6, equal: "In sync", different: "Check audio" },
+      ],
+    });
+    const layout = { kind: "stack", children: [source, details] };
+    const state = { duration: { type: "number", initial: 6 }, prior: { type: "number", initial: 6 } };
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION, messageId: "msg_adjust", principalId: owner, intent: "", layout, state,
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    const spec = findCompositionByMessage(db(), "msg_adjust", owner);
+    if (!spec) throw new Error("no composition stored");
+    const { instanceId } = spec;
+    const path = `/conversations/${CONVERSATION}/widgets/${instanceId}`;
+    const read = async () => (await call("GET", path + "/live")).body as Live;
+    const adjust = (live: Live, invocationId: string, payload: unknown) => {
+      const binding = eventBinding(live, "input-1");
+      return call("POST", path + "/actions", {
+        instanceId, invocationId, actionBindingId: binding.actionBindingId, expectedRevision: live.revision,
+        expectedBindingDigest: binding.bindingDigest, input: { event: "input.change", payload },
+      });
+    };
+    const initial = await read();
+    expect((await adjust(initial, "inv_off_grid", { value: 5 })).status).toBe(400);
+    expect((await adjust(initial, "inv_negative", { value: -2 })).status).toBe(400);
+    expect((await adjust(initial, "inv_extra", { value: 8, cost: 1, prior: 20 })).status).toBe(400);
+    expect((await read()).revision).toBe(initial.revision);
+    expect((await adjust(initial, "inv_longer", { value: 8 })).status).toBe(200);
+    const longer = await read();
+    expect(longer.semanticState?.values).toEqual({ duration: 8, prior: 6 });
+    expect((await adjust(initial, "inv_stale_undo", { value: 6 })).status).toBe(409);
+    expect((await adjust(longer, "inv_undo", { value: 6 })).status).toBe(200);
+    expect((await read()).semanticState?.values).toEqual({ duration: 6, prior: 8 });
+    expect(findBundleForMessage(db(), "msg_adjust", owner)?.composition.graph?.state).toEqual(state);
+  });
+
   it("applies an event again on the node and keeps it across a reload, under the surface's revision", async () => {
     const { instanceId, live } = await seed();
     const choice = live.spec.graph?.on[0]?.sectionId ?? "";
@@ -415,5 +457,8 @@ describe("a person changing a linked surface", () => {
     expect(overview?.notes).toContain("props.state");
     expect(overview?.notes).toContain("choice.change");
     expect(overview?.notes).toContain("filter-equals");
+    expect(overview?.notes).toContain('"op":"adjust"');
+    expect(overview?.notes).toContain('"op":"scale"');
+    expect(overview?.notes).toContain('"op":"compare"');
   });
 });

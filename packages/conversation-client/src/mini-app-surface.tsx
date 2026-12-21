@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useLayout
 import {
   type CompositionGraph,
   type CompositionSlot,
+  type GraphCalculation,
   type GraphValues,
   type LayoutContainerNode,
   type LayoutNode,
@@ -245,6 +246,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const [local, setLocal] = useSurfaceViewState<{ storedKey: string; values: GraphValues } | undefined>("graph", undefined);
   const values: GraphValues =
     graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);
+  const calculations = graph?.feed.filter((feed): feed is GraphCalculation => feed.op === "scale" || feed.op === "compare") ?? [];
 
   // A shared place cannot identify a particular photo. Remember a deliberate pick only during this selection,
   // including after a successful read. Clearing the place or leaving it retires the pick permanently.
@@ -357,6 +359,17 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const message = availabilityKey === undefined ? undefined : t(availabilityKey);
     const action = actionBySection.get(section.sectionId);
     const localState = state[section.sectionId];
+    const step = graph === undefined ? undefined : graphRuleFor(graph, section.sectionId, "input.change")?.steps[0];
+    const snapshot = view.capturedAt !== undefined && readOnly;
+    const adjustment = step?.op === "adjust" ? {
+      current: Number(values[step.key]),
+      previous: Number(values[step.previous]),
+      calculations: calculations.filter((feed) => feed.key === step.key),
+      snapshot,
+      commit: snapshot || (!readOnly && onIntent !== undefined && graphBound.has(section.sectionId))
+        ? (value: number) => applyLocally(section, "input.change", { value })
+        : undefined,
+    } : undefined;
     const fed = graphFeedState(graph, values, {
       sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props,
       selectedId: localState?.selectedId, selectedIndex: activePicks.find((pick) => pick.sectionId === section.sectionId)?.selectedIndex,
@@ -417,6 +430,10 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             props={section.props}
             dataset={regionDataset(section, availability)}
             state={sectionState}
+            adjustment={adjustment}
+            calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
+              feed, value: Number(values[feed.key]),
+            }))}
             statedAt={view.capturedAt}
             {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
             {...(view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
