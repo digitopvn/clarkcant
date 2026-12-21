@@ -527,11 +527,22 @@ describe("one spoken turn with selected files", () => {
       sayFor(adapter, "Tóm tắt giúp mình nội dung cuộc họp.");
       await expect.poll(() => requests.length).toBe(1);
       await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!"]);
+      // The shared adapter, like Gemini, delivers PCM before its speaking callback.
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      adapter.finishSpeaking();
+      await client.waitFor((m) => m.binary, "shared reader receipt");
       expect(spokenTurns().map((turn) => turn.text)).toEqual(["Tóm tắt giúp mình nội dung cuộc họp."]);
     } finally {
       release();
     }
     await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!", "Done."]);
+    adapter.startSpeaking(new Uint8Array([3, 4]));
+    adapter.finishSpeaking();
+    await client.waitFor((m) => m.binary && m.bytes[0] === 3, "shared reader answer");
+    expect(client.received.flatMap((m) => m.binary ? ["audio"] :
+      m.control["type"] === "state" && m.control["state"] === "speaking"
+        ? [m.control["acknowledgement"] === true ? "receipt" : "answer"] : []))
+      .toEqual(["receipt", "audio", "answer", "audio"]);
     client.ws.close();
     await client.closed;
   });

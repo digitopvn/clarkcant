@@ -2836,7 +2836,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         providerState = state;
-        send({ type: "state", state, ...(state === "speaking" && speech === "requested" && readingAcknowledgement && { acknowledgement: true }) });
+        // Providers may announce speech before or after their first frame.
+        // Label a requested reading once, immediately before its first PCM.
+        if (state === "speaking" && (speech === "requested" || speech === "playing")) return;
+        send({ type: "state", state });
         if (state === "speaking" || (state === "listening" && adapter?.pendingOutput !== undefined)) return;
         settleSpeech(state === "listening");
       });
@@ -2850,10 +2853,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       const play = (pcm16: Uint8Array) => {
         if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
-        if (reader && speech === "requested") {
+        if (speech === "requested") {
           send({ type: "state", state: "speaking", ...(readingAcknowledgement && { acknowledgement: true }) });
+          audibleAttention = requestedAttention;
         }
-        if (speech === "requested") audibleAttention = requestedAttention;
         speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.
