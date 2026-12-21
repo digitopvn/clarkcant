@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,12 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema, MACHINE_SURFACE_HEADER,
+  COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema,
+  leaseIdSchema, MACHINE_SURFACE_HEADER,
   type RecognitionProvenance, selectedPatchResponseSchema, taskIdSchema,
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
+import { allRows, createConversation, eventsSince, getTask, getWorkRun, listProjects, messagesSince, readCredential, recordRun, taskEventDocuments } from "@clarkcant/storage";
 import { buildRecognitionContext, GeminiTranscribeLiveAdapter, normalizeTranscript, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -23,7 +24,10 @@ import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { nodeAllowedDataClasses } from "../src/bootstrap/model-bootstrap.ts";
-import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
+import { nodeWork } from "../src/work-supervisor.ts";
+import { STUB_MODEL, STUB_PROVIDER, startStubProvider, writeStubAgentDir } from "./stub-model-provider.ts";
+import { answerSpokenQuestion, answerSpokenSentence, attachNodeVoice, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { retainReviewedPatch, reviewedPatch } from "../src/reviewed-patches.ts";
@@ -38,6 +42,8 @@ import { taskDispatchReports } from "../src/task-reporting.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { createPatchReviewer } from "../src/selected-patch-review.ts";
 import { nodeWorkerModel } from "../src/worker-model.ts";
+import { runWorkerProcess } from "../src/worker-process.ts";
+import { createWorkJournal } from "../src/work-journal.ts";
 import { validSymbolEdit, symbolEditAttempt, symbolEditInstruction } from "../src/symbol-edit-scope.ts";
 import { cancelActionRuns } from "../src/application/action-runs.ts";
 
@@ -504,13 +510,17 @@ it("accepts ordinary prepositions but declines another branch or project in an e
 });
 
 const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
-async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
+async function selectSpelling(text: string, index: number) {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
   if (!voiceProject) throw new Error("Missing local project");
   const result = await answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
   const card = result.pendingInteraction;
   if (card?.kind !== "question") throw new Error("Expected a project choice");
-  expect((await choose(card.questionId, card.options[1]!.id)).ok).toBe(true);
+  expect((await choose(card.questionId, card.options[index]!.id)).ok).toBe(true);
+}
+
+async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
+  await selectSpelling(text, 1);
   noWork();
   const { conductor, projects } = services;
   services.taskDispatch = createTaskDispatcher({
@@ -522,6 +532,278 @@ async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
 function edit(text = piRequest) {
   return answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
 }
+
+async function startTwoPiEdits() {
+  git("checkout", "-q", "dev");
+  mkdirSync(join(path, "src"));
+  git("mv", "account.ts", "src/legacy.js");
+  git("mv", "legacy.ts", "legacy.js");
+  git("commit", "-qm", "same basename");
+  git("checkout", "-q", "main");
+  const base = git("rev-parse", "dev");
+  const { conductor, projects, runtime: { db, identity } } = services;
+  expect((await services.loadProjectWorkPack({ timeoutMs: 30_000 })).ran).toBe(true);
+
+  // The only simulated component is the remote model. Hold each second provider call
+  // after its actual write tool has run so both children are still accepting additions.
+  const requests = new Map<string, string[]>();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const provider = await startStubProvider(async (_, messages) => {
+    const prompt = JSON.stringify(messages);
+    const file = prompt.includes("src/legacy.js") ? "src/legacy.js" : "legacy.js";
+    const turns = requests.get(file) ?? [];
+    requests.set(file, turns);
+    turns.push(prompt);
+    if (turns.length === 1) {
+      const contents = file === "legacy.js" ? "export const getUserID = () => 3;\n" : "export function getUserId() { return 3; }\n";
+      return { kind: "tools", calls: [{ name: "write_project_file", arguments: { path: file, contents } }] };
+    }
+    await wait;
+    return { kind: "text", text: "Edited the selected file." };
+  });
+  const model = { provider: STUB_PROVIDER, id: STUB_MODEL };
+  const workerModel = nodeWorkerModel({
+    modelTurn: { workerModel: async () => ({ ...model, via: "configured" }) }, candidates: () => [model],
+    env: { PI_CODING_AGENT_DIR: writeStubAgentDir(join(dir, "pi"), provider.baseUrl) },
+    storedCredential: (name) => name === STUB_PROVIDER ? "local-provider" : undefined,
+  });
+  const worktrees = join(dir, "worktrees");
+  const children: { taskId: string; child: ChildProcess }[] = [];
+  const dispatcher = services.taskDispatch = createTaskDispatcher({
+    conductor, workerModel, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots,
+    ownedRoots: projects.roots, ownerPrincipalId: () => identity.ownerPrincipalId, worktreesDir: () => worktrees,
+    allowedDataClasses: (chosen) => nodeAllowedDataClasses(services, chosen),
+    journal: createWorkJournal({ db, nodeId: identity.nodeId }),
+    runWorker: (options) => runWorkerProcess({
+      ...options,
+      onChild(child) {
+        children.push({ taskId: options.brief.taskId, child });
+        options.onChild?.(child);
+      },
+    }),
+  });
+  const detach = nodeWork().addSource(taskWorkSource(conductor, dispatcher));
+  const close = async () => {
+    release();
+    detach();
+    await dispatcher.drain(30_000);
+    await provider.close();
+  };
+  try {
+    for (const index of [0, 1]) {
+      await selectSpelling(branchEdit, index);
+      expect((await edit()).reply).toContain("Đã xếp hàng cho Pi");
+    }
+    await expect.poll(() => [...requests.values()].map((turns) => turns.length), { timeout: 25_000 }).toEqual([2, 2]);
+    const live = dispatcher.runningEdits!(conversationId);
+    expect(live.map((edit) => edit.file).sort()).toEqual(["legacy.js", "src/legacy.js"]);
+    const root = live.find(({ file }) => file === "legacy.js")!;
+    const nested = live.find(({ file }) => file === "src/legacy.js")!;
+    const leases = allRows<{ lease_id: string; holder_run_id: string }>(db,
+      "SELECT lease_id, holder_run_id FROM leases WHERE resource_kind = 'worktree' AND released_at IS NULL");
+    expect(leases.map((lease) => lease.holder_run_id).sort()).toEqual([root.runId, nested.runId].sort());
+    const checkout = (task: string) => join(worktrees, task, readdirSync(join(worktrees, task))[0]!);
+    const rootDir = checkout(root.taskId);
+    const nestedDir = checkout(nested.taskId);
+    const changed = (cwd: string) => git("-C", cwd, "diff", "--name-only", base);
+    expect(changed(rootDir)).toBe(root.file);
+    expect(changed(nestedDir)).toBe(nested.file);
+    return { base, dispatcher, requests, children, root, nested, rootDir, leases, release, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+it("steers only the root file of two dispatched edits and rechecks live authority and checkouts", async () => {
+  const { conductor, runtime: { db, identity } } = services;
+  const { base, dispatcher, requests, root, nested, rootDir, leases, release, close } = await startTwoPiEdits();
+  try {
+    const submit = async (text: string) => {
+      const response = await handleRequest({ services }, {
+        method: "POST", path: "/conversations/" + conversationId + "/messages", query: {},
+        headers: { authorization: "Bearer " + identity.localToken, [COMPOSER_SURFACE_HEADER]: "composer" },
+        body: JSON.stringify({ text }),
+      });
+      expect(response).toMatchObject({ status: 202, body: { resolution: "clarification", taskId: null } });
+      const block = messagesSince(db, conversationId, 0).at(-1)?.blocks[0];
+      return block?.type === "text" && block.content;
+    };
+    expect(await submit("Add unit tests to legacy.js.")).toMatch(/nêu đúng tên/i);
+    expect(await submit("Add unit tests to src/../legacy.js.")).toMatch(/nêu đúng tên/i);
+    expect(await submit("Add unit tests to ./legacy.js.")).toMatch(/đã nhận/i);
+    const more = "Cover edge cases for ./legacy.js.";
+    const policy = (deny: boolean) => writeRegisteredPreference(conductor, {
+      principalId: identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: deny ? [{ effectCategory: "local-write", decision: "deny" }] : [] },
+    });
+    expect(policy(true).ok).toBe(true);
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    expect(policy(false).ok).toBe(true);
+    git("checkout", "-q", "dev");
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    git("checkout", "-q", "main");
+    writeFileSync(join(rootDir, "src", "legacy.js"), "another change");
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    git("-C", rootDir, "restore", "--", "src/legacy.js");
+    const held = leases.find((lease) => lease.holder_run_id === nested.runId)!;
+    expect(releaseLease(conductor, leaseIdSchema.parse(held.lease_id))).toBe(true);
+    expect(await submit("Cover edge cases for src/legacy.js.")).toMatch(/bỏ qua/i);
+    expect(dispatcher.runningEdits!(conversationId).map(({ runId }) => runId).sort()).toEqual([root.runId, nested.runId].sort());
+    expect(taskEventDocuments(db, { taskId: root.taskId, kind: "worker.addition" })).toMatchObject([
+      { runId: root.runId, kind: "unit-tests", status: "queued" },
+      { runId: root.runId, kind: "unit-tests", status: "requested" },
+    ]);
+    expect(taskEventDocuments(db, { taskId: nested.taskId, kind: "worker.addition" })).toEqual([]);
+    release();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, root.taskId)?.state).toBe("succeeded");
+    expect(requests.get(root.file)).toHaveLength(3);
+    expect(requests.get(root.file)?.at(-1)).toContain("Also add unit tests");
+    expect(requests.get(root.file)?.at(-1)).not.toContain("Also handle edge cases");
+    expect(requests.get(nested.file)).toHaveLength(2);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "dev")).toBe(base);
+  } finally {
+    await close();
+  }
+}, 100_000);
+
+it("keeps two Pi edits across voice reconnect and stops only the numbered worker after silencing playback", async () => {
+  const { db, identity } = services.runtime;
+  const { dispatcher, children, root, nested, requests, release, close } = await startTwoPiEdits();
+  const server = createServer();
+  const words: string[] = [];
+  const sockets: WebSocket[] = [];
+  const gateway = attachNodeVoice({
+    server, services, env: {},
+    fixtureVoice: {
+      service: { setWords: (text) => { words.push(text); } },
+      createAdapter: () => new FixtureLiveAdapter({ words: () => words.shift() }),
+    },
+  });
+  const open = async () => {
+    const ws = new WebSocket("ws://127.0.0.1:" + (server.address() as AddressInfo).port + "/voice");
+    sockets.push(ws);
+    const frames: Record<string, unknown>[] = [];
+    let audio = 0;
+    ws.on("message", (bytes, binary) => {
+      if (binary) audio += 1;
+      else frames.push(JSON.parse(bytes.toString()));
+    });
+    await once(ws, "open");
+    ws.send(JSON.stringify({ type: "auth", token: identity.localToken, conversationId, playbackVersion: 1 }));
+    await expect.poll(() => frames.find((row) => row["type"] === "ready"), { timeout: 10_000 }).toMatchObject({ playbackVersion: 1 });
+    return {
+      ws, frames, audio: () => audio,
+      reply: () => frames.findLast((row) => row["role"] === "assistant" && row["final"])?.["text"],
+      say(text: string) {
+        services.voiceFixture!.setWords(text);
+        for (let i = 0; i < 10; i++) ws.send(Buffer.alloc(3200));
+      },
+    };
+  };
+  const bothRunning = () => {
+    expect(children).toHaveLength(2);
+    expect(dispatcher.runningEdits!(conversationId).map((item) => item.runId).sort()).toEqual([root.runId, nested.runId].sort());
+    for (const { taskId, child } of children) {
+      expect(child.connected).toBe(true);
+      expect(getTask(db, taskId)?.state).toBe("running");
+      expect(getWorkRun(db, taskId)).toMatchObject({ state: "running", pid: child.pid });
+    }
+  };
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const first = await open();
+    first.say("Đang làm tới đâu rồi?");
+    await expect.poll(first.reply).toBe("Có 2 việc đang chạy.");
+    await expect.poll(first.audio).toBeGreaterThan(0);
+    bothRunning();
+    first.ws.close();
+    await once(first.ws, "close");
+    const second = await open();
+    bothRunning();
+
+    const pending = () => pendingForConversation(interactionDepsFor(services, conversationId));
+    second.say("Hủy việc đó đi.");
+    await expect.poll(second.reply).toContain("Bạn muốn hủy việc nào?");
+    await expect.poll(second.audio).toBeGreaterThan(0);
+    const card = pending()[0]!;
+    expect(card.options).toHaveLength(2);
+    expect(second.reply()).toBe(card.prompt);
+    expect(card.prompt).not.toContain("legacy.js");
+    bothRunning();
+
+    // The page has queued audio and has not reported a drain. Silence must leave the choice intact.
+    expect(second.frames.some((row) => row["type"] === "playback-interrupted")).toBe(false);
+    second.say("Dừng");
+    await expect.poll(() => second.frames.some((row) => row["text"] === "Dừng" && row["final"])).toBe(true);
+    expect(second.frames.filter((row) => row["type"] === "playback-interrupted")).toHaveLength(1);
+    expect(pending()).toEqual([card]);
+    bothRunning();
+
+    // Read the order shown to the person. Either child can reach the provider first.
+    const [keep, stop] = card.options[1]!.label.includes("src/legacy.js") ? [root, nested] : [nested, root];
+    expect(card.options[0]!.label).toContain(JSON.stringify(keep.file));
+    expect(card.options[1]!.label).toContain(JSON.stringify(stop.file));
+    second.say("Số hai.");
+    await expect.poll(second.reply).toBe("Đã yêu cầu dừng. Đang chờ việc kết thúc.");
+    expect(pending()).toEqual([]);
+    await expect.poll(() => dispatcher.holds(stop.taskId), { timeout: 15_000 }).toBe(false);
+    const stopped = children.find(({ taskId }) => taskId === stop.taskId)!.child;
+    expect(stopped.exitCode !== null || stopped.signalCode !== null).toBe(true);
+    expect(getTask(db, stop.taskId)?.state).toBe("cancelled");
+    expect(getWorkRun(db, stop.taskId)?.state).toBe("stopped");
+    expect(taskEventDocuments(db, { taskId: stop.taskId, kind: "task.state_changed", limit: 2 })).toMatchObject([
+      { event: "cancel.confirmed", state: "cancelled" }, { event: "cancel.requested", state: "cancel_requested" },
+    ]);
+    expect(dispatcher.runningEdits!(conversationId)).toEqual([keep]);
+    expect(keep.ready()).toBe(true);
+    expect(getTask(db, keep.taskId)?.state).toBe("running");
+    second.say("Tiến độ thế nào rồi?");
+    await expect.poll(second.reply).toBe("Có 1 việc đang chạy.");
+    second.ws.send(JSON.stringify({ type: "end" }));
+    await once(second.ws, "close");
+    expect(keep.ready()).toBe(true);
+    release();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, keep.taskId)?.state).toBe("succeeded");
+    expect(getWorkRun(db, keep.taskId)?.state).toBe("done");
+    expect(children).toHaveLength(2);
+    expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(2);
+    expect([...requests.values()].map((turns) => turns.length)).toEqual([2, 2]);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally {
+    for (const ws of sockets) ws.terminate();
+    await gateway.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await close();
+  }
+}, 100_000);
+
+it("reaches both live Pi edits through a separate host emergency stop", async () => {
+  const { db, identity } = services.runtime;
+  const { dispatcher, children, close } = await startTwoPiEdits();
+  try {
+    const response = await handleRequest({ services }, {
+      method: "POST", path: "/stop", query: {}, body: "", headers: { authorization: "Bearer " + identity.localToken },
+    });
+    expect(response).toMatchObject({ status: 200, body: { ok: true, stopped: { tasks: 2 } } });
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(children).toHaveLength(2);
+    for (const { taskId, child } of children) {
+      expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+      // Emergency Stop kills the workers directly. It does not send individual task cancellation requests.
+      expect(getWorkRun(db, taskId)?.state).toBe("stopped");
+      expect(getTask(db, taskId)?.state).toBe("failed");
+    }
+    expect(nodeWork().list({ conversationId })).toEqual([]);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally {
+    await close();
+  }
+}, 100_000);
 
 it("binds a separate Pi instruction to the exact selected spelling, file and other branch, refusing a missing model", async () => {
   await selectForEdit();

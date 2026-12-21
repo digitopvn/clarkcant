@@ -83,7 +83,8 @@ import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-tar
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
 import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./voice-website-request.ts";
 import { indexMessages } from "./session-search.ts";
-import { additiveVoiceInstruction, missingVoiceAdditionTarget } from "./voice-steering.ts";
+import { missingVoiceAdditionTarget } from "./voice-steering.ts";
+import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
@@ -791,7 +792,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type WidgetTarget = NonNullable<ReturnType<typeof focusedTarget>>;
     type WidgetPress = { action: VoiceWidgetAction; target: WidgetTarget };
     const stillFocused = (target: WidgetTarget | undefined) => isDeepStrictEqual(target, focusedTarget());
-    type AnswerTarget = { commandLimit: { forbidden: boolean }; current: () => boolean };
+    type AnswerTarget = { current: () => boolean } & (
+      { commandLimit: { forbidden: boolean } } | { edits: NonNullable<ReturnType<typeof captureEdits>> }
+    );
     type Navigation = {
       request: VoiceWebsiteRequest;
       turnId?: VoiceProgress["turnId"];
@@ -1122,7 +1125,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const id = conversationId;
       if (!id) return;
       const control = options.services.turnControl;
-      if (!outstandingAnswers.size) return control?.running().includes(id) ? null : undefined;
+      if (!outstandingAnswers.size) {
+        if (control?.running().includes(id)) return null;
+        const edits = captureEdits(options.services, id);
+        if (!edits) return;
+        const unchanged = unchangedConversation(id);
+        if (!currentSession() || muted || !unchanged()) return null;
+        return { edits, current: () => currentSession() && !muted && conversationId === id &&
+          !outstandingAnswers.size && options.services.turnControl === control && unchanged() };
+      }
       const [commandLimit] = outstandingAnswers;
       if (!commandLimit || outstandingAnswers.size !== 1 || !control?.watchAnswer || !currentSession() || muted ||
           waiting || waitingWidget || waitingIntent || options.pendingFor?.(id) || hasPendingApproval(options.services, id, now())) return null;
@@ -1409,7 +1420,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       const addition = !playbackOnly && !projectMode && !selection && !pickContextCurrent && !retryId &&
-        !onset.questionId && !onset.intent && !onset.approval && !onset.widget && additiveVoiceInstruction(heard);
+        !onset.questionId && !onset.intent && !onset.approval && !onset.widget && editAddition(heard);
       if (conversationId && addition && (onset.jobs !== "[]" || workRevision(conversationId) !== "[]" ||
           onset.answerTarget !== undefined || outstandingAnswers.size > 0 ||
           options.services.turnControl?.running().includes(conversationId))) {
@@ -1418,15 +1429,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const say = speakerFor(turn, onset.epoch);
         const id = conversationId;
         const target = onset.answerTarget;
-        // A detached job cannot receive a Pi steer. Even one beside a foreground reply makes "too" ambiguous.
-        const current = () => !!target && target.current() && onset.jobs === "[]" && workRevision(id) === "[]" &&
+        const current = () => !!target && target.current() && onset.jobs === workRevision(id) &&
           !onset.fromShadow && !onset.ambiguousStart &&
           !onset.ambiguousFocus && !onset.focus && !focusedTarget() && !previousImages &&
-          onset.epoch === inputEpoch && turn === sentence && !target.commandLimit.forbidden;
-        const feedback = (result: "queued" | "skipped" | "unknown") => {
+          onset.epoch === inputEpoch && turn === sentence &&
+          ("edits" in target || (onset.jobs === "[]" && !target.commandLimit.forbidden));
+        const feedback = (result: "queued" | "skipped" | "unknown" | "ambiguous") => {
           if (!currentSession() || muted || turn !== sentence || onset.epoch !== inputEpoch) return;
           const en = locale() === "en";
-          const message = result === "queued"
+          const message = target && "edits" in target ? editAdditionReply(result, en) : result === "queued"
             ? en ? "I queued that addition for the current task." : "Mình đã gửi yêu cầu bổ sung vào hàng đợi của việc đang làm."
             : result === "skipped"
               ? en ? "I couldn't verify the same task, so I skipped that addition." : "Mình chưa xác minh được đúng việc nên đã bỏ qua yêu cầu bổ sung."
@@ -1434,9 +1445,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           send({ type: "transcript", role: "assistant", text: message, final: true });
           say(message);
         };
+        if (target && "edits" in target) {
+          if (!current()) return feedback("skipped");
+          void target.edits(addition, current).then(feedback, () => feedback("unknown"));
+          return;
+        }
         const control = options.services.turnControl;
-        if (!target || !control || !current()) return feedback("skipped");
-        void control.steer(id, addition, "person", { commandLimit: target.commandLimit, current }).then(
+        if (!target || !control || addition.file !== undefined || !current()) return feedback("skipped");
+        void control.steer(id, addition.instruction, "person", { commandLimit: target.commandLimit, current }).then(
           (joined) => feedback(joined ? "queued" : "skipped"), () => feedback("unknown"),
         );
         return;
@@ -3055,7 +3071,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (onset && partial?.trim() && !onset.approval && !onset.intent && !onset.widget &&
                 !onset.questionId && !onset.focus && !onset.ambiguousFocus && !onset.project &&
                 !bareStop(partial) && !isWorkStopRequest(partial) && !asksWorkProgress(partial) &&
-                !conversationCue(partial, onset.attentionEcho) && !additiveVoiceInstruction(partial)) {
+                !conversationCue(partial, onset.attentionEcho) && !editAddition(partial)) {
               if (split || onset.navigation) {
                 if (websiteCorrection(partial)) acknowledge(onset, sentence, locale() === "en" ? "Got it." : "Rõ rồi.");
               } else acknowledge(onset, sentence);

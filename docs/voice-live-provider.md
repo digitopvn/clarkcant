@@ -127,6 +127,10 @@ After choosing a spelling through **Check code name by voice**, end that session
 
 Pi needs a configured worker model and permission to work on the project. It can read the isolated project copy and write only the selected file. The file tools reject linked paths, Git metadata and files over 256 KiB. Its model can receive the goal and permitted project data. The worker cannot run commands, create files, commit or push in this mode. If Clark cannot verify the selection or the branch, select again. If the task fails, check its report for a retained copy before retrying. Clark keeps the copy even if Git reports no changes, since line ending differences can be invisible to Git.
 
+To start a second edit, select its file and give Pi a separate instruction. Each edit runs in its own Git copy when a worker is available. While both are running, use the regular microphone or chat to say “Add unit tests to legacy.js” or “Cover edge cases for legacy.js.” If two files share a name, use `./legacy.js` for the project root or `src/legacy.js` for the file inside `src`. With only one edit and no other active work, “Add unit tests too” is enough.
+
+Pi can receive each addition once per edit. If Clark cannot verify the same running edit, check the task before trying again. A queued request keeps the original file and permissions. Check the patch to see what changed. Tests can only be added where the selected file supports them, and Pi cannot run them in this mode.
+
 On the completed edit, choose **Compare Git revisions**, then **Show current patch**. The timestamped patch compares the selected file with the task’s base commit. It can include a later edit you made in the copy. Compare again after any edit or commit. **Hide patch** closes the preview. Opening it sends no code to a model and records no review or approval.
 
 Clark can show one unstaged text change at the base or a clean commit changing only that file. The complete patch must fit in 32 KiB. If the preview is unavailable, inspect the retained copy. The original result stays in the conversation.
