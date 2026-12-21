@@ -13,6 +13,7 @@ import { Modal } from "./Modal.tsx";
 import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
+export type LocalPhotoDraft = { id: string; filename: string; localImage: Blob; attachmentId?: never };
 export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
   return chip.state === "ready" && chip.mime === "image/png" && !!chip.localImage && !!chip.attachmentId;
 }
@@ -25,9 +26,9 @@ export interface PhotoHistory {
 }
 
 interface EditorProps {
-  chip: ReadyPhoto;
+  chip: ReadyPhoto | LocalPhotoDraft;
   voiceClient: PhotoVoiceClient | undefined;
-  histories: WeakMap<AttachmentChip, PhotoHistory>;
+  histories: WeakMap<AttachmentChip | LocalPhotoDraft, PhotoHistory>;
   onClose: () => void;
 }
 
@@ -48,7 +49,7 @@ export function LocalPhotoEditor({ chip, histories, onClose, voiceClient }: Edit
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t("photo.failed")}</p> :
-        photo ? <Adjustments chip={chip} photo={photo} histories={histories} voiceClient={voiceClient} /> : <p role="status">{t("photo.read")}</p>}
+        photo ? <Adjustments chip={chip} photo={photo} histories={histories} voiceClient={chip.attachmentId ? voiceClient : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
@@ -179,7 +180,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   };
 
   return (
-    <div className="cc-photo" data-photo-editor={chip.attachmentId} data-photo-source={photo.sha256}>
+    <div className="cc-photo" data-photo-editor={chip.attachmentId ?? chip.id} data-photo-source={photo.sha256}>
       <div className="cc-photo-stage">
         <div className="cc-photo-meta">
           <bdi>{chip.filename}</bdi><span>{width} × {height}</span>
@@ -297,7 +298,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
         </button>
         {notice && <p role="status">{notice}</p>}
       </div>
-      <p className="cc-photo-note">{t("photo.boundary")}</p>
+      <p className="cc-photo-note">{t(chip.attachmentId ? "photo.boundary" : "photo.draftBoundary")}</p>
     </div>
   );
 }
