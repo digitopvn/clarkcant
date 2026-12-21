@@ -106,6 +106,8 @@ export interface SurfaceIntent {
   sectionId: string;
   action: string;
   input: Record<string, unknown>;
+  /** Local queue guard only. Apply and Undo depend on the two values the person actually saw. */
+  adjustment?: { before: GraphValues; after: GraphValues };
 }
 
 interface PicturePick {
@@ -297,8 +299,14 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         return pending ? settlePicturePick(kept, pending, answer) : kept;
       });
     };
-    if (send) send({ sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } }, settle);
-    else settle("accepted");
+    if (!send) return settle("accepted");
+    const step = graphRuleFor(graph, section.sectionId, event)?.steps[0];
+    const intent: SurfaceIntent = { sectionId: section.sectionId, action: STATE_EVENT_OPERATION, input: { event, payload } };
+    if (step?.op === "adjust") {
+      const pair = (state: GraphValues): GraphValues => ({ [step.key]: state[step.key]!, [step.previous]: state[step.previous]! });
+      intent.adjustment = { before: pair(values), after: pair(outcome.values) };
+    }
+    send(intent, settle);
   };
 
   if (view.tombstone != null) {

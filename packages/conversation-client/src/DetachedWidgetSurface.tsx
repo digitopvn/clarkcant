@@ -471,10 +471,20 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
   const imageUrl = useObjectUrls(readImage, refs);
   const [queue] = useState(() => ({
     chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, pendingRead: undefined as ReadReason | undefined, blocked: false, closed: false,
+    // Only adjust can write its pair of numeric keys. Track those acknowledgements between authoritative reads.
+    acknowledged: { ...initial.semanticState?.values },
+    refusedAt: new Map<string, number>(),
   }));
   useEffect(() => {
     queue.closed = false;
     return () => { queue.closed = true; };
+  }, [queue]);
+
+  const drawLatest = useCallback((through: number) => {
+    queue.pendingRead = undefined;
+    setLive(queue.latest);
+    setGraphReadThrough(through);
+    setReadState("current");
   }, [queue]);
 
   // A lost reply may mean a committed write. Read before sending the next intent, never retry the old one.
@@ -501,16 +511,14 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     queue.blocked = false;
     queue.revision = fresh.revision;
     queue.latest = fresh;
+    queue.acknowledged = { ...fresh.semanticState?.values };
     if (through !== queue.submitted) {
       // A poll interrupted by a confirmed press still only needs a poll. An uncertain write takes priority.
       if (queue.pendingRead !== "required") queue.pendingRead = reason;
       return;
     }
-    queue.pendingRead = undefined;
-    setLive(fresh);
-    setGraphReadThrough(through);
-    setReadState("current");
-  }, [bridge, initial.compositionId, instanceRef, queue]);
+    drawLatest(through);
+  }, [bridge, drawLatest, initial.compositionId, instanceRef, queue]);
 
   // Removing an import does not advance the widget revision. Read metadata only, sharing the action queue so a
   // focus or timer tick cannot race a write or restore an older choice. The host read budget refills once a second.
@@ -555,6 +563,20 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         await refresh(submitted);
         return;
       }
+      // Never rebase an Undo on a different pair or a refused edit, even if another writer saved the same
+      // number. The next displayed read starts a new chain. Independent controls can still proceed.
+      const adjustment = intent.adjustment;
+      if (adjustment && (queue.refusedAt.get(intent.sectionId) === graphReadThrough ||
+          Object.entries(adjustment.before).some(([key, value]) => queue.acknowledged[key] !== value))) {
+        queue.refusedAt.set(intent.sectionId, graphReadThrough);
+        onSettled?.("refused");
+        setNotice(t("widgets.detached.adjustmentChanged"));
+        if (submitted === queue.submitted) {
+          if (queue.latest.revision === queue.revision) drawLatest(submitted);
+          else await refresh(submitted);
+        }
+        return;
+      }
       const answer = await relayAnswer(() => bridge.intent({
         instanceRef,
         actionBindingId: action.actionBindingId,
@@ -564,11 +586,13 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       const revision = (answer?.result as { revision?: unknown } | undefined)?.revision;
       if (answer?.ok && typeof revision === "number" && Number.isSafeInteger(revision) && revision >= queue.revision) {
         queue.revision = revision;
+        if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
         if (queue.pendingRead && submitted === queue.submitted) await refresh(submitted, queue.pendingRead);
         return;
       }
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
+      if (refused && adjustment) queue.refusedAt.set(intent.sectionId, graphReadThrough);
       onSettled?.(refused ? "refused" : "unknown");
       setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
       if (!queue.closed) await refresh(submitted);
