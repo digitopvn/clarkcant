@@ -515,6 +515,128 @@ describe("one spoken turn with selected files", () => {
     await client.closed;
   });
 
+  it("speaks an immediate acknowledgement for an ordinary request while the answer is pending", async () => {
+    gatewayOptions.acknowledgeRequests = true;
+    gatewayOptions.speechLocale = () => "vi";
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, progressVersion: 1, progressRevisions: true });
+    await client.control("ready");
+    const { requests, release } = delayReply();
+    try {
+      sayFor(adapter, "Tóm tắt giúp mình nội dung cuộc họp.");
+      await expect.poll(() => requests.length).toBe(1);
+      await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!"]);
+      expect(spokenTurns().map((turn) => turn.text)).toEqual(["Tóm tắt giúp mình nội dung cuộc họp."]);
+    } finally {
+      release();
+    }
+    await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!", "Done."]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it.each(["joined", "separate", "echo", "withdrawn"] as const)(
+    "holds a homepage when the next speech starts before the Live final (%s)", async (kind) => {
+      const readers: Reader[] = [];
+      gatewayOptions.acknowledgeRequests = true;
+      gatewayOptions.speechLocale = () => "vi";
+      gatewayOptions.createReader = () => {
+        const reader = new Reader();
+        readers.push(reader);
+        return reader;
+      };
+      await gateway.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server = createServer();
+      gateway = attachVoiceGateway({ ...gatewayOptions, server });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`;
+      const proposed: string[] = [];
+      services.conductor.respondWithModel = async ({ voiceRevision }) => {
+        if (!voiceRevision) throw Error("Missing voice binding");
+        // The model retries a superseded, undispatched proposal against the installed revision.
+        for (let i = 0; i < 2; i++) {
+          const revision = voiceRevision();
+          const target = revision.websiteTarget!;
+          if (await revision.beforeTool("run_command", { command: "open https://www." + target.toLowerCase() + ".com" })) {
+            proposed.push(target);
+          }
+          if (voiceRevision() === revision) break;
+        }
+        return { text: "Done.", segments: [{ kind: "text", text: "Done." }], provider: "test", model: "test", elapsedMs: 1 };
+      };
+      const { client } = await openLookup("initial");
+      try {
+        adapter.activity({ kind: "start", sample: 0 });
+        adapter.emitTranscript("Mở Google lên đi.", "user", false);
+        adapter.activity({ kind: "end", sample: 16000 });
+        await expect.poll(() => readers[0]?.spoken).toEqual(["Được, chờ mình chút!"]);
+        readers[0]!.startSpeaking(new Uint8Array([1, 2]));
+        await client.waitFor((m) => m.binary, "audible receipt");
+        adapter.activity({ kind: "start", sample: 20000 });
+        if (kind === "separate" || kind === "echo") {
+          adapter.emitTranscript("", "user", true);
+          await client.waitFor((m) => !m.binary && m.control["final"] === true && m.control["role"] === "user", "first final");
+        }
+        expect(proposed).toEqual([]);
+        adapter.emitTranscript(kind === "echo" ? "Được, chờ mình chút!" :
+          kind === "withdrawn" ? "À không, thôi." : "À không, Facebook đi.", "user", false);
+        adapter.activity({ kind: "end", sample: 42000 });
+        expect(proposed).toEqual([]);
+        adapter.emitTranscript("", "user", true);
+        if (kind === "withdrawn") {
+          await client.control("error");
+          expect(proposed).toEqual([]);
+        } else {
+          await expect.poll(() => proposed).toEqual([kind === "echo" ? "Google" : "Facebook"]);
+          if (kind !== "echo") expect(spokenTurns().map((turn) => turn.text)).toEqual([
+            "Mở Google lên đi.", "À không, Facebook đi.",
+          ]);
+        }
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    },
+  );
+
+  it("binds a corrected website before a previous answer releases the queue", async () => {
+    gatewayOptions.acknowledgeRequests = true;
+    gatewayOptions.speechLocale = () => "vi";
+    const { client } = await openLookup("initial");
+    const { requests, release } = delayReply();
+    const answer = gatewayOptions.answer!;
+    const targets: string[] = [];
+    gatewayOptions.answer = (input) => {
+      const target = input.voiceRevision?.().websiteTarget;
+      if (target) targets.push(target);
+      return answer(input);
+    };
+    try {
+      sayFor(adapter, "Tóm tắt tài liệu này.");
+      await expect.poll(() => requests.length).toBe(1);
+      adapter.activity({ kind: "start", sample: 16000 });
+      sayFor(adapter, "Mở Google lên đi.");
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để mình xem nhé.");
+      adapter.activity({ kind: "start", sample: 32000 });
+      sayFor(adapter, "À không, Facebook đi.");
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để mình đổi sang Facebook.");
+      expect(requests).toHaveLength(1);
+      release();
+      await expect.poll(() => targets).toEqual(["Facebook"]);
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Done.");
+      expect(spokenTurns().map((turn) => turn.text)).toEqual([
+        "Tóm tắt tài liệu này.", "Mở Google lên đi.", "À không, Facebook đi.",
+      ]);
+      expect(requests).toHaveLength(2);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   it("does not release a later correction when an earlier progress question settles", async () => {
     gatewayOptions.speechLocale = () => "en";
     const { client } = await openLookup("initial");
@@ -3275,6 +3397,135 @@ describe("a spoken sentence the agent answers", () => {
   };
 
   describe("a foreground reply during progress", () => {
+    it("speaks on a pause before Live settles without submitting provisional words or acknowledging twice", async () => {
+      const mic = new FakeAdapter();
+      const receipt = new Reader();
+      const result = new Reader();
+      const requests: string[] = [];
+      let reads = 0;
+      const client = await opened({
+        acknowledgeRequests: true, speechLocale: () => "vi", prepareReply: true,
+        createReader: () => reads++ === 0 ? receipt : result,
+        answer: async ({ text }) => {
+          requests.push(text);
+          return { reply: REPLY, recordedMessages: 1 };
+        },
+      }, mic);
+      try {
+        mic.activity({ kind: "start", sample: 0 });
+        mic.emitTranscript("Tóm tắt buổi họp", "user", false);
+        expect(receipt.spoken).toEqual([]);
+        mic.activity({ kind: "end", sample: 24000 });
+        await expect.poll(() => receipt.spoken).toEqual(["Được, chờ mình chút!"]);
+        receipt.startSpeaking(new Uint8Array([1, 2]));
+        await client.waitFor((m) => m.binary, "audio receipt while the provider still holds the final");
+        receipt.finishSpeaking();
+        mic.activity({ kind: "end", sample: 24500 });
+        expect(requests).toEqual([]);
+        mic.emitTranscript(" hôm qua.", "user", true);
+        await expect.poll(() => result.spoken).toEqual([REPLY]);
+        expect(requests).toEqual(["Tóm tắt buổi họp hôm qua."]);
+        expect(reads).toBe(2);
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
+    it.each(["Stop", "Dừng lại", "Để mình nghĩ", "Clark ơi", "Đang làm tới đâu rồi?"])(
+      "never adds a receipt on an unfinished local cue or control (%s)", async (words) => {
+        const mic = new FakeAdapter();
+        const receipt = new Reader();
+        const client = await opened({
+          acknowledgeRequests: true, createReader: () => receipt,
+          answer: async () => { throw new Error("No model dispatch before final"); },
+        }, mic);
+        try {
+          mic.activity({ kind: "start", sample: 0 });
+          mic.emitTranscript(words, "user", false);
+          mic.activity({ kind: "end", sample: 16000 });
+          await client.waitFor((m) => !m.binary && m.control["text"] === words, "provisional words");
+          expect(receipt.spoken).toEqual([]);
+        } finally {
+          client.ws.close();
+          await client.closed;
+        }
+      },
+    );
+
+    it.each(["complete", "reader failure", "echo"] as const)("preserves a fast answer during receipt playback (%s)", async (path) => {
+      const mic = new FakeAdapter();
+      const receipt = new Reader();
+      const result = new Reader();
+      let reads = 0;
+      const requests: string[] = [];
+      const client = await opened({
+        acknowledgeRequests: true, speechLocale: () => "en",
+        createReader: () => reads++ === 0 ? receipt : result,
+        answer: async ({ text }) => {
+          requests.push(text);
+          return { reply: REPLY, recordedMessages: 1 };
+        },
+      }, mic);
+      try {
+        say(mic, "Summarize the document.");
+        await client.waitFor((m) => !m.binary && m.control["text"] === REPLY, "quick answer");
+        expect(receipt.spoken).toEqual(["Sure, one moment."]);
+        expect(result.spoken).toEqual([]);
+        if (path === "reader failure") receipt.loseConnection();
+        else {
+          receipt.startSpeaking(new Uint8Array([1, 2]));
+          await client.waitFor((m) => m.binary, "first receipt frame");
+          if (path === "echo") {
+            mic.activity({ kind: "start", sample: 500 });
+            say(mic, "Sure, one moment.");
+          }
+          receipt.finishSpeaking();
+        }
+        await expect.poll(() => result.spoken).toEqual([REPLY]);
+        result.startSpeaking(new Uint8Array([3, 4]));
+        result.finishSpeaking();
+        await client.waitFor((m) => m.binary && m.bytes[0] === 3, "final answer frame");
+        expect(reads).toBe(2);
+        expect(requests).toEqual(["Summarize the document."]);
+      } finally {
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
+    it("acknowledges the next question immediately, once, while the first answer is still pending", async () => {
+      const mic = new FakeAdapter();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const requests: string[] = [];
+      const client = await opened({
+        acknowledgeRequests: true, speechLocale: () => "vi",
+        answer: async ({ text }) => {
+          requests.push(text);
+          await held;
+          return { reply: text + "!", recordedMessages: 1 };
+        },
+      }, mic);
+      try {
+        say(mic, "Câu đầu");
+        await expect.poll(() => requests).toEqual(["Câu đầu"]);
+        mic.activity({ kind: "start", sample: 16000 });
+        say(mic, "Câu tiếp");
+        const receipts = ["Được, chờ mình chút!", "Rõ, để mình xem nhé."];
+        await expect.poll(() => mic.spoken).toEqual(receipts);
+        expect(requests).toEqual(["Câu đầu"]);
+        release();
+        await expect.poll(() => mic.spoken.at(-1)).toBe("Câu tiếp!");
+        expect(requests).toEqual(["Câu đầu", "Câu tiếp"]);
+        expect(mic.spoken).toEqual([...receipts, "Câu tiếp!"]);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
+    });
+
     it.each(["final", "mute", "cold"] as const)("only prepares an empty reply connection after provisional words (%s)", async (mode) => {
       const mic = new FakeAdapter();
       const candidate = new Reader();

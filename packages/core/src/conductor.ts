@@ -442,6 +442,8 @@ export interface UserMessageInput {
   /** Host-only. Replacing an uncommitted spoken request installs a new snapshot before aborting its predecessor. */
   voiceRevision?: () => {
     text: string;
+    /** The current spoken destination, never a URL inferred by the model. */
+    websiteTarget?: string;
     signal: AbortSignal;
     /** No arguments when settling a reply that has not dispatched an effect. */
     beforeTool: (toolName?: string, params?: Record<string, unknown>) => boolean | Promise<boolean>;

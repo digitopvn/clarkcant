@@ -13,6 +13,12 @@ và chạy `ak host gate -- corepack pnpm exec playwright test voice-live-provid
 Lệnh tạo lại `.data/e2e`, yêu cầu hai mẫu thật và có thể phát sinh phí. Bài kiểm thử xác nhận mẫu có âm thanh,
 phát và dừng được, lựa chọn còn sau khi tải lại, không gửi âm thanh từ mic và không tạo tin nhắn.
 
+## Phản hồi bằng giọng nói và đổi trang cần mở
+
+Clark đáp ngắn để bạn biết đã nghe yêu cầu trong lúc chờ kết quả. Khi dịch vụ nhận dạng báo có khoảng nghỉ và đã gửi bản chép tạm, Clark có thể lên tiếng trước khi có bản chép cuối. Khoảng nghỉ không khởi chạy tác vụ hay xác nhận cấp quyền. Nếu trả lời ngay được, chẳng hạn khi bạn hỏi tiến độ, Clark có thể nói thẳng kết quả. Bạn có thể ngắt lời để dừng phát âm thanh. Câu xác nhận dùng giọng đã chọn, có thể tốn thêm hạn mức của nhà cung cấp và không được lưu thành tin nhắn trong hội thoại.
+
+Thử nói “Mở Google lên đi”, rồi nói “À không, Facebook đi” trong lúc Clark đang xử lý. Khi bạn yêu cầu trực tiếp trên máy, Clark dùng [địa chỉ trang chủ đã biết](../apps/runtime/src/voice-website-request.ts) và chính sách chạy lệnh hiện có để mở trang bằng trình duyệt mặc định. Nếu bạn đổi ý trước khi gửi lệnh, Clark sẽ thay đích. Clark không thể thu hồi lệnh đã gửi. Trình duyệt nhận lệnh chưa đủ để xác nhận trang đã tải được. Tác vụ trình duyệt chạy nền vẫn cần địa chỉ cụ thể. Với tên chưa biết, hãy cung cấp địa chỉ thật. Một câu “đúng rồi” sau địa chỉ do trợ lý gợi ý không mở rộng quyền truy cập.
+
 ## Chọn mô hình giọng nói
 
 Node mặc định dùng `gemini-live-1`. Để so sánh trên cùng bản ghi, đặt `CC_VOICE_MODEL=gemini-4-live` trong môi trường của node hoặc Playwright rồi khởi động lại. Để quay về bản cũ, đặt `CC_VOICE_MODEL=gemini-3.8-live` nếu tài khoản còn hỗ trợ. Xóa biến này và khởi động lại để dùng mặc định. Clark giữ nguyên lựa chọn đã đặt. Nếu kết nối thất bại, hãy kiểm tra tài khoản và mô hình trước khi thử lại. Bộ nhận dạng giọng nói tùy chọn có cấu hình riêng.
@@ -21,7 +27,7 @@ Clark dùng hai kết nối riêng để nghe micro và đọc câu trả lời 
 
 Khi Google gửi [thông báo GoAway](https://aistudio.google.com/docs/live-api/session-management), Clark vẫn có thể nhận lượt nói hoàn chỉnh cho tới hạn hợp lệ sớm nhất hoặc khi kết nối gặp lỗi. Clark bỏ qua âm thanh và lời chép đến muộn từ kết nối đó. Thông báo hoặc sự cố mất kết nối không biến câu đang nói dở thành lệnh hoàn chỉnh. Khi có lỗi, hãy kiểm tra xem Clark đã nhận việc nào trong cuộc trò chuyện trước khi mở lại chế độ thoại. Clark không tự gửi lại âm thanh từ micro.
 
-Để đo thời gian chuẩn bị phát lời đáp, hãy khởi động máy chủ với `CC_VOICE_PREPARE_REPLY=1`. Khi nhận những từ đầu tiên của bản chép tạm, Clark có thể mở sẵn một kết nối đọc và giữ tối đa năm giây nếu chưa dùng. Clark không gửi âm thanh micro hay bản chép tạm sang kết nối này. Mỗi kết nối chỉ được đọc một câu trả lời đã được máy chủ duyệt. Kết nối không dùng đến vẫn có thể tốn hạn mức. Thử lại cùng bản ghi khi bỏ biến này để so sánh số kết nối, lượt thất bại và thời gian đến âm thanh đầu tiên nghe được. Bỏ biến rồi khởi động lại để trở về chế độ mặc định chỉ kết nối khi cần đọc.
+Để đo thời gian chuẩn bị phát lời đáp, hãy khởi động máy chủ với `CC_VOICE_PREPARE_REPLY=1`. Khi bạn bắt đầu nói hoặc khi nhận những từ đầu tiên của bản chép tạm, Clark có thể mở sẵn một kết nối đọc và giữ tối đa năm giây nếu chưa dùng. Clark không gửi âm thanh micro hay bản chép tạm sang kết nối này. Mỗi kết nối chỉ được đọc một câu trả lời đã được máy chủ duyệt. Kết nối không dùng đến vẫn có thể tốn hạn mức. Thử lại cùng bản ghi khi bỏ biến này để so sánh số kết nối, lượt thất bại và thời gian đến âm thanh đầu tiên nghe được. Bỏ biến rồi khởi động lại để trở về chế độ mặc định chỉ kết nối khi cần đọc.
 
 Để kiểm tra mức sử dụng trên máy, đặt `CC_VOICE_LOG_USAGE=1` trước khi khởi động máy chủ. Mỗi sự kiện thống kê từ Live có số liệu hợp lệ tạo một dòng `voice: usage` trên luồng lỗi chuẩn. Dòng này phân biệt kết nối micro và kết nối đọc, chỉ ghi số token đầu vào, đầu ra và tổng do dịch vụ cung cấp. Trường bị thiếu có nghĩa là chưa biết. Tổng có thể gồm ngữ cảnh trước đó hoặc các loại token khác. Không cộng các dòng để suy ra hóa đơn. Bỏ biến rồi khởi động lại để ngừng ghi các dòng này.
 
