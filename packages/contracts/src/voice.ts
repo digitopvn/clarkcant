@@ -437,6 +437,14 @@ export const voiceCapabilitiesSchema = z.strictObject({
 });
 export type VoiceCapabilities = z.infer<typeof voiceCapabilitiesSchema>;
 
+/** A preview may only name the saved voice. Null uses the provider's own default. */
+export const voicePreviewSchema = z.strictObject({
+  version: z.literal(1),
+  voiceName: z.string().min(1).max(120).nullable(),
+});
+/** One complete sample, at most eight seconds of mono PCM16 at 24 kHz. */
+export const VOICE_PREVIEW_MAX_BYTES = 8 * 24_000 * 2;
+
 /* ------------------------------------------------------------------ *
  * Speech recognition: the ears, separate from the mouth
  * ------------------------------------------------------------------ */

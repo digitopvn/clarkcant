@@ -279,7 +279,7 @@ async function openBeforeReady(options: Partial<VoiceGatewayOptions>, live: Voic
   let counter = 0;
   const conductor = { db, nodeId: NODE, now: () => AT, newId: (prefix: string) => `${prefix}_${String(++counter).padStart(6, "0")}` };
   const services = {
-    runtime: { identity: { localToken: TOKEN, nodeId: NODE }, db },
+    runtime: { identity: { localToken: TOKEN, nodeId: NODE, ownerPrincipalId: "owner" }, db },
     conductor,
     model: null,
     describe: () => ({ node: "test", platform: "test", arch: "test" }),

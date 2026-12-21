@@ -242,6 +242,12 @@ The origin stays with the work it started:
   `end` names the stored assistant message if there is one. Refresh the timeline then and discard transient
   activity on disconnect. Never replay a tool, act on a progress frame or send its contents to speech.
   Voice captions and playback omit command receipts and model notes. Chat retains the details.
+- If the provider advertises `supportsPreview`, first save `voice.voiceName`. Send only
+  `{ type: "auth", token, voicePreview: { version: 1, voiceName: "Kore" } }` to `/voice` on a separate
+  socket, with the saved name or `null` for the provider default. The node needs the voice slot to be free.
+  It reads a fixed phrase and sends one complete mono PCM16 sample at 24 kHz (eight seconds maximum)
+  and closes, or sends `denied`. Never capture or send microphone audio for preview. Closing the socket
+  cancels a pending sample. Preview adds no messages. The next voice session uses the saved voice for all replies.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.

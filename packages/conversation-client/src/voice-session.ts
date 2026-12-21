@@ -58,6 +58,14 @@ const INPUT_SAMPLE_RATE_HZ = 16000;
 const OUTPUT_SAMPLE_RATE_HZ = 24000;
 const WEBSITE_EDIT_TIMEOUT_MS = 2000;
 
+/** Live replies and the one-shot voice preview share the same mono PCM format. */
+export function voicePlaybackBuffer(context: AudioContext, pcm: Int16Array): AudioBuffer {
+  const buffer = context.createBuffer(1, pcm.length, OUTPUT_SAMPLE_RATE_HZ);
+  const channel = buffer.getChannelData(0);
+  for (let index = 0; index < pcm.length; index += 1) channel[index] = pcm[index]! / 32768;
+  return buffer;
+}
+
 export interface VoiceTranscriptUpdate {
   role: "user" | "assistant" | "system";
   text: string;
@@ -347,10 +355,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   };
 
   const play = (pcm: Int16Array): void => {
-    const buffer = context.createBuffer(1, pcm.length, OUTPUT_SAMPLE_RATE_HZ);
-    const channel = buffer.getChannelData(0);
-    for (let index = 0; index < pcm.length; index += 1) channel[index] = pcm[index]! / 32768;
-
+    const buffer = voicePlaybackBuffer(context, pcm);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);

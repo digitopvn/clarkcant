@@ -31,6 +31,7 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   VOICE_PROGRESS_VERSION,
+  voicePreviewSchema,
   voiceAttachmentSelectionSchema,
   VOICE_PROJECT_SELECTION_VERSION,
   voiceProjectSelectionSchema,
@@ -59,6 +60,7 @@ import {
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import { createReplyReader } from "./live-reply-reader.ts";
+import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
 import { tokenMatches } from "./gateway.ts";
@@ -102,6 +104,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  * Text frames are JSON control messages; binary frames are always raw PCM16 audio.
  *
  * Client to node:
+ *   `{ type: "auth", token, voicePreview: { version: 1, voiceName } }` — one complete PCM sample and close, no input
  *   `{ type: "auth", token, photoEdit }`        — exclusive one-shot preview, PCM input only after ready
  *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion?, progressVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
@@ -357,7 +360,7 @@ export interface VoiceGatewayOptions {
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
   /** A separate adapter that accepts only reply text and identifies its speech frames. */
-  createReader?: () => VoiceProviderAdapter;
+  createReader?: (voiceName?: string) => VoiceProviderAdapter;
   /** Opt in to overlap an empty reader handshake with provisional words. */
   prepareReply?: boolean;
   /**
@@ -652,7 +655,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   // Only the isolated reader can send PCM to the client. Supplied providers may
   // bring their own duplex implementation, and must keep their own instructions.
   const createReader = options.createReader ?? (options.createAdapter ? undefined
-    : () => new GeminiLiveAdapter(voiceAdapterDefaults(options, "reader")));
+    : (voiceName?: string) => new GeminiLiveAdapter({
+      ...voiceAdapterDefaults(options, "reader"), ...(voiceName && { voiceName }),
+    }));
   const createAdapter = options.createAdapter ?? (() => new GeminiLiveAdapter(
     voiceAdapterDefaults(options, options.answer ? "microphone" : "reader"),
   ));
@@ -675,6 +680,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const holder = `${request.socket.remoteAddress ?? "unknown"}#${sessionId}`;
 
     let authenticated = false;
+    let preview = false;
     let photo: { ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
@@ -2251,7 +2257,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
       // lost between being heard and being dispatched.
       await recognitionQueue;
-      const recordedMessages = photo ? 0 : record();
+      const recordedMessages = photo || preview ? 0 : record();
       // Only the socket that owns the slot may release it. A refused second socket closes too,
       // and clearing the slot unconditionally here would end a session that is still running —
       // which is how this was found.
@@ -2268,7 +2274,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         recognizerReady,
         stopping?.stop().catch(() => undefined),
       ]);
-      if (!photo) send({ type: "ended", recordedMessages });
+      if (!photo && !preview) send({ type: "ended", recordedMessages });
     };
 
     const rejectOversizedInput = () => {
@@ -2360,6 +2366,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
 
+      if (preview) {
+        // A preview never consumes microphone frames, commands or follow-up messages.
+        void finish();
+        ws.close(1000, "preview cancelled");
+        return;
+      }
       if (photo) {
         // End, mute, focus changes and any other control revoke this one-shot capture.
         if (!isBinary || !photo.ready || Date.parse(now()) >= photo.expiresAt) {
@@ -2479,6 +2491,30 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           { reason: "missing-credential", credentialName: VOICE_CREDENTIAL_NAME },
           CLOSE_TRY_LATER,
         );
+        return;
+      }
+
+      if (message["voicePreview"] !== undefined) {
+        const binding = voicePreviewSchema.safeParse(message["voicePreview"]).data;
+        const capabilities = createAdapter().capabilities;
+        if (!binding || !createReader || !capabilities.supportsPreview || machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER])
+          || Object.keys(message).some((key) => !["type", "token", "voicePreview"].includes(key))) {
+          return deny("VOICE_PREVIEW_UNAVAILABLE", "A voice preview requires a supported provider and no other input.");
+        }
+        const name = selectedVoice(options.services.runtime, capabilities);
+        if (name !== binding.voiceName) return deny("VOICE_SELECTION_UNAVAILABLE", "Select an available voice and try again.");
+        authenticated = true;
+        preview = true;
+        active = { sessionId, holder };
+        const sample = await readVoicePreview({
+          create: () => createReader(name ?? undefined), sessionId, tokenProvider: async () => credential,
+          locale: locale(), signal: selectionLifetime.signal,
+        });
+        if (!currentSession()) return;
+        void finish();
+        if (!sample) return deny("VOICE_PREVIEW_FAILED", "The voice preview could not be played.");
+        ws.send(sample, { binary: true });
+        ws.close(1000, "preview complete");
         return;
       }
 
@@ -2642,8 +2678,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
       };
       if (createReader) {
+        // Each reply opens a fresh reader. Keep the chosen voice stable until the next session.
+        const name = selectedVoice(options.services.runtime, adapter.capabilities);
+        if (name === undefined) {
+          void finish();
+          return deny("VOICE_SELECTION_UNAVAILABLE", locale() === "en"
+            ? "Your saved voice is unavailable. Choose another voice in Settings and try again."
+            : "Giọng đã lưu hiện không có. Hãy chọn giọng khác trong Cài đặt rồi thử lại.");
+        }
         reader = createReplyReader({
-          create: createReader, sessionId, tokenProvider: async () => credential, timeoutMs: MAX_DEFERRED_SPEECH_MS, play,
+          create: () => createReader(name ?? undefined), sessionId, tokenProvider: async () => credential, timeoutMs: MAX_DEFERRED_SPEECH_MS, play,
           settled: (outcome) => {
             if (!currentSession()) return;
             send({ type: "state", state: "listening" });
@@ -2872,7 +2916,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   return {
     activeSessionCount: () => (active === undefined ? 0 : 1),
     activeSessionHolder: () => active?.holder,
-    capabilities: () => createAdapter().capabilities,
+    capabilities: () => {
+      const capabilities = createAdapter().capabilities;
+      return createReader ? capabilities : { ...capabilities, supportsPreview: false };
+    },
     close: async () => {
       // Releases the only lease this gateway holds. Set before anything that can block, so a
       // shutdown that later times out still leaves the slot free for the node's next session.

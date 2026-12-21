@@ -4,6 +4,15 @@
 
 [Bộ kiểm thử Playwright](../apps/web/e2e/voice-live-provider.spec.ts) có hai chế độ. Bài kiểm thử qua mic kiểm tra yêu cầu của [#218](https://github.com/digitopvn/clarkcant/issues/218). Hai bài kiểm thử bằng văn bản kiểm tra cách tác nhân xử lý câu nói sau khi nhận dạng. Cả hai chế độ đều gọi dịch vụ thật và có thể phát sinh phí.
 
+## Nghe thử giọng đã lưu
+
+Trong Cài đặt, chọn giọng ở mục Thiết bị và giọng nói. Hãy kết thúc phiên thoại đang mở trước khi nghe thử.
+Bấm lại cùng nút để dừng phát mẫu. Phiên thoại tiếp theo dùng giọng mới.
+Để kiểm thử với khóa Gemini đã cấu hình, đặt `CC_LIVE_PROVIDER_TEST=1`, bỏ biến `CC_LIVE_VOICE_WAV`
+và chạy `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "Settings previews"`.
+Lệnh tạo lại `.data/e2e`, yêu cầu hai mẫu thật và có thể phát sinh phí. Bài kiểm thử xác nhận mẫu có âm thanh,
+phát và dừng được, lựa chọn còn sau khi tải lại, không gửi âm thanh từ mic và không tạo tin nhắn.
+
 ## Chọn mô hình giọng nói
 
 Node mặc định dùng `gemini-live-1`. Để so sánh trên cùng bản ghi, đặt `CC_VOICE_MODEL=gemini-4-live` trong môi trường của node hoặc Playwright rồi khởi động lại. Để quay về bản cũ, đặt `CC_VOICE_MODEL=gemini-3.8-live` nếu tài khoản còn hỗ trợ. Xóa biến này và khởi động lại để dùng mặc định. Clark giữ nguyên lựa chọn đã đặt. Nếu kết nối thất bại, hãy kiểm tra tài khoản và mô hình trước khi thử lại. Bộ nhận dạng giọng nói tùy chọn có cấu hình riêng.

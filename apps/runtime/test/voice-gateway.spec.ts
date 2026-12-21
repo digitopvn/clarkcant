@@ -6,13 +6,14 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
-  type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, voiceProgressSchema,
+  voiceProgressSchema,
+  type VoiceCapabilities, type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, VOICE_PREVIEW_MAX_BYTES,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval, writeRegisteredPreference } from "@clarkcant/core";
 import {
   allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
-import { GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import { GeminiLiveAdapter, GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,7 +77,7 @@ function buildDeps() {
 class FakeAdapter implements VoiceProviderAdapter {
   readonly provider = "fake-live";
   /** Declared so the test double matches the interface the real adapters implement. */
-  readonly capabilities = {
+  readonly capabilities: VoiceCapabilities = {
     provider: "fake-live",
     supportsVoiceSelection: false,
     voices: [],
@@ -177,6 +178,18 @@ class FakeAdapter implements VoiceProviderAdapter {
   }
 }
 
+class Reader extends FakeAdapter {
+  pendingOutput: "speech" | undefined;
+  override speak(text: string) {
+    this.pendingOutput = "speech";
+    super.speak(text);
+  }
+  override finishSpeaking() {
+    this.pendingOutput = undefined;
+    super.finishSpeaking();
+  }
+}
+
 type Control = Record<string, unknown>;
 type Received = { binary: true; bytes: Uint8Array } | { binary: false; control: Control };
 
@@ -187,7 +200,7 @@ async function startGateway(
 ): Promise<{ url: string; gateway: VoiceGateway; server: Server; deps: ReturnType<typeof buildDeps> }> {
   const deps = buildDeps();
   const services = {
-    runtime: { identity: { localToken: TOKEN, nodeId: NODE }, db: deps.db },
+    runtime: { identity: { localToken: TOKEN, nodeId: NODE, ownerPrincipalId: "person" }, db: deps.db },
     conductor: deps as never,
     model: null,
     describe: () => ({ node: "test", platform: "test", arch: "test" }),
@@ -2537,6 +2550,108 @@ describe("a spoken website review request", () => {
   );
 });
 
+describe("the saved voice and its preview", () => {
+  const auth = { type: "auth", token: TOKEN, voicePreview: { version: 1, voiceName: "Kore" } };
+
+  async function setup(locale: "vi" | "en" = "en") {
+    const mic = new FakeAdapter();
+    Object.assign(mic.capabilities, new GeminiLiveAdapter().capabilities);
+    const readers: Reader[] = [];
+    const names: (string | undefined)[] = [];
+    context = await startGateway(() => "credential", mic, {
+      speechLocale: () => locale,
+      createReader: (name) => {
+        names.push(name);
+        const reader = new Reader();
+        readers.push(reader);
+        return reader;
+      },
+      answer: async () => ({ reply: "A reply.", recordedMessages: 0 }),
+    });
+    const { deps, url, gateway } = context;
+    function choose(value: string | null) {
+      expect(writeRegisteredPreference(deps, { principalId: "person", key: "voice.voiceName", value }).ok).toBe(true);
+    }
+    choose("Kore");
+    async function open(frame: Control = auth, headers?: Record<string, string>) {
+      const client = connect(url, headers);
+      await client.opened;
+      client.send(frame);
+      return client;
+    }
+    return { choose, open, deps, gateway, readers, names, mic };
+  }
+
+  it("opens each new reader with the voice selected at session start, including the provider default", async () => {
+    const { open, choose, names, mic, readers } = await setup();
+    for (const [index, next] of ["Puck", null, "Kore"].entries()) {
+      const client = await open({ type: "auth", token: TOKEN, conversationId: CONVERSATION });
+      await client.control("ready");
+      choose(next);
+      sayFor(mic, "Explain recursion.");
+      await expect.poll(() => readers[index]?.spoken).toEqual(["A reply."]);
+      client.send({ type: "end" });
+      await client.closed;
+    }
+    expect(names).toEqual(["Kore", "Puck", undefined]);
+  });
+
+  it.each(["en", "vi"] as const)("plays one complete %s preview without capture or a transcript", async (locale) => {
+    const { open, mic, names, readers, gateway, deps } = await setup(locale);
+    const client = await open();
+    await expect.poll(() => readers[0]?.spoken[0]).toMatch(locale === "en" ? /I'm Clark/ : /mình là Clark/);
+    expect(names).toEqual(["Kore"]);
+    expect(mic.connected).toBe(0);
+    const reader = readers[0]!;
+    reader.emitTranscript("must stay out of chat", "assistant", true);
+    reader.startSpeaking(new Uint8Array([1, 2]));
+    reader.sendAudioBack(new Uint8Array([3, 4]));
+    const other = await open();
+    expect(await other.control("denied")).toMatchObject({ control: { code: "VOICE_SESSION_BUSY" } });
+    expect(client.received).toEqual([]);
+    reader.finishSpeaking();
+    await client.closed;
+    expect(client.received).toEqual([{ binary: true, bytes: new Uint8Array([1, 2, 3, 4]) }]);
+    expect(reader.disconnected).toBe(1);
+    expect(gateway.activeSessionCount()).toBe(0);
+    expect(messagesSince(deps.db, CONVERSATION, 0)).toEqual([]);
+  });
+
+  it("rejects unknown, stale, mixed and machine-surface requests before connecting", async () => {
+    const { open, mic, names, choose } = await setup();
+    for (const frame of [
+      { ...auth, voicePreview: { version: 1, voiceName: "Puck" } },
+      { ...auth, voicePreview: { ...auth.voicePreview, text: "other text" } },
+      { ...auth, conversationId: CONVERSATION },
+      { ...auth, voicePreview: { ...auth.voicePreview, version: 2 } },
+    ]) await (await open(frame)).control("denied");
+    await (await open(auth, { "x-clarkcant-surface": "mcp" })).control("denied");
+    choose("Unknown");
+    await (await open({ ...auth, voicePreview: { version: 1, voiceName: "Unknown" } })).control("denied");
+    expect(names).toEqual([]);
+    expect(mic.connected).toBe(0);
+  });
+
+  it.each(["close", "audio", "overflow", "interruption", "no audio"])("discards incomplete previews on %s", async (reason) => {
+    const { open, readers, gateway, mic } = await setup();
+    const client = await open();
+    await expect.poll(() => readers[0]?.spoken.length).toBe(1);
+    const reader = readers[0]!;
+    if (reason !== "no audio") reader.startSpeaking(new Uint8Array([1, 2]));
+    if (reason === "close") client.ws.close();
+    if (reason === "audio") client.sendAudio([1, 2]);
+    if (reason === "overflow") reader.sendAudioBack(new Uint8Array(VOICE_PREVIEW_MAX_BYTES));
+    if (reason === "interruption") reader.interrupt();
+    if (reason === "no audio") reader.finishSpeaking();
+    await client.closed;
+    await expect.poll(() => gateway.activeSessionCount()).toBe(0);
+    expect(reader.disconnected).toBe(1);
+    expect(client.received.some((frame) => frame.binary)).toBe(false);
+    expect(reader.frames).toEqual([]);
+    expect(mic.connected).toBe(0);
+  });
+});
+
 describe("opening a voice session", () => {
   it("keeps the replacement session's slot when the previous Live connection fails late", async () => {
     const prior = new FakeAdapter();
@@ -3066,18 +3181,6 @@ describe("a spoken sentence the agent answers", () => {
   };
 
   describe("a foreground reply during progress", () => {
-    class Reader extends FakeAdapter {
-      pendingOutput: "speech" | undefined;
-      override speak(text: string) {
-        this.pendingOutput = "speech";
-        super.speak(text);
-      }
-      override finishSpeaking() {
-        this.pendingOutput = undefined;
-        super.finishSpeaking();
-      }
-    }
-
     it.each(["final", "mute", "cold"] as const)("only prepares an empty reply connection after provisional words (%s)", async (mode) => {
       const mic = new FakeAdapter();
       const candidate = new Reader();

@@ -138,19 +138,12 @@ export const GEMINI_PREBUILT_VOICES: readonly VoiceOption[] = [
 export class GeminiLiveAdapter implements VoiceProviderAdapter {
   readonly provider = "gemini-live";
 
-  /**
-   * What this provider can do, reported rather than assumed by the surface.
-   *
-   * Preview is off, and the reason is stated rather than left to be discovered: a spoken sample would
-   * open a second live session, and this adapter has no path that produces one sentence without the
-   * full interactive setup. Claiming it would put a button on screen whose action does not exist.
-   */
+  /** The gateway uses an isolated, text-only reply reader for one spoken preview. */
   readonly capabilities: VoiceCapabilities = {
     provider: "gemini-live",
     supportsVoiceSelection: true,
     voices: [...GEMINI_PREBUILT_VOICES],
-    supportsPreview: false,
-    note: "Chọn giọng áp dụng cho phiên thoại kế tiếp. Chưa có nghe thử.",
+    supportsPreview: true,
   };
 
   readonly #model: string;

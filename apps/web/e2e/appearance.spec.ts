@@ -593,4 +593,46 @@ test("the voice picker is drawn from what the provider says it can do", async ({
   if (await preview.isDisabled()) {
     await expect(page.locator("[data-voice-preview-blocked='true']")).toBeVisible();
   }
+  if (provider === "fixture-live") {
+    const picker = section.locator("[data-search-input='voice']");
+    // Hold the actual write at the network boundary so rapid input cannot race it.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const writes: string[] = [];
+    await page.route("**/preferences/voice.voiceName", async (route) => {
+      if (route.request().method() === "PUT") {
+        writes.push((route.request().postDataJSON() as { value: string }).value);
+        await gate;
+      }
+      await route.continue();
+    });
+    try {
+      await picker.click();
+      await section.locator("[data-search-option='Fixture']").click();
+      await expect.poll(() => writes).toEqual(["Fixture"]);
+      await picker.click();
+      await picker.press("ArrowDown");
+      await picker.press("Enter");
+      await expect(picker).toHaveAttribute("aria-busy", "true");
+      await expect(picker).toHaveAttribute("aria-expanded", "false");
+      await expect(section.locator("[data-voice-saving]")).toBeVisible();
+      await expect(picker).toBeFocused();
+      expect(writes).toEqual(["Fixture"]);
+    } finally {
+      release();
+    }
+    await expect(picker).toHaveValue("Fixture");
+    // Picking keeps focus in the field. Another click must still open the choices.
+    await picker.click();
+    await expect(picker).toHaveAttribute("aria-expanded", "true");
+    await picker.fill("Sec");
+    await picker.press("Enter");
+    await expect(picker).toHaveValue("Second");
+    expect(writes).toEqual(["Fixture", "Second"]);
+    await page.reload();
+    await page.locator("[data-settings='true']").click();
+    await page.locator("#cc-tab-devices").click();
+    await expect(picker).toHaveValue("Second");
+    await expect(preview).toBeDisabled();
+  }
 });

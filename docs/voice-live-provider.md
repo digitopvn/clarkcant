@@ -4,6 +4,15 @@
 
 The [Playwright suite](../apps/web/e2e/voice-live-provider.spec.ts) has two modes. The microphone test covers [#218](https://github.com/digitopvn/clarkcant/issues/218). The two text tests cover agent routing after recognition. Both use real services and may incur charges.
 
+## Try a saved voice
+
+In Settings, choose a voice under Devices & Voice. End an active voice session before using Preview.
+Stop the sample by pressing the same button again. The next session uses the new voice.
+To test with a configured Gemini key, set `CC_LIVE_PROVIDER_TEST=1`, leave `CC_LIVE_VOICE_WAV` unset,
+and run `ak host gate -- corepack pnpm exec playwright test voice-live-provider --grep "Settings previews"`.
+This recreates `.data/e2e`, requests two real samples and may incur provider charges. It checks playback,
+Stop, persistence across reload, non-silent audio and the absence of microphone input and chat messages.
+
 ## Choose the voice model
 
 The node defaults to `gemini-live-1`. To compare the same recording, set `CC_VOICE_MODEL=gemini-4-live` in the node or Playwright environment and restart it. To roll back, set `CC_VOICE_MODEL=gemini-3.8-live` while your account supports it. Unset the variable and restart to restore the default. An explicit choice is preserved. If connection fails, check the account and model before retrying. The optional speech recognizer is a separate setting.
