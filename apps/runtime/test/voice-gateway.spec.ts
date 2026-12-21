@@ -1,3 +1,4 @@
+import { fork } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -5,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
+  type AppIntentDecision, type AttachmentRef, COMPOSER_SURFACE_HEADER, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
   voiceProgressSchema,
   type VoiceCapabilities, type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, VOICE_PREVIEW_MAX_BYTES,
 } from "@clarkcant/contracts";
@@ -25,6 +26,9 @@ import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { appendHostReply } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher } from "../src/task-dispatch.ts";
+import { bindWorkerEdit } from "../src/worker-edit.ts";
+import { workerEnvironment } from "../src/worker-process.ts";
 import {
   attachVoiceGateway,
   interpretDecision,
@@ -574,6 +578,92 @@ describe("one spoken turn with selected files", () => {
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
     });
+
+    it("pins a spoken addition to the named edit at onset and drains only its Pi queue", async () => {
+      await nodeWork().drain(1_000);
+      configureNodeWork(createWorkSupervisor());
+      gatewayOptions.speechLocale = () => "en";
+      const { client } = await openLookup("initial");
+      const dispatcher = createTaskDispatcher({
+        conductor: services.conductor, projectRoots: () => [], ownedRoots: () => [],
+        onSettled: () => { throw new Error("An addition cannot start a new task"); },
+      });
+      const workers = ["account.js", "legacy.js"].map((file, index) => {
+        const taskId = "task_symbol_" + index;
+        const runId = "run_edit_" + index;
+        const child = fork(new URL("../../worker/test/fixtures/running-edit.ts", import.meta.url), [taskId, runId], {
+          execArgv: [], env: workerEnvironment("fake", undefined), stdio: ["ignore", "ignore", "inherit", "ipc"],
+        });
+        const edit = bindWorkerEdit(services.conductor, child, {
+          version: 1, taskId, runId, taskRevision: 2, leaseEpoch: 1,
+        }, CONVERSATION, file, async () => undefined, () => true);
+        const finished = new Promise<number | null>((resolve) => child.once("exit", resolve));
+        const received: string[] = [];
+        child.on("message", (value: { additions?: string[] }) => {
+          if (value.additions) received.push(...value.additions);
+        });
+        return { child, edit, finished, received };
+      });
+      const edits = workers.map(({ edit }) => edit);
+      dispatcher.runningEdits = () => [...edits];
+      dispatcher.work = () => edits.map(({ taskId, file }) => ({
+        workId: taskId, title: file, conversationId: CONVERSATION, kind: "task", state: "running", startedAt: AT,
+      }));
+      services.taskDispatch = dispatcher;
+      const detach = nodeWork().addSource({ kind: "task", list: dispatcher.work, cancel: () => false });
+      try {
+        await expect.poll(() => edits.every((edit) => edit.ready()), { timeout: 10_000 }).toBe(true);
+        const first = workers[0]!;
+        const command = {
+          type: "edit-addition", version: 1, taskId: first.edit.taskId, runId: first.edit.runId,
+          taskRevision: 2, leaseEpoch: 1, kind: "unit-tests",
+        };
+        for (const invalid of [{ version: 2 }, { runId: "run_old" }, { leaseEpoch: 2 }, { taskRevision: 1 },
+          { taskId: workers[1]!.edit.taskId }, { prompt: "custom text" }, { kind: "custom" }]) {
+          first.child.send({ ...command, ...invalid });
+        }
+        const speak = async (text: string, result: RegExp) => {
+          const index = adapter.spoken.length;
+          sayFor(adapter, text);
+          await expect.poll(() => adapter.spoken[index]).toMatch(result);
+        };
+        await speak("Add unit tests too.", /name one exact file/i);
+        await speak("Add unit tests to other.js.", /name one exact file/i);
+        adapter.activity({ kind: "start", sample: 0 });
+        edits[1] = { ...edits[1]!, runId: "run_replacement" };
+        await speak("Add unit tests to legacy.js.", /skipped/i);
+        edits[1] = workers[1]!.edit;
+        await speak("Thêm unit test cho legacy.js.", /queued/i);
+        await speak("Add unit tests to legacy.js.", /skipped/i);
+        const typed = async (person: boolean, stream: boolean) => {
+          const response = await handleRequest({ services }, {
+            method: "POST", path: "/conversations/" + CONVERSATION + "/messages" + (stream ? "/stream" : ""), query: {},
+            headers: { authorization: "Bearer " + token, ...(person && { [COMPOSER_SURFACE_HEADER]: "composer" }) },
+            body: JSON.stringify({ text: "Cover edge cases for legacy.js.", surface: "composer", origin: "person" }),
+          });
+          if (response.stream) await response.stream.run(() => undefined);
+          const message = messagesSince(services.runtime.db, CONVERSATION, 0).at(-1);
+          expect(message?.role).toBe("assistant");
+          const reply = message?.blocks[0];
+          return reply?.type === "text" && reply.content;
+        };
+        expect(await typed(false, false)).toMatch(/skipped|bỏ qua/i);
+        expect(await typed(true, true)).toMatch(/queued|đã nhận/i);
+        expect(await typed(true, false)).toMatch(/skipped|bỏ qua/i);
+        for (const { child } of workers) child.send("release");
+        expect(await Promise.all(workers.map(({ finished }) => finished))).toEqual([0, 0]);
+        expect(workers[0]!.received).toEqual([]);
+        expect(workers[1]!.received).toEqual([
+          expect.stringContaining("Also add unit tests"), expect.stringContaining("Also handle edge cases"),
+        ]);
+      } finally {
+        detach();
+        for (const { child } of workers) if (child.connected) child.disconnect();
+        await Promise.all(workers.map(({ finished }) => finished));
+        client.ws.close();
+        await client.closed;
+      }
+    }, 20_000);
 
     it.each(["detached", "ended", "new job", "alongside Pi"] as const)(
       "never starts or steers a different task for an unsupported addition (%s)", async (mode) => {

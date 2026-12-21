@@ -12,7 +12,7 @@ import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { requestedBranch, selectedIdentifier, symbolOptions } from "./spoken-symbol-turn.ts";
 import { selectedProject } from "./voice-project.ts";
 
-const SYMBOL_EDIT_TASK_PREFIX = "task_symbol_";
+export const SYMBOL_EDIT_TASK_PREFIX = "task_symbol_";
 
 // A lost or invalid binding must never opt a selected edit into general dispatch or cleanup.
 export function isSymbolEditTask(task: Pick<TaskRecord, "taskId" | "origin">) {

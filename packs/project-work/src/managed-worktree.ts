@@ -218,6 +218,12 @@ function recoveryLocation(tree: ManagedWorktree): RecoveryLocation {
 
 /** Verify the host's saved base, registered checkout, branch and all file changes immediately before handoff. */
 export async function verifyFreshManagedWorktree(tree: ManagedWorktree, signal?: AbortSignal): Promise<void> {
+  return verifyEditCheckout(tree, undefined, signal);
+}
+
+/** During an edit the original worker may have already written its one unstaged file.
+ * Its pinned descriptor still rejects a file changed by another writer. */
+export async function verifyEditCheckout(tree: ManagedWorktree, selectedFile: string | undefined, signal?: AbortSignal): Promise<void> {
   const { repoPath, path, taskId, branch, baseSha } = tree;
   const worktreesDir = dirname(dirname(path));
   try {
@@ -232,7 +238,12 @@ export async function verifyFreshManagedWorktree(tree: ManagedWorktree, signal?:
     const status = await managedGitBytes(path, [
       "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
     ], signal);
-    if (status.toString() !== `# branch.oid ${baseSha}\0# branch.head ${branch}\0`) throw new Error("Checkout changed.");
+    const header = `# branch.oid ${baseSha}\0# branch.head ${branch}\0`;
+    const text = status.toString();
+    if (text !== header) {
+      const change = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(text.slice(header.length));
+      if (!selectedFile || !text.startsWith(header) || change?.[2] !== selectedFile) throw new Error("Checkout changed.");
+    }
     signal?.throwIfAborted();
   } catch {
     signal?.throwIfAborted();

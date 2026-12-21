@@ -249,6 +249,7 @@ async function main(): Promise<number> {
   const context = (envelope.contextItems ?? 0) > 0 ? processContextChannel() : undefined;
   const deps: WorkerDeps = {
     adapter,
+    editChannel: args.adapter === "real" && !!envelope.writableFile && process.connected === true,
     nodeId: args.nodeId,
     secrets,
     ...(context === undefined ? {} : { contextTools: [createContextTool(context, envelope.contextItems ?? 0)] }),

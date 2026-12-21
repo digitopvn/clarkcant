@@ -9,7 +9,7 @@ import type { Instant } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { draftLinks } from "../src/draft-links.ts";
-import { captureProjectRevision, managedRepositoryId, verifyFreshManagedWorktree, verifyProjectRevision } from "../src/index.ts";
+import { captureProjectRevision, managedRepositoryId, verifyEditCheckout, verifyFreshManagedWorktree, verifyProjectRevision } from "../src/index.ts";
 import {
   ensureManagedWorktree,
   findManagedWorktrees,
@@ -272,6 +272,24 @@ describe("pinned local project revisions", () => {
     writeFileSync(join(path, "hidden.txt"), "preserve");
     expect(pinnedCheckoutLocation(input)?.path).toBe(path);
     expect(pinnedCheckoutLocation({ ...input, freshAt: "f".repeat(40) })).toBeUndefined();
+  });
+
+  it("allows a running edit to continue only on the admitted branch with at most the one unstaged file", async () => {
+    const made = await ensureManagedWorktree(await pinned());
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const check = () => verifyEditCheckout(tree, "readme.txt");
+    await check();
+    writeFileSync(join(tree.path, "readme.txt"), "in progress\n");
+    await expect(verifyFreshManagedWorktree(tree)).rejects.toThrow();
+    await check();
+    await expect(verifyEditCheckout(tree, "another.txt")).rejects.toThrow();
+    git(tree.path, ["add", "readme.txt"]);
+    await expect(check()).rejects.toThrow();
+    git(tree.path, ["reset", "--quiet", "HEAD", "--", "readme.txt"]);
+    await check();
+    git(tree.path, ["switch", "-qc", "elsewhere"]);
+    await expect(check()).rejects.toThrow();
   });
 
   it("refuses handoff after an ignored file, hidden edit, branch switch or altered base", async () => {
