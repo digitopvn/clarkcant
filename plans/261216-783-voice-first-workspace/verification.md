@@ -1,5 +1,7 @@
 # Ma trận nghiệm thu
 
+[Bản thử Beta ngày 21/12](reports/beta-dec21.md) phân biệt lời xác nhận với câu trả lời hữu ích ở UX-01 và UX-03. Kiểm tra M5 bằng hồ sơ mới, M6 bằng đồ thị do mô hình tạo và M7 bằng ảnh gốc có mã băm. Ở UX-15, ghi riêng thử nghiệm Pi với hai tệp cùng tên và các luồng Claude Code, Codex còn thiếu. Việc chủ sản phẩm chấp nhận Alpha không thay thế các điều kiện phát hành.
+
 [Lượt kiểm tra ngày 21/12](reports/alpha-voice-dec21.md) bổ sung bằng chứng cho UX-01, UX-03 và UX-05 về giọng đã lưu, thay đổi đích và ngắt tiếng. Hai lần xác nhận trong cùng một lượt mất 2.065 và 2.257 ms từ khi dứt lời đến âm thanh đầu tiên. Chưa đạt mục tiêu 1.500 ms. Cần đo lại bằng người thật và trình duyệt mặc định.
 
 [Kết quả ngày 20/12](reports/alpha-verification-dec20.md) ghi phép thử chọn vùng, đo giọng nói và so sánh hai phiên bản của tệp. Các phép thử riêng này chưa đủ để đánh dấu đạt một hành trình phát hành.
