@@ -1,4 +1,6 @@
-import type { ReplyStreamEvent } from "./api.ts";
+import type { VoiceProgress } from "@clarkcant/contracts";
+
+import type { ReplyStreamEvent, TimelineMessage } from "./api.ts";
 
 /**
  * A reply that is still arriving, in the order the turn produced it.
@@ -15,6 +17,36 @@ export type LiveSegment =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string }
   | { kind: "tool"; block: Record<string, unknown> };
+
+export interface LiveVoiceReply {
+  turnId: string;
+  segments: readonly LiveSegment[];
+  /** Keep completed steps visible only until the page containing this stored answer arrives. */
+  messageId?: string;
+}
+
+/** The socket serializes accepted turns. A late delta or end cannot open or replace another reply. */
+export function applyVoiceProgress(current: LiveVoiceReply | undefined, frame: VoiceProgress): LiveVoiceReply | undefined {
+  const { turnId, event } = frame;
+  if (event.type === "begin") {
+    if (current && (!current.messageId || current.turnId === turnId)) return current;
+    return { turnId, segments: [] };
+  }
+  if (current?.turnId !== turnId || current.messageId) return current;
+  if (event.type === "end") {
+    if (!event.messageId) return undefined;
+    // A stopped turn can lack the result of its last tool. Do not leave a running indicator behind.
+    const segments = current.segments.filter((step) => step.kind !== "tool" || step.block.status !== "running");
+    return { turnId, segments, messageId: event.messageId };
+  }
+  return { turnId, segments: applyLiveEvent(current.segments, event) };
+}
+
+/** An unrelated refresh can win the race with the end frame, or the first read after it can fail. */
+export function visibleVoiceReply(reply: LiveVoiceReply | undefined, messages: readonly TimelineMessage[]): LiveVoiceReply | undefined {
+  if (!reply?.messageId) return reply;
+  return !reply.segments.length || messages.some((message) => message.messageId === reply.messageId) ? undefined : reply;
+}
 
 export function applyLiveEvent(segments: readonly LiveSegment[], event: ReplyStreamEvent): LiveSegment[] {
   const last = segments.at(-1);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { instantSchema, sequenceSchema } from "./primitives.ts";
+import { conversationIdSchema, instantSchema, messageIdSchema, sequenceSchema } from "./primitives.ts";
 import { actionProposalSchema, semanticViewSchema } from "./widgets.ts";
 
 /**
@@ -32,6 +32,35 @@ export type VoiceState = z.infer<typeof voiceStateSchema>;
 
 /** A playback receipt describes this socket's audio queue only. It never authorizes a decision. */
 export const VOICE_PLAYBACK_VERSION = 1;
+
+/** Display events for the conversation that owns this socket. No host action can travel in a progress frame. */
+export const VOICE_PROGRESS_VERSION = 1;
+export const voiceProgressSchema = z.strictObject({
+  type: z.literal("voice-progress"),
+  version: z.literal(VOICE_PROGRESS_VERSION),
+  conversationId: conversationIdSchema,
+  turnId: messageIdSchema,
+  event: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("begin") }),
+    z.strictObject({ type: z.literal("text-delta"), text: z.string() }),
+    z.strictObject({ type: z.literal("reasoning-delta"), text: z.string() }),
+    z.strictObject({
+      type: z.literal("tool-start"),
+      toolCallId: z.string(),
+      name: z.string(),
+      label: z.string(),
+      args: z.record(z.string(), z.unknown()),
+    }),
+    z.strictObject({
+      type: z.literal("tool-end"),
+      toolCallId: z.string(),
+      status: z.enum(["done", "failed"]),
+      result: z.string(),
+    }),
+    z.strictObject({ type: z.literal("end"), messageId: messageIdSchema.optional() }),
+  ]),
+});
+export type VoiceProgress = z.infer<typeof voiceProgressSchema>;
 
 /** A single local preview revision. No image, file authority or conversation travels with it. */
 export const photoEditBindingSchema = z.strictObject({

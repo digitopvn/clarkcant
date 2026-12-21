@@ -3,12 +3,14 @@ import {
   type PhotoEditBinding,
   type PhotoEditIntent,
   type VoiceAttachmentSelection,
+  type VoiceProgress,
   type VoiceProjectSelection,
   type VoiceState,
   VOICE_ATTACHMENT_PICK_LIMIT,
   VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
+  VOICE_PROGRESS_VERSION,
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   conversationIdSchema,
@@ -17,6 +19,7 @@ import {
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
+  voiceProgressSchema,
   voiceProjectCheckSchema,
   voiceProjectCurrentSchema,
   voiceProjectSelectionSchema,
@@ -66,6 +69,8 @@ export interface VoiceSessionEvents {
   /** Older nodes can still carry ordinary speech and numbered retakes. */
   onWebsiteEditUnavailable?(): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
+  /** Display-only work on an accepted spoken turn. Speech and controls have their own frames. */
+  onProgress?(frame: VoiceProgress): void;
   /** A native button press can still be waiting for release before the click changes the file order. */
   isAttachmentPickPending?(): boolean;
   /** The first request's file order is fixed. Storage still needs a separate receipt. */
@@ -315,6 +320,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let nextPlaybackAt = 0;
   let framesReceived = 0;
   let reportPlayback = false;
+  let receiveProgress = false;
   let receivedThrough = 0;
   let decoding = 0;
 
@@ -427,6 +433,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           type: "auth",
           token: options.token,
           playbackVersion: VOICE_PLAYBACK_VERSION,
+          ...(events.onProgress && options.conversationId && { progressVersion: VOICE_PROGRESS_VERSION }),
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
           ...(projectSelection && { projectSelection }),
@@ -513,6 +520,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           }
           ready = true;
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
+          receiveProgress = control["progressVersion"] === VOICE_PROGRESS_VERSION && !!events.onProgress;
           willRecord = control["willRecord"] === true;
           void beginCapture(() => fail()).then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
@@ -608,6 +616,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         }
         case "playback-interrupted": {
           stopPlayback();
+          return;
+        }
+        case "voice-progress": {
+          if (!receiveProgress || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const frame = voiceProgressSchema.safeParse(control).data;
+          if (frame && frame.conversationId === options.conversationId) events.onProgress?.(frame);
           return;
         }
         case "transcript": {

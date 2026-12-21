@@ -10,6 +10,8 @@ import { foldWorkSteps } from "./work-steps.ts";
 
 export interface ConversationLiveReplyRowProps {
   live: readonly LiveSegment[];
+  /** The host has finished. Keep the last content still while its stored message loads. */
+  settled?: boolean;
 }
 
 /**
@@ -21,11 +23,11 @@ export interface ConversationLiveReplyRowProps {
  * after the text started would be claiming the model has not begun, which is the opposite of
  * what is on screen.
  */
-export function ConversationLiveReplyRow({ live }: ConversationLiveReplyRowProps): ReactElement {
+export function ConversationLiveReplyRow({ live, settled = false }: ConversationLiveReplyRowProps): ReactElement {
   const t = useT();
-  const newest = live.length - 1;
+  const newest = settled ? -1 : live.length - 1;
   return (
-    <article className="cc-row" data-role="assistant" data-live="true" style={{ "--cc-enter-delay": "0ms" } as CSSProperties}>
+    <article className="cc-row" data-role="assistant" data-live={settled ? undefined : "true"} style={{ "--cc-enter-delay": "0ms" } as CSSProperties}>
       <div className="cc-assistant">
         <AgentAvatar />
         <div className="cc-assistant-body">

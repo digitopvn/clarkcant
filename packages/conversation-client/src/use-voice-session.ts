@@ -6,6 +6,7 @@ import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
 import { desktopBridge } from "./desktop-compact.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { LiveVoiceReply } from "./live-reply.ts";
 import type { VoiceProject } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
@@ -23,6 +24,8 @@ export interface VoiceSessionState {
   voiceOpen: boolean;
   /** The first voice gesture is waiting for a conversation. Capture has not started yet. */
   voiceOpening: boolean;
+  voiceReply: LiveVoiceReply | undefined;
+  setVoiceReply: (reply: LiveVoiceReply | undefined) => void;
   setVoiceOpen: (open: boolean) => void;
   selectedFiles: VoiceAttachments | undefined;
   selectedProject: VoiceProject | undefined;
@@ -99,6 +102,11 @@ export function useVoiceSession({
   const voiceOpen = voice?.client === client &&
     (voice.conversationId === conversationId || (!voice.files && !voice.project && conversationId === undefined)) &&
     (!voice.project || voice.project.reference === project);
+  const [voiceReply, setVoiceReply] = useState<LiveVoiceReply>();
+  useLayoutEffect(() => {
+    // A reopened microphone gets a new socket, even in the same conversation.
+    setVoiceReply(undefined);
+  }, [voice]);
   const activeProject = useRef<string | undefined>(undefined);
   const setVoiceOpen = useCallback((open: boolean) => {
     if (!open) setVoice(undefined);
@@ -202,6 +210,8 @@ export function useVoiceSession({
 
   return {
     voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files,
+    voiceReply: voiceOpen && voice?.conversationId === conversationId ? voiceReply : undefined,
+    setVoiceReply,
     selectedProject: voice?.project,
     openVoiceWithProject: () => {
       if (project && !voiceOpen && !creating) void openVoice(project);

@@ -12,7 +12,7 @@ import { chipsAfterAnswer, readyAttachmentIds, readyChipIds, type AttachmentChip
 import { liveReferences } from "./composer-trigger.ts";
 import type { ChosenReference } from "./use-composer-references.ts";
 import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
-import { followScrollBehavior, followsAfterScroll, reportScroll, scrollAsTranscript, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
+import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
 import { type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
@@ -223,17 +223,6 @@ export function useTurnSend({
     const mark = startMark.current;
     return () => startMark.current === mark;
   }, []);
-
-  useEffect(() => {
-    const node = scroller.current;
-    if (node === null || !followsBottomNow()) return;
-    const metrics = { scrollHeight: node.scrollHeight, scrollTop: node.scrollTop, clientHeight: node.clientHeight };
-    scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(metrics) });
-    // The streamed reply is as much a reason to follow the bottom as a stored message is: without
-    // it the answer grows below the fold while the view stays where the question was. It is
-    // conditional because that is a reason to follow, not a licence to interrupt someone reading
-    // further up.
-  }, [followsBottomNow, live, pendingUser, timeline]);
 
   /*
    * Reading away from the bottom stops the following; coming back to it starts it again. A step of the transcript's own

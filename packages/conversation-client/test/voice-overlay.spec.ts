@@ -234,6 +234,24 @@ describe("folding a streamed answer into the transcript", () => {
     expect(foldTranscriptUpdate(heard, partial("và"))).toEqual([...heard, partial("và")]);
   });
 
+  it("keeps a local progress answer after its question while the original reply is still streaming", () => {
+    const request = { role: "user" as const, text: "Kiểm tra dự án", final: true };
+    const question = { ...request, text: "Đến đâu rồi?" };
+    const before = [request, partial("Mình đang đọc"), question];
+    const status = done("Vẫn đang kiểm tra.");
+    const answered = foldTranscriptUpdate(before, status);
+    expect(answered).toEqual([...before, status]);
+    const resumed = foldTranscriptUpdate(answered, partial("Mình đang đọc tệp."));
+    expect(foldTranscriptUpdate(resumed, done("Đã kiểm tra xong."))).toEqual([...answered, done("Đã kiểm tra xong.")]);
+  });
+
+  it("keeps an early acknowledgment separate from the draft and the final answer", () => {
+    const start = [{ role: "user" as const, text: "Check the project", final: true }, done("I’ll check.")];
+    const draft = foldTranscriptUpdate(start, partial("The project"));
+    expect(draft).toEqual([...start, partial("The project")]);
+    expect(foldTranscriptUpdate(draft, done("The project builds."))).toEqual([...start, done("The project builds.")]);
+  });
+
   it("settles the line in progress with its final, so an interim and its correction are one line, not two", () => {
     const interim = { role: "user" as const, text: "sửa lỗi stale closer trong use effect", final: false };
     const canonical = { role: "user" as const, text: "sửa lỗi stale closure trong useEffect", final: true };

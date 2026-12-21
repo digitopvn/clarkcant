@@ -244,6 +244,13 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Hãy mở lại mic và nói ngắn hơn. Không tự gửi lại phần đầu câu hoặc chuyển sang bản chép
   khác của cùng đoạn âm thanh. Phiên chỉ dùng để sửa ảnh vẫn báo `VOICE_PHOTO_UNAVAILABLE`
   và giữ nguyên ảnh xem trước.
+- Để theo dõi tiến độ trong Chat khi nói với Clark, gửi `progressVersion: 1` và `conversationId` trong khung
+  xác thực của `/voice`. Khi `ready` trả về cùng phiên bản, mỗi khung [voice-progress](../packages/contracts/src/voice.ts)
+  chứa mã hội thoại, `turnId` là mã tin nhắn đã lưu của người dùng và một sự kiện để hiển thị.
+  Sau khi nhận yêu cầu, máy chủ gửi `begin`, rồi lần lượt gửi từng phần văn bản, suy luận và thời điểm bắt đầu
+  hoặc kết thúc mỗi lần gọi công cụ nếu có. Khung `end` kèm mã phản hồi đã lưu nếu có. Lúc đó hãy tải lại lịch sử.
+  Xóa tiến độ tạm khi ngắt kết nối. Không chạy lại công cụ, thực thi lệnh hay đọc thành tiếng nội dung khung tiến độ.
+  Phụ đề và lời thoại bỏ qua biên nhận chạy lệnh và ghi chú về mô hình. Chat vẫn giữ các chi tiết này.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

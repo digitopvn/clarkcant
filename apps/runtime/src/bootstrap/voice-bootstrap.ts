@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
-import { type MessageBlock, type VoiceCapabilities, describeAppIntent, redactSecrets, voicePromptFor } from "@clarkcant/contracts";
+import {
+  type MessageBlock,
+  type VoiceCapabilities,
+  type VoiceProgress,
+  VOICE_PROGRESS_VERSION,
+  describeAppIntent,
+  messageIdSchema,
+  redactSecrets,
+  voicePromptFor,
+} from "@clarkcant/contracts";
 import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
 import { credentialNames, readCredential } from "@clarkcant/storage";
 import {
@@ -44,9 +53,9 @@ import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
-import { indexMessages, textOfMessage } from "../session-search.ts";
+import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
-import { accumulateAnswerText } from "../voice-answer.ts";
+import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
@@ -401,9 +410,15 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, onText, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
+  // Bind the live row to the stored user message. Local voice replies can overlap
+  // this work, so a final transcript cannot stand in for the end of the turn.
+  let turnId: VoiceProgress["turnId"] | undefined;
+  const progress = (event: VoiceProgress["event"]) => {
+    if (turnId) onProgress?.({ type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId, event });
+  };
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
   // Another client can open a new retry while this sentence waits. An ordinary
   // acknowledgement of a verified result cannot answer that later prompt.
@@ -436,11 +451,13 @@ export async function answerSpokenSentence(
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
     ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
-    ...(attachmentRefs === undefined ? {} : {
-      attachmentRefs,
-      onAccepted: (message) => onAttachmentsUsed?.(message.blocks.flatMap((block) =>
-        block.type === "attachment" ? [block.attachment.attachmentId] : []), message.messageId),
-    }),
+    ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
+    onAccepted: (message) => {
+      if (onProgress) turnId = messageIdSchema.safeParse(message.messageId).data;
+      progress({ type: "begin" });
+      if (attachmentRefs) onAttachmentsUsed?.(message.blocks.flatMap((block) =>
+        block.type === "attachment" ? [block.attachment.attachmentId] : []), message.messageId);
+    },
     // Spoken turns are answered briefly: the session has to read the answer out loud.
     note: widgetContext === undefined ? VOICE_ANSWER_NOTE : `${VOICE_ANSWER_NOTE} ${FOCUSED_WIDGET_NOTE}`,
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
@@ -459,11 +476,13 @@ export async function answerSpokenSentence(
     // frame has to carry the answer so far rather than the fragment that just arrived. `accumulateAnswerText`
     // holds the measurement that made this a function of its own. A `host-control` event — the app-control
     // tool's decision — is forwarded separately, over the wire frame the browser already knows how to run.
-    ...(forwardText === undefined && onAppIntent === undefined && onWidgetPerform === undefined
+    ...(forwardText === undefined && onProgress === undefined && onAppIntent === undefined && onWidgetPerform === undefined
       ? {}
       : {
           emit: (event) => {
             forwardText?.(event);
+            if (event.type === "text-delta" || event.type === "reasoning-delta" ||
+              event.type === "tool-start" || event.type === "tool-end") progress(event);
             if (event.type === "host-control" && onAppIntent !== undefined) {
               // The voice surface reports what it did, like the typed stream's page does.
               services.hostControl.expect(event.decision);
@@ -476,24 +495,27 @@ export async function answerSpokenSentence(
             }
           },
         }),
+  }).catch((cause: unknown) => {
+    progress({ type: "end" });
+    throw cause;
   });
+  const assistant = outcome.messages.filter((message) => message.role === "assistant");
+  if (turnId) progress({ type: "end", messageId: messageIdSchema.safeParse(assistant.at(-1)?.messageId).data });
   // Indexed where the messages were just written, for the same reason the typed route does it:
   // a sentence that was spoken is a message like any other, and search must not disagree with the
   // conversation about what was said.
   indexMessages(services.search, { conversationId, messages: outcome.messages, at: spokenAt });
 
-  const assistant = outcome.messages.filter((message) => message.role === "assistant");
-  const question = hostQuestion(assistant.flatMap((message) => message.blocks));
+  if (outcome.stopped) return { reply: "", recordedMessages: outcome.messages.length };
+  const blocks = assistant.flatMap((message) => message.blocks);
+  const question = hostQuestion(blocks);
   // The session sends the prompt itself. A separate searchable summary would repeat raw labels and host diagnostics.
   if (question) return {
     reply: "",
     recordedMessages: outcome.messages.length,
-    ...(outcome.stopped ? {} : { pendingInteraction: question }),
+    pendingInteraction: question,
   };
-  const reply = assistant
-    .map((message) => textOfMessage(message))
-    .join("\n\n")
-    .trim();
+  const reply = spokenAnswer(blocks, conductor.locale?.(services.runtime.identity.ownerPrincipalId) === "en");
   /*
    * A turn can end with something waiting for an answer: an operation to approve, or a question card. The voice
    * session asks out loud either way, and needs enough of the card to phrase it — the digest for an approval,
