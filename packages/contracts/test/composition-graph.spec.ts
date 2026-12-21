@@ -7,6 +7,7 @@ import {
   MAX_GRAPH_STRING,
   applyGraphEvent,
   checkCompositionGraph,
+  graphCalculationValue,
   graphFeedState,
   graphFeedsReading,
   graphFilterLabels,
@@ -103,6 +104,53 @@ const run = (sectionId: string, event: string, payload: unknown, current = graph
   const definitionId = SECTIONS.find((section) => section.sectionId === sectionId)?.definitionId ?? "";
   return applyGraphEvent(GRAPH, current, { sectionId, definitionId, event, payload });
 };
+
+describe("reversible numeric adjustments and named results", () => {
+  const source = { sectionId: "input-1", definitionId: "canvas.input@1", props: { kind: "slider", label: "Quantity", min: 1, max: 12 } };
+  const details = { sectionId: "details-1", definitionId: "canvas.details@1" };
+  const sections = [source, details];
+  const scale = { sectionId: details.sectionId, op: "scale", key: "units", label: "Volume", factor: 0.25, unit: "L" } as const;
+  const compare = { sectionId: details.sectionId, op: "compare", key: "units", label: "Packing", expected: 4, equal: "Fits", different: "Repack" } as const;
+  const adjust = { op: "adjust", key: "units", previous: "before" } as const;
+  const graph: CompositionGraph = {
+    state: { units: { type: "number", initial: 4 }, before: { type: "number", initial: 4 }, notes: { type: "string", initial: "" } },
+    on: [{ sectionId: source.sectionId, event: "input.change", steps: [adjust] }],
+    feed: [scale, compare],
+  };
+  const change = (value: unknown, current = graphValues(graph)) =>
+    applyGraphEvent(graph, current, { ...source, event: "input.change", payload: { value } });
+
+  it("recomputes both results from one value and restores only this input, including after a reload", () => {
+    expect(checkCompositionGraph(graph, sections)).toEqual([]);
+    const current = { ...graphValues(graph), notes: "Fragile" };
+    const applied = change(6, current);
+    expect(applied).toEqual({ ok: true, values: { units: 6, before: 4, notes: "Fragile" }, changed: ["units"] });
+    if (!applied.ok) return;
+    const reloaded = graphValues(graph, applied.values);
+    expect(graphFeedState(graph, reloaded, source)).toEqual({ value: 6 });
+    expect(graphCalculationValue(scale, Number(reloaded.units))).toBe(1.5);
+    expect(graphCalculationValue(compare, Number(reloaded.units))).toBe("Repack");
+    expect(change(6, reloaded)).toEqual({ ok: true, values: reloaded, changed: [] });
+    expect(change(reloaded.before, reloaded)).toEqual({ ok: true, values: { ...current, before: 6 }, changed: ["units", "before"] });
+    expect(graphCalculationValue(compare, 4)).toBe("Fits");
+  });
+
+  it("refuses an invalid or fabricated value, two writers, unsafe names and graph operations outside the catalog", () => {
+    for (const invalid of ["2", null, undefined, 1.5, 0, 13, Infinity, NaN]) expect(change(invalid).ok).toBe(false);
+    const problems = (patch: Record<string, unknown>) => checkCompositionGraph({ ...graph, ...patch }, sections).join(" ");
+    const rule = graph.on[0];
+    expect(problems({ on: [{ ...rule, steps: [{ ...adjust, previous: "units" }] }] })).toContain("distinct numeric");
+    expect(problems({ on: [rule, { ...rule, steps: [{ op: "set", key: "before", value: 3 }] }] })).toContain("only writer");
+    expect(problems({ feed: [{ ...scale, sectionId: source.sectionId }] })).toContain("reads nothing");
+    expect(problems({ feed: [{ ...scale, label: "Cost\u202e" }] })).not.toBe("");
+    expect(problems({ feed: [scale, { ...compare, label: " Volume " }] })).toContain("distinct label");
+    expect(problems({ feed: [{ ...scale, factor: Number.MAX_VALUE }] })).toContain("finite");
+    expect(problems({ feed: [{ ...scale, run: "invoke" }] })).not.toBe("");
+    expect(problems({ feed: [{ ...compare, expected: "4" }] })).not.toBe("");
+    expect(problems({ feed: [{ ...scale, key: "notes" }] })).toContain("adjust step");
+    expect(problems({ feed: [{ ...scale, op: "script" }] })).not.toBe("");
+  });
+});
 
 describe("checking a graph", () => {
   it("accepts a graph whose every rule, step and feed fits its leaf and its key", () => {

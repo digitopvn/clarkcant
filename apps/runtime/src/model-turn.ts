@@ -134,6 +134,8 @@ export interface ViewDescriptor {
    * names it may use will invent one, and the refusal then costs the user a turn.
    */
   notes?: string;
+  /** The host can compose a numeric input with reversible changes and linked results. */
+  supportsAdjustments?: boolean;
   /**
    * What the model is told once the view is shown, when "it is sample data" would be wrong: a button shows no data,
    * and saying otherwise would have the model describe it as something it is not.
@@ -1163,6 +1165,13 @@ export const SHOW_VIEW_GUIDELINES: readonly string[] = [
     "when no view can show what is needed.",
 ];
 
+const ADJUSTMENT_GUIDELINE =
+  "For an interactive calculator or slider with linked results, build it here in one show_view call. " +
+  "Use canvas.overview@1 with props.layout and props.state. Wire canvas.input@1 via input.change and adjust for preview and undo. " +
+  "Feed the current key to canvas.details@1 with scale (fixed multiplier) or compare (exact equality). " +
+  "Use the supplied values and bounds. Ask only for essential missing facts. Keep working parts and explain unsupported steps. " +
+  "Never use status or progress cards as placeholders or to announce your own work.";
+
 /**
  * A turn limit in the unit a person says it in: "5 phút" or "1 s", never "300000 ms".
  *
@@ -1936,11 +1945,13 @@ export async function createModelTurn(options: {
     datasetRefs: readonly string[],
   ): TurnTool {
     const keepDataset = options.keepStatedDataset;
+    const adjustable = viewById.get("canvas.overview@1")?.supportsAdjustments;
     return {
       name: SHOW_VIEW_TOOL,
       label: "Hiển thị một khung nhìn",
       description:
         `Show a visual view in the conversation: a chart, a table, a diagram, a card. Use the exact view name from the list. ` +
+        (adjustable ? "Build interactive calculators with sliders and undo directly in canvas.overview@1. " : "") +
         `What you pass is shown as what you stated, never as live data. ` +
         (keepDataset === undefined
           ? datasetRefs.length === 0
@@ -1950,8 +1961,10 @@ export async function createModelTurn(options: {
       parameters: showViewParameters(views, datasetRefs, keepDataset !== undefined),
       // Without this the SDK omits the tool from the system prompt's "Available tools" list, and a
       // model that cannot see its tools answers with invented tool syntax instead of calling one.
-      promptSnippet: "show_view — show a chart, table, diagram or card in the conversation",
-      promptGuidelines: SHOW_VIEW_GUIDELINES,
+      promptSnippet: adjustable
+        ? "show_view — build an interactive calculator or show a chart, table, diagram or card in the conversation"
+        : "show_view — show a chart, table, diagram or card in the conversation",
+      promptGuidelines: adjustable ? [ADJUSTMENT_GUIDELINE, ...SHOW_VIEW_GUIDELINES] : SHOW_VIEW_GUIDELINES,
       execute: async (params, toolCallId): Promise<{ text: string }> => {
         const requested = typeof params.view === "string" ? params.view : "";
         const descriptor = viewById.get(requested);
