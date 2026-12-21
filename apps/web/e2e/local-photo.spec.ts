@@ -214,7 +214,7 @@ async function startPhotoVoice(page: Page, words: string) {
   expect(authKeys).toEqual([["photoEdit", "token", "type"], ["revision", "version"]]);
   return {
     mic,
-    async expectEnded(result?: "adjust" | "clarify") {
+    async expectEnded(result?: "adjust" | "clarify" | "select-removal") {
       await expect.poll(() => socket.isClosed(), { timeout: 20_000 }).toBe(true);
       await expect(mic).toHaveAttribute("aria-pressed", "false");
       expect(results).toEqual(result ? [result] : []);
@@ -222,7 +222,7 @@ async function startPhotoVoice(page: Page, words: string) {
   };
 }
 
-test("one spoken adjustment stays with the selected preview and a mixed request leaves it unchanged", async ({ page }) => {
+test("one spoken adjustment stays with the selected preview and an unsupported mixed request leaves it unchanged", async ({ page }) => {
   const source = await landscape(page);
   const digest = createHash("sha256").update(source.buffer).digest("hex");
   const draft = "Giữ câu hỏi này cho lần sau";
@@ -247,7 +247,7 @@ test("one spoken adjustment stays with the selected preview and a mixed request 
   const brighter = { ...original, inside: [lighterSky, lighterGround], outside: [lighterSky, lighterSky, lighterGround, lighterGround] };
   await expect.poll(() => pixels(page)).toEqual(brighter);
 
-  const mixed = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
+  const mixed = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh rồi gửi ảnh đi");
   await mixed.expectEnded("clarify");
   await expect(editor.locator('[data-photo-voice-notice][role="status"]')).toContainText("Hãy nói một lệnh");
   expect(await pixels(page)).toEqual(brighter);
@@ -261,6 +261,138 @@ test("one spoken adjustment stays with the selected preview and a mixed request 
   await expect(page.locator('[data-role="user"], [data-role="assistant"]')).toHaveCount(0);
   expect(transfers, "speech must not send chat, upload or fetch the photo again").toEqual([]);
   await expectStoredOriginal(id, digest);
+});
+
+async function markSun(page: Page) {
+  const editor = page.locator("[data-photo-editor]");
+  await expect(editor.locator("[data-photo-run]")).toBeDisabled();
+  for (const [key, value] of Object.entries({ width: 180, height: 180, x: 410, y: 290 })) {
+    const input = editor.locator(`[data-photo-region="${key}"]`);
+    await input.fill(String(value));
+    await input.press("Enter");
+  }
+  return editor.locator("[data-photo-run]");
+}
+
+test("a mixed spoken edit waits for a region and keeps a late local fill separate until adopted", async ({ page }) => {
+  const source = await landscape(page);
+  const digest = createHash("sha256").update(source.buffer).digest("hex");
+  await page.locator("[data-attachment-input]").setInputFiles(source);
+  const open = page.locator("[data-photo-edit]");
+  await open.click();
+  const editor = page.locator("[data-photo-editor]");
+  const id = await editor.getAttribute("data-photo-editor");
+  if (!id) throw new Error("Missing attachment id");
+  const transfers = watchTransfers(page);
+  const voice = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
+  await voice.expectEnded("select-removal");
+  const brightness = editor.locator("[data-photo-brightness]");
+  await expect(brightness).toHaveValue("10");
+  const revision = await editor.getAttribute("data-photo-revision");
+  const run = await markSun(page);
+  await expect(editor.locator('[data-photo-job="idle"]')).toBeVisible();
+  expect((await pixels(page)).outside[0]).toEqual([66, 126, 186, 255]);
+  // Both gestures happen before the worker can deliver any reply to this document.
+  await run.evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Missing preview control");
+    button.click();
+    const slider = document.querySelector<HTMLInputElement>("[data-photo-brightness]")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "20");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(brightness).toHaveValue("20");
+  const later = await editor.getAttribute("data-photo-revision");
+  expect(later).not.toEqual(revision);
+  await page.keyboard.press("Escape");
+  await open.click();
+  const result = editor.locator("[data-photo-result]");
+  await expect(result).toHaveAttribute("data-photo-input", revision!);
+  await expect(result).toContainText("chỉnh sửa sau đó");
+  await expect(result).toHaveAttribute("data-photo-input-sha", /^[a-f0-9]{64}$/);
+  const output = await result.getAttribute("data-photo-output-sha");
+  expect(output).not.toEqual(await result.getAttribute("data-photo-input-sha"));
+  const candidate = await result.getAttribute("data-photo-result");
+  await expect(editor).toHaveAttribute("data-photo-revision", later!);
+  const working = await pixels(page);
+  expect(working.sun).toEqual(original.sun);
+  expect(working.outside[0]).toEqual([91, 151, 211, 255]);
+  const compare = result.locator("[data-photo-view-result]");
+  await compare.click();
+  await expect(editor.locator("[data-photo-export]")).toBeDisabled();
+  const preview = await pixels(page);
+  expect(preview.sun).toEqual([[66, 126, 186, 255], [66, 126, 186, 255]]);
+  expect(preview.outside[0]).toEqual([66, 126, 186, 255]);
+  await compare.click();
+  await expect.poll(() => pixels(page)).toEqual(working);
+  await result.locator("[data-photo-adopt]").click();
+  await expect(editor).toHaveAttribute("data-photo-revision", candidate!);
+  await expect.poll(() => pixels(page)).toEqual(preview);
+  await editor.locator("[data-photo-undo]").click();
+  await expect.poll(() => pixels(page)).toEqual(working);
+  await editor.locator("[data-photo-redo]").click();
+  const [copy] = await Promise.all([page.waitForEvent("download"), editor.locator("[data-photo-export]").click()]);
+  expect(await pixels(page, readFileSync(await copy.path()))).toEqual({ ...preview, size: [2048, 1024] });
+  await editor.locator("[data-photo-compare]").click();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  expect(transfers).toEqual([]);
+  await expectStoredOriginal(id, digest);
+});
+
+test("discarding a fill or stopping the worker never changes the current photo", async ({ page }) => {
+  await page.locator("[data-attachment-input]").setInputFiles(await landscape(page));
+  await page.locator("[data-photo-edit]").click();
+  const editor = page.locator("[data-photo-editor]");
+  await editor.locator("[data-photo-remove]").click();
+  const run = await markSun(page);
+  await run.click();
+  await editor.locator("[data-photo-view-result]").click();
+  await editor.locator("[data-photo-discard]").click();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  await editor.locator("[data-photo-remove]").click();
+  await markSun(page);
+  await run.evaluate(async (button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Missing preview control");
+    button.click();
+    await Promise.resolve();
+    document.querySelector<HTMLButtonElement>("[data-photo-stop]")!.click();
+  });
+  await expect(editor.locator('[data-photo-job="idle"]')).toBeVisible();
+  await expect(editor.locator("[data-photo-undo]")).toBeDisabled();
+  await expect.poll(() => pixels(page)).toEqual(original);
+});
+
+test("a delayed local worker expires once and reopening the photo cannot repeat it", async ({ page }) => {
+  await page.clock.install();
+  await page.locator("[data-attachment-input]").setInputFiles(await landscape(page));
+  const open = page.locator("[data-photo-edit]");
+  await open.click();
+  await page.locator("[data-photo-remove]").click();
+  const run = await markSun(page);
+  // Hold the real worker script until the client deadline. No provider response is synthesized.
+  let loads = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  await page.context().route("**/local-photo-removal-worker-*.js", async (route) => {
+    loads++;
+    await delayed;
+    await route.continue();
+  });
+  try {
+    await run.click();
+    await expect.poll(() => loads).toBe(1);
+    await page.clock.fastForward(31_000);
+    await expect(page.locator('[data-photo-job="unknown"]')).toBeVisible();
+  } finally {
+    release();
+  }
+  await page.keyboard.press("Escape");
+  await open.click();
+  await expect(page.locator('[data-photo-job="unknown"]')).toBeVisible();
+  await expect(page.locator("[data-photo-run]")).toHaveCount(0);
+  await page.locator("[data-photo-dismiss]").click();
+  await expect(page.locator("[data-photo-remove]")).toBeEnabled();
+  expect(await pixels(page)).toEqual(original);
+  expect(loads).toBe(1);
 });
 
 test("stopping the microphone or changing the selection ends capture without a spoken edit", async ({ page }) => {

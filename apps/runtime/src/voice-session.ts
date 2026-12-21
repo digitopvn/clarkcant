@@ -121,7 +121,8 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, willRecord: false }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false }`
+ *   A matching `{ type: "photo-removal", version: 1, revision }` before PCM opts into selection suggestions.
  *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
  *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion? }`
  *   `{ type: "voice-progress", version, conversationId, turnId, event }` — opt-in Chat display only, never speech or actions.
@@ -692,7 +693,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     let authenticated = false;
     let preview = false;
-    let photo: { ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
+    let photo: { revision: string; removal?: true; ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
     let conversationId: ConversationId | undefined;
@@ -2468,7 +2469,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const expiresAt = Date.parse(now()) + PHOTO_CAPTURE_MS;
       const startLimit = options.createRecognizer
         ? options.recognizerStartTimeoutMs ?? DEFAULT_RECOGNIZER_START_TIMEOUT_MS : PHOTO_CAPTURE_MS;
-      photo = { ready: false, started: false, expiresAt, timeout: setTimeout(fail, Math.min(startLimit, PHOTO_CAPTURE_MS)) };
+      photo = { revision: binding.revision, ready: false, started: false, expiresAt, timeout: setTimeout(fail, Math.min(startLimit, PHOTO_CAPTURE_MS)) };
       const stateChanged = (state: VoiceState) => {
         if (state === "failed" || state === "ended" || state === "reconnecting") fail();
       };
@@ -2479,7 +2480,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           && Date.parse(now()) < expiresAt;
       };
       const complete = (text: string) => {
-        send({ type: "photo-edit", ...binding, edit: photoEditIntent(text) } satisfies PhotoEditResult);
+        const suggested = photoEditIntent(text);
+        const edit = suggested.kind === "select-removal" && !photo?.removal ? { kind: "clarify" } as const : suggested;
+        send({ type: "photo-edit", ...binding, edit } satisfies PhotoEditResult);
         // Closing becomes visible synchronously, before any replay or stop-time final.
         void finish();
         ws.close(1000, "photo request finished");
@@ -2518,7 +2521,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (remaining <= 0) return fail();
       clearTimeout(photo.timeout);
       photo.timeout = setTimeout(fail, remaining);
-      photo.ready = send({ type: "ready", sessionId, inputSampleRateHz: 16000, photoEditVersion: 1, willRecord: false });
+      photo.ready = send({ type: "ready", sessionId, inputSampleRateHz: 16000, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false });
     }
 
     ws.on("message", (data: RawData, isBinary: boolean) => {
@@ -2540,6 +2543,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       if (photo) {
+        // Older clients never opt in and must only receive intents their strict v1 schema recognizes.
+        if (!isBinary && photo.ready && !photo.started && !photo.removal && Date.parse(now()) < photo.expiresAt) {
+          const option = safeJson(data.toString());
+          if (option?.type === "photo-removal" && option.version === 1 &&
+            option.revision === photo.revision && Object.keys(option).length === 3) {
+            photo.removal = true;
+            return;
+          }
+        }
         // End, mute, focus changes and any other control revoke this one-shot capture.
         if (!isBinary || !photo.ready || Date.parse(now()) >= photo.expiresAt) {
           void finish();

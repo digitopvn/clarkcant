@@ -294,19 +294,35 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
   bản đã chỉnh, hãy đính kèm riêng bản sao. Hãy dùng PNG tĩnh 8 bit, không xen kẽ,
   màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC.
-  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng. Trình chỉnh sửa không gọi
-  nhà cung cấp xử lý ảnh. Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
+  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng.
+  Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
+- **Xóa vật thể** trên ảnh PNG đính kèm chạy ngay trên thiết bị. Khoanh sát vật thể hoặc nhập tọa độ,
+  chừa một phần nền bên ngoài. **Tạo bản xem thử** bắt đầu lấp vùng khoanh bằng màu xung quanh trong
+  tiến trình nền. Công cụ phù hợp với nền đơn giản và chưa tự nhận diện vật thể. Quá trình chỉnh không
+  gửi ảnh ra ngoài và không tính phí. Kết quả được giữ riêng theo tệp đính kèm, gắn với mã băm tệp gốc,
+  phiên bản đầu vào, các điều chỉnh, vùng khoanh và mã băm điểm ảnh trước và sau khi xử lý. Bạn có thể
+  tiếp tục chỉnh hoặc mở lại cùng bản nháp để so sánh. **Dùng bản này** áp dụng kết quả theo phiên bản
+  đầu vào đã chọn. Hoàn tác khôi phục bản đang chỉnh ngay trước khi áp dụng. **Bỏ kết quả** giữ nguyên
+  bản đang chỉnh. Khi bạn bấm dừng hoặc quá 30 giây, thiết bị dừng xử lý và không tự thử lại.
+  Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
+  Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
+  đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
 - **Chỉnh bằng giọng nói** trong trình chỉnh ảnh nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
-  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. Nếu câu nhận được có nhiều
-  yêu cầu hoặc chưa được hỗ trợ, Clark sẽ nhắc bạn nói một lệnh. Dừng mic vẫn giữ bản xem trước và công việc nền.
+  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
+  bên cạnh” trả về `{ kind: "select-removal", brighten: true }`, tăng độ sáng và mở công cụ khoanh vùng.
+  “Xóa vật thể” chỉ mở công cụ khoanh vùng. Cả hai lệnh đều chưa chạy xử lý hoặc áp dụng kết quả.
+  Với lệnh ghép khác hoặc lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Dừng mic vẫn giữ bản xem trước và công việc nền.
   Frame xác thực `/voice` chỉ có `type`, `token` và `photoEdit: { version: 1, revision }` với UUID mới.
   Dịch vụ nhận dạng nhận âm thanh từ mic. Yêu cầu không kèm ảnh, lịch sử trò chuyện, danh sách tệp
   hay mã hội thoại. Chỉ mở mic khi `ready` có `photoEditVersion: 1` và `willRecord: false`.
   Node gửi tối đa một `{ type: "photo-edit", version: 1, revision, edit }` rồi đóng kết nối, không lưu
-  lượt hội thoại. Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
+  lượt hội thoại. Muốn nhận gợi ý khoanh vùng, đợi `photoRemovalVersion: 1` trong `ready` rồi gửi
+  `{ type: "photo-removal", version: 1, revision }` đúng một lần với cùng mã phiên bản trước khi gửi
+  âm thanh. Nếu một bên chưa hỗ trợ, kết quả vẫn là `clarify`.
+  Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
   bản xem trước tương ứng vẫn đang nghe. Chỉnh thủ công, đóng hoặc ẩn bản xem trước, mất kết nối
   hoặc hết 30 giây đều dừng yêu cầu. Không tự thử lại, gọi công cụ hay xuất ảnh.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
