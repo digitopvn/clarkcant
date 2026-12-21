@@ -74,6 +74,8 @@ Các số đo trong `msFromOpenAttempt` bắt đầu ngay trước khi Playwrigh
 
 [Bộ đo](../apps/web/e2e/voice-turn-timing.ts) ước tính lúc dứt lời từ mẫu PCM16 cuối cùng có biên độ tuyệt đối ít nhất 256, trừ phần im lặng ở cuối khối âm thanh 16 kHz. Tạp âm có thể làm lệch mốc này. Dòng `Voice timing` ghi số mili giây từ mốc đó đến bản chép lời cuối, xác nhận thao tác hoặc biên nhận tệp, văn bản trả lời cuối và khối âm thanh phản hồi đầu tiên vượt cùng ngưỡng sau văn bản đó. Với tệp và ảnh, bộ đo còn ghi thời điểm đầu tiên nội dung trả lời khớp yêu cầu. Phép đo thất bại nếu có nhiều lượt, thiếu âm thanh hoặc biên nhận không khớp.
 
+Khi Clark nói lời ghi nhận ngắn, máy chủ gắn `acknowledgement: true` vào bản chép lời của trợ lý và trạng thái `speaking` tương ứng. Trong `msFromEstimatedInputEnd`, hai trường `acknowledgementText` và `firstAcknowledgementPcmFrame` đo riêng phản hồi này. Cả hai có giá trị null nếu không có lời ghi nhận. Câu trả lời có thể hiện ra khi Clark vẫn đang đọc lời ghi nhận. Dựa vào trạng thái phát để nhận biết âm thanh theo sau. Chỉ câu trả lời mới được tính vào `finalReply` và `firstReturnPcmFrame`. Việc Clark nghe thấy yêu cầu không đồng nghĩa với việc đã hoàn thành tác vụ.
+
 Biên nhận tệp chỉ cho biết thời điểm nhận dữ liệu. Âm thanh đến kết nối chưa cho biết loa phát lúc nào hay câu trả lời có hữu ích hay không. [Đợt thử với người thật](https://github.com/digitopvn/clarkcant/issues/796) vẫn cần đo riêng âm thanh phát ra và đánh giá nội dung.
 
 ## Kiểm tra các tên chỉ khác nhau ở chữ hoa và chữ thường

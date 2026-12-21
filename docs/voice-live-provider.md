@@ -74,6 +74,8 @@ The `msFromOpenAttempt` fields start just before Playwright activates the voice 
 
 The [timing helper](../apps/web/e2e/voice-turn-timing.ts) estimates the end of the request from the last input PCM16 sample with absolute amplitude of at least 256. It subtracts the frame's quiet tail at 16 kHz. Background sound can move that estimate. The `Voice timing` line records milliseconds from this point to final transcription, a confirmed action or an attachment receipt, final text and the first returned audio frame over the same threshold after that text. For a file or image it also times the first text that passes the answer check. Multiple turns, missing audio and unmatched receipts fail the timing run.
 
+The node marks a short spoken acknowledgement with `acknowledgement: true` on its assistant transcript and the corresponding `speaking` state. In `msFromEstimatedInputEnd`, `acknowledgementText` and `firstAcknowledgementPcmFrame` measure this feedback separately. They are null when there is no acknowledgement. The answer can appear while the acknowledgement is still playing. Use the speaking state to identify the following audio. Only the answer counts towards `finalReply` and `firstReturnPcmFrame`. Acknowledging that Clark heard a request says nothing about task completion.
+
 An attachment receipt measures delivery. Audio arriving at a socket cannot establish what was played or whether the answer was useful. The [pilot](https://github.com/digitopvn/clarkcant/issues/796) still needs human evaluation and separate playback measurements.
 
 ## Check names that differ only by case

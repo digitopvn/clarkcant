@@ -3400,6 +3400,8 @@ describe("a spoken sentence the agent answers", () => {
         await expect.poll(() => receipt.spoken).toEqual(["Được, chờ mình chút!"]);
         receipt.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "audio receipt while the provider still holds the final");
+        expect(client.received.flatMap((m) => !m.binary && m.control["acknowledgement"] === true
+          ? [m.control["type"]] : [])).toEqual(["transcript", "state"]);
         receipt.finishSpeaking();
         mic.activity({ kind: "end", sample: 24500 });
         expect(requests).toEqual([]);
@@ -3467,6 +3469,12 @@ describe("a spoken sentence the agent answers", () => {
         result.startSpeaking(new Uint8Array([3, 4]));
         result.finishSpeaking();
         await client.waitFor((m) => m.binary && m.bytes[0] === 3, "final answer frame");
+        const captions = client.received.flatMap((m) => !m.binary && m.control["type"] === "transcript" &&
+          m.control["role"] === "assistant" && m.control["final"] === true ? [m.control["acknowledgement"]] : []);
+        const readings = client.received.flatMap((m) => !m.binary && m.control["type"] === "state" &&
+          m.control["state"] === "speaking" ? [m.control["acknowledgement"]] : []);
+        expect(captions).toEqual([true, undefined]);
+        expect(readings).toEqual(path === "reader failure" ? [undefined] : [true, undefined]);
         expect(reads).toBe(2);
         expect(requests).toEqual(["Summarize the document."]);
       } finally {
