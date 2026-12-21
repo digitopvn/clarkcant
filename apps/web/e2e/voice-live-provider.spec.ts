@@ -83,6 +83,52 @@ async function openVoice(page: Page): Promise<void> {
   }).toBe(true);
 }
 
+test("Settings previews saved Gemini voices without sending microphone audio", async ({ page }) => {
+  test.skip(hasRecording, "Preview does not need a microphone recording.");
+  await openApp(page);
+  const sent: string[] = [];
+  const samples: { bytes: number; peak: number }[] = [];
+  page.on("websocket", (socket) => {
+    if (socket.url() !== `ws://127.0.0.1:${NODE_PORT}/voice`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return void sent.push("unexpected audio");
+      const frame = JSON.parse(payload) as { voicePreview?: { voiceName: string } };
+      sent.push(frame.voicePreview?.voiceName ?? "unexpected control");
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload === "string") return;
+      let peak = 0;
+      for (let i = 0; i + 1 < payload.byteLength; i += 2) peak = Math.max(peak, Math.abs(payload.readInt16LE(i)));
+      samples.push({ bytes: payload.byteLength, peak });
+    });
+  });
+  await page.locator("[data-settings='true']").click();
+  await page.locator("#cc-tab-devices").click();
+  await expect(page.locator("[data-voice-capabilities='gemini-live']")).toBeVisible();
+  const picker = page.locator("[data-search-input='voice']");
+  const button = page.locator("[data-voice-preview='true']");
+  for (const name of ["Kore", "Puck"]) {
+    await picker.fill(name);
+    await picker.press("Enter");
+    await expect(picker).toHaveValue(name);
+    await button.click();
+    await expect(button).toHaveAttribute("data-voice-preview-state", "playing", { timeout: 20_000 });
+    if (name === "Kore") await button.click();
+    await expect(button).toHaveAttribute("data-voice-preview-state", "idle");
+  }
+  expect(sent).toEqual(["Kore", "Puck"]);
+  expect(samples).toHaveLength(2);
+  for (const { bytes, peak } of samples) {
+    expect(bytes % 2).toBe(0);
+    expect(peak).toBeGreaterThan(0);
+  }
+  await page.reload();
+  await page.locator("[data-settings='true']").click();
+  await page.locator("#cc-tab-devices").click();
+  await expect(picker).toHaveValue("Puck");
+  await expect(page.locator("[data-role='user'],[data-role='assistant']")).toHaveCount(0);
+});
+
 /**
  * The Settings tab that is actually selected. Two ways of opening the panel are the same state when this matches.
  */

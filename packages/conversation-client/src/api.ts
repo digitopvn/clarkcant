@@ -122,6 +122,7 @@ import {
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import { playVoicePreview } from "./voice-preview.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -1627,6 +1628,10 @@ export class GatewayClient {
    */
   voiceCapabilities(): Promise<{ capabilities: VoiceCapabilities }> {
     return this.#call("GET", "/voice/capabilities");
+  }
+
+  previewVoice(voiceName: string | null, signal: AbortSignal, onPlaying: () => void): Promise<void> {
+    return playVoicePreview({ nodeBaseUrl: this.#baseUrl, token: this.#token, voiceName, signal, onPlaying });
   }
 
   /**

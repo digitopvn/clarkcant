@@ -251,6 +251,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   hoặc kết thúc mỗi lần gọi công cụ nếu có. Khung `end` kèm mã phản hồi đã lưu nếu có. Lúc đó hãy tải lại lịch sử.
   Xóa tiến độ tạm khi ngắt kết nối. Không chạy lại công cụ, thực thi lệnh hay đọc thành tiếng nội dung khung tiến độ.
   Phụ đề và lời thoại bỏ qua biên nhận chạy lệnh và ghi chú về mô hình. Chat vẫn giữ các chi tiết này.
+- Nếu nhà cung cấp báo có `supportsPreview`, hãy lưu `voice.voiceName` trước. Mở kết nối riêng đến
+  `/voice` và chỉ gửi `{ type: "auth", token, voicePreview: { version: 1, voiceName: "Kore" } }` với tên
+  giọng đã lưu hoặc `null` để dùng mặc định của nhà cung cấp. Máy chủ cần có kênh thoại trống. Máy chủ
+  đọc một câu cố định, gửi một mẫu PCM16 đơn kênh ở 24 kHz (tối đa tám giây) rồi đóng kết nối, hoặc
+  gửi `denied`. Không thu hoặc gửi âm thanh từ mic khi nghe thử. Đóng kết nối để hủy mẫu đang chờ.
+  Nghe thử không tạo tin nhắn. Phiên thoại tiếp theo dùng giọng đã lưu cho mọi câu trả lời.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

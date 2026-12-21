@@ -17,6 +17,8 @@ export interface SearchSelectProps {
   options: readonly SearchSelectOption[];
   value: string;
   placeholder?: string;
+  /** Keep keyboard focus but do not accept another choice until the write settles. */
+  pending?: boolean;
   /** Called when a choice is made, and never while somebody is typing: a half-typed word is not a choice. */
   onChange: (value: string) => void;
   /** What the list says when the typing matches nothing. */
@@ -65,6 +67,7 @@ export function SearchSelect({
   options,
   value,
   placeholder,
+  pending,
   onChange,
   emptyNote,
 }: SearchSelectProps): ReactElement {
@@ -86,7 +89,9 @@ export function SearchSelect({
       <input
         type="text"
         role="combobox"
-        aria-expanded={open}
+        aria-expanded={open && !pending}
+        aria-busy={pending}
+        readOnly={pending}
         aria-controls={`cc-search-list-${name}`}
         aria-autocomplete="list"
         autoComplete="off"
@@ -94,7 +99,15 @@ export function SearchSelect({
         placeholder={placeholder}
         data-search-input={name}
         value={shown}
+        // Mouse selection keeps focus here, so the next click won't fire onFocus again.
+        onClick={() => {
+          if (!open && !pending) {
+            setOpen(true);
+            setActive(0);
+          }
+        }}
         onFocus={() => {
+          if (pending) return;
           setOpen(true);
           setQuery("");
           setActive(0);
@@ -105,6 +118,7 @@ export function SearchSelect({
           setActive(0);
         }}
         onKeyDown={(event) => {
+          if (pending) return;
           if (event.key === "Escape") {
             // Closing restores what was there: an abandoned search is not an edit of the setting.
             setOpen(false);
@@ -131,7 +145,7 @@ export function SearchSelect({
           setQuery("");
         }}
       />
-      {!open ? null : (
+      {!open || pending ? null : (
         <ul className="cc-search-list" id={`cc-search-list-${name}`} role="listbox">
           {matched.length === 0 ? (
             <li className="cc-search-empty" data-search-empty={name}>
