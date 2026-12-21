@@ -133,9 +133,9 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "apply-website-edit", requestId, revision, edit }`
  *   `{ type: "attachments-used", attachmentIds }` — the user message containing these ids was stored
  *   `{ type: "denied", code, message, heldBy? }`
- *   `{ type: "state", state }`
+ *   `{ type: "state", state, acknowledgement?: true }`
  *   `{ type: "playback-interrupted" }`         — silence queued output and keep listening
- *   `{ type: "transcript", role, text, final }`
+ *   `{ type: "transcript", role, text, final, acknowledgement?: true }`
  *   `{ type: "app-intent", decision }`          — the application's answer to a command it was given
  *   `{ type: "widget-action-result", instanceId, revision, ok, say }` — what came of a spoken widget action
  *   `{ type: "widget-perform", request }`     — an action Clark asked a widget's frame to perform; the page reports back
@@ -772,9 +772,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let providerState: VoiceState = "idle";
     let speech: "requested" | "playing" | "suppressed" | undefined;
-    let deferred: { text: string; turn: number; expiresAt: number } | undefined;
+    let deferred: { text: string; turn: number; expiresAt: number; acknowledgement: boolean } | undefined;
     let heldForEcho: { turn: number; reply: number; answer: typeof deferred } | undefined;
-    const pendingSpeech = () => deferred && performance.now() < deferred.expiresAt ? deferred.text : undefined;
+    const pendingSpeech = () => deferred && performance.now() < deferred.expiresAt ? deferred : undefined;
     const activeSpeech = () => speech !== undefined || pendingSpeech() !== undefined;
     // Detection can precede any words, and a final can wait in the recognition queue.
     // Neither a provider state change nor a late answer ends the new input.
@@ -803,7 +803,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
     let navigation: Navigation | undefined;
     let navigationAtActivity: Navigation | undefined;
-    let acknowledgement: string | undefined;
+    let readingAcknowledgement = false;
     let receiptIndex = 0;
     type Onset = {
       heard?: true;
@@ -863,11 +863,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let interruptedAt: number | undefined;
     let requestedAttention: string | undefined;
     let audibleAttention: string | undefined;
-    const requestSpeech = (text: string): void => {
+    const requestSpeech = (text: string, acknowledgement: boolean): void => {
       // The first PCM frame can arrive before the provider reports "speaking".
       deferred = undefined;
       speech = "requested";
-      requestedAttention = text === acknowledgement || text === ATTENTION_REPLY.vi || text === ATTENTION_REPLY.en ? text : undefined;
+      // A final caption can overtake the audio for its acknowledgement. Keep
+      // the label on the reading until its own first PCM frame arrives.
+      readingAcknowledgement = acknowledgement;
+      requestedAttention = acknowledgement || text === ATTENTION_REPLY.vi || text === ATTENTION_REPLY.en ? text : undefined;
       if (performance.now() >= queuedUntil) audibleAttention = undefined;
       try {
         if (reader) reader.read(text);
@@ -882,15 +885,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const next = pendingSpeech();
       speech = undefined;
       deferred = undefined;
-      if (playNext && next) requestSpeech(next);
+      if (playNext && next) requestSpeech(next.text, next.acknowledgement);
     };
-    const speakerFor = (turn: number, epoch: number, expiresAt?: number) => (text: string): void => {
+    const speakerFor = (turn: number, epoch: number, expiresAt?: number) => (text: string, acknowledgement = false): void => {
       if (!currentSession() || !text.trim() || (providerState !== "listening" && providerState !== "speaking")) return;
       const busy = reader ? reader.busy() : providerState === "speaking" || adapter?.pendingOutput !== undefined;
       // A local turn can finish before the original reply. Only that request may follow
       // it across a speech start, and only once all newer speech has settled.
       const followsLocalTurn = turn === requestTurn && turn < sentence;
-      const unread = () => ({ text, turn, expiresAt: expiresAt ?? performance.now() + MAX_DEFERRED_SPEECH_MS });
+      const unread = () => ({ text, turn, acknowledgement, expiresAt: expiresAt ?? performance.now() + MAX_DEFERRED_SPEECH_MS });
       if (followsLocalTurn && !muted && heldForEcho?.turn === turn && heldForEcho.reply === replyNumber) {
         heldForEcho.answer ??= unread();
         return;
@@ -907,7 +910,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // this turn's receipt. Let the reader finish it, then read the result once.
         if (!followsLocalTurn && !requestedAttention) speech = undefined;
         deferred = unread();
-      } else requestSpeech(text);
+      } else requestSpeech(text, acknowledgement);
+    };
+    const speakReceipt = (turn: number, epoch: number, text: string) => {
+      send({ type: "transcript", role: "assistant", text, final: true, acknowledgement: true });
+      speakerFor(turn, epoch)(text, true);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
@@ -915,10 +922,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (onset.heard || !currentSession() || muted || onset.epoch !== inputEpoch || turn !== sentence ||
           onset.fromShadow || onset.ambiguousStart || (providerState !== "listening" && providerState !== "speaking")) return;
       const replies = RECEIPTS[locale()];
-      acknowledgement = receipt ?? replies[receiptIndex++ % replies.length]!;
       onset.heard = true;
-      send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
-      speakerFor(turn, onset.epoch)(acknowledgement);
+      speakReceipt(turn, onset.epoch, receipt ?? replies[receiptIndex++ % replies.length]!);
     };
     const playing = (): boolean => activeSpeech() || performance.now() < queuedUntil;
     const interruptPlayback = (): void => {
@@ -1387,11 +1392,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             send({ ...frame, event: { type: "begin" } });
           }
         }
-        acknowledgement = en
+        const acknowledgement = en
           ? onset.heard ? `Switching to ${target}.` : `Got it, switching to ${target}.`
           : onset.heard ? `Để mình đổi sang ${target}.` : `Rõ, để mình đổi sang ${target}.`;
-        send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
-        speakerFor(sentence, onset.epoch)(acknowledgement);
+        speakReceipt(sentence, onset.epoch, acknowledgement);
         return;
       }
       // A new speech start may already be holding this same request while the
@@ -1407,7 +1411,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (cue === "echo") {
           if (held?.turn === requestTurn && onset.reply === replyNumber &&
             onset.epoch === inputEpoch && performance.now() < held.expiresAt) {
-            speakerFor(held.turn, onset.epoch, held.expiresAt)(held.text);
+            speakerFor(held.turn, onset.epoch, held.expiresAt)(held.text, held.acknowledgement);
           }
           return;
         }
@@ -2848,6 +2852,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         providerState = state;
+        // Providers may announce speech before or after their first frame.
+        // Label a requested reading once, immediately before its first PCM.
+        if (state === "speaking" && (speech === "requested" || speech === "playing")) return;
         send({ type: "state", state });
         if (state === "speaking" || (state === "listening" && adapter?.pendingOutput !== undefined)) return;
         settleSpeech(state === "listening");
@@ -2862,8 +2869,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
       const play = (pcm16: Uint8Array) => {
         if (!currentSession() || (speech !== "requested" && speech !== "playing")) return;
-        if (reader && speech === "requested") send({ type: "state", state: "speaking" });
-        if (speech === "requested") audibleAttention = requestedAttention;
+        if (speech === "requested") {
+          send({ type: "state", state: "speaking", ...(readingAcknowledgement && { acknowledgement: true }) });
+          audibleAttention = requestedAttention;
+        }
         speech = "playing";
         // Audio goes back as a binary frame, not as JSON: base64 inside a control message would
         // inflate every chunk by a third and put a string conversion on the latency path.

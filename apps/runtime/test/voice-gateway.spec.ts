@@ -531,11 +531,22 @@ describe("one spoken turn with selected files", () => {
       sayFor(adapter, "Tóm tắt giúp mình nội dung cuộc họp.");
       await expect.poll(() => requests.length).toBe(1);
       await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!"]);
+      // The shared adapter, like Gemini, delivers PCM before its speaking callback.
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      adapter.finishSpeaking();
+      await client.waitFor((m) => m.binary, "shared reader receipt");
       expect(spokenTurns().map((turn) => turn.text)).toEqual(["Tóm tắt giúp mình nội dung cuộc họp."]);
     } finally {
       release();
     }
     await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!", "Done."]);
+    adapter.startSpeaking(new Uint8Array([3, 4]));
+    adapter.finishSpeaking();
+    await client.waitFor((m) => m.binary && m.bytes[0] === 3, "shared reader answer");
+    expect(client.received.flatMap((m) => m.binary ? ["audio"] :
+      m.control["type"] === "state" && m.control["state"] === "speaking"
+        ? [m.control["acknowledgement"] === true ? "receipt" : "answer"] : []))
+      .toEqual(["receipt", "audio", "answer", "audio"]);
     client.ws.close();
     await client.closed;
   });
@@ -3509,6 +3520,8 @@ describe("a spoken sentence the agent answers", () => {
         await expect.poll(() => receipt.spoken).toEqual(["Được, chờ mình chút!"]);
         receipt.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "audio receipt while the provider still holds the final");
+        expect(client.received.flatMap((m) => !m.binary && m.control["acknowledgement"] === true
+          ? [m.control["type"]] : [])).toEqual(["transcript", "state"]);
         receipt.finishSpeaking();
         mic.activity({ kind: "end", sample: 24500 });
         expect(requests).toEqual([]);
@@ -3576,6 +3589,12 @@ describe("a spoken sentence the agent answers", () => {
         result.startSpeaking(new Uint8Array([3, 4]));
         result.finishSpeaking();
         await client.waitFor((m) => m.binary && m.bytes[0] === 3, "final answer frame");
+        const captions = client.received.flatMap((m) => !m.binary && m.control["type"] === "transcript" &&
+          m.control["role"] === "assistant" && m.control["final"] === true ? [m.control["acknowledgement"]] : []);
+        const readings = client.received.flatMap((m) => !m.binary && m.control["type"] === "state" &&
+          m.control["state"] === "speaking" ? [m.control["acknowledgement"]] : []);
+        expect(captions).toEqual([true, undefined]);
+        expect(readings).toEqual(path === "reader failure" ? [undefined] : [true, undefined]);
         expect(reads).toBe(2);
         expect(requests).toEqual(["Summarize the document."]);
       } finally {
