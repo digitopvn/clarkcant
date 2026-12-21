@@ -1,6 +1,6 @@
 # Thử phản hồi thoại và các phần Beta ngày 21/12/2026
 
-Chủ sản phẩm đã nghiệm thu Alpha M0–M4 và yêu cầu mở Beta M5–M8. Bản Windows dùng thử ngay có [#1053](https://github.com/digitopvn/clarkcant/pull/1053), cùng mã với `main` tại `5800701e`. Các thử nghiệm Beta dưới đây dùng từng nhánh riêng. Chưa đủ bằng chứng phát hành theo [#796](https://github.com/digitopvn/clarkcant/issues/796).
+Chủ sản phẩm đã nghiệm thu Alpha M0–M4. Bản Windows dùng thử tại `bb8cca93` gồm [phản hồi thoại và điều hướng](https://github.com/digitopvn/clarkcant/pull/1053), các phần Beta đầu tiên đã gộp tới `54c88f51` và [phép đo giọng nói](https://github.com/digitopvn/clarkcant/pull/1061). Sau khi sao lưu, đã mở lại hồ sơ cũ và kiểm tra cửa sổ ở trạng thái “Sẵn sàng”, chờ người dùng bật mic. Chưa đủ bằng chứng nghiệm thu toàn bộ Beta hay phát hành theo [#796](https://github.com/digitopvn/clarkcant/issues/796).
 
 ## Thử Voice Mode trong năm phút
 
@@ -18,7 +18,20 @@ Trước đây lời ghi nhận phụ thuộc vào cách nói về trang web và
 | Đổi đích qua trình duyệt mặc định trên Windows | Một lần bàn giao Facebook, không gửi Google, đã thấy tiêu đề đúng trong Chrome. | Lượt khác thử hai câu gộp vào một bản chép, đã từ chối có chủ đích tại ranh giới hệ điều hành. Không tính là lần mở thành công. |
 | Sau khi gộp tại `5800701e` | 499 kiểm thử và 5 hành trình Chromium đạt. | Chromium dùng thiết bị và bộ điều hợp thử nghiệm. Không thay cho đo bằng nhà cung cấp thật trên phiên bản cuối. |
 
-## Thử từng phần Beta
+## Đo riêng lời ghi nhận và câu trả lời
+
+Ở `17988dfa`, thử một câu tiếng Việt tổng hợp qua Chromium với Gemini Live 1, Pi và DeepSeek. Yêu cầu mở thẻ AI và định tuyến trong Cài đặt. Tính từ lúc ước lượng người nói dứt lời, trình duyệt nhận văn bản ghi nhận sau 879 ms, khung PCM ghi nhận đầu tiên có tín hiệu sau 1.271 ms và bản chép cuối sau 1.705 ms. Trang xác nhận đúng thẻ sau 28.599 ms. Trình duyệt nhận văn bản trả lời sau 32.584 ms và khung PCM trả lời đầu tiên có tín hiệu sau 33.694 ms. Có tiến độ công cụ trước câu trả lời. Bài nghe thử giọng trong Cài đặt dùng chế độ chạy riêng và không chạy ở lượt này.
+
+Lời ghi nhận chỉ cho biết Clark đã nghe. Khi đo phản hồi hữu ích, không dùng mốc 1.271 ms thay cho kết quả. Một lần phát âm thanh tổng hợp không đo được p95, độ trễ loa thật hoặc chất lượng ngắt lời qua mic. Cách chạy lại nằm trong [hướng dẫn thử nhà cung cấp](../../../docs/voice-live-provider.vi.md).
+
+## Kiểm tra sau tích hợp
+
+- M5 đã vào `main` qua [#1060](https://github.com/digitopvn/clarkcant/pull/1060) tại `54c88f51`. Cả 9 ca Chromium về ảnh riêng tư đều đạt trên mã đã gộp. Trong lần thử Electron Windows riêng, sau khi lấp vùng và đổi tương phản, ảnh giữ nguyên qua năm lần thu gọn và mở lại. Hoàn tác hai lần khôi phục đúng 3.072 điểm ảnh. Thao tác thả tệp dùng sự kiện DOM, chưa thử kéo từ Explorer.
+- M6 đã vào `main` tại `ad79481f`. Trong lần thử mới tại `f24dbe8c`, gõ yêu cầu thuê xe bằng tiếng Anh ngay trong Chat Chromium. Pi và DeepSeek Flash chỉ có công cụ `show_view`. Một yêu cầu từ Chat tạo thanh trượt ngay trong trang, chi phí SDK ước tính 0,00476 USD. Kéo từ 6 lên 9 cho xem trước 153 USD mà chưa ghi. Áp dụng rồi mở lại vẫn là 153 USD. Hoàn tác về 102 USD. Tổng cộng hai lần ghi.
+- M7 đã vào `main` tại `32a25eb2`. M8 đã vào `main` tại `14d8ce96`. Ba ca tích hợp hai tiến trình Pi đều đạt trên mã M8 đã gộp. Nối lại phiên thoại vẫn giữ đúng hai tác vụ. Dừng tiếng giữ cả hai chạy. Khi hủy theo số, chỉ tác vụ đã chọn dừng. Dừng khẩn cấp ngắt cả hai. Các ca này dùng âm thanh và phản hồi mô hình kiểm thử cục bộ.
+- Hai bản `2f9d8186` và `bb8cca93` có cùng cây Git `e4c9291c`. Đã chạy 1.201 kiểm thử trong 32 tệp cùng 73 ca Playwright, gồm 53 hành trình Chromium và 20 ca phát lại sự kiện đo thời gian. Trên `bb8cca93`, đã chạy lại 20 ca đo, kiểm tra kiểu, lint các tệp thay đổi và 15 kiểm tra bất biến. Đây là phạm vi hồi quy của các thay đổi, chưa phải toàn bộ bộ kiểm thử phát hành.
+
+## Thử từng phần Beta và đối chiếu với các nhánh trước
 
 Mỗi phần dùng cùng lệnh khởi động trên đúng nhánh. Dùng hồ sơ riêng và ảnh hoặc kho Git thử nghiệm. Thử từng phần trong khoảng năm phút. Không coi các phiên bản riêng là một bản Beta đã tích hợp.
 
