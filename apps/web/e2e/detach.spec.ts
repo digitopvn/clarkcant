@@ -536,8 +536,9 @@ function nodeAnswer(status: number, body: Record<string, unknown>): Record<strin
   return { ok: false, code: String(body["code"] ?? "UNKNOWN"), refused: String(body["message"] ?? `status ${String(status)}`) };
 }
 
-for (const concurrent of [7, 4]) {
-  test(`a queued detached undo cannot overwrite a concurrent save of ${String(concurrent)} after a rejected edit to 4`, async ({ page, request, context }) => {
+for (const [concurrent, lostReply] of [[7, false], [4, false], [4, true]] as const) {
+  const result = lostReply ? "a lost reply" : "a refusal";
+  test(`a queued detached undo cannot overwrite a concurrent save of ${String(concurrent)} after ${result} for an edit to 4`, async ({ page, request, context }) => {
     test.setTimeout(60_000);
     await openConversationWithDetachBridge(page);
     const headers = { authorization: `Bearer ${token()}` };
@@ -584,7 +585,10 @@ for (const concurrent of [7, 4]) {
     await detached.exposeFunction("__writeQuantity", async (intent: Intent) => {
       const answer = await press(intent);
       statuses.push(answer.status());
-      if (statuses.length === 1) await delayed;
+      if (statuses.length === 1) {
+        await delayed;
+        if (lostReply) throw new Error("The bridge lost the action reply");
+      }
       const body = await answer.json() as Record<string, unknown>;
       return answer.ok() ? { ok: true, result: { revision: body["revision"] } } : nodeAnswer(answer.status(), body);
     });

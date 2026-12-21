@@ -473,7 +473,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
     chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, pendingRead: undefined as ReadReason | undefined, blocked: false, closed: false,
     // Only adjust can write its pair of numeric keys. Track those acknowledgements between authoritative reads.
     acknowledged: { ...initial.semanticState?.values },
-    refusedAt: new Map<string, number>(),
+    invalidatedAt: new Map<string, number>(),
   }));
   useEffect(() => {
     queue.closed = false;
@@ -557,18 +557,19 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         return;
       }
       const current = actionForIntent(queue.latest.spec.actions, intent);
+      const adjustment = intent.adjustment;
       if (action === undefined || current?.actionBindingId !== action.actionBindingId || queue.latest.readOnly) {
+        if (adjustment) queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
         onSettled?.("refused");
         setNotice(t("widgets.detached.actionDetached"));
         await refresh(submitted);
         return;
       }
-      // Never rebase an Undo on a different pair or a refused edit, even if another writer saved the same
-      // number. The next displayed read starts a new chain. Independent controls can still proceed.
-      const adjustment = intent.adjustment;
-      if (adjustment && (queue.refusedAt.get(intent.sectionId) === graphReadThrough ||
+      // After a lost reply even an identical pair can belong to another writer. Only an acknowledged
+      // edit or a newly displayed read can be the basis of a queued Undo. Other controls remain usable.
+      if (adjustment && (queue.invalidatedAt.get(intent.sectionId) === graphReadThrough ||
           Object.entries(adjustment.before).some(([key, value]) => queue.acknowledged[key] !== value))) {
-        queue.refusedAt.set(intent.sectionId, graphReadThrough);
+        queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
         onSettled?.("refused");
         setNotice(t("widgets.detached.adjustmentChanged"));
         if (submitted === queue.submitted) {
@@ -592,7 +593,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         return;
       }
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
-      if (refused && adjustment) queue.refusedAt.set(intent.sectionId, graphReadThrough);
+      if (adjustment) queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
       onSettled?.(refused ? "refused" : "unknown");
       setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
       if (!queue.closed) await refresh(submitted);
