@@ -406,6 +406,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   };
 
   let ready = false;
+  let photoRemoval = false;
   const opened = new Promise<void>((resolve, reject) => {
     const fail = (message = CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]): void => {
       if (closed) return;
@@ -457,7 +458,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       if (photoEdit && control?.["type"] !== "ready") {
         // Nothing on this socket may play audio, dispatch an app command or start a second edit.
         const result = photoEditResultSchema.safeParse(control).data;
-        if (!result || result.revision !== photoEdit.revision || !capturing || muted || context.state !== "running"
+        if (!result || result.revision !== photoEdit.revision || (result.edit.kind === "select-removal" && !photoRemoval)
+          || !capturing || muted || context.state !== "running"
           || !stream?.getTracks().some((track) => track.readyState === "live" && track.enabled && !track.muted)
           || options.signal?.aborted || socket.readyState !== WebSocket.OPEN) {
           fail();
@@ -524,6 +526,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             return;
           }
           ready = true;
+          if (photoEdit && control["photoRemovalVersion"] === 1) {
+            photoRemoval = true;
+            socket.send(JSON.stringify({ type: "photo-removal", ...photoEdit }));
+          }
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
           receiveProgress = control["progressVersion"] === VOICE_PROGRESS_VERSION && !!events.onProgress;
           willRecord = control["willRecord"] === true;

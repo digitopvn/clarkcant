@@ -536,6 +536,105 @@ function nodeAnswer(status: number, body: Record<string, unknown>): Record<strin
   return { ok: false, code: String(body["code"] ?? "UNKNOWN"), refused: String(body["message"] ?? `status ${String(status)}`) };
 }
 
+for (const [concurrent, lostReply] of [[7, false], [4, false], [4, true]] as const) {
+  const result = lostReply ? "a lost reply" : "a refusal";
+  test(`a queued detached undo cannot overwrite a concurrent save of ${String(concurrent)} after ${result} for an edit to 4`, async ({ page, request, context }) => {
+    test.setTimeout(60_000);
+    await openConversationWithDetachBridge(page);
+    const headers = { authorization: `Bearer ${token()}` };
+    const proposal = {
+      title: "Production quantities",
+      state: { copies: { type: "number", initial: 1 }, prior: { type: "number", initial: 1 } },
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.input@1", props: { label: "Copies", kind: "number", min: 1, max: 10 },
+          on: [{ event: "input.change", steps: [{ op: "adjust", key: "copies", previous: "prior" }] }] },
+        { kind: "widget", widget: "canvas.details@1", props: { items: [{ label: "Pages per copy", value: "12" }] },
+          feed: [{ op: "scale", key: "copies", factor: 12, label: "Pages" }] },
+      ] },
+    };
+    const snapshots = page.locator("[data-widget-instance][data-snapshot]").filter({ hasText: proposal.title });
+    const before = await snapshots.count();
+    await say(page, "bố cục JSON " + JSON.stringify(proposal));
+    await expect(snapshots).toHaveCount(before + 1, { timeout: 20_000 });
+    const instanceRef = await snapshots.last().locator("[data-open-live]").getAttribute("data-open-live");
+    const conversation = await page.evaluate(() => sessionStorage.getItem("cc_conversation"));
+    if (!instanceRef || !conversation) throw new Error("no live production quantities");
+    const widget = `${GATEWAY}/conversations/${conversation}/widgets/${instanceRef}`;
+    const ownerToken = randomUUID();
+    expect((await request.post(`${widget}/live-owner`, { headers, data: { ownerToken, surface: "detached", leaseMs: 90_000 } })).status()).toBe(200);
+    const read = async () => {
+      const response = await request.get(`${widget}/live`, { headers });
+      expect(response.status()).toBe(200);
+      const { conversationId: _conversation, ...live } = await response.json() as {
+        conversationId: string; revision: number; state: { graph?: { copies: number; prior: number } };
+        bindings: { actionBindingId: string; bindingDigest: string }[];
+      };
+      return live;
+    };
+    const initial = await read();
+    const binding = initial.bindings[0]!;
+    type Intent = Parameters<DetachedBridge["intent"]>[0];
+    const press = ({ actionBindingId, expectedRevision, input }: Intent) => request.post(`${widget}/actions`, {
+      headers, data: { instanceId: instanceRef, actionBindingId, expectedRevision, input, invocationId: randomUUID(), expectedBindingDigest: binding.bindingDigest },
+    });
+    const detached = await context.newPage();
+    const statuses: number[] = [];
+    let resume!: () => void;
+    const delayed = new Promise<void>((resolve) => { resume = resolve; });
+    await detached.exposeFunction("__readQuantity", async () => ({ ok: true, live: await read() }));
+    await detached.exposeFunction("__writeQuantity", async (intent: Intent) => {
+      const answer = await press(intent);
+      statuses.push(answer.status());
+      if (statuses.length === 1) {
+        await delayed;
+        if (lostReply) throw new Error("The bridge lost the action reply");
+      }
+      const body = await answer.json() as Record<string, unknown>;
+      return answer.ok() ? { ok: true, result: { revision: body["revision"] } } : nodeAnswer(answer.status(), body);
+    });
+    await detached.addInitScript((bootstrap) => {
+      const host = window as unknown as { __readQuantity: () => Promise<unknown>; __writeQuantity: (intent: unknown) => Promise<unknown> };
+      (window as unknown as { clarkcantDetached: unknown }).clarkcantDetached = {
+        bootstrap: async () => ({ ok: true, bootstrap }),
+        compositionRead: () => host.__readQuantity(),
+        intent: (intent: unknown) => host.__writeQuantity(intent),
+      };
+    }, { instanceRef, live: initial, widgetKind: "widget", title: proposal.title });
+    try {
+      await detached.goto("/?detached=1");
+      const copies = detached.getByRole("spinbutton", { name: "Copies" });
+      await expect(copies).toHaveValue("1");
+      await copies.fill("4");
+      // A concurrent writer commits before Apply. Hold the real 409 until Undo is queued behind it.
+      expect((await press({
+        instanceRef, actionBindingId: binding.actionBindingId, expectedRevision: initial.revision,
+        input: { event: "input.change", payload: { value: concurrent } },
+      })).status()).toBe(200);
+      await copies.press("Enter");
+      await expect.poll(() => statuses).toEqual([409]);
+      await detached.getByRole("button", { name: /Hoàn tác về 1|Undo to 1/u }).click();
+      await expect(copies).toHaveValue("1");
+      resume();
+      await expect(copies).toHaveValue(String(concurrent));
+      await expect(detached.locator('[data-calculated-item="Pages"] strong')).toHaveText(String(concurrent * 12));
+      await expect(detached.locator("[data-detached-notice]")).toBeVisible();
+      expect(statuses).toEqual([409]);
+      expect((await read()).state.graph).toEqual({ copies: concurrent, prior: 1 });
+      // A fresh edit and its Undo are still usable after reconciliation.
+      await copies.fill("3");
+      await copies.press("Enter");
+      await expect.poll(() => statuses).toEqual([409, 200]);
+      await detached.getByRole("button", { name: new RegExp(`(Hoàn tác về|Undo to) ${String(concurrent)}`, "u") }).click();
+      await expect.poll(() => statuses).toEqual([409, 200, 200]);
+      expect((await read()).state.graph).toEqual({ copies: concurrent, prior: 3 });
+    } finally {
+      resume();
+      await detached.close();
+      await request.delete(`${widget}/live-owner`, { headers, data: { ownerToken } });
+    }
+  });
+}
+
 test("a detached survey reads imported photos and reconciles refused and unconfirmed choices before the next write", async ({ page, request, context }) => {
   test.setTimeout(120_000);
   await openConversationWithDetachBridge(page);

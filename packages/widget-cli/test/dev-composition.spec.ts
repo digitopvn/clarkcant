@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { declaredWidgetEvents, validateCompositionEvent, validateDeclaredWidgetEvent } from "../src/dev-composition.ts";
+import { declaredCompositionInputs, declaredWidgetEvents, validateCompositionEvent, validateDeclaredWidgetEvent } from "../src/dev-composition.ts";
 
 describe("the composition event simulator", () => {
+  it("advertises named calculations only on details cards", () => {
+    expect(declaredCompositionInputs("canvas.details@1")).toEqual(["scale", "compare"]);
+    expect(declaredCompositionInputs("canvas.status@1")).toEqual([]);
+  });
+
   it("validates and applies a declared catalog event through the shared composition graph", () => {
     expect(validateCompositionEvent("canvas.list@1", "selection.change", { selected: ["row-a"] })).toEqual({
       ok: true,
