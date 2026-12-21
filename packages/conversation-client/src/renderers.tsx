@@ -5685,7 +5685,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
   );
 }
 
-function DetailsCardView({ props, statedAt, sample, calculatedFacts }: RendererProps): ReactElement {
+function DetailsCardView({ props, calculatedFacts, statedAt, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const content = useMemo(() => readStatusCard("details", props), [props]);
