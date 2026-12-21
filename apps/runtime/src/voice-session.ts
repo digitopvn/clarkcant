@@ -2208,7 +2208,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             !correctionId && !independentOfLookup && !commandLimit.forbidden && currentSession() && !muted &&
             epoch === inputEpoch && turn === sentence && !onset.fromShadow && !onset.ambiguousStart && websiteDestination(text);
           const openingSite = websiteTarget ? new VoiceWebsiteRequest(text, websiteTarget) : undefined;
-          const result = await answer({
+          const answerInput: Parameters<typeof answer>[0] = {
             conversationId: askIn,
             ...(independentOfLookup ? { independentOfLookup: true as const } : {}),
             ...(check ? { symbolCollisions, symbolSignal: symbolEdit
@@ -2255,13 +2255,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ...frameSink(),
             ...(widgetContext === undefined ? {} : { widgetContext }),
             ...(widgetTarget && { widgetTarget }),
-          }).finally(() => {
+          };
+          // Keep the original single await. A chained cleanup promise would let
+          // a later final overtake speech selection for the preceding answer.
+          let result: VoiceAnswerResult | undefined;
+          try {
+            result = await answer(answerInput);
+          } finally {
             if (openingSite && navigation?.request === openingSite) {
               if (openingSite.held) openingSite.cancel();
               navigation = undefined;
               acknowledgement = undefined;
             }
-          });
+          }
           if (reserved !== undefined && !accepted) {
             rejectSelection();
             return;
