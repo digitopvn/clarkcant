@@ -32,8 +32,9 @@ export function captureEdits(services: Host, conversationId: string) {
     job.workId === edit.taskId && job.kind === "task" && job.state === "running"))) return;
   const revision = workRevision(conversationId);
   return async (addition: Addition, current: () => boolean): Promise<Result> => {
+    // A leading ./ selects a root-relative path exactly, even if a nested file shares the basename.
     const matches = edits.filter(({ file }) => addition.file === undefined ||
-      addition.file === file || addition.file === file.split("/").at(-1));
+      addition.file === "./" + file || addition.file === file || addition.file === file.split("/").at(-1));
     const [target] = matches;
     if (!target || matches.length !== 1) return "ambiguous";
     return target.add(addition.kind, () => {

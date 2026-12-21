@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,12 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema, MACHINE_SURFACE_HEADER,
+  COMPOSER_SURFACE_HEADER, conversationIdSchema, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, instantSchema,
+  leaseIdSchema, MACHINE_SURFACE_HEADER,
   type RecognitionProvenance, selectedPatchResponseSchema, taskIdSchema,
 } from "@clarkcant/contracts";
 import { acquireLease, EXECUTION_POLICY_PREFERENCE_KEY, releaseLease, settleDispatchedTask, writeRegisteredPreference } from "@clarkcant/core";
 import { captureManagedDiff, CONTROLLED_CODE_TASK, ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun } from "@clarkcant/storage";
+import { allRows, createConversation, eventsSince, getTask, listProjects, messagesSince, readCredential, recordRun, taskEventDocuments } from "@clarkcant/storage";
 import { buildRecognitionContext, GeminiTranscribeLiveAdapter, normalizeTranscript, spokenSymbolCollisions } from "@clarkcant/voice-adapters";
 import { afterEach, beforeEach, expect } from "vitest";
 import { WebSocket } from "ws";
@@ -23,6 +24,9 @@ import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { nodeAllowedDataClasses } from "../src/bootstrap/model-bootstrap.ts";
+import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
+import { nodeWork } from "../src/work-supervisor.ts";
+import { STUB_MODEL, STUB_PROVIDER, startStubProvider, writeStubAgentDir } from "./stub-model-provider.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
@@ -504,13 +508,17 @@ it("accepts ordinary prepositions but declines another branch or project in an e
 });
 
 const piRequest = "Giao Pi sửa tệp vừa chọn để trả về số ba.";
-async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
+async function selectSpelling(text: string, index: number) {
   const voiceProject = await prepareVoiceProject(services, projectSelection(), new AbortController().signal);
   if (!voiceProject) throw new Error("Missing local project");
   const result = await answerSpokenSentence(services, { conversationId, text, voiceProject, at: services.conductor.now() });
   const card = result.pendingInteraction;
   if (card?.kind !== "question") throw new Error("Expected a project choice");
-  expect((await choose(card.questionId, card.options[1]!.id)).ok).toBe(true);
+  expect((await choose(card.questionId, card.options[index]!.id)).ok).toBe(true);
+}
+
+async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
+  await selectSpelling(text, 1);
   noWork();
   const { conductor, projects } = services;
   services.taskDispatch = createTaskDispatcher({
@@ -522,6 +530,120 @@ async function selectForEdit(maxConcurrent = 1, text = selectedEdit) {
 function edit(text = piRequest) {
   return answerSpokenSentence(services, { conversationId, text, at: services.conductor.now() });
 }
+
+it("steers only the root file of two dispatched edits and rechecks live authority and checkouts", async () => {
+  git("checkout", "-q", "dev");
+  mkdirSync(join(path, "src"));
+  git("mv", "account.ts", "src/legacy.js");
+  git("mv", "legacy.ts", "legacy.js");
+  git("commit", "-qm", "same basename");
+  git("checkout", "-q", "main");
+  const base = git("rev-parse", "dev");
+  const { conductor, projects, runtime: { db, identity } } = services;
+  expect((await services.loadProjectWorkPack({ timeoutMs: 30_000 })).ran).toBe(true);
+
+  // The only simulated component is the remote model. Hold each second provider call
+  // after its actual write tool has run so both children are still accepting additions.
+  const requests = new Map<string, string[]>();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const provider = await startStubProvider(async (_, messages) => {
+    const prompt = JSON.stringify(messages);
+    const file = prompt.includes("src/legacy.js") ? "src/legacy.js" : "legacy.js";
+    const turns = requests.get(file) ?? [];
+    requests.set(file, turns);
+    turns.push(prompt);
+    if (turns.length === 1) {
+      const contents = file === "legacy.js" ? "export const getUserID = () => 3;\n" : "export function getUserId() { return 3; }\n";
+      return { kind: "tools", calls: [{ name: "write_project_file", arguments: { path: file, contents } }] };
+    }
+    await wait;
+    return { kind: "text", text: "Edited the selected file." };
+  });
+  const model = { provider: STUB_PROVIDER, id: STUB_MODEL };
+  const workerModel = nodeWorkerModel({
+    modelTurn: { workerModel: async () => ({ ...model, via: "configured" }) }, candidates: () => [model],
+    env: { PI_CODING_AGENT_DIR: writeStubAgentDir(join(dir, "pi"), provider.baseUrl) },
+    storedCredential: (name) => name === STUB_PROVIDER ? "local-provider" : undefined,
+  });
+  const worktrees = join(dir, "worktrees");
+  const dispatcher = services.taskDispatch = createTaskDispatcher({
+    conductor, workerModel, ...taskDispatchReports(services), scheduledProjects: projects, projectRoots: projects.roots,
+    ownedRoots: projects.roots, ownerPrincipalId: () => identity.ownerPrincipalId, worktreesDir: () => worktrees,
+    allowedDataClasses: (chosen) => nodeAllowedDataClasses(services, chosen),
+  });
+  const detach = nodeWork().addSource(taskWorkSource(conductor, dispatcher));
+  try {
+    for (const index of [0, 1]) {
+      await selectSpelling(branchEdit, index);
+      expect((await edit()).reply).toContain("Đã xếp hàng cho Pi");
+    }
+    await expect.poll(() => [...requests.values()].map((turns) => turns.length), { timeout: 25_000 }).toEqual([2, 2]);
+    const live = dispatcher.runningEdits!(conversationId);
+    expect(live.map((edit) => edit.file).sort()).toEqual(["legacy.js", "src/legacy.js"]);
+    const root = live.find(({ file }) => file === "legacy.js")!;
+    const nested = live.find(({ file }) => file === "src/legacy.js")!;
+    const leases = allRows<{ lease_id: string; holder_run_id: string }>(db,
+      "SELECT lease_id, holder_run_id FROM leases WHERE resource_kind = 'worktree' AND released_at IS NULL");
+    expect(leases.map((lease) => lease.holder_run_id).sort()).toEqual([root.runId, nested.runId].sort());
+    const checkout = (task: string) => join(worktrees, task, readdirSync(join(worktrees, task))[0]!);
+    const rootDir = checkout(root.taskId);
+    const nestedDir = checkout(nested.taskId);
+    const changed = (cwd: string) => git("-C", cwd, "diff", "--name-only", base);
+    expect(changed(rootDir)).toBe(root.file);
+    expect(changed(nestedDir)).toBe(nested.file);
+    const submit = async (text: string) => {
+      const response = await handleRequest({ services }, {
+        method: "POST", path: "/conversations/" + conversationId + "/messages", query: {},
+        headers: { authorization: "Bearer " + identity.localToken, [COMPOSER_SURFACE_HEADER]: "composer" },
+        body: JSON.stringify({ text }),
+      });
+      expect(response).toMatchObject({ status: 202, body: { resolution: "clarification", taskId: null } });
+      const block = messagesSince(db, conversationId, 0).at(-1)?.blocks[0];
+      return block?.type === "text" && block.content;
+    };
+    expect(await submit("Add unit tests to legacy.js.")).toMatch(/nêu đúng tên/i);
+    expect(await submit("Add unit tests to src/../legacy.js.")).toMatch(/nêu đúng tên/i);
+    expect(await submit("Add unit tests to ./legacy.js.")).toMatch(/đã nhận/i);
+    const more = "Cover edge cases for ./legacy.js.";
+    const policy = (deny: boolean) => writeRegisteredPreference(conductor, {
+      principalId: identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: deny ? [{ effectCategory: "local-write", decision: "deny" }] : [] },
+    });
+    expect(policy(true).ok).toBe(true);
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    expect(policy(false).ok).toBe(true);
+    git("checkout", "-q", "dev");
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    git("checkout", "-q", "main");
+    writeFileSync(join(rootDir, "src", "legacy.js"), "another change");
+    expect(await submit(more)).toMatch(/bỏ qua/i);
+    git("-C", rootDir, "restore", "--", "src/legacy.js");
+    const held = leases.find((lease) => lease.holder_run_id === nested.runId)!;
+    expect(releaseLease(conductor, leaseIdSchema.parse(held.lease_id))).toBe(true);
+    expect(await submit("Cover edge cases for src/legacy.js.")).toMatch(/bỏ qua/i);
+    expect(dispatcher.runningEdits!(conversationId).map(({ runId }) => runId).sort()).toEqual([root.runId, nested.runId].sort());
+    expect(taskEventDocuments(db, { taskId: root.taskId, kind: "worker.addition" })).toMatchObject([
+      { runId: root.runId, kind: "unit-tests", status: "queued" },
+      { runId: root.runId, kind: "unit-tests", status: "requested" },
+    ]);
+    expect(taskEventDocuments(db, { taskId: nested.taskId, kind: "worker.addition" })).toEqual([]);
+    release();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    expect(getTask(db, root.taskId)?.state).toBe("succeeded");
+    expect(requests.get(root.file)).toHaveLength(3);
+    expect(requests.get(root.file)?.at(-1)).toContain("Also add unit tests");
+    expect(requests.get(root.file)?.at(-1)).not.toContain("Also handle edge cases");
+    expect(requests.get(nested.file)).toHaveLength(2);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "dev")).toBe(base);
+  } finally {
+    release();
+    detach();
+    await dispatcher.drain(30_000);
+    await provider.close();
+  }
+}, 100_000);
 
 it("binds a separate Pi instruction to the exact selected spelling, file and other branch, refusing a missing model", async () => {
   await selectForEdit();
