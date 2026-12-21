@@ -31,7 +31,9 @@ describe("the words read back after a voice turn", () => {
       { type: "text", format: "markdown", content: answer, streaming: false },
     ];
     expect(spokenAnswer(blocks, language === "en")).toBe("One name.\nClark");
-    expect(spokenAnswer(metadata, language === "en")).toBe("");
+    expect(spokenAnswer(metadata, language === "en")).toBe(language === "en"
+      ? "You can review the details in Chat." : "Bạn có thể xem chi tiết trong cuộc trò chuyện.");
+    expect(spokenAnswer([note], language === "en")).toBe("");
     const indexed = textOfMessage({ blocks });
     expect(indexed).toContain(language === "en" ? "The command exited with code 0" : "Lệnh thoát với mã 0");
     expect(indexed).toContain(language === "en" ? "Answered by a model" : "Trả lời bằng model");
@@ -92,8 +94,7 @@ describe("the words read back after a voice turn", () => {
  * The consumer's half lives in `voice-gateway.spec.ts`, and it passed while this was broken: that test's `answer`
  * hands over the text so far itself, which is the promise rather than the producer. Measured on a real voice session
  * before this function existed, the frames carried "M", "ình", " ch", "ư" — one fragment each — and the surface
- * replaces what it shows, so the reply appeared not to stream at all. The caller here is the node's entry point, which
- * no test drives, which is why the accumulation is a function with a test rather than three lines inside it.
+ * replaces what it shows, so the reply appeared not to stream at all.
  */
 describe("the answer of a spoken turn", () => {
   it("hands over the text so far, not the fragment that just arrived", () => {

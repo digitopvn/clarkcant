@@ -80,16 +80,16 @@ const STATE_WORD_KEYS: Record<VoiceState, MessageKey> = {
  * (or corrected) replaces its interim reading, so one thing said is one line. A final without words only closes the
  * line in progress, and is nothing to show on its own.
  *
- * A final settles the speaker's latest unsettled line wherever it is: the other side can start answering before the
- * person's sentence is settled, and that answer between the two must not leave the interim reading on screen beside
- * the final one. A non-final update only continues the trailing line, so the start of a new reading never overwrites
- * an earlier line that was cut off.
+ * A corrected user transcript can arrive after the answer starts. An assistant final, though, can be a local
+ * reply to a new question while the earlier answer is still streaming. Never fold it across that question.
  */
 export function foldTranscriptUpdate(
   current: readonly VoiceTranscriptUpdate[],
   update: VoiceTranscriptUpdate,
 ): VoiceTranscriptUpdate[] {
-  const at = update.final ? current.findLastIndex((line) => line.role === update.role) : current.length - 1;
+  const at = update.final
+    ? current.findLastIndex((line) => line.role === update.role || (update.role === "assistant" && line.role === "user" && line.final))
+    : current.length - 1;
   const line = at >= 0 ? current[at] : undefined;
   const empty = update.text.trim() === "";
   if (line !== undefined && line.role === update.role && !line.final) {

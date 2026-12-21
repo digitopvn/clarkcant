@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 
 import { afterEach, beforeEach, expect } from "vitest";
 
-import { answerFromUtterance, conversationIdSchema, instantSchema, type ComposerReference } from "@clarkcant/contracts";
+import { answerFromUtterance, conversationIdSchema, instantSchema, type ComposerReference, type VoiceProgress } from "@clarkcant/contracts";
 import { handleUserMessage, readExecutionPolicy } from "@clarkcant/core";
 import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { allRows, createConversation, messagesSince } from "@clarkcant/storage";
@@ -592,6 +592,32 @@ for (const stream of [false, true]) {
       .toMatchObject({ resolution: "clarification", taskId: null });
     expect(allRows(services.runtime.db, "SELECT task_id FROM tasks")).toEqual([]);
     expect(allRows(services.runtime.db, "SELECT run_id FROM runs")).toEqual([]);
+  });
+}
+
+for (const [command, status, verdict, exitCode] of [
+  ['node -e "process.exit(7)"', "failed", "contradicted", 7],
+  ["echo Clark", "done", "verified", 0],
+] as const) {
+  it(`streams and saves the same outcome after exit ${exitCode} in the resolved voice project`, async () => {
+    await model({ callTool: { name: "run_command", params: { where: "Pine", command } }, reply: "" });
+    const events: VoiceProgress["event"][] = [];
+    const spoken = await answerSpokenSentence(services, {
+      conversationId, text: "Check Pine.", at: services.conductor.now(), onProgress: ({ event }) => events.push(event),
+    });
+    const blocks = messagesSince(services.runtime.db, conversationId, 0).at(-1)!.blocks;
+    expect(blocks).toContainEqual(expect.objectContaining({
+      type: "evidence", kind: "exit-status", verdict, summary: expect.stringMatching(new RegExp(`(?:code|mã) ${exitCode}\\b`, "u")),
+    }));
+    const start = events.find((event) => event.type === "tool-start");
+    expect(start?.name).toBe("run_command");
+    expect(events.filter((event) => event.type === "tool-end")).toMatchObject([{ toolCallId: start?.toolCallId, status }]);
+    expect(blocks.filter((block) => block.type === "tool-activity")).toMatchObject([
+      { status, args: { command, decision: "guarded" } },
+      { status, toolCallId: start?.toolCallId },
+    ]);
+    expect(spoken.reply).toMatch(/Chat|cuộc trò chuyện/u);
+    expect(spoken.reply).not.toMatch(/process\.exit|Clark|Pine|\bms\b|\d/u);
   });
 }
 

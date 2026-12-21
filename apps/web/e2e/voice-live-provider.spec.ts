@@ -328,20 +328,21 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
   let transcribed = false;
   let recognizedRequest = false;
   let controlId: string | undefined;
-  let toolStarted = false;
+  let toolId: string | undefined;
   let toolFinished = false;
   let progressEnded = false;
   let technicalCaption = false;
-  const sawLiveTool = page.evaluate(() => new Promise<boolean>((resolve) => {
+  const sawLiveTool = await page.evaluateHandle(() => {
+    const observation = { seen: false };
     const observer = new MutationObserver(() => {
       if (document.querySelector('[data-live="true"] [data-tool-name="control_app"]')) {
+        observation.seen = true;
         observer.disconnect();
-        resolve(true);
       }
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    setTimeout(() => { observer.disconnect(); resolve(false); }, 70_000);
-  }));
+    return observation;
+  });
   let answerFailed = false;
   let replied = false;
   page.on("websocket", (socket) => {
@@ -355,9 +356,10 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
       const frame = JSON.parse(payload) as Record<string, unknown>;
       if (frame.type === "error" && frame.code === "VOICE_ANSWER_FAILED") answerFailed = true;
       if (frame.type === "voice-progress") {
-        const event = voiceProgressSchema.parse(frame).event;
-        if (event.type === "tool-start" && event.name === "control_app" && !replied) toolStarted = true;
-        if (event.type === "tool-end" && toolStarted && !replied) toolFinished = true;
+        const event = voiceProgressSchema.safeParse(frame).data?.event;
+        if (!event) return;
+        if (event.type === "tool-start" && event.name === "control_app" && !replied) toolId = event.toolCallId;
+        if (event.type === "tool-end" && toolId === event.toolCallId && !replied) toolFinished = true;
         if (event.type === "end" && event.messageId && toolFinished && !replied) progressEnded = true;
       }
       if (frame.type === "transcript" && frame.role === "assistant" && frame.final === true) {
@@ -405,9 +407,11 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
   await expect.poll(() => ({ agentDecision: Boolean(controlId), done, answerFailed, replied }), { timeout: 35_000 })
     .toEqual({ agentDecision: true, done: true, answerFailed: false, replied: true });
   await expect.poll(() => page.locator('#cc-tab-ai[aria-selected="true"]').isVisible()).toBe(true);
-  expect({ liveTool: await sawLiveTool, toolStarted, toolFinished, progressEnded, technicalCaption })
+  expect({ liveTool: (await sawLiveTool.jsonValue()).seen, toolStarted: !!toolId, toolFinished, progressEnded, technicalCaption })
     .toEqual({ liveTool: true, toolStarted: true, toolFinished: true, progressEnded: true, technicalCaption: false });
   await expect(page.locator('[data-live="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-role="assistant"] .cc-model-note')).toHaveCount(1);
+  await expect(page.locator('[data-role="assistant"]')).toHaveCount(1);
   await timing?.waitForAudio();
   timing?.report(recognizedAt, { controlDecision: decisionAt, acceptedPageReport: acceptedAt });
   console.log(`Final transcript to accepted page report: ${Math.round(acceptedAt - recognizedAt)} ms`);

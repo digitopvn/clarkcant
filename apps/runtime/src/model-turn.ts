@@ -949,8 +949,12 @@ function withActivity(
         // request for the choices, even if the model is retrying or supplies two calls at once.
         const unboundStop = !held && tool.name === "stop_work" && !turn.workStop?.take(params.workId);
         const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
+        // A nonzero command exit returns a receipt instead of throwing. The live step
+        // and the saved call must agree with the host's verdict for this run.
+        const status = answer.hostBlocks?.some((block) =>
+          block.type === "tool-activity" && block.name === tool.name && block.status === "failed") ? "failed" : "done";
         if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
-          turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+          turn.onEvent?.({ type: "tool-end", toolCallId, status, result: answer.text });
         }
         // A card the host built during the call goes in before the call's own receipt: it is the thing the
         // user has to act on, and the receipt is the record that it was asked.
@@ -960,7 +964,7 @@ function withActivity(
         };
         if (answer.hostCard !== undefined) appendCard(answer.hostCard);
         for (const block of answer.hostBlocks ?? []) appendCard(block);
-        turn.segments.push({ kind: "block", block: record("done", answer.text) });
+        turn.segments.push({ kind: "block", block: record(status, answer.text) });
         // A participant's turn is never handed the owner's project instructions, which is what `afterCall` adds.
         const extra = held !== undefined || turn.channelAuthority?.standing === "participant" ? "" : (afterCall?.(tool.name, params) ?? "");
         return extra === "" ? answer : { ...answer, text: `${answer.text}\n\n${extra}` };

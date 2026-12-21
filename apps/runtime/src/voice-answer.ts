@@ -59,7 +59,8 @@ export function spokenAnswer(blocks: readonly MessageBlock[], english: boolean):
     (block.type === "evidence" && block.verdict === "contradicted"))) {
     return english ? "A step failed. Check the details in Chat." : "Có một bước bị lỗi. Hãy xem chi tiết trong cuộc trò chuyện.";
   }
-  if (blocks.some((block) => reviewInChat.has(block.type))) {
+  if (blocks.some((block) => reviewInChat.has(block.type) ||
+    (block.type === "evidence" && block.kind === "exit-status" && block.verdict === "verified"))) {
     return english ? "You can review the details in Chat." : "Bạn có thể xem chi tiết trong cuộc trò chuyện.";
   }
   return "";
@@ -73,13 +74,12 @@ export function spokenAnswer(blocks: readonly MessageBlock[], english: boolean):
  * fragment as if it were the whole answer sends one fragment per frame, and the surface replaces one with the next.
  * Measured on a real session, the frames carried "M", "ình", " ch", "ư" …, so the reply appeared not to stream at all.
  *
- * Exported and tested on its own because the caller is the entry point, which no test drives. A test of the consumer's
- * side cannot catch this: it passes the text so far itself, which is the promise rather than the producer.
+ * Chat receives each fragment and working step separately through the live progress stream.
  */
 export function accumulateAnswerText(onText: (text: string) => void): (event: { type: string; text?: string }) => void {
   let soFar = "";
   return (event) => {
-    // Only text. Reasoning and tool events belong to the conversation, which is refreshed when the turn ends.
+    // Reasoning and tool activity belong only to the live conversation.
     if (event.type !== "text-delta" || typeof event.text !== "string") return;
     soFar += event.text;
     onText(soFar);
