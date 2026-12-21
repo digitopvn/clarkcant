@@ -198,7 +198,7 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
   }
 
   const running = state === "loading" || state === "playing";
-  const saving = prefs.pending === "voice.voiceName";
+  const saving = prefs.isPending("voice.voiceName");
   const pending = saving || !prefs.preference("voice.voiceName");
 
   return (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { RegisteredPreference } from "@clarkcant/contracts";
 
@@ -54,8 +54,10 @@ export interface PreferencesHandle {
   preferences: RegisteredPreference[] | undefined;
   /** Set when the list could not be read at all, which is a different state from an empty list. */
   problem: string | undefined;
-  /** The key being written right now, so one control can show that it is the one in flight. */
+  /** The most recently started change that is still in flight. */
   pending: string | undefined;
+  /** A change remains pending even if another tab starts and finishes its own write. */
+  isPending: (key: string) => boolean;
   status: PreferenceStatus | undefined;
   /** The whole record, for a caller that wants `applies` or `isDefault` as well as the value. */
   preference: (key: string) => RegisteredPreference | undefined;
@@ -109,9 +111,24 @@ export function appliesLabel(t: (key: MessageKey) => string, applies: string): s
 export function usePreferences(client: GatewayClient, open: boolean): PreferencesHandle {
   const [preferences, setPreferences] = useState<RegisteredPreference[] | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
-  const [pending, setPending] = useState<string | undefined>(undefined);
+  const changes = useRef(new Map<symbol, string>());
+  const [pendingKeys, setPendingKeys] = useState<readonly string[]>([]);
   const [status, setStatus] = useState<PreferenceStatus | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
+
+  const beginChange = useCallback((key: string) => {
+    // Keep the lock in the panel, across tab changes and even before React draws the busy state.
+    const active = changes.current;
+    if (key === "voice.voiceName" && [...active.values()].includes(key)) return;
+    const id = Symbol();
+    active.set(id, key);
+    setPendingKeys([...active.values()]);
+    setStatus(undefined);
+    return () => {
+      active.delete(id);
+      setPendingKeys([...active.values()]);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -173,8 +190,8 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
    */
   const write = useCallback(
     (key: string, value: unknown, onSaved?: () => void): void => {
-      setPending(key);
-      setStatus(undefined);
+      const finish = beginChange(key);
+      if (!finish) return;
       client
         .writePreference(key, value)
         .then((answer) => {
@@ -196,17 +213,15 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
             status: { kind: "writeFailed", ...(cause instanceof Error ? { detail: cause.message } : {}) },
           });
         })
-        .finally(() => {
-          setPending((current) => (current === key ? undefined : current));
-        });
+        .finally(finish);
     },
-    [client],
+    [client, beginChange],
   );
 
   const undo = useCallback(
     (key: string, onSaved?: () => void): void => {
-      setPending(key);
-      setStatus(undefined);
+      const finish = beginChange(key);
+      if (!finish) return;
       client
         .undoPreference(key)
         .then((answer) => {
@@ -230,11 +245,9 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
             status: { kind: "undoFailed", ...(cause instanceof Error ? { detail: cause.message } : {}) },
           });
         })
-        .finally(() => {
-          setPending((current) => (current === key ? undefined : current));
-        });
+        .finally(finish);
     },
-    [client],
+    [client, beginChange],
   );
 
   /**
@@ -248,8 +261,8 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
 
   const reset = useCallback(
     (key: string, onSaved?: () => void): void => {
-      setPending(key);
-      setStatus(undefined);
+      const finish = beginChange(key);
+      if (!finish) return;
       const step = async (remaining: number): Promise<void> => {
         if (remaining <= 0) {
           setStatus({ key, tone: "error", status: { kind: "resetFailed" } });
@@ -275,17 +288,16 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
             status: { kind: "resetFailedLater", ...(cause instanceof Error ? { detail: cause.message } : {}) },
           });
         })
-        .finally(() => {
-          setPending((current) => (current === key ? undefined : current));
-        });
+        .finally(finish);
     },
-    [client],
+    [client, beginChange],
   );
 
   return {
     preferences,
     problem,
-    pending,
+    pending: pendingKeys.at(-1),
+    isPending: (key) => pendingKeys.includes(key),
     status,
     preference,
     text,

@@ -606,10 +606,8 @@ test("the voice picker is drawn from what the provider says it can do", async ({
       }
       await route.continue();
     });
-    try {
-      await picker.click();
-      await section.locator("[data-search-option='Fixture']").click();
-      await expect.poll(() => writes).toEqual(["Fixture"]);
+    const expectSaving = async () => {
+      await expect(picker).toHaveAttribute("aria-busy", "true");
       await picker.click();
       await picker.press("ArrowDown");
       await picker.press("Enter");
@@ -618,6 +616,24 @@ test("the voice picker is drawn from what the provider says it can do", async ({
       await expect(section.locator("[data-voice-saving]")).toBeVisible();
       await expect(picker).toBeFocused();
       expect(writes).toEqual(["Fixture"]);
+    };
+    try {
+      await picker.click();
+      await section.locator("[data-search-option='Fixture']").click();
+      await expect.poll(() => writes).toEqual(["Fixture"]);
+      await expectSaving();
+
+      // A different preference can finish while Devices is unmounted. Neither event releases the voice write.
+      await page.locator("#cc-tab-experience").click();
+      const motion = page.locator("[data-segmented='motion']");
+      const original = await motion.locator("[aria-pressed='true']").getAttribute("data-segment");
+      const other = original === "reduced" ? "system" : "reduced";
+      await motion.locator(`[data-segment='${other}']`).click();
+      await expect(motion.locator(`[data-segment='${other}']`)).toHaveAttribute("aria-pressed", "true");
+      await motion.locator(`[data-segment='${original}']`).click();
+      await expect(motion.locator(`[data-segment='${original}']`)).toHaveAttribute("aria-pressed", "true");
+      await page.locator("#cc-tab-devices").click();
+      await expectSaving();
     } finally {
       release();
     }
