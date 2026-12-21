@@ -75,6 +75,28 @@ export const TIMELINE_CSS = `
   display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-md);
   padding: var(--cc-space-lg) var(--cc-space-lg) var(--cc-space-xl); text-align: center;
 }
+.cc-shell[data-onboarding] .cc-hero-orb { visibility: visible; }
+.cc-shell[data-onboarding] .cc-empty-orb { max-width: 100%; max-height: 100%; }
+.cc-local-photos {
+  width: min(100%, 34rem); min-width: 0; margin-inline: auto; text-align: center;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--cc-space-sm);
+  font-size: var(--cc-text-body-sm); overflow-wrap: anywhere;
+}
+.cc-local-photos > .cc-chip { justify-content: center; min-height: 44px; }
+.cc-local-photos > .cc-chip > * { align-self: center; text-align: center; }
+.cc-local-photos small { display: block; color: var(--cc-text-muted); font-size: var(--cc-text-meta); }
+.cc-local-photos summary { cursor: pointer; padding: var(--cc-space-sm); min-height: 44px; }
+.cc-local-photos details { max-width: 100%; }
+.cc-local-photos ol {
+  padding: 0; margin: 0; list-style: none; max-height: 22vh; overflow: auto;
+}
+.cc-local-photos li { display: flex; align-items: center; gap: var(--cc-space-xs); padding: 3px; }
+.cc-local-photos .cc-action { min-width: 44px; min-height: 44px; }
+.cc-local-photos [data-local-edit] { flex: 1; min-width: 0; }
+.cc-local-photos bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-body > .cc-local-photos {
+  position: relative; z-index: 2; max-height: 30vh; overflow: auto; padding: var(--cc-space-xs);
+}
 /*
  * The "no model yet" notice above the hero heading. A card with room inside it: the text on the left, where it
  * is read, and the one action beside it. Without its own padding the sentence ran into the border and the button
@@ -85,9 +107,14 @@ export const TIMELINE_CSS = `
   width: 100%; max-width: 40rem; padding: var(--cc-space-md) var(--cc-space-lg); text-align: left;
 }
 .cc-setup-card > .cc-chip { flex: none; }
+.cc-setup-card > .cc-local-photos { width: auto; margin: 0; flex: none; }
+.cc-setup-card:has(> .cc-local-photos) { gap: var(--cc-space-sm); }
 @media (max-width: 560px) {
   .cc-setup-card { flex-direction: column; align-items: stretch; gap: var(--cc-space-sm); }
   .cc-setup-card > .cc-chip { align-self: flex-start; }
+  .cc-setup-card:has(> .cc-local-photos) { flex-flow: row wrap; justify-content: flex-start; }
+  .cc-setup-card:has(> .cc-local-photos) > .cc-setting-text { flex-basis: 100%; }
+  .cc-setup-card:has(> .cc-local-photos) > .cc-chip { align-self: stretch; justify-content: center; }
 }
 /*
  * Leaving.
@@ -142,6 +169,10 @@ export const TIMELINE_CSS = `
 @media (max-width: 480px) {
   .cc-hero-orb { --cc-hero-orb-size: min(260px, max(140px, calc(100vh - 470px))); }
   .cc-empty:has(> .cc-setup-card) > .cc-hero-orb { --cc-hero-orb-size: min(260px, max(120px, calc(100vh - 610px))); }
+  /* The local edit button raises both touch targets in the setup row to 44px. */
+  .cc-empty:has(> .cc-setup-card .cc-local-photos) > .cc-hero-orb {
+    --cc-hero-orb-size: min(260px, max(120px, calc(100vh - 610px - var(--cc-space-lg))));
+  }
 }
 .cc-empty-orb {
   border-radius: var(--cc-radius-pill);

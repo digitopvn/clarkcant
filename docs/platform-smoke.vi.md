@@ -138,6 +138,19 @@ engine ghi cho service đang chạy và yêu cầu nó là `none`. Podman machin
 Ghi lại vào PR hoặc vào mục này: hệ điều hành và phiên bản của nó, engine và phiên bản của engine, cùng output verbose
 của bộ test. Một lỗi là một finding cho change riêng của nó. Đừng chỉnh test cho vừa máy.
 
+## Lần đầu mở ứng dụng máy tính và ảnh nháp riêng tư
+
+Dùng hồ sơ mới chưa lưu vị trí cửa sổ. Kiểm tra ứng dụng khởi động với Orb im lặng và tiêu điểm bàn phím
+đặt trên Orb. Nhấn Enter để mở màn hình chào, sau đó thử thả ảnh PNG trực tiếp lên Orb khi đã thu nhỏ.
+Cả hai cách đều phải mở được cửa sổ mà không yêu cầu quyền micro hay tài khoản. Mở lại khi đã lưu vị trí
+cửa sổ và kiểm tra ứng dụng trở về cửa sổ bình thường.
+
+Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả tệp hoặc dán ảnh. Thử tối đa bốn ảnh PNG được hỗ trợ,
+mỗi ảnh không quá 8 MiB. Chỉnh một ảnh, xuất bản sao và kiểm tra ảnh gốc vẫn nguyên vẹn. Kiểm tra các thay đổi
+vẫn còn sau khi chọn **Bắt đầu** rồi mở và đóng Cài đặt trong cùng cửa sổ. Khay ảnh trên máy tách biệt với
+tệp đính kèm tin nhắn. Dán vào ô soạn tin vẫn đính kèm tệp. Kiểm tra khay không gửi ảnh đi và các chỉnh sửa
+tương ứng sẽ mất khi bỏ một ảnh, bỏ tất cả ảnh khỏi khay, tải lại trang hoặc đóng cửa sổ. Hãy xuất bản sao trước.
+
 ## Cửa sổ trên Linux: X11, Wayland gốc và Hyprland
 
 Các chế độ cửa sổ (normal, expanded, compact, orb), ghim, focus, thu nhỏ và toàn màn hình đều đi qua một bộ điều khiển

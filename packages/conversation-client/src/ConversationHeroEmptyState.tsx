@@ -34,6 +34,7 @@ function suggestionsFor(t: (key: MessageKey) => string) {
 }
 
 export interface ConversationHeroEmptyStateProps {
+  localAction?: ReactElement | null;
   heroPhase: HeroPhase;
   heroOrb: RefObject<HTMLDivElement | null>;
   needsModel: boolean | undefined;
@@ -51,6 +52,7 @@ export interface ConversationHeroEmptyStateProps {
  * disappearance rather than an exit.
  */
 export function ConversationHeroEmptyState({
+  localAction,
   heroPhase,
   heroOrb,
   needsModel,
@@ -80,6 +82,7 @@ export function ConversationHeroEmptyState({
           <button type="button" className="cc-chip" data-open-model-settings="true" onClick={onOpenSettings}>
             {t("shell.hero.openSettings")}
           </button>
+          {localAction}
         </div>
       ) : null}
       <h1>{t("shell.hero.heading")}</h1>

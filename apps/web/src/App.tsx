@@ -7,6 +7,7 @@ import {
   DetachedWidgetSurface,
   type DetachedBridge,
   GatewayClient,
+  LocalPhotoTray,
   ORB_DRAW_SIZE,
   ORB_RADIUS,
   Orb,
@@ -16,6 +17,7 @@ import {
   sessionFromBridge,
   systemPrefersLight,
   useLocale,
+  useLocalPhotos,
   useOrbProfile,
 } from "@clarkcant/conversation-client";
 
@@ -92,6 +94,7 @@ export function App(): ReactElement {
   const [token, setToken] = useState(readToken);
   const baseUrl = readGateway();
   const { t } = useLocale();
+  const photos = useLocalPhotos();
 
   useEffect(() => {
     let cancelled = false;
@@ -137,11 +140,19 @@ export function App(): ReactElement {
 
   /** The surface the orb reads the pointer against, so its glow reacts here as it does once the app is open. */
   const shellRef = useRef<HTMLDivElement>(null);
+  const welcomeOrb = useRef<HTMLDivElement>(null);
+  const [welcomeSize, setWelcomeSize] = useState(0);
 
-  /** The space the first run reserves for the orb. The orb measures itself from this rather than from the screen. */
-  const heroOrbRef = useRef<HTMLDivElement>(null);
-  /** Where the orb is drawn, once that space has been measured. */
-  const [orbPlacement, setOrbPlacement] = useState<{ x: number; y: number; scale: number } | undefined>(undefined);
+  // The shell can resize while this surface is hidden behind the compact Orb.
+  // Mount at its visible size so a restore cannot leave a one-pixel drawing buffer.
+  useLayoutEffect(() => {
+    const anchor = welcomeOrb.current;
+    if (!anchor) return;
+    const observer = new ResizeObserver(() => setWelcomeSize(anchor.clientWidth));
+    observer.observe(anchor);
+    return () => observer.disconnect();
+  }, [onboarded]);
+
   /**
    * Which mounting of the conversation is on screen.
    *
@@ -150,45 +161,6 @@ export function App(): ReactElement {
    * under it. It is the same thing a reload does, without the reload.
    */
   const [conversationKey, setConversationKey] = useState(0);
-
-
-  /*
-   * The orb is placed against the space reserved for it, not against the screen.
-   *
-   * This is the app's own arrangement, and the difference matters: a canvas is drawn at 960 across and shrinking it
-   * with a transform does not shrink the box it occupies, so the only way to have an orb of a chosen size in a layout
-   * is to reserve that size and scale the drawing into it. Placed at the centre of the screen at full size first, the
-   * ball covered the name and the button - which is what a person means by "the orb is over the interface".
-   *
-   * Measured over a bounded settle window rather than once, because the heading arrives with its webfont and moves
-   * everything below it; a single measurement describes a page that no longer exists.
-   */
-  useLayoutEffect(() => {
-    if (onboarded) return;
-    const measure = (): void => {
-      const shellBox = shellRef.current?.getBoundingClientRect();
-      const anchor = heroOrbRef.current?.getBoundingClientRect();
-      if (shellBox === undefined || anchor === undefined) return;
-      setOrbPlacement({
-        x: anchor.left + anchor.width / 2 - shellBox.left,
-        y: anchor.top + anchor.height / 2 - shellBox.top,
-        scale: anchor.width / ORB_DRAW_SIZE,
-      });
-    };
-    measure();
-    const timers = [0, 50, 150, 400, 900].map((ms) => setTimeout(measure, ms));
-    window.addEventListener("resize", measure);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : undefined;
-    if (observer !== undefined && heroOrbRef.current?.parentElement != null) {
-      observer.observe(heroOrbRef.current.parentElement);
-    }
-    void document.fonts?.ready.then(() => measure());
-    return () => {
-      for (const timer of timers) clearTimeout(timer);
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, [onboarded]);
 
   /*
    * Read regardless of whether the first run is over.
@@ -218,7 +190,7 @@ export function App(): ReactElement {
   /*
    * What somebody sees the first time.
    *
-   * The product's name, one sentence about what it is, and one button. Everything else this interface needs — a
+   * The welcome screen offers setup and a private local edit. Everything else this interface needs — a
    * provider, a model, a key — is asked for when it is needed and with the reason in front of the person, rather
    * than as a form in front of a thing they have not used yet.
    *
@@ -235,51 +207,35 @@ export function App(): ReactElement {
     };
 
     return (
-      <div className="cc-shell" data-view="hero" data-onboarding="true" ref={shellRef}>
+      <div className="cc-shell" data-view="hero" data-onboarding="true" ref={shellRef} {...photos.zone}>
+        {photos.editor}
         {/* A frameless desktop window can only be dragged by this strip; it renders nothing in a browser. */}
-        <DesktopChrome />
+        <DesktopChrome recovery={photos.recovery} />
         <DotGrid />
-        {/*
-          The same orb the app opens with, drawn before anything is chosen. The first screen is where somebody decides
-          whether this thing is worth their afternoon, and it was the one place the product's own face was missing.
-        */}
-        {orbPlacement === undefined ? null : (
-          <div className="cc-orb-stage">
-            <div
-              className="cc-stage-orb"
-              data-docked="false"
-              style={{
-                left: `${orbPlacement.x}px`,
-                top: `${orbPlacement.y}px`,
-                transform: `translate(-50%, -50%) scale(${orbPlacement.scale})`,
-              }}
-            >
-              <Orb
-                size={ORB_DRAW_SIZE}
-                radius={ORB_RADIUS}
-                className="cc-empty-orb"
-                label="ClarkCant"
-                // Drawn at a lower ratio than the small orbs: the canvas is 960 across, and at two device pixels per CSS
-                // pixel that is nearly four million fragments a frame for a soft glow nobody can see the difference in.
-                maxPixelRatio={1.25}
-                pointerTarget={shellRef}
-                {...(orbProfile === undefined ? {} : { profile: orbProfile })}
-              />
-            </div>
-          </div>
-        )}
         <div className="cc-body">
           <div className="cc-scroll">
             <div className="cc-empty">
-              {/* Reserves the space the orb is drawn into, exactly as the app's own hero does. It paints nothing. */}
-              <div className="cc-hero-orb" ref={heroOrbRef} aria-hidden="true" />
+              {/* The welcome Orb stays in the flow when drafts change the height or the person scrolls. */}
+              <div className="cc-hero-orb" ref={welcomeOrb}>
+                {welcomeSize > 0 && (
+                  <Orb
+                    size={ORB_DRAW_SIZE}
+                    layoutScale={welcomeSize / ORB_DRAW_SIZE}
+                    radius={ORB_RADIUS}
+                    className="cc-empty-orb"
+                    label="ClarkCant"
+                    maxPixelRatio={1.25}
+                    pointerTarget={shellRef}
+                    {...(orbProfile === undefined ? {} : { profile: orbProfile })}
+                  />
+                )}
+              </div>
               <h1>ClarkCant</h1>
               <p>{t("shell.onboarding.tagline")}</p>
-              <div className="cc-chip-row">
-                <button type="button" className="cc-chip" data-onboarding-start="true" onClick={start}>
-                  {t("shell.onboarding.start")}
-                </button>
-              </div>
+              <button type="button" className="cc-chip" data-onboarding-start="true" onClick={start}>
+                {t("shell.onboarding.start")}
+              </button>
+              <LocalPhotoTray photos={photos} />
             </div>
           </div>
         </div>
@@ -292,8 +248,9 @@ export function App(): ReactElement {
       // The same shape the start screen uses, so the two screens centre their content the same way:
       // `data-view="hero"` is what tells the layout to centre the group rather than stack it from the
       // top, and `.cc-body` is the region that does the centring.
-      <div className="cc-shell" data-view="hero">
-        <DesktopChrome />
+      <div className="cc-shell" data-view="hero" {...photos.zone}>
+        {photos.editor}
+        <DesktopChrome recovery={photos.recovery} />
         <DotGrid />
         <header className="cc-header">
           <div className="cc-brand">
@@ -313,6 +270,7 @@ export function App(): ReactElement {
                 {t("shell.onboarding.notConnectedBody")}{" "}
                 <code>{t("shell.onboarding.notConnectedExample")}</code>. {t("shell.onboarding.notConnectedTokenNote")}
               </p>
+              <LocalPhotoTray photos={photos} />
             </div>
           </div>
         </div>
@@ -328,6 +286,7 @@ export function App(): ReactElement {
     <Conversation
       key={conversationKey}
       client={client}
+      localPhotos={photos}
       // Spread rather than passing undefined: with exactOptionalPropertyTypes an optional
       // prop may be absent, but may not be explicitly undefined.
       {...(existing === undefined ? {} : { conversationId: existing })}

@@ -115,8 +115,13 @@ export function useDesktopWindow() {
   };
 }
 
+interface RecoveryNotice {
+  message: string;
+  dismiss(): void;
+}
+
 /** The standalone strip used before the conversation mounts, including during onboarding. */
-export function DesktopChrome(): ReactElement {
+export function DesktopChrome({ recovery }: { recovery?: RecoveryNotice | undefined } = {}): ReactElement {
   const windowState = useDesktopWindow();
   const shrink = useRef<HTMLButtonElement>(null);
   const wasCollapsed = useRef(false);
@@ -124,21 +129,26 @@ export function DesktopChrome(): ReactElement {
     if (wasCollapsed.current && !windowState.collapsed) shrink.current?.focus();
     wasCollapsed.current = windowState.collapsed;
   }, [windowState.collapsed]);
-  return <DesktopControls windowState={windowState} shrinkRef={shrink} />;
+  return <DesktopControls windowState={windowState} shrinkRef={shrink} recovery={recovery} />;
 }
 
-export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef, settingsButton, notice }: {
+export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef, settingsButton, notice, recovery }: {
   shrinkRef?: React.Ref<HTMLButtonElement>;
   windowState: ReturnType<typeof useDesktopWindow>;
   orbProfile?: ResolvedOrbProfile | undefined;
   voiceOpen?: boolean;
   settingsButton?: ReactElement;
   notice?: string | undefined;
+  recovery?: RecoveryNotice | undefined;
 }): ReactElement | null {
   const t = useT();
   const { desktop, controls, closable, mode, pinned, pinnable, fullScreen, collapsed, problem, ask, minimize, toggleFullScreen, close } = windowState;
+  useEffect(() => {
+    if (!collapsed) recovery?.dismiss();
+  }, [collapsed, recovery]);
   if (!desktop) return null;
   if (collapsed) {
+    const alert = recovery?.message ?? problem ?? notice;
     // The voice overlay has its own restore button and local controls for the running session.
     return (
       <div className="cc-desktop-collapsed" data-desktop-mode={mode}>
@@ -153,7 +163,7 @@ export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef,
           </button>
         )}
         {!voiceOpen && mode === "orb" && settingsButton}
-        {(problem ?? notice) && <span role="alert">{problem ?? notice}</span>}
+        {alert && <span role="alert" data-recovery={recovery ? true : undefined}>{alert}</span>}
       </div>
     );
   }

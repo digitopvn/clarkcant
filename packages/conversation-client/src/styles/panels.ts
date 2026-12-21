@@ -844,6 +844,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
     -webkit-app-region: no-drag; position: fixed; inset: 0 0 auto; z-index: 67; max-height: 45vh; overflow: auto;
     background: var(--cc-canvas); color: var(--cc-warning); font-size: 11px; line-height: 1.1; overflow-wrap: anywhere;
   }
+  .cc-desktop-collapsed[data-desktop-mode="orb"] [data-recovery] {
+    padding: 4px; text-align: center; color: var(--cc-text); font-size: 12px; line-height: 14px;
+  }
   /* The native bar can be as small as 68 × 56. The full voice view remains mounted for restore. */
   .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice {
     width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; justify-content: center; background: var(--cc-canvas);
