@@ -20,6 +20,23 @@ describe("spoken website destinations", () => {
     }
   });
 
+  it("binds bare service names only to their own homepage even on the original turn", async () => {
+    expect(websiteDestination("Mở Google lên đi.")).toBe("Google");
+    expect(websiteDestination("Open GitHub.")).toBe("GitHub");
+    expect(websiteDestination("Mở Google Drive lên đi.")).toBeUndefined();
+    expect(websiteDestination("Đúng rồi đó.")).toBeUndefined();
+    expect(websiteDestination("Mở Google rồi chạy test.")).toBeUndefined();
+    for (const url of ["https://google.net", "https://www.google.com.uk", "https://www.google.com/search"]) {
+      const request = new VoiceWebsiteRequest("Mở Google lên đi.", "Google");
+      expect(await request.current().beforeTool("start_browser_task", { urls: [url] })).toBe(false);
+    }
+    const request = new VoiceWebsiteRequest("Mở Google lên đi.", "Google");
+    request.hold(() => undefined);
+    expect(request.replace("Facebook", false)).toBe(true);
+    expect(request.current().websiteTarget).toBe("Facebook");
+    expect(await request.current().beforeTool("run_command", { command: 'start "" "https://www.facebook.com/"' })).toBe(true);
+  });
+
   it("rejects every superseded attempt before dispatch and cannot switch after dispatch", async () => {
     const request = new VoiceWebsiteRequest("Visit a.example", "a.example");
     for (const name of ["b.example", "c.example"]) {

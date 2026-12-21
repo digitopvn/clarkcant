@@ -161,8 +161,9 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
     name: "start_browser_task",
     label: "Làm việc trên trình duyệt",
     description:
-      "Start a background task that uses this node's managed browser to do what the person asked on a website: open " +
-      "pages, fill in forms, press buttons, submit. Use it when the person asks for something to be done on a site " +
+      "Start a background task in this node's temporary managed browser to fill in forms, press buttons or submit. " +
+      "It cannot leave a tab open for the person. Never use it just to open a website in the default browser. " +
+      "Use it when the person asks for something to be done on a site " +
       "they name. Pass the person's request as `goal`, and in `urls` the web addresses the task starts from; every " +
       "site must be one the person named in this conversation. The task runs in the background and reports in this " +
       "conversation. If a submission's outcome is unknown, the person is asked in the inbox; never tell them it " +
@@ -182,7 +183,7 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
       },
       required: ["goal", "urls"],
     },
-    promptSnippet: "start_browser_task — do something on a website the person named, in a managed browser, as a background task",
+    promptSnippet: "start_browser_task — automate work on a named site in a temporary managed browser. It cannot open a visible tab for the person.",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       const dispatcher = deps.dispatcher();
       if (dispatcher === undefined) {

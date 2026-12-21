@@ -366,6 +366,8 @@ export interface VoiceGatewayOptions {
   createReader?: (voiceName?: string) => VoiceProviderAdapter;
   /** Opt in to overlap an empty reader handshake with provisional words. */
   prepareReply?: boolean;
+  /** Speak receipt of each request before waiting for an agent. Local controls answer directly. */
+  acknowledgeRequests?: boolean;
   /**
    * A dedicated recognizer for what the person says.
    *
@@ -595,6 +597,12 @@ type ConversationCue = "attention" | "pause" | "echo";
 const cueWords = (text: string) => text.normalize().trim().replace(/\s+/gu, " ")
   .replace(/[.!?…。]+$/u, "").trimEnd().replace("’", "'").toLowerCase();
 
+// Receipts never assert that a tool ran, or repeat arbitrary words from a transcript.
+const RECEIPTS = {
+  vi: ["Được, chờ mình chút!", "Rõ, để mình xem nhé.", "Được rồi, để mình xem nào."],
+  en: ["Sure, one moment.", "Got it, let me check.", "Okay, give me a moment."],
+} as const;
+
 /** Match only whole, settled words before vocabulary correction. A request after the greeting still needs its own route. */
 function conversationCue(text: string, echo: string | undefined): ConversationCue | undefined {
   const words = cueWords(text);
@@ -783,11 +791,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type WidgetPress = { action: VoiceWidgetAction; target: WidgetTarget };
     const stillFocused = (target: WidgetTarget | undefined) => isDeepStrictEqual(target, focusedTarget());
     type AnswerTarget = { commandLimit: { forbidden: boolean }; current: () => boolean };
-    type Navigation = { request: VoiceWebsiteRequest; turnId: VoiceProgress["turnId"]; current: () => boolean };
+    type Navigation = {
+      request: VoiceWebsiteRequest;
+      turnId?: VoiceProgress["turnId"];
+      current: () => boolean;
+      corrections: Array<{ text: string; at: Instant }>;
+    };
     let navigation: Navigation | undefined;
     let navigationAtActivity: Navigation | undefined;
     let acknowledgement: string | undefined;
+    let receiptIndex = 0;
     type Onset = {
+      heard?: true;
+      /** Another speech start interrupted this receipt before Live settled the original words. */
+      interruptedSite?: { offset: number; epoch: number; next?: Onset };
       navigation?: Navigation;
       // null means work existed but could not be bound to one authorized spoken reply.
       answerTarget?: AnswerTarget | null;
@@ -882,12 +899,23 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The original reply can arrive during local speech. Queue it without truncating that
       // authorized stream. A newer request still closes playback to the previous turn.
       if (busy) {
-        if (!followsLocalTurn) speech = undefined;
+        // A quick final result can arrive between the first and last syllables of
+        // this turn's receipt. Let the reader finish it, then read the result once.
+        if (!followsLocalTurn && !requestedAttention) speech = undefined;
         deferred = unread();
       } else requestSpeech(text);
     };
     // Match the spoken words before vocabulary correction. Folding diacritics would turn “đúng” into “dừng”.
     const bareStop = (text: string) => /^(?:stop|dừng(?:\s+lại)?)[.!?…。]*$/iu.test(text.trim().normalize("NFC"));
+    const acknowledge = (onset: Onset, turn: number, receipt?: string) => {
+      if (onset.heard || !currentSession() || muted || onset.epoch !== inputEpoch || turn !== sentence ||
+          onset.fromShadow || onset.ambiguousStart || (providerState !== "listening" && providerState !== "speaking")) return;
+      const replies = RECEIPTS[locale()];
+      acknowledgement = receipt ?? replies[receiptIndex++ % replies.length]!;
+      onset.heard = true;
+      send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
+      speakerFor(turn, onset.epoch)(acknowledgement);
+    };
     const playing = (): boolean => activeSpeech() || performance.now() < queuedUntil;
     const interruptPlayback = (): void => {
       settleSpeech(false);
@@ -899,7 +927,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       interruptedAt = performance.now();
       // The provider can interrupt before activity arrives. Hold the original answer
       // outside playback even if it only finishes while the echo is being transcribed.
-      if (!muted && speech === "playing" && audibleAttention && localTurn === sentence) {
+      if (!muted && speech === "playing" && audibleAttention) {
         heldForEcho = { turn: requestTurn, reply: replyNumber, answer: deferred?.turn === requestTurn ? deferred : undefined };
       }
       interruptPlayback();
@@ -1258,6 +1286,20 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
     };
 
+    const recordCorrections = (pending: Navigation, id: ConversationId) => {
+      // The conductor must append the original message first, even when another
+      // answer keeps this request queued until after the spoken correction.
+      if (!pending.turnId) return;
+      for (const { text, at } of pending.corrections.splice(0)) {
+        const messages = recordVoiceTranscript(options.services.conductor, {
+          conversationId: id, userText: text, assistantText: "", at,
+        });
+        answeredMessages += messages.length;
+        indexMessages(options.services.search, { conversationId: id, messages, at });
+      }
+      pending.current = unchangedConversation(id);
+    };
+
     const unfinished = (): void => {
       if (navigation?.request.held) navigation.request.cancel();
       forgetReview();
@@ -1323,13 +1365,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
         const prior = request.current();
         if (!request.replace(target, en)) return unfinished();
-        const correction = recordVoiceTranscript(options.services.conductor, {
-          conversationId, userText: heard, assistantText: "", at,
-        });
-        answeredMessages += correction.length;
-        indexMessages(options.services.search, { conversationId, messages: correction, at });
-        pending.current = unchangedConversation(conversationId);
-        if (reportsProgress && prior !== request.current()) {
+        pending.corrections.push({ text: heard, at });
+        recordCorrections(pending, conversationId);
+        if (pending.turnId && reportsProgress && prior !== request.current()) {
           const frame = { type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId: pending.turnId } as const;
           if (reportsRevisions) send({ ...frame, event: { type: "revised" } });
           else {
@@ -1337,7 +1375,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             send({ ...frame, event: { type: "begin" } });
           }
         }
-        acknowledgement = en ? `Got it, switching to ${target}.` : `Rõ, để mình đổi sang ${target}.`;
+        acknowledgement = en
+          ? onset.heard ? `Switching to ${target}.` : `Got it, switching to ${target}.`
+          : onset.heard ? `Để mình đổi sang ${target}.` : `Rõ, để mình đổi sang ${target}.`;
         send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
         speakerFor(sentence, onset.epoch)(acknowledgement);
         return;
@@ -1448,6 +1488,28 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const pathId = livePathRetryId;
       livePathRetryId = undefined;
       livePlayback = undefined;
+      const split = onset.interruptedSite;
+      if (split?.next) {
+        // Both fragments belong to the same provider final. Keep the two
+        // speech boundaries, and let only an explicit correction or echo
+        // release the held destination. No provisional text reaches Pi.
+        const original = heard.slice(0, split.offset).trim();
+        const following = heard.slice(split.offset).trim();
+        const next = split.next;
+        const cue = conversationCue(following, next.attentionEcho);
+        const target = websiteCorrection(following);
+        if (!websiteDestination(original) || (!target && cue !== "echo") || next.epoch !== inputEpoch ||
+            next.ambiguousStart || next.focus || next.approval || next.questionId || next.intent || next.widget ||
+            pathId || muted || selection || picks || projectMode || waiting || waitingIntent || waitingWidget) return unfinished();
+        recognitionQueue = recognitionQueue.then(() => {
+          if (!currentSession() || next.epoch !== inputEpoch) return unfinished();
+          const previous = navigation;
+          dispatchSentence(original, at, false, onset);
+          if (!navigation || navigation === previous || !navigation.request.held) return unfinished();
+          dispatchSentence(following, at, false, { ...next, navigation }, undefined, following, cue);
+        }).catch(dispatchFailed);
+        return;
+      }
       if (!playbackOnly && !pathId && queueCue(heard, at, onset)) return;
       const retryId = pathId ?? projectRetryId(heard, onset.project);
       freezePicks();
@@ -2154,6 +2216,27 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const workRun = stopWork ? "spoken-work:" + randomUUID() : undefined;
       const stopRequest = workRun ? beginActionRun({ invocationId: workRun, conversationId: askIn }) : undefined;
       if (workRun && !stopRequest) return;
+      const websiteTarget = !reserved && !reviewIntent && !opening && !widgetTarget && !check && !stopWork &&
+        !correctionId && !independentOfLookup && !forbidden && websiteDestination(text);
+      // The next utterance can arrive before the conductor starts this request.
+      // Install the revision before acknowledging it, not after a busy model drains.
+      const split = onset.interruptedSite;
+      const interrupted = split && (split.next?.epoch ?? split.epoch) === inputEpoch;
+      if (websiteTarget && (!currentSession() || muted || (epoch !== inputEpoch && !interrupted) ||
+          turn !== sentence || onset.fromShadow || onset.ambiguousStart)) return unfinished();
+      const site: Navigation | undefined = websiteTarget ? {
+        request: new VoiceWebsiteRequest(text, websiteTarget), current: unchangedConversation(askIn), corrections: [],
+      } : undefined;
+      if (site) {
+        navigation = site;
+        if (interrupted) {
+          holdNavigation(site);
+          navigationAtActivity = site;
+        }
+      }
+      // A sentence queued behind an earlier request still deserves immediate
+      // feedback. Never wait for Pi, or replay a receipt when the queue drains.
+      if (options.acknowledgeRequests && !stopWork && !bareStop(text)) acknowledge(onset, turn);
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -2210,10 +2293,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           }
           // Accumulate here so the voice surface never needs to merge overlapping updates.
           let draft = "";
-          const websiteTarget = !reserved && !reviewIntent && !opening && !widgetTarget && !check && !stopWork &&
-            !correctionId && !independentOfLookup && !commandLimit.forbidden && currentSession() && !muted &&
-            epoch === inputEpoch && turn === sentence && !onset.fromShadow && !onset.ambiguousStart && websiteDestination(text);
-          const openingSite = websiteTarget ? new VoiceWebsiteRequest(text, websiteTarget) : undefined;
+          const openingSite = site?.request;
+          if (openingSite && (!currentSession() || muted || openingSite.current().signal.aborted)) return;
           const answerInput: Parameters<typeof answer>[0] = {
             conversationId: askIn,
             ...(independentOfLookup ? { independentOfLookup: true as const } : {}),
@@ -2240,11 +2321,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               onProgress: (frame: VoiceProgress) => {
                 if (!currentSession() || frame.conversationId !== askIn) return;
                 if (reportsProgress) send(frame);
-                if (openingSite && frame.event.type === "begin") {
-                  navigation = { request: openingSite, turnId: frame.turnId, current: unchangedConversation(askIn) };
-                  acknowledgement = locale() === "en" ? "Sure, one moment." : "Được, chờ mình chút!";
-                  send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
-                  say(acknowledgement);
+                if (site && frame.event.type === "begin") {
+                  site.turnId = frame.turnId;
+                  recordCorrections(site, askIn);
+                  acknowledge(onset, turn);
                 }
               },
             }),
@@ -2264,16 +2344,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           };
           // Keep the original single await. A chained cleanup promise would let
           // a later final overtake speech selection for the preceding answer.
-          let result: VoiceAnswerResult | undefined;
-          try {
-            result = await answer(answerInput);
-          } finally {
-            if (openingSite && navigation?.request === openingSite) {
-              if (openingSite.held) openingSite.cancel();
-              navigation = undefined;
-              acknowledgement = undefined;
-            }
-          }
+          const result = await answer(answerInput);
           if (reserved !== undefined && !accepted) {
             rejectSelection();
             return;
@@ -2314,6 +2385,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           } else if (reply) say(reply);
         },
       ).finally(() => {
+        if (site && navigation === site) {
+          if (site.request.held) site.request.cancel();
+          navigation = undefined;
+        }
         if (workRun) endActionRun(workRun);
         if (editRun) endActionRun(editRun);
         if (check) checkingSymbol = undefined;
@@ -2788,7 +2863,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (outcome === "interrupted") return interruptPlayback();
             // A failed local reading owns only that connection. The original answer
             // hasn't been read yet. Consume it once, on its own reader, while still current.
-            const original = deferred?.turn === requestTurn && localTurn === sentence &&
+            const original = deferred?.turn === requestTurn && (localTurn === sentence || !!requestedAttention) &&
               dispatchedEpoch === inputEpoch && !muted;
             settleSpeech(outcome === "completed" || original);
             if (outcome === "failed") send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
@@ -2839,6 +2914,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (!liveText.trim() && fragment.text.trim()) {
             livePlayback = playbackAtOnset();
             if (!fragment.isFinal) prepareReply(livePlayback, fragment.text);
+          } else if (livePlayback?.interruptedSite && fragment.text.trim()) {
+            livePlayback.interruptedSite.next ??= playbackAtOnset();
           }
           liveText += fragment.text;
           if (!fragment.isFinal) livePathRetryId ??= pathRetryId(liveText, livePlayback);
@@ -2946,6 +3023,31 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (event.kind === "start") {
             needsSpeechStart = false;
             noteInput("activity");
+            if (!recognizer && livePlayback?.heard && !livePlayback.navigation && websiteDestination(liveText)) {
+              livePlayback.interruptedSite ??= { offset: liveText.trimStart().length, epoch: inputEpoch };
+            }
+            // Some providers deliver the first words and the end marker together.
+            // Overlap just the empty handshake with speech when preparation is enabled.
+            if (options.prepareReply && options.acknowledgeRequests && !muted && !projectMode &&
+                !picks && !selection && !playing()) reader?.prepare();
+          }
+          // Live can report a pause seconds before it finalizes the words. Only
+          // give neutral feedback here. Never submit text, resolve a target or
+          // release a held tool until the normal final transcript arrives.
+          if (event.kind === "end" && options.acknowledgeRequests && options.answer && conversationId &&
+              reader && !reader.busy() && !playing() && !projectMode && !picks && !selection &&
+              !needsSpeechStart && !waiting && !waitingIntent && !waitingWidget) {
+            const split = livePlayback?.interruptedSite;
+            const partial = recognizer ? pendingInterim?.text : split ? liveText.trimStart().slice(split.offset) : liveText;
+            const onset = recognizer ? pendingInterim?.onset : split ? split.next : livePlayback;
+            if (onset && partial?.trim() && !onset.approval && !onset.intent && !onset.widget &&
+                !onset.questionId && !onset.focus && !onset.ambiguousFocus && !onset.project &&
+                !bareStop(partial) && !isWorkStopRequest(partial) && !asksWorkProgress(partial) &&
+                !conversationCue(partial, onset.attentionEcho) && !additiveVoiceInstruction(partial)) {
+              if (split || onset.navigation) {
+                if (websiteCorrection(partial)) acknowledge(onset, sentence, locale() === "en" ? "Got it." : "Rõ rồi.");
+              } else acknowledge(onset, sentence);
+            }
           }
           if (picks && !picks.activity(event)) discardPicks();
         });
