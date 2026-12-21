@@ -19,6 +19,7 @@ import {
   dataClassOfText,
   isTerminal,
   runRecordSchema,
+  runIdSchema,
 } from "@clarkcant/contracts";
 import {
   acquireLease,
@@ -53,6 +54,7 @@ import {
   removeEmptyTaskFolder,
   removeManagedWorktree,
   verifyFreshManagedWorktree,
+  verifyEditCheckout,
   verifyProjectRevision,
   workerCapabilitiesFor,
   type ManagedDiffStatus,
@@ -96,6 +98,7 @@ import { type ConditionalInstructions, taskInstructions } from "./conditional-in
 import { type ContextBundles, type ContextReader, reportContextBundle } from "./context-bundle.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
 import { recordWorkerUsage } from "./worker-usage.ts";
+import { bindWorkerEdit, type RunningEdit } from "./worker-edit.ts";
 import type { WorkView } from "./work-supervisor.ts";
 
 /**
@@ -380,6 +383,8 @@ export interface TaskDispatcher {
   reportPending(taskId: string): boolean;
   /** Running and queued tasks, as the node's work list shows them. */
   work(): WorkView[];
+  /** Live Pi sessions editing a single host-selected file. No history or task restart. */
+  runningEdits?(conversationId: string): readonly RunningEdit[];
   runningCount(): number;
   queuedCount(): number;
   /**
@@ -580,7 +585,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
   const queue: (QueuedRun & { queuedAt: string })[] = [];
-  const liveChildren = new Map<string, { taskId: string; child: ChildProcess }>();
+  const liveChildren = new Map<string, { taskId: string; child: ChildProcess; edit?: RunningEdit }>();
   /** The browser each running browser task was given, so a stop refuses its next action as it ends its worker. */
   const browsers = new Map<string, TaskBrowserBroker>();
   /** Everything a stop ends besides the worker: the commands it asked for, and its browser. */
@@ -780,12 +785,19 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
   async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>, stopped: AbortSignal): Promise<void> {
     const runId = deps.conductor.newId("run");
+    // A selected-file worker has no shell, creates a fresh task-owned checkout and can
+    // write only there. Fence that checkout independently. Shared writers still take
+    // the exclusive capability lease. A damaged selection is refused below.
+    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+    const isolated = edit && job.capabilityRef === CONTROLLED_CODE_TASK.ref &&
+      job.executionNodeId === deps.conductor.nodeId && readyForSymbolEdit(deps, task);
     const lease = acquireLease(
       { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       {
         resourceNodeId: job.executionNodeId,
-        resourceId: job.capabilityRef,
-        resourceKind: "capability",
+        resourceId: isolated ? `worktree:${job.taskId}` : job.capabilityRef,
+        resourceKind: isolated ? "worktree" : "capability",
+        ...(isolated && { holderRunId: runIdSchema.parse(runId) }),
         holderTaskId: job.taskId as TaskId,
         ttlMs: leaseTtlMs,
       },
@@ -817,7 +829,6 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
     // A damaged binding (including a missing or null origin) cannot fall through to the ordinary
     // interactive path, whose worker can have all project roots, conversation context and commands.
-    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
     const symbolTask = isSymbolEditTask(task);
     const editLocale = () => {
       try {
@@ -834,8 +845,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         ? "Chưa xác nhận được bản sửa. Hãy kiểm tra tệp đã chọn, phiên bản dự án, mô hình và quyền truy cập."
         : "No edit was confirmed. Check the selected file, project revision, model and permissions." };
     };
-    if (symbolTask && (!edit || job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
-        !readyForSymbolEdit(deps, task))) {
+    if (symbolTask && !isolated) {
       freeLease();
       await refuse(job, editRefusal());
       return;
@@ -1419,7 +1429,23 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             }),
         ...(context === undefined ? {} : { onContext: async (raw: unknown) => context.answer(raw) }),
         onChild: (child) => {
-          liveChildren.set(runId, { taskId: job.taskId, child });
+          const handle = edit && pin && launch && child.connected ? bindWorkerEdit(
+            deps.conductor, child, {
+              version: 1, runId, taskId: job.taskId, taskRevision: task.revision, leaseEpoch: lease.lease.epoch,
+            }, task.conversationId, edit.path, async () => {
+              const signal = AbortSignal.any([stopped, AbortSignal.timeout(5_000)]);
+              await verifyProjectRevision({ ...pin, signal });
+              await verifyEditCheckout(worktrees[0]!, edit.path, signal);
+            },
+            (text) => !closing && !wallClockExceeded && !stopping.has(job.taskId) &&
+              liveChildren.get(runId)?.child === child && stillAuthorized() &&
+              !!oneRow(deps.conductor.db, `SELECT 1 FROM leases l JOIN leases_epochs e
+                ON e.resource_node_id = l.resource_node_id AND e.resource_id = l.resource_id AND e.current_epoch = l.epoch
+                WHERE l.lease_id = ? AND l.holder_run_id = ? AND l.holder_task_id = ? AND l.epoch = ?
+                AND l.released_at IS NULL AND l.expires_at > ?`, leaseId, runId, job.taskId, lease.lease.epoch, at()) &&
+              enforceSendBoundary({ path: "steer", model: launch.model, allowed: allowedFor(launch), texts: [text] }).ok,
+          ) : undefined;
+          liveChildren.set(runId, { taskId: job.taskId, child, ...(handle && { edit: handle }) });
           // Written once the worker exists, so the trail never says a worker started that never did.
           if (launch !== undefined) recordModelRun(job, runId, launch);
           // A stop, or a wall-clock budget, that ran out while the run was being prepared ends the worker as soon as it
@@ -1771,6 +1797,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     },
     reportPending(taskId) {
       return (active.has(taskId) && !reported.has(taskId)) || queue.some((job) => job.taskId === taskId);
+    },
+    runningEdits(conversationId) {
+      return [...liveChildren.values()].flatMap(({ edit }) =>
+        !closing && edit?.conversationId === conversationId && !stopping.has(edit.taskId) && edit.ready() ? [edit] : []);
     },
     work() {
       const view = (taskId: string, state: "running" | "queued", startedAt: string, position?: number): WorkView => {

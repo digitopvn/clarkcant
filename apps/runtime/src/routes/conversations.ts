@@ -132,6 +132,7 @@ import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
+import { editAdditionTurn } from "../edit-addition.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
@@ -1205,7 +1206,7 @@ async function readSentMessage(
       kind: "message";
       attachmentRefs: AttachmentRef[];
       symbolEdit?: { selectionId?: string };
-      alias?: UserMessageInput["resolveAccepted"];
+      resolve?: UserMessageInput["resolveAccepted"];
       correcting?: boolean;
       checkCorrection?: (blocks: ReferenceBlock[]) => string | undefined;
     }
@@ -1233,7 +1234,10 @@ async function readSentMessage(
   }
 
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
-  if (alias) return { kind: "message", attachmentRefs: attachments.refs, ...alias };
+  if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
+    ...(alias.checkCorrection && { checkCorrection: alias.checkCorrection }) };
+  const addition = editAdditionTurn(services, principal.principalId, conversationId, text);
+  if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
   const asked = typedAppIntent(services, conversationId, text, at);
@@ -1408,7 +1412,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const references = await resolveComposerReferences(services, { value: parsed.value.references });
     if (!references.ok) return fail(400, "REFERENCE_NOT_AVAILABLE", references.message);
 
-    const hostTurn = sent.alias ? { resolveAccepted: sent.alias } : {
+    const hostTurn = sent.resolve ? { resolveAccepted: sent.resolve } : {
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
         ? websiteCaptureTurn(services, principal.principalId, text) : {}),
       ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
@@ -1647,7 +1651,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
-              ...(sent.alias ? { resolveAccepted: sent.alias } : {
+              ...(sent.resolve ? { resolveAccepted: sent.resolve } : {
                 ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
                   ? websiteCaptureTurn(services, principal.principalId, text) : {}),
                 ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),

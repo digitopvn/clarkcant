@@ -148,6 +148,7 @@ export {
   removeEmptyTaskFolder,
   removeManagedWorktree,
   verifyFreshManagedWorktree,
+  verifyEditCheckout,
   type FoundWorktree,
   type ManagedWorktree,
   type ManagedWorktreeOutcome,

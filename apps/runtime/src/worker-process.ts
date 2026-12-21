@@ -198,7 +198,8 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
   const briefPath = join(directory, "brief.json");
 
   try {
-    const channel = options.onCommand !== undefined || options.onBrowser !== undefined || options.onContext !== undefined;
+    const channel = options.onCommand !== undefined || options.onBrowser !== undefined || options.onContext !== undefined ||
+      (options.adapter === "real" && options.brief.writableFile !== undefined);
     // The worker is told which kinds this host answers, so it offers only the tools that can work.
     const hostChannels = [
       ...(options.onCommand === undefined ? [] : (["command"] as const)),

@@ -42,6 +42,8 @@ import type {
 } from "@clarkcant/pi-adapter";
 import { z } from "zod";
 import { writableFileSchema } from "./pinned-file.ts";
+import { driveSelectedEdit } from "./edit-steering.ts";
+export { editInstruction, editSignalSchema, sameEdit, type EditBinding, type EditKind } from "./edit-steering.ts";
 import {
   CAPABILITY_PROJECT_CODE_CHANGE,
   CAPABILITY_PROJECT_READ,
@@ -170,6 +172,8 @@ export interface WorkerDeps {
    * a retry policy can be added later without touching the budget logic.
    */
   drive?: (sessionId: string, goal: string) => Promise<void>;
+  /** The parent opened the private addition channel for this selected-file worker. */
+  editChannel?: boolean;
   onEvent?: (event: WorkerEvent) => void;
   /**
    * Text that must never reach the run record, such as the provider key this worker was handed.
@@ -463,9 +467,10 @@ export async function runWorker(
   });
 
   // The goal first, then the project's guidance for it (`prompt`, above), so the request is what the run reads first.
-  const drive = deps.drive ?? ((id: string, goal: string) => deps.adapter.prompt(id, goal));
-
   let stopReason: WorkerStopReason = "settled";
+  const drive = deps.drive ?? ((id: string, goal: string) => deps.editChannel && envelope.writableFile
+    ? driveSelectedEdit(envelope, deps.adapter, id, goal, () => budgetStop !== undefined || stopReason !== "settled")
+    : deps.adapter.prompt(id, goal));
   try {
     const budgetMs = envelope.maxWallClockMs;
     if (budgetMs === undefined) {
