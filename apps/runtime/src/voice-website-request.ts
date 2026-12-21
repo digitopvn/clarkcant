@@ -29,10 +29,22 @@ export function knownHomepage(target: string): string | undefined {
   return homepages.get(target.toLowerCase());
 }
 
+// Spoken Vietnamese can omit “mở”. Require a direction as well as the
+// website noun in that case. A topic or an unfamiliar name is not a launch.
+function shortHomepage(text: string): string | undefined {
+  const shorthand = /^(?:website|web|trang web),? (\S+) (?:lên(?: đi| nhé| nha)?|đi|(?:giúp|giùm|cho) (?:mình|tôi)(?: nhé| nha)?)$/iu.exec(text);
+  const directed = /^(?:vào|truy cập|mở (?:giúp|giùm|cho) (?:mình|tôi)) (?:(?:trang web|website|web) )?(.+)$/iu.exec(text);
+  const name = shorthand?.[1] ?? (directed && destination(directed[1]!));
+  return name && knownHomepage(name) ? name : undefined;
+}
+
 export function websiteDestination(raw: string): string | undefined {
-  const match = /^(?:(?:hãy |giúp mình )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(words(raw));
+  const text = words(raw);
+  const match = /^(?:(?:hãy |giúp mình )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(text);
   if (match) return destination(match[1]!);
-  const plain = /^(?:mở|(?:please )?(?:open|visit)) (.+)$/iu.exec(words(raw))?.[1];
+  const short = shortHomepage(text);
+  if (short) return short;
+  const plain = /^(?:mở|(?:please )?(?:open|visit)) (.+)$/iu.exec(text)?.[1];
   if (!plain) return;
   const name = destination(plain);
   return name && (name.includes(".") || / website$/iu.test(plain) || knownHomepage(name)) ? name : undefined;

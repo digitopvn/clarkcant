@@ -2,6 +2,28 @@ import { describe, expect, it } from "vitest";
 import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "../src/voice-website-request.ts";
 
 describe("spoken website destinations", () => {
+  it.each([
+    ["website Google đi", "Google"],
+    ["Clark ơi, web YouTube lên đi!", "YouTube"],
+    ["Trang web GitHub giúp mình nhé.", "GitHub"],
+    ["Website, Facebook đi.", "Facebook"],
+    ["Vào Google đi.", "Google"],
+    ["Truy cập trang web Wikipedia nhé.", "Wikipedia"],
+    ["Mở giúp mình website GitLab.", "GitLab"],
+  ])("understands a short direction to a known homepage: %s", (text, target) => {
+    expect(websiteDestination(text)).toBe(target);
+  });
+
+  it("does not infer a launch from a mention, question, negation or ambiguous target", () => {
+    for (const text of [
+      "website Google", "Google đi", "website Google đi?", "Website Google là gì?",
+      "Đừng vào Google đi", "website Google không mở được", "website Google và Facebook đi",
+      "website Google Drive đi", "website Google đi rồi thêm test", "website Google đi, à không, Facebook đi",
+      "website google.example đi", "website Google.com.evil.example đi", "website lạ đi",
+      "website Google & start calc đi", "Vào thư mục Google đi", "Mở giúp mình thư mục GitHub.",
+    ]) expect(websiteDestination(text), text).toBeUndefined();
+  });
+
   it("preserves exact destination names and distinguishes corrections from new work", () => {
     expect(websiteDestination("Clark ơi, mở trang web NodeLink lên nhé.")).toBe("NodeLink");
     expect(websiteDestination("visit docs.example.org.")).toBe("docs.example.org");
