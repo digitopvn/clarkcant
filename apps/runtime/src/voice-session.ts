@@ -1336,7 +1336,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         speakerFor(sentence, onset.epoch)(acknowledgement);
         return;
       }
-      pending?.request.resume();
+      // A new speech start may already be holding this same request while the
+      // recognizer finishes the preceding sentence. Only the latest input can release it.
+      if (onset.epoch === inputEpoch) pending?.request.resume();
       // Local turns can't consume a card, a selection receipt or an image correction.
       // Keep the original expiry and revalidate the files when the correction itself arrives.
       const progress = !cue && !playbackOnly && !projectMode && !selection && !pickContextCurrent &&

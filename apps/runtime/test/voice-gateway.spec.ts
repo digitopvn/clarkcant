@@ -502,6 +502,36 @@ describe("one spoken turn with selected files", () => {
     await client.closed;
   });
 
+  it("does not release a later correction when an earlier progress question settles", async () => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { release } = delayReply();
+    const answer = gatewayOptions.answer!;
+    let current: Parameters<typeof answer>[0]["voiceRevision"];
+    gatewayOptions.answer = (input) => {
+      current = input.voiceRevision;
+      return answer(input);
+    };
+    try {
+      sayFor(adapter, "Open the website Atlas.");
+      await expect.poll(() => adapter.spoken).toEqual(["Sure, one moment."]);
+      const prior = current!();
+      sayFor(adapter, "How is the work going?");
+      const proposed = prior.beforeTool("run_command", { command: "open https://atlas.com" });
+      adapter.activity({ kind: "start", sample: 16_000 });
+      await expect.poll(() => client.received.some((item) => !item.binary &&
+        item.control["role"] === "user" && item.control["text"] === "How is the work going?")).toBe(true);
+      sayFor(adapter, "Actually, Northwind instead.");
+      expect(await proposed).toBe(false);
+      expect(prior.signal.aborted).toBe(true);
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Got it, switching to Northwind.");
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   describe("checking or cancelling live work", () => {
     let previous: ReturnType<typeof nodeWork>;
     let finishReport: () => Promise<void>;
