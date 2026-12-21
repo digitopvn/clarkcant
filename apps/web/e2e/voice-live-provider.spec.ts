@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { appIntentDecisionSchema, hostControlReportSchema } from "@clarkcant/contracts";
+import { appIntentDecisionSchema, hostControlReportSchema, voiceProgressSchema } from "@clarkcant/contracts";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import { matchAppIntent, normaliseIntentText } from "../../../packages/core/src/app-intents.ts";
@@ -328,6 +328,20 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
   let transcribed = false;
   let recognizedRequest = false;
   let controlId: string | undefined;
+  let toolStarted = false;
+  let toolFinished = false;
+  let progressEnded = false;
+  let technicalCaption = false;
+  const sawLiveTool = page.evaluate(() => new Promise<boolean>((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('[data-live="true"] [data-tool-name="control_app"]')) {
+        observer.disconnect();
+        resolve(true);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => { observer.disconnect(); resolve(false); }, 70_000);
+  }));
   let answerFailed = false;
   let replied = false;
   page.on("websocket", (socket) => {
@@ -340,7 +354,16 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
       if (typeof payload !== "string" || !captured) return;
       const frame = JSON.parse(payload) as Record<string, unknown>;
       if (frame.type === "error" && frame.code === "VOICE_ANSWER_FAILED") answerFailed = true;
-      if (frame.type === "transcript" && frame.role === "assistant" && frame.final === true) replied = true;
+      if (frame.type === "voice-progress") {
+        const event = voiceProgressSchema.parse(frame).event;
+        if (event.type === "tool-start" && event.name === "control_app" && !replied) toolStarted = true;
+        if (event.type === "tool-end" && toolStarted && !replied) toolFinished = true;
+        if (event.type === "end" && event.messageId && toolFinished && !replied) progressEnded = true;
+      }
+      if (frame.type === "transcript" && frame.role === "assistant" && frame.final === true) {
+        replied = true;
+        technicalCaption ||= /Trả lời bằng model|Answered by a model|Lệnh thoát với mã|The command exited with code/i.test(String(frame.text));
+      }
       if (frame.type === "transcript" && frame.role === "user" && typeof frame.text === "string" && frame.text.trim()) {
         // A real recognizer must emit an in-progress line before the completed request.
         if (frame.final === false) transcribed = true;
@@ -375,11 +398,16 @@ test("microphone audio reaches Gemini Live, control_app and the AI settings tab"
 
   timing?.opening();
   await openVoice(page);
+  await page.locator('[data-voice-minimize="true"]').click();
+  await expect(page.locator('[data-voice-collapsed="true"]')).toBeVisible();
   await expect.poll(() => ({ captured, transcribed, recognizedRequest }), { timeout: 25_000 })
     .toEqual({ captured: true, transcribed: true, recognizedRequest: true });
   await expect.poll(() => ({ agentDecision: Boolean(controlId), done, answerFailed, replied }), { timeout: 35_000 })
     .toEqual({ agentDecision: true, done: true, answerFailed: false, replied: true });
   await expect.poll(() => page.locator('#cc-tab-ai[aria-selected="true"]').isVisible()).toBe(true);
+  expect({ liveTool: await sawLiveTool, toolStarted, toolFinished, progressEnded, technicalCaption })
+    .toEqual({ liveTool: true, toolStarted: true, toolFinished: true, progressEnded: true, technicalCaption: false });
+  await expect(page.locator('[data-live="true"]')).toHaveCount(0);
   await timing?.waitForAudio();
   timing?.report(recognizedAt, { controlDecision: decisionAt, acceptedPageReport: acceptedAt });
   console.log(`Final transcript to accepted page report: ${Math.round(acceptedAt - recognizedAt)} ms`);

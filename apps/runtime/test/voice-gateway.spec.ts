@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
-  type VoiceState, type VoiceTranscriptFragment, type WebsiteReview,
+  type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, voiceProgressSchema,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval } from "@clarkcant/core";
 import {
@@ -375,6 +375,36 @@ describe("one spoken turn with selected files", () => {
     });
   }
 
+  it("binds opted-in progress to the accepted sentence and ends it at the stored answer", async () => {
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, progressVersion: 1 });
+    expect(await client.control("ready")).toMatchObject({ control: { progressVersion: 1 } });
+    const frames = () => client.received.flatMap((message) =>
+      !message.binary && message.control["type"] === "voice-progress" ? [voiceProgressSchema.parse(message.control)] : []);
+    const { release } = delayReply();
+    try {
+      sayFor(adapter, "Review the project.");
+      await client.control("voice-progress");
+      const stored = messagesSince(services.runtime.db, CONVERSATION, 0);
+      expect(stored.map((message) => message.role)).toEqual(["user"]);
+      expect(frames()).toMatchObject([{
+        conversationId: CONVERSATION, turnId: stored[0]?.messageId, event: { type: "begin" },
+      }]);
+      expect(adapter.spoken).toHaveLength(0);
+    } finally {
+      release();
+    }
+    await expect.poll(() => frames().at(-1)?.event.type).toBe("end");
+    const [user, assistant] = messagesSince(services.runtime.db, CONVERSATION, 0);
+    expect(assistant?.role).toBe("assistant");
+    expect(frames().at(-1)).toMatchObject({
+      turnId: user?.messageId, event: { type: "end", messageId: assistant?.messageId },
+    });
+    client.ws.close();
+    await client.closed;
+  });
+
   it.each(["request", "question continuation"])(
     "carries the live limit to the model on a spoken %s without storing it", async (kind) => {
       if (kind === "question continuation") {
@@ -404,9 +434,9 @@ describe("one spoken turn with selected files", () => {
       } finally {
         release();
       }
-      // The host appends a provenance notice after the model's reply.
       const first = kind === "request" ? "Understood." : "Đã ghi câu trả lời của bạn.";
-      await expect.poll(() => adapter.spoken.map((reply) => reply.split("\n")[0])).toEqual([first, "Understood."]);
+      await expect.poll(() => adapter.spoken).toEqual([first, "Understood."]);
+      expect(client.received.some((msg) => !msg.binary && msg.control["type"] === "voice-progress")).toBe(false);
       expect(seen[1]?.forbidden).toBe(true);
       expect(JSON.stringify(messagesSince(services.runtime.db, CONVERSATION, 0))).not.toContain("commandLimit");
       expect(client.received.some((msg) => !msg.binary && "commandLimit" in msg.control)).toBe(false);

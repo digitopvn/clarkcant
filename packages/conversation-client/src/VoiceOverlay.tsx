@@ -1,7 +1,7 @@
 import { type ReactElement, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceState } from "@clarkcant/contracts";
+import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceProgress, type VoiceState } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
@@ -9,6 +9,7 @@ import { answerWidgetPerform } from "./frame-performs.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { applyVoiceProgress, type LiveVoiceReply } from "./live-reply.ts";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
@@ -220,14 +221,10 @@ export interface VoiceOverlayProps {
    * be told to read it again.
    */
   onAnswered?: () => void;
-  /**
-   * Called while a spoken turn is still running, so the conversation behind the overlay can show the message
-   * and the answer as they arrive rather than all at once at the end.
-   *
-   * Separate from `onAnswered` because the two have different weights: this one fires per transcript update
-   * and the caller is expected to throttle it, while `onAnswered` fires once and is the end of the turn.
-   */
+  /** A throttled read for legacy transcripts and a follow-up if the immediate read misses the answer. */
   onProgress?: () => void;
+  /** The same live row Chat uses for a typed turn, independent of the spoken transcript. */
+  onLiveReply?: (reply: LiveVoiceReply | undefined) => void;
   /**
    * A decision the node made about a command spoken during this session.
    *
@@ -298,6 +295,7 @@ export function VoiceOverlay({
   onClose,
   onAnswered,
   onProgress,
+  onLiveReply,
   onAppIntent,
   onWidgetActionResult,
   focusedInstanceId,
@@ -429,6 +427,15 @@ export function VoiceOverlay({
     setState("connecting");
     setSoundReady(false);
 
+    // Only this socket can advance its row. A status question or an interruption may
+    // finish a spoken transcript while the original work is still running.
+    let liveReply: LiveVoiceReply | undefined;
+    const clearReply = () => {
+      if (signal.aborted || !liveReply) return;
+      liveReply = undefined;
+      onLiveReply?.(undefined);
+    };
+
     void client
       .openVoiceSession({
         conversationId,
@@ -445,6 +452,18 @@ export function VoiceOverlay({
         }),
         events: {
           onState: setState,
+          ...(onLiveReply && {
+            onProgress: (frame: VoiceProgress) => {
+              if (signal.aborted) return;
+              const next = applyVoiceProgress(liveReply, frame);
+              if (next === liveReply) return;
+              liveReply = next;
+              onLiveReply(next);
+              // The host has stored the user's words at begin and settled the reply at end.
+              if (frame.event.type === "begin" || frame.event.type === "end") onAnswered?.();
+              if (frame.event.type === "end") onProgress?.();
+            },
+          }),
           onWebsiteEditUnavailable: () => setEditUnavailable(true),
           isAttachmentPickPending: () => pickPresses.current.size > 0,
           onPicksFrozen: () => setPicksFrozen(true),
@@ -460,14 +479,8 @@ export function VoiceOverlay({
             // no longer news.
             setAnswerProblem(undefined);
             setUtterances((current) => foldTranscriptUpdate(current, update));
-            //
-            // The conversation is re-read as the turn runs, not only when it ends.
-            //
-            // It used to be read once, at the end, on the reasoning that a stored message is the record and a
-            // delta is not. True, and beside the point: someone who has just spoken sees nothing at all until
-            // the whole turn finishes, which reads as the interface having ignored them. The caller throttles
-            // this, so "as it arrives" costs a handful of reads per turn rather than one per token.
-            onProgress?.();
+            // Older nodes and commands without a progress stream still rely on throttled reads.
+            if (!liveReply || liveReply.messageId) onProgress?.();
             if (update.role === "assistant" && update.final) onAnswered?.();
           },
           onLevel: ({ level: heard }) => {
@@ -494,6 +507,7 @@ export function VoiceOverlay({
           },
           onAudioFrame: (received) => setFrames((current) => ({ ...current, heard: received })),
           onError: (message) => {
+            clearReply();
             setProblem(message);
             setState("failed");
             sessionRef.current = undefined;
@@ -506,6 +520,7 @@ export function VoiceOverlay({
             }
           },
           onEnded: (count) => {
+            clearReply();
             setRecordedMessages(count);
             setState("ended");
             sessionRef.current = undefined;

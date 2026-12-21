@@ -23,12 +23,14 @@ import {
   type RecognizedUtterance,
   type SemanticView,
   type VoiceCapabilities,
+  type VoiceProgress,
   type VoiceState,
   type WebsiteReview,
   type WebsiteShotEdit,
   VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
+  VOICE_PROGRESS_VERSION,
   voiceAttachmentSelectionSchema,
   VOICE_PROJECT_SELECTION_VERSION,
   voiceProjectSelectionSchema,
@@ -101,7 +103,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *
  * Client to node:
  *   `{ type: "auth", token, photoEdit }`        — exclusive one-shot preview, PCM input only after ready
- *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion? }` — must be the first frame, see below; `widgetPerform`
+ *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion?, progressVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
@@ -116,7 +118,8 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  * Node to client:
  *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, willRecord: false }`
  *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion? }`
+ *   `{ type: "voice-progress", version, conversationId, turnId, event }` — opt-in Chat display only, never speech or actions.
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "freeze-website-review", requestId }`
  *   `{ type: "freeze-website-edit", requestId }`
@@ -232,6 +235,7 @@ export interface VoiceGatewayOptions {
      * consumer replaces what it shows instead of having to guess whether two updates overlap.
      */
     onText?: (text: string) => void;
+    onProgress?: (frame: VoiceProgress) => void;
     /**
      * Forwards a `control_app` decision made while answering this utterance, so it reaches the renderer
      * through the same wire frame a deterministic spoken app-command already uses - `{type: "app-intent",
@@ -701,6 +705,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     });
     /** Whether the page said it can hand a `widget-perform` to a mounted frame and report back (the auth frame). */
     let performsWidgets = false;
+    let reportsProgress = false;
     /** The `onWidgetPerform` a turn, a decided approval or a spoken press carries: present only when `performsWidgets`. */
     const frameSink = (): { onWidgetPerform?: VoiceFrameSink } =>
       performsWidgets ? { onWidgetPerform: (request) => send({ type: "widget-perform", request }) } : {};
@@ -2155,6 +2160,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 send({ type: "attachments-used", attachmentIds });
               },
             }),
+            ...(reportsProgress && {
+              onProgress: (frame: VoiceProgress) => {
+                if (currentSession() && frame.conversationId === askIn) send(frame);
+              },
+            }),
             onText: (textSoFar) => {
               draft = textSoFar;
               if (draft.trim() === "") return;
@@ -2485,6 +2495,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const requested = message["conversationId"];
       conversationId = typeof requested === "string" && requested !== "" ? (requested as ConversationId) : undefined;
       performsWidgets = message["widgetPerform"] === WIDGET_PERFORM_VERSION;
+      reportsProgress = message["progressVersion"] === VOICE_PROGRESS_VERSION && conversationId !== undefined && options.answer !== undefined;
       reportsPlayback = message["playbackVersion"] === VOICE_PLAYBACK_VERSION;
 
       if (message["attachmentSelection"] !== undefined) {
@@ -2808,6 +2819,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       gatewayReady = send({
         type: "ready",
         playbackVersion: VOICE_PLAYBACK_VERSION,
+        ...(reportsProgress && { progressVersion: VOICE_PROGRESS_VERSION }),
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
         ...(projectMode ? { projectSelectionVersion: VOICE_PROJECT_SELECTION_VERSION } : {}),

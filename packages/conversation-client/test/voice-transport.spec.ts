@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { websiteReviewSchema } from "@clarkcant/contracts";
+import { VOICE_PROGRESS_VERSION, websiteReviewSchema } from "@clarkcant/contracts";
 
 import { GatewayClient } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
@@ -42,11 +42,12 @@ interface Frame {
  * a stub never sends.
  */
 function harness(attachmentSelectionVersion?: number, {
-  autoEnd = true, playbackVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
+  autoEnd = true, playbackVersion, progressVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
   sampleRate = 16000, autoEchoPicks = true, photoEditVersion, willRecord = false,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
+  progressVersion?: number;
   attachmentPickVersion?: number | undefined;
   websiteReviewVersion?: number | undefined;
   websiteEditVersion?: number | undefined;
@@ -126,7 +127,7 @@ function harness(attachmentSelectionVersion?: number, {
         // made the first version of this harness hang.
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
-            type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion,
+            type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, progressVersion,
             websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion,
           }) });
         });
@@ -1064,6 +1065,60 @@ describe("choosing files while speaking", () => {
     expect(h.sent).toHaveLength(1);
     expect(used).toEqual([files.attachmentIds]);
     await session.end();
+  });
+});
+
+describe("spoken work in Chat", () => {
+  const conversationId = "conv_chat";
+  const progress = {
+    type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId: "msg_request",
+    event: { type: "begin" },
+  };
+
+  it("requires an opted-in conversation and a compatible ready frame", async () => {
+    const onProgress = vi.fn();
+    const old = harness();
+    const session = await open(old, { conversationId }, { onProgress });
+    expect(old.sent[0]).toMatchObject({ progressVersion: VOICE_PROGRESS_VERSION });
+    old.deliver(JSON.stringify(progress));
+    expect(onProgress).not.toHaveBeenCalled();
+    await session.end();
+
+    const unbound = harness(undefined, { progressVersion: VOICE_PROGRESS_VERSION });
+    const other = await open(unbound, {}, { onProgress });
+    expect(unbound.sent[0]).not.toHaveProperty("progressVersion");
+    unbound.deliver(JSON.stringify(progress));
+    expect(onProgress).not.toHaveBeenCalled();
+    await other.end();
+  });
+
+  it("keeps display events separate from transcripts and actions, including during mute and interruption", async () => {
+    const h = harness(undefined, { progressVersion: VOICE_PROGRESS_VERSION, willRecord: true });
+    const onProgress = vi.fn();
+    const onTranscript = vi.fn();
+    const onAppIntent = vi.fn();
+    const onWidgetPerform = vi.fn();
+    const session = await open(h, { conversationId }, { onProgress, onTranscript, onAppIntent, onWidgetPerform });
+    for (const invalid of [
+      { conversationId: "conv_other" }, { version: 2 }, { turnId: "conv_bad" },
+      { event: { type: "host-control", decision: { kind: "none" } } },
+      { event: { type: "widget-perform", request: {} } },
+      { event: { type: "tool-end", toolCallId: "tool", status: "unknown", result: "nothing" } },
+    ]) h.deliver(JSON.stringify({ ...progress, ...invalid }));
+    expect(onProgress).not.toHaveBeenCalled();
+    h.deliver(JSON.stringify(progress));
+    session.setMuted(true);
+    session.setRepliesMuted(true);
+    h.deliver(JSON.stringify({ type: "playback-interrupted" }));
+    const reasoning = { ...progress, event: { type: "reasoning-delta", text: "Checking" } };
+    h.deliver(JSON.stringify(reasoning));
+    expect(onProgress.mock.calls).toEqual([[progress], [reasoning]]);
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onAppIntent).not.toHaveBeenCalled();
+    expect(onWidgetPerform).not.toHaveBeenCalled();
+    await session.end();
+    h.deliver(JSON.stringify(progress));
+    expect(onProgress).toHaveBeenCalledTimes(2);
   });
 });
 

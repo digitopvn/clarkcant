@@ -33,6 +33,8 @@ import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
 import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
 import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
+import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
+import { visibleVoiceReply } from "./live-reply.ts";
 import { JumpToLatest, VirtualTranscript } from "./VirtualTranscript.tsx";
 import { SurfaceViewStoreProvider, createSurfaceViewStore } from "./surface-view-state.tsx";
 import { NoticeUndoRow } from "./NoticeUndoRow.tsx";
@@ -356,6 +358,8 @@ export function Conversation({
   const {
     voiceOpen,
     voiceOpening,
+    voiceReply: spoken,
+    setVoiceReply,
     setVoiceOpen,
     selectedFiles,
     selectedProject,
@@ -380,6 +384,14 @@ export function Conversation({
     refreshTimeline,
     t: localeState.t,
   });
+
+  const voiceReply = visibleVoiceReply(spoken, blocks);
+  // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
+  useEffect(() => {
+    const node = scroller.current;
+    if (node === null || !followsBottomNow()) return;
+    scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
+  }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
 
   const desktop = useDesktopWindow();
   const orbSettings = useRef<HTMLButtonElement>(null);
@@ -591,7 +603,8 @@ export function Conversation({
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.
   const placeholderPhrases = PLACEHOLDER_PHRASE_KEYS.map((key) => localeState.t(key));
   const placeholder = useTypewriterPlaceholder(placeholderPhrases, heroPhase === "shown" && draft === "");
-  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy;
+  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy || voiceReply !== undefined;
+  const newestVoice = voiceReply ? `${voiceReply.turnId}|${voiceReply.segments.length}` : "";
   // The Undo a dismissal by a sentence left, under the reply that said so: the last row with that message's id.
   const noticeUndo = appIntents.noticeUndo;
   const undoIndex = noticeUndo === undefined ? -1 : blocks.findLastIndex((message) => message.messageId === noticeUndo.afterMessageId);
@@ -693,10 +706,13 @@ export function Conversation({
               )}
 
               {busy && <ConversationLiveReplyRow live={live} />}
+              {voiceReply && (
+                <ConversationLiveReplyRow key={voiceReply.turnId} live={voiceReply.segments} settled={!!voiceReply.messageId} />
+              )}
             </div>
           )}
           {showTimeline && (
-            <JumpToLatest scroller={scroller} newest={`${blocks.at(-1)?.messageId ?? ""}|${String(live.length)}|${pendingUser === undefined ? "" : "pending"}`} />
+            <JumpToLatest scroller={scroller} newest={`${blocks.at(-1)?.messageId ?? ""}|${String(live.length)}|${pendingUser === undefined ? "" : "pending"}|${newestVoice}`} />
           )}
         </div>
 
@@ -904,6 +920,7 @@ export function Conversation({
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
+          onLiveReply={setVoiceReply}
           {...(selectedProject && { selectedProject })}
           {...(websiteReview && { websiteReview })}
           {...(websiteEdit && { websiteEdit })}
