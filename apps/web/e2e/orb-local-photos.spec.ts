@@ -1,0 +1,184 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import { expect, test, type Page } from "@playwright/test";
+
+test.use({ storageState: { cookies: [], origins: [] } });
+
+async function photo(page: Page, level: number) {
+  const encoded = await page.evaluate((shade) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 48;
+    canvas.height = 32;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "rgb(" + shade + ", 100, 65)";
+    context.fillRect(0, 0, 48, 32);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  }, level);
+  return { name: "photo.png", mimeType: "image/png", buffer: Buffer.from(encoded, "base64") };
+}
+
+function trackTransfers(page: Page) {
+  const transfers: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/attachments") || (request.method() !== "GET" && request.method() !== "OPTIONS")) {
+      transfers.push(path);
+    }
+  });
+  page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") transfers.push("voice"); });
+  return transfers;
+}
+
+async function pasteImage(page: Page, target: string) {
+  const image = await photo(page, 64);
+  await page.locator(target).evaluate((element, bytes) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(bytes)], "", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  }, [...image.buffer]);
+}
+
+test("paste on a fresh welcome screen needs no prior click and reload clears private drafts", async ({ page }) => {
+  const transfers = trackTransfers(page);
+  await page.goto("/");
+  await expect(page.locator("[data-onboarding]")).toBeVisible();
+  await pasteImage(page, "body");
+  await expect(page.locator("[data-photo-editor]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-local-edit]")).toContainText("pasted-");
+  await expect(page.locator("[data-local-edit]")).toBeFocused();
+  await page.reload();
+  await expect(page.locator("[data-local-photos='0']")).toBeVisible();
+  await expect(page.locator("[data-local-edit], [data-photo-editor]")).toHaveCount(0);
+  expect(transfers).toEqual([]);
+});
+
+test("the welcome Orb scrolls with four private photos on a small screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 390 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const image = { ...await photo(page, 64), name: "a".repeat(140) + ".png" };
+  await page.locator("[data-local-photos] input").setInputFiles(Array(4).fill(image));
+  await expect(page.locator("[data-photo-editor]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-local-photos='4']")).toBeVisible();
+  const scroller = page.locator(".cc-scroll");
+  await expect.poll(() => scroller.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  const centerError = () => page.evaluate(() => {
+    const box = document.querySelector(".cc-hero-orb")!.getBoundingClientRect();
+    const orb = document.querySelector("canvas.cc-empty-orb")!.getBoundingClientRect();
+    return Math.abs((box.top + box.bottom - orb.top - orb.bottom) / 2);
+  });
+  await expect.poll(centerError).toBeLessThan(3);
+  for (const end of [true, false, true]) {
+    await scroller.evaluate((node, down) => node.scrollTo({ top: down ? node.scrollHeight : 0, behavior: "instant" }), end);
+    if (end) {
+      expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      await expect(page.locator("[data-local-edit='0']")).toBeInViewport();
+    }
+    await expect.poll(centerError).toBeLessThan(3);
+  }
+  await page.locator("[data-local-remove='3']").click();
+  await expect(page.locator("[data-local-photos='3'] [data-local-pick]")).toBeFocused();
+  await page.locator("[data-onboarding-start]").click();
+  await expect(page.locator("[data-local-photos='3']")).toBeVisible();
+  await page.locator("[data-local-clear]").click();
+  await expect(page.locator("[data-local-photos='0'] [data-local-pick]")).toBeFocused();
+});
+
+test("with no account and microphone permission denied, a dropped photo exports from the welcome Orb", async ({ page, context }) => {
+  await context.grantPermissions([]);
+  const transfers = trackTransfers(page);
+  const started = Date.now();
+  await page.goto("/");
+  await expect(page.locator("[data-onboarding]")).toBeVisible();
+  expect(await page.evaluate(async () => (await navigator.permissions.query({ name: "microphone" })).state)).toBe("denied");
+  const image = await photo(page, 40);
+  const hash = createHash("sha256").update(image.buffer).digest("hex");
+  const drop = await page.evaluateHandle((bytes) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(bytes)], "photo.png", { type: "image/png" }));
+    return transfer;
+  }, [...image.buffer]);
+  await page.locator(".cc-hero-orb").dispatchEvent("drop", { dataTransfer: drop });
+  await drop.dispose();
+  await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source", hash);
+  await expect(page.locator("[data-photo-voice], [data-composer]")).toHaveCount(0);
+  await page.locator("[data-photo-brightness]").fill("20");
+  const downloaded = page.waitForEvent("download");
+  await page.locator("[data-photo-export]").click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).not.toBe(image.name);
+  const bytes = readFileSync(await file.path());
+  const rgb = await page.evaluate(async (data) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(data)], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(bitmap, 0, 0);
+    return [bitmap.width, bitmap.height, ...ctx.getImageData(0, 0, 1, 1).data];
+  }, [...bytes]);
+  expect(rgb).toEqual([48, 32, 91, 151, 116, 255]);
+  console.log("Local first export and pixel check (ms)", Date.now() - started);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-onboarding-start]").click();
+  await expect(page.locator("[data-needs-token]")).toBeVisible();
+  await page.locator("[data-local-edit]").click();
+  await expect(page.locator("[data-photo-brightness]")).toHaveValue("20");
+  await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source", hash);
+  await page.locator("[data-photo-undo]").click();
+  await expect(page.locator("[data-photo-brightness]")).toHaveValue("0");
+  expect(transfers).toEqual([]);
+});
+
+test("two identically named local photos retain separate edits during setup and never become conversation attachments", async ({ page }) => {
+  const port = process.env.CC_E2E_NODE_PORT;
+  if (!port) throw new Error("Run through playwright.config.ts");
+  const identity = JSON.parse(readFileSync(".data/e2e/identity.json", "utf8")) as { localToken: string };
+  await page.goto("/?token=" + identity.localToken + "&gateway=" + encodeURIComponent("http://127.0.0.1:" + port));
+  const transfers = trackTransfers(page);
+  const picker = page.locator("[data-local-photos] input");
+  const files = [await photo(page, 30), await photo(page, 90)];
+  await picker.setInputFiles(files);
+  await page.locator("[data-photo-contrast]").fill("18");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-local-edit='1']").click();
+  await expect(page.locator("[data-photo-contrast]")).toHaveValue("0");
+  await page.keyboard.press("Escape");
+  await picker.setInputFiles([files[0]!, files[0]!, files[0]!]);
+  await expect(page.locator("[data-local-photos='2'] [role='alert']")).toBeVisible();
+  await page.locator("[data-onboarding-start]").click();
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible();
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(0);
+  await page.locator("[data-settings='true']").click();
+  await expect(page.locator("#cc-tab-ai")).toBeVisible();
+  await pasteImage(page, "#cc-tab-ai");
+  await expect(page.locator("[data-photo-editor]")).toHaveCount(0);
+  await expect(page.locator("[data-local-photos='2']")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-local-edit='0']").click();
+  await expect(page.locator("[data-photo-contrast]")).toHaveValue("18");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-local-remove='0']").click();
+  await page.locator("[data-local-edit='0']").click();
+  await expect(page.locator("[data-photo-contrast]")).toHaveValue("0");
+  await page.keyboard.press("Escape");
+  expect(transfers.filter((path) => path === "voice" || path.startsWith("/attachments"))).toEqual([]);
+
+  const composer = page.locator("[data-composer]");
+  await composer.fill("Keep this separate");
+  await pasteImage(page, "[data-composer]");
+  await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+  await expect(page.locator("[data-local-photos='1']")).toBeVisible();
+  await page.locator("[data-local-edit='0']").click();
+  await expect(page.locator("[data-photo-editor]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(composer).toHaveValue("Keep this separate");
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(1);
+  await composer.press("Enter");
+  await expect(page.locator('[data-role="user"] [data-attachment-block]')).toHaveCount(1);
+  await expect(page.locator("[data-local-photos='1']")).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-role="user"] [data-attachment-block]')).toHaveCount(1);
+  await expect(page.locator("[data-local-edit]")).toHaveCount(0);
+});

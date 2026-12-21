@@ -15,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { selectOrbProfileShown } from "./use-orb-profile.ts";
 import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
+import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
@@ -85,6 +86,7 @@ import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
  * pieces, each of which can be read, tested and changed on its own.
  */
 export interface ConversationProps {
+  localPhotos?: LocalPhotos;
   client: GatewayClient;
   /** Pre-existing conversation, or `undefined` to create one on first send. */
   conversationId?: string;
@@ -145,6 +147,7 @@ const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder
 
 export function Conversation({
   client,
+  localPhotos,
   conversationId: initialConversationId,
   onTimelineChange,
   onConversationReady,
@@ -634,9 +637,11 @@ export function Conversation({
       data-agent-state={agentState}
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
+      {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
     >
+      {localPhotos?.editor}
       <ConversationHeader
         client={client}
         connection={connection.state}
@@ -666,6 +671,8 @@ export function Conversation({
       <div className="cc-body">
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState
+            localAction={localPhotos && !voiceOpen && !localPhotos.drafts.items.length && !localPhotos.drafts.invalid
+              ? <LocalPhotoTray photos={localPhotos} compact /> : null}
             heroPhase={heroPhase}
             heroOrb={heroOrb}
             needsModel={needsModel}
@@ -736,6 +743,9 @@ export function Conversation({
           }
         />
 
+        {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
+          <LocalPhotoTray photos={localPhotos} />
+        )}
         <ConversationComposerBar
           composerWrap={composerWrap}
           composerInput={composerInput}

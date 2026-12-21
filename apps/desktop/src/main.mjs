@@ -26,7 +26,7 @@ import { randomUUID } from "node:crypto";
 import { SMOKE_FRAME_PATH, startSmokeNode } from "./smoke-node.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
@@ -1444,6 +1444,10 @@ async function createShellWindow({ show = true, url } = {}) {
       const state = windowState(window);
       window.webContents.send("desktop:windowStateChanged", { ...state, fullScreen: fullScreenAfter[event] ?? state.fullScreen });
     });
+  }
+  // A new client starts silent. Keep any existing placement, even if the display it used is missing.
+  if (remembers && loadingClient && !smokeTest && !existsSync(windowPlacementPath())) {
+    await windowController.setMode("orb");
   }
   await window.loadURL(document);
 
