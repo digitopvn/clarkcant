@@ -13,6 +13,12 @@ and run `ak host gate -- corepack pnpm exec playwright test voice-live-provider 
 This recreates `.data/e2e`, requests two real samples and may incur provider charges. It checks playback,
 Stop, persistence across reload, non-silent audio and the absence of microphone input and chat messages.
 
+## Spoken feedback and changing a destination
+
+Clark gives a short spoken acknowledgement while it waits for an answer. When the provider reports a pause and provisional words, a separate reader can acknowledge hearing you before the final transcript. A pause never starts work or confirms an approval. An immediate local response, such as a progress report, can take the place of that acknowledgement. Interrupting speech stops playback. Acknowledgements use the selected voice, can consume additional provider quota and stay out of the saved conversation.
+
+Try “Open Google” and then “Actually, Facebook instead” while the first request is pending. A direct local request for a recognized service uses a [fixed homepage](../apps/runtime/src/voice-website-request.ts) and the existing command policy to ask your default browser to open it. A correction before dispatch replaces the destination. After dispatch, Clark cannot recall the command. A successful handoff alone cannot verify that a page loaded. A background browser task still needs an explicit site. For unfamiliar names, provide the actual address. An assistant suggestion and a bare “yes” cannot extend browser access.
+
 ## Choose the voice model
 
 The node defaults to `gemini-live-1`. To compare the same recording, set `CC_VOICE_MODEL=gemini-4-live` in the node or Playwright environment and restart it. To roll back, set `CC_VOICE_MODEL=gemini-3.8-live` while your account supports it. Unset the variable and restart to restore the default. An explicit choice is preserved. If connection fails, check the account and model before retrying. The optional speech recognizer is a separate setting.
@@ -21,7 +27,7 @@ The microphone stream and approved spoken reply use separate provider connection
 
 When Google sends a [GoAway notice](https://aistudio.google.com/docs/live-api/session-management), the adapter can still receive a completed turn until the earliest valid deadline or a connection failure. It discards later audio and transcripts from that connection. A notice or a disconnect cannot finish a partial command. After a failure, check the conversation for accepted work before starting voice again. Clark does not replay the microphone input automatically.
 
-To measure reply setup, start the node with `CC_VOICE_PREPARE_REPLY=1`. During the first partial transcript Clark may connect one unused reader for up to five seconds. It sends no microphone audio or provisional text to that reader. Only a host-approved reply may use it, once. Unused connections can consume provider quota. Compare the same recording with the variable unset and count connections, failed turns and time to first audible speech. Unset it and restart the node to restore normal setup on demand.
+To measure reply setup, start the node with `CC_VOICE_PREPARE_REPLY=1`. When speech starts or the first words arrive, Clark may connect one unused reader for up to five seconds. It sends no microphone audio or provisional text to that reader. Only a host-approved reply may use it, once. Unused connections can consume provider quota. Compare the same recording with the variable unset and count connections, failed turns and time to first audible speech. Unset it and restart the node to restore normal setup on demand.
 
 For a local diagnostic, set `CC_VOICE_LOG_USAGE=1` before starting the node. Each Live usage event with a valid counter writes one `voice: usage` line to standard error. The line identifies the microphone or reply reader and includes only valid prompt, response and total token counts reported by the provider. A missing field is unknown. Totals may include prior context or additional token categories. Do not add frames together to infer a bill. Unset the variable and restart to stop writing these lines.
 
