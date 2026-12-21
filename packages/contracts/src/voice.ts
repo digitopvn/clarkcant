@@ -71,6 +71,8 @@ export const photoEditBindingSchema = z.strictObject({
 export type PhotoEditBinding = z.infer<typeof photoEditBindingSchema>;
 
 const photoEditIntentSchema = z.union([
+  // Only open a selection tool. A voice result cannot start the provider or adopt its output.
+  z.strictObject({ kind: z.literal("select-removal"), brighten: z.boolean() }),
   z.strictObject({
     kind: z.literal("adjust"),
     field: z.enum(["brightness", "contrast"]),

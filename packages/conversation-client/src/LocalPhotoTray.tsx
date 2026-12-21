@@ -67,6 +67,10 @@ export function useLocalPhotos() {
   };
   return {
     zone, drafts, add, setDrafts,
+    forget(item: LocalPhotoDraft) {
+      histories.get(item)?.job.discard();
+      histories.delete(item);
+    },
     editor: active && (
       <LocalPhotoEditor key={active.id} chip={active} histories={histories} voiceClient={undefined} onClose={closeEditor} />
     ),
@@ -90,6 +94,8 @@ export function LocalPhotoTray({ photos, compact = false }: { photos: LocalPhoto
     return () => document.removeEventListener("paste", paste);
   }, [onPaste]);
   const keep = (remaining: LocalPhotoDraft[]) => {
+    // Hiding the editor keeps a preview running. Removing its draft releases it.
+    for (const item of items) if (!remaining.includes(item)) photos.forget(item);
     setDrafts({ items: remaining });
     requestAnimationFrame(() => {
       // Removing the last item can move the picker back into the hero or hide it.

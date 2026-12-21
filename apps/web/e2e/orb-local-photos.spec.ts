@@ -13,6 +13,8 @@ async function photo(page: Page, level: number) {
     const context = canvas.getContext("2d")!;
     context.fillStyle = "rgb(" + shade + ", 100, 65)";
     context.fillRect(0, 0, 48, 32);
+    context.fillStyle = "rgb(220, 30, 50)";
+    context.fillRect(12, 8, 6, 6);
     return canvas.toDataURL("image/png").split(",")[1]!;
   }, level);
   return { name: "photo.png", mimeType: "image/png", buffer: Buffer.from(encoded, "base64") };
@@ -128,6 +130,48 @@ test("with no account and microphone permission denied, a dropped photo exports 
   await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source", hash);
   await page.locator("[data-photo-undo]").click();
   await expect(page.locator("[data-photo-brightness]")).toHaveValue("0");
+  expect(transfers).toEqual([]);
+});
+
+test("a private region fill and its undo stay with one of two identical drafts through setup", async ({ page }) => {
+  const transfers = trackTransfers(page);
+  await page.goto("/");
+  const file = await photo(page, 40);
+  await page.locator("[data-local-photos] input").setInputFiles([file, file]);
+  const editor = page.locator("[data-photo-editor]");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("[data-photo-voice]")).toHaveCount(0);
+  const pixel = () => editor.locator("[data-photo-preview]").evaluate((canvas) =>
+    Array.from((canvas as HTMLCanvasElement).getContext("2d")!.getImageData(14, 10, 1, 1).data));
+  const original = [220, 30, 50, 255];
+  const filled = [40, 100, 65, 255];
+  await expect.poll(pixel).toEqual(original);
+  await expect(editor.locator("[data-photo-remove]")).toBeVisible();
+  await editor.locator("[data-photo-remove]").click();
+  for (const [key, value] of Object.entries({ width: 6, height: 6, x: 12, y: 8 })) {
+    const input = editor.locator('[data-photo-region="' + key + '"]');
+    await input.fill(String(value));
+    await input.press("Enter");
+  }
+  await editor.locator("[data-photo-run]").click();
+  await expect(editor.locator("[data-photo-result]")).toBeVisible();
+  await expect.poll(pixel).toEqual(original);
+  await editor.locator("[data-photo-adopt]").click();
+  await expect.poll(pixel).toEqual(filled);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-onboarding-start]").click();
+  await expect(page.locator("[data-needs-token]")).toBeVisible();
+  await page.locator("[data-local-edit='1']").click();
+  await expect.poll(pixel).toEqual(original);
+  await expect(editor.locator("[data-photo-undo]")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-local-remove='1']").click();
+  await page.locator("[data-local-edit='0']").click();
+  await expect.poll(pixel).toEqual(filled);
+  await editor.locator("[data-photo-undo]").click();
+  await expect.poll(pixel).toEqual(original);
+  await editor.locator("[data-photo-redo]").click();
+  await expect.poll(pixel).toEqual(filled);
   expect(transfers).toEqual([]);
 });
 

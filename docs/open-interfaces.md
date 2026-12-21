@@ -278,6 +278,9 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
+- On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
+  their edits stay in this window through setup. This tray never attaches images or opens the microphone.
+  Export copies before removing drafts, reloading or closing the window.
 - A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
   type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
@@ -285,18 +288,34 @@ The origin stays with the work it started:
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
   the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
   with sRGB or no color profile, without EXIF or an embedded ICC profile.
-  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total. The editor calls no image provider.
+  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
-- **Adjust by voice** in the photo editor listens for one instruction on the visible revision. Try
+- **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
+  coordinates, leaving some background outside. **Create preview** starts a local worker that fills the
+  rectangle with surrounding colors. It works best on plain backgrounds and cannot identify objects
+  automatically. No image leaves the device during the edit and there is no charge. Each photo
+  keeps the result separate, tied to the original file digest, the input revision, its adjustments,
+  the rectangle and the input and output pixel digests. Keep editing or reopen the same draft to
+  compare. **Use this version** adopts the result from that input. Undo restores the edit that was open
+  when you adopted it. **Discard result** leaves it unchanged. Stop or a 30-second timeout ends local
+  processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
+  1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
+  If full, export and open a copy to continue without losing the current history.
+- **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
-  The default step is 10. Sliders stay within −100 to 100. A mixed or unsupported final asks for a single
-  instruction. Stopping the mic leaves the preview and any background work in place.
+  The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
+  returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
+  “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
+  unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.
   The only fields of this `/voice` auth frame are `type`, `token` and `photoEdit: { version: 1, revision }`
   with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
   file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
   in `ready` before capture. The node sends at most one `{ type: "photo-edit", version: 1, revision, edit }`
-  and closes without recording a conversation turn. See [the schema](../packages/contracts/src/voice.ts).
+  and closes without recording a conversation turn. To receive selection suggestions, wait for
+  `photoRemovalVersion: 1` in `ready` and send `{ type: "photo-removal", version: 1, revision }` once
+  before audio with the same revision. Without mutual support the result stays `clarify`.
+  See [the schema](../packages/contracts/src/voice.ts).
   Apply only while the matching preview is still listening. A manual adjustment, closing or hiding the
   preview, a disconnect or a 30-second timeout ends the request. There is no automatic retry, tool call or export.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
