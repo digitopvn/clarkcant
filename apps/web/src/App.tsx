@@ -210,7 +210,7 @@ export function App(): ReactElement {
       <div className="cc-shell" data-view="hero" data-onboarding="true" ref={shellRef} {...photos.zone}>
         {photos.editor}
         {/* A frameless desktop window can only be dragged by this strip; it renders nothing in a browser. */}
-        <DesktopChrome />
+        <DesktopChrome recovery={photos.recovery} />
         <DotGrid />
         <div className="cc-body">
           <div className="cc-scroll">
@@ -250,7 +250,7 @@ export function App(): ReactElement {
       // top, and `.cc-body` is the region that does the centring.
       <div className="cc-shell" data-view="hero" {...photos.zone}>
         {photos.editor}
-        <DesktopChrome />
+        <DesktopChrome recovery={photos.recovery} />
         <DotGrid />
         <header className="cc-header">
           <div className="cc-brand">

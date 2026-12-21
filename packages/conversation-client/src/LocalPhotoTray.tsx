@@ -4,7 +4,7 @@ import { nameForPastedFile, type AttachmentChip } from "./attachments.ts";
 import { requestWindowMode } from "./desktop-compact.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoEditor, type LocalPhotoDraft, type PhotoHistory } from "./LocalPhotoEditor.tsx";
-import { MAX_INPUT_BYTES } from "./local-photo-png.ts";
+import { decodePhotoPng, MAX_INPUT_BYTES } from "./local-photo-png.ts";
 
 const MAX_DRAFTS = 4;
 
@@ -12,31 +12,44 @@ interface Drafts {
   items: LocalPhotoDraft[];
   active?: LocalPhotoDraft | undefined;
   invalid?: boolean;
+  refused?: boolean;
 }
 
 /** Local files belong to this window, even while setup replaces the welcome screen.
  * They are never implicit attachments to the next typed or spoken request. */
 export function useLocalPhotos() {
+  const t = useT();
   const [drafts, setDrafts] = useState<Drafts>({ items: [] });
   const [histories] = useState(() => new WeakMap<AttachmentChip | LocalPhotoDraft, PhotoHistory>());
-  const add = useCallback((files: readonly File[], open = true) => {
+  const add = useCallback(async (files: readonly File[], open = true) => {
     if (!files.length) return;
-    const incoming = files.slice(0, MAX_DRAFTS).map((file) => ({
-      id: crypto.randomUUID(), filename: file.name || nameForPastedFile(file.type, new Date()), localImage: file,
-    }));
-    setDrafts((prior) => {
-      if (files.length + prior.items.length > MAX_DRAFTS ||
-          files.some((f) => f.type !== "image/png" || f.size === 0 || f.size > MAX_INPUT_BYTES)) {
-        return { ...prior, invalid: true };
+    let valid = files.length <= MAX_DRAFTS &&
+      files.every((file) => file.type === "image/png" && file.size > 0 && file.size <= MAX_INPUT_BYTES);
+    if (valid && !open) {
+      // The editor normally validates the PNG. If it cannot open, check before promising recovery.
+      const { signal } = new AbortController();
+      try {
+        for (const file of files) await decodePhotoPng(await file.arrayBuffer(), signal);
+      } catch {
+        valid = false;
       }
-      return { items: [...prior.items, ...incoming], active: open ? incoming[0] : undefined };
+    }
+    const incoming = valid ? files.map((file) => ({
+      id: crypto.randomUUID(), filename: file.name || nameForPastedFile(file.type, new Date()), localImage: file,
+    })) : [];
+    setDrafts((prior) => {
+      if (!valid || incoming.length + prior.items.length > MAX_DRAFTS) {
+        return { ...prior, invalid: true, refused: !open };
+      }
+      return { items: [...prior.items, ...incoming], active: open ? incoming[0] : undefined, refused: !open };
     });
   }, []);
   const receive = useCallback((files: File[]) => {
     if (document.querySelector(".cc-desktop-collapsed")) {
       // The editor needs the normal window. Retain the files if the compositor refuses expansion.
-      void requestWindowMode({ type: "expand" }).then((answer) => add(files, answer.ok));
-    } else add(files);
+      void requestWindowMode({ type: "expand" }).then((answer) =>
+        add(files, answer.ok && answer.mode !== "orb" && answer.mode !== "compact"));
+    } else void add(files);
   }, [add]);
   const onPaste = useCallback((event: ReactClipboardEvent | ClipboardEvent) => {
     if (event.defaultPrevented || !event.clipboardData?.files.length || document.querySelector("[data-modal]")) return;
@@ -67,6 +80,10 @@ export function useLocalPhotos() {
   };
   return {
     zone, drafts, add, setDrafts,
+    recovery: drafts.refused ? {
+      message: t(drafts.invalid ? "shell.photos.rejected" : "shell.photos.recover"),
+      dismiss: () => setDrafts((current) => current === drafts ? { ...current, refused: false } : current),
+    } : undefined,
     forget(item: LocalPhotoDraft) {
       histories.get(item)?.job.discard();
       histories.delete(item);
@@ -106,7 +123,7 @@ export function LocalPhotoTray({ photos, compact = false }: { photos: LocalPhoto
     <div className="cc-local-photos" data-local-photos={items.length} {...photos.zone}>
       <input hidden ref={input} type="file" accept="image/png" multiple
         onChange={(event) => {
-          add(Array.from(event.currentTarget.files ?? []));
+          void add(Array.from(event.currentTarget.files ?? []));
           event.currentTarget.value = "";
         }} />
       <button ref={pick} type="button" className="cc-chip" data-local-pick disabled={items.length >= MAX_DRAFTS}

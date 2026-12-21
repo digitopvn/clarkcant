@@ -797,6 +797,7 @@ export function Conversation({
         voiceOpen={voiceOpen}
         orbProfile={orbProfile}
         notice={appIntents.intentNotice}
+        recovery={localPhotos?.recovery}
         settingsButton={<SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />}
       />
       {/* The field parts around the ball, a little wider than it, so the glass never has dots showing through it. */}

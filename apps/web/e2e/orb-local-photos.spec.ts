@@ -41,6 +41,109 @@ async function pasteImage(page: Page, target: string) {
   }, [...image.buffer]);
 }
 
+async function refuseFirstExpansion(page: Page, locale: "vi" | "en", url = "/") {
+  await page.setViewportSize({ width: 148, height: 148 });
+  await page.addInitScript((language) => {
+    localStorage.setItem("cc.locale", language);
+    const media = navigator.mediaDevices;
+    const capture = media.getUserMedia.bind(media);
+    media.getUserMedia = (constraints) => {
+      document.documentElement.dataset.captureRequested = "true";
+      return capture(constraints);
+    };
+    let expansions = 0;
+    const bounds = { x: 0, y: 0, width: 148, height: 148 };
+    Object.assign(window, { clarkcant: {
+      status: async () => ({ window: { mode: "orb" } }),
+      setWindowMode: async (mode: string) => ({ ok: true, mode, bounds, alwaysOnTop: false }),
+      setCompactMode: async (action: { type: string }) => {
+        if (action.type !== "expand") throw new Error("Unexpected window action");
+        document.documentElement.dataset.expansions = String(++expansions);
+        return expansions === 1 ? { ok: false, refused: "cannot expand this window" }
+          : { ok: true, mode: "normal", bounds: { ...bounds, width: 900, height: 680 }, alwaysOnTop: false };
+      },
+    } });
+  }, locale);
+  await page.goto(url);
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+}
+
+test("a refused Orb drop explains how to reopen the private draft by keyboard without retrying", async ({ page }) => {
+  const transfers = trackTransfers(page);
+  await refuseFirstExpansion(page, "en");
+  const orb = page.locator("[data-desktop-expand]");
+  const image = await photo(page, 42);
+  await orb.evaluate((button, bytes) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(bytes)], "private.png", { type: "image/png" }));
+    button.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  }, [...image.buffer]);
+  const alert = page.locator(".cc-desktop-collapsed [role=alert]");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(/draft.*Enter.*photo/i);
+  expect(await alert.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+  await expect(page.locator("[data-photo-editor]")).toHaveCount(0);
+  await expect(orb).toBeFocused();
+  await expect(page.locator("html")).toHaveAttribute("data-expansions", "1");
+  await page.keyboard.press("Enter");
+  await page.setViewportSize({ width: 900, height: 680 });
+  await expect(page.locator("[data-local-photos='1']")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-expansions", "2");
+  await page.locator("[data-local-edit='0']").press("Enter");
+  await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source",
+    createHash("sha256").update(image.buffer).digest("hex"));
+  await expect(page.locator("[data-photo-voice]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-desktop-compact]").click();
+  await expect(orb).toBeFocused();
+  await expect(alert).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-capture-requested", "true");
+  expect(transfers).toEqual([]);
+});
+
+test("a refused Orb paste during a conversation keeps the draft separate from the composer", async ({ page }) => {
+  const port = process.env.CC_E2E_NODE_PORT;
+  if (!port) throw new Error("Run through playwright.config.ts");
+  const identity = JSON.parse(readFileSync(".data/e2e/identity.json", "utf8")) as { localToken: string };
+  await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+  await refuseFirstExpansion(page, "vi", "/?token=" + identity.localToken + "&gateway=" + encodeURIComponent("http://127.0.0.1:" + port));
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeAttached();
+  const transfers = trackTransfers(page);
+  await pasteImage(page, "[data-desktop-expand]");
+  const alert = page.locator(".cc-desktop-collapsed [role=alert]");
+  await expect(alert).toContainText(/Ảnh nháp.*Enter.*chọn ảnh/);
+  expect(await alert.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+  await expect(page.locator("html")).toHaveAttribute("data-expansions", "1");
+  await page.keyboard.press("Enter");
+  await page.setViewportSize({ width: 900, height: 680 });
+  await expect(page.locator("[data-local-photos='1']")).toBeVisible();
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-capture-requested", "true");
+  expect(transfers.filter((path) => path === "voice" || path.startsWith("/attachments"))).toEqual([]);
+});
+
+for (const kind of ["broken", "oversized"] as const) {
+  test("a refused Orb paste rejects the " + kind + " PNG without claiming it was kept", async ({ page }) => {
+    const transfers = trackTransfers(page);
+    await refuseFirstExpansion(page, "vi");
+    await page.locator("[data-desktop-expand]").evaluate((button, size) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(size)], "invalid.png", { type: "image/png" }));
+      button.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    }, kind === "broken" ? 16 : 8 * 1024 * 1024 + 1);
+    const alert = page.locator(".cc-desktop-collapsed [role=alert]");
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText(/Không thêm.*PNG/);
+    await expect(page.locator("html")).toHaveAttribute("data-expansions", "1");
+    await page.keyboard.press("Enter");
+    await page.setViewportSize({ width: 900, height: 680 });
+    await expect(page.locator("[data-local-photos='0']")).toBeVisible();
+    await expect(page.locator("[data-local-edit], [data-photo-editor]")).toHaveCount(0);
+    await expect(page.locator("html")).not.toHaveAttribute("data-capture-requested", "true");
+    expect(transfers).toEqual([]);
+  });
+}
+
 test("paste on a fresh welcome screen needs no prior click and reload clears private drafts", async ({ page }) => {
   const transfers = trackTransfers(page);
   await page.goto("/");
