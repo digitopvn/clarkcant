@@ -296,7 +296,9 @@ The origin stays with the work it started:
   the rectangle and the input and output pixel digests. Keep editing or reopen the same draft to
   compare. **Use this version** adopts the result from that input. Undo restores the edit that was open
   when you adopted it. **Discard result** leaves it unchanged. Stop or a 30-second timeout ends local
-  processing without retry. Dismiss an unconfirmed result before starting a new request.
+  processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
+  1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
+  If full, export and open a copy to continue without losing the current history.
 - **Adjust by voice** in the photo editor listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
   The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
@@ -307,7 +309,10 @@ The origin stays with the work it started:
   with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
   file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
   in `ready` before capture. The node sends at most one `{ type: "photo-edit", version: 1, revision, edit }`
-  and closes without recording a conversation turn. See [the schema](../packages/contracts/src/voice.ts).
+  and closes without recording a conversation turn. To receive selection suggestions, wait for
+  `photoRemovalVersion: 1` in `ready` and send `{ type: "photo-removal", version: 1, revision }` once
+  before audio with the same revision. Without mutual support the result stays `clarify`.
+  See [the schema](../packages/contracts/src/voice.ts).
   Apply only while the matching preview is still listening. A manual adjustment, closing or hiding the
   preview, a disconnect or a 30-second timeout ends the request. There is no automatic retry, tool call or export.
 - A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`

@@ -307,6 +307,8 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đầu vào đã chọn. Hoàn tác khôi phục bản đang chỉnh ngay trước khi áp dụng. **Bỏ kết quả** giữ nguyên
   bản đang chỉnh. Khi bạn bấm dừng hoặc quá 30 giây, thiết bị dừng xử lý và không tự thử lại.
   Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
+  Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
+  đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
 - **Chỉnh bằng giọng nói** trong trình chỉnh ảnh nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
   Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
@@ -317,7 +319,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Dịch vụ nhận dạng nhận âm thanh từ mic. Yêu cầu không kèm ảnh, lịch sử trò chuyện, danh sách tệp
   hay mã hội thoại. Chỉ mở mic khi `ready` có `photoEditVersion: 1` và `willRecord: false`.
   Node gửi tối đa một `{ type: "photo-edit", version: 1, revision, edit }` rồi đóng kết nối, không lưu
-  lượt hội thoại. Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
+  lượt hội thoại. Muốn nhận gợi ý khoanh vùng, đợi `photoRemovalVersion: 1` trong `ready` rồi gửi
+  `{ type: "photo-removal", version: 1, revision }` đúng một lần với cùng mã phiên bản trước khi gửi
+  âm thanh. Nếu một bên chưa hỗ trợ, kết quả vẫn là `clarify`.
+  Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
   bản xem trước tương ứng vẫn đang nghe. Chỉnh thủ công, đóng hoặc ẩn bản xem trước, mất kết nối
   hoặc hết 30 giây đều dừng yêu cầu. Không tự thử lại, gọi công cụ hay xuất ảnh.
 - Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`

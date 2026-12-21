@@ -1,4 +1,4 @@
-import { photoPixels, type PhotoAdjustment, type PhotoRegion } from "./local-photo.ts";
+import { MAX_PHOTO_FILLS, photoPixels, type PhotoAdjustment, type PhotoRegion } from "./local-photo.ts";
 import { fitsPhoto, type Pixels } from "./local-photo-png.ts";
 
 export interface PhotoRevision extends PhotoAdjustment {
@@ -17,23 +17,40 @@ export interface PhotoFill extends RemovalInput {
   provider: "local-edge-fill@1";
   inputSha256: string;
   outputSha256: string;
-  patch: Uint8ClampedArray;
+  patch: Pixels["data"];
 }
 
 export interface RemovalRequest {
   id: string;
   source: Pixels;
-  adjustment: PhotoAdjustment;
+  adjustment: PhotoAdjustment & { fill?: PhotoFill };
   region: PhotoRegion;
 }
 
 export type RemovalOutput = Pick<PhotoFill, "inputSha256" | "outputSha256" | "patch"> & { id: string };
 
+export const MAX_REMOVAL_PIXELS = 1024 * 1024;
+const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+
+/** Include undo, redo and any input reachable only from a late result. Slider edits can share a patch. */
+export function removalFitsHistory(edits: readonly PhotoRevision[], region: PhotoRegion): boolean {
+  const seen = new Set<PhotoFill>();
+  let bytes = region.width * region.height * 4;
+  for (const edit of edits) {
+    for (let fill = edit.fill; fill && !seen.has(fill); fill = fill.edit.fill) {
+      seen.add(fill);
+      bytes += fill.patch.byteLength;
+      if (seen.size >= MAX_PHOTO_FILLS || bytes > MAX_HISTORY_BYTES) return false;
+    }
+  }
+  return bytes <= MAX_HISTORY_BYTES;
+}
+
 export function validRemoval(source: Pixels, region: PhotoRegion): boolean {
   const { x, y, width, height } = region;
   return fitsPhoto(source.width, source.height) && source.data.length === source.width * source.height * 4 &&
     [x, y, width, height].every(Number.isInteger) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
-    x + width <= source.width && y + height <= source.height &&
+    x + width <= source.width && y + height <= source.height && width * height <= MAX_REMOVAL_PIXELS &&
     (width < source.width || height < source.height);
 }
 
@@ -42,7 +59,7 @@ export function validRemoval(source: Pixels, region: PhotoRegion): boolean {
  * edges predicts a linear ramp. Weight by proximity so a narrow mark follows its longer sides.
  * Work in premultiplied color to keep transparent border pixels from bleeding hidden RGB.
  */
-export function fillMarkedArea(source: Pixels, region: PhotoRegion): Uint8ClampedArray {
+export function fillMarkedArea(source: Pixels, region: PhotoRegion): Pixels["data"] {
   if (!validRemoval(source, region)) throw new RangeError("Select part of the image");
   const { x, y, width, height } = region;
   const { data, width: stride } = source;
@@ -93,19 +110,6 @@ function overlay(image: Pixels, region: PhotoRegion, patch: Uint8ClampedArray): 
   }
 }
 
-// Only the changed rectangle lives in undo history. Rebuild from the immutable file on a base change.
-export function photoBase(source: ImageData, fill?: PhotoFill): ImageData {
-  if (!fill) return source;
-  const layers: PhotoFill[] = [];
-  for (let layer: PhotoFill | undefined = fill; layer; layer = layer.edit.fill) layers.push(layer);
-  let image: Pixels = source;
-  for (const layer of layers.reverse()) {
-    image = photoPixels(image, layer.edit);
-    overlay(image, layer.region, layer.patch);
-  }
-  return new ImageData(image.data, image.width, image.height);
-}
-
 async function digest(image: Pixels): Promise<string> {
   const result = await crypto.subtle.digest("SHA-256", image.data);
   return Array.from(new Uint8Array(result), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -113,6 +117,7 @@ async function digest(image: Pixels): Promise<string> {
 
 export async function removeMarkedObject(request: RemovalRequest): Promise<RemovalOutput> {
   const { id, source, adjustment, region } = request;
+  if (!validRemoval(source, region)) throw new RangeError("Invalid removal area");
   const input = photoPixels(source, adjustment);
   const inputSha256 = await digest(input);
   const patch = fillMarkedArea(input, region);

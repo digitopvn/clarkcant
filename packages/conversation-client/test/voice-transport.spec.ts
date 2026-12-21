@@ -43,7 +43,7 @@ interface Frame {
  */
 function harness(attachmentSelectionVersion?: number, {
   autoEnd = true, playbackVersion, progressVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
-  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, willRecord = false,
+  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false,
 }: {
   autoEnd?: boolean;
   playbackVersion?: number;
@@ -53,6 +53,7 @@ function harness(attachmentSelectionVersion?: number, {
   websiteEditVersion?: number | undefined;
   projectSelectionVersion?: number | undefined;
   photoEditVersion?: number | undefined;
+  photoRemovalVersion?: number | undefined;
   willRecord?: boolean;
   sampleRate?: number;
   autoEchoPicks?: boolean;
@@ -128,7 +129,7 @@ function harness(attachmentSelectionVersion?: number, {
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
             type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, progressVersion,
-            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion,
           }) });
         });
       }
@@ -248,6 +249,17 @@ describe("one spoken edit in a local photo preview", () => {
   const result = { type: "photo-edit", ...photoEdit, edit };
   const supported = { photoEditVersion: 1 };
 
+  it("opts into removal suggestions only after the node advertises support", async () => {
+    const h = harness(undefined, { ...supported, photoRemovalVersion: 1 });
+    const onPhotoEdit = vi.fn();
+    await open(h, { photoEdit, onPhotoEdit });
+    expect(h.sent).toEqual([{ type: "auth", token: "a-token", photoEdit }, { type: "photo-removal", ...photoEdit }]);
+    const removal = { kind: "select-removal", brighten: true };
+    h.capture(new Float32Array([1]));
+    h.deliver(JSON.stringify({ ...result, edit: removal }));
+    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith(removal);
+  });
+
   it("sends only the revision and stops capture before delivering the first matching edit synchronously", async () => {
     const h = harness(undefined, supported);
     const onPhotoEdit = vi.fn(() => expect(h.tracks[0]?.stopped).toBe(1));
@@ -332,6 +344,7 @@ describe("one spoken edit in a local photo preview", () => {
     JSON.stringify({ ...result, version: 2 }),
     JSON.stringify({ ...result, edit: { ...edit, delta: 101 } }),
     JSON.stringify({ ...result, edit: { kind: "export" } }),
+    JSON.stringify({ ...result, edit: { kind: "select-removal", brighten: true } }),
     JSON.stringify({ type: "error", message: "provider unavailable" }),
     JSON.stringify({ type: "denied" }),
     JSON.stringify({ type: "transcript", text: "undo", final: true }),

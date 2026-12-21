@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
 
 import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
@@ -6,7 +6,7 @@ import { saveForPerson } from "./download.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoJob } from "./local-photo-job.ts";
-import { photoBase, validRemoval, type PhotoRevision } from "./local-photo-removal.ts";
+import { MAX_REMOVAL_PIXELS, removalFitsHistory, validRemoval, type PhotoRevision } from "./local-photo-removal.ts";
 import {
   adjustPhoto, editedPhotoName, exportPhoto, previewPhoto, readLocalPhoto,
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
@@ -87,7 +87,9 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   const full = { x: 0, y: 0, width, height };
   const edit = history.edits[history.current]!;
   const visible = viewing || edit;
-  const base = useMemo(() => photoBase(source, visible.fill), [source, visible.fill]);
+  const selected = mark && (mark.width !== width || mark.height !== height);
+  const limit = !mark || !selected ? undefined : mark.width * mark.height > MAX_REMOVAL_PIXELS
+    ? "photo.tooLarge" : !removalFitsHistory(history.edits, mark) ? "photo.historyFull" : undefined;
   const box = area ?? mark ?? edit.region ?? full;
 
   useLayoutEffect(() => {
@@ -99,13 +101,13 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   useLayoutEffect(() => {
     const node = canvas.current;
     if (!node) return;
-    const image = before ? previewPhoto(source, original) : previewPhoto(base, visible);
+    const image = previewPhoto(source, before ? original : visible);
     if (node.width !== image.width || node.height !== image.height) {
       node.width = image.width;
       node.height = image.height;
     }
     node.getContext("2d")?.putImageData(image, 0, 0);
-  }, [source, base, visible, before]);
+  }, [source, visible, before]);
 
   const append = (next: PhotoRevision, from = history) => {
     const edits = [...from.edits.slice(0, from.current + 1), next];
@@ -195,7 +197,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
     setSaving(true);
     setNotice("");
     try {
-      const png = await exportPhoto(adjustPhoto(base, edit));
+      const png = await exportPhoto(adjustPhoto(source, edit));
       if (!mounted.current) return;
       const result = await saveForPerson(png, editedPhotoName(chip.filename), {
         mimeType: "image/png", labels: desktopDialogLabels(t), createOnly: true,
@@ -243,7 +245,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
                 }
               }}
             />
-            {!before && !viewing && (area || edit.region || (mark && validRemoval(source, mark))) && (
+            {!before && !viewing && (area || (mark ? selected : edit.region)) && (
               <span className="cc-photo-selection" style={{
                 left: `${box.x / width * 100}%`, top: `${box.y / height * 100}%`,
                 width: `${box.width / width * 100}%`, height: `${box.height / height * 100}%`,
@@ -269,10 +271,11 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
             {mark && (
               <>
                 <p>{t("photo.removalScope")}</p>
+                {limit && <p role="status">{t(limit)}</p>}
                 <div className="cc-photo-actions">
-                  <button type="button" className="cc-action" data-photo-run disabled={before || !validRemoval(source, mark)}
+                  <button type="button" className="cc-action" data-photo-run disabled={before || !!limit || !validRemoval(source, mark)}
                     onClick={() => {
-                      if (history.job.start(photo, base, {
+                      if (history.job.start(photo, history.edits, {
                         originalSha256: history.sha256, revision: history.current, edit, region: mark,
                       })) setMark(undefined);
                     }}>{t("photo.fill")}</button>
