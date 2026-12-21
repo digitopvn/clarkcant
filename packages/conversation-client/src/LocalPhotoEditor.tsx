@@ -259,67 +259,65 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
             {t(before ? "photo.after" : "photo.before")}
           </button>
         </div>
-        {chip.attachmentId && (
-          <fieldset className="cc-photo-tools" data-photo-job={job.phase} disabled={saving || !!area}
-            onClickCapture={voice.stop}>
-            {job.phase === "idle" && !mark && (
-              <button type="button" className="cc-action" data-photo-remove onClick={() => {
-                setBefore(false);
-                setMark(edit.region ?? full);
-              }}>{t("photo.remove")}</button>
-            )}
-            {mark && (
-              <>
-                <p>{t("photo.removalScope")}</p>
-                {limit && <p role="status">{t(limit)}</p>}
-                <div className="cc-photo-actions">
-                  <button type="button" className="cc-action" data-photo-run disabled={before || !!limit || !validRemoval(source, mark)}
-                    onClick={() => {
-                      if (history.job.start(photo, history.edits, {
-                        originalSha256: history.sha256, revision: history.current, edit, region: mark,
-                      })) setMark(undefined);
-                    }}>{t("photo.fill")}</button>
-                  <button type="button" className="cc-action" data-photo-cancel-mark onClick={() => setMark(undefined)}>
-                    {t("photo.cancelMark")}
-                  </button>
-                </div>
-              </>
-            )}
-            {job.phase === "working" && <>
-              <p role="status">{t("photo.removing")}</p>
-              <button type="button" className="cc-action" data-photo-stop onClick={() => history.job.discard()}>{t("photo.stopFill")}</button>
-            </>}
-            {candidate && (
-              <div className="cc-photo-tools" data-photo-result={candidate.id} data-photo-input={candidate.fill.edit.id}
-                data-photo-input-sha={candidate.fill.inputSha256} data-photo-output-sha={candidate.fill.outputSha256}>
-                <p role="status">{fillMessage(t(candidate.fill.edit.id === edit.id ? "photo.ready" : "photo.late"), {
-                  version: candidate.fill.revision ? fillMessage(t("photo.revision"), { n: candidate.fill.revision }) : t("photo.source"),
-                })}</p>
-                <button type="button" className="cc-action" data-photo-view-result aria-pressed={comparing}
-                  onClick={() => { setBefore(false); setComparing(!comparing); }}>
-                  {t(comparing ? "photo.showCurrent" : "photo.showResult")}
+        <fieldset className="cc-photo-tools" data-photo-job={job.phase} disabled={saving || !!area}
+          onClickCapture={voice.stop}>
+          {job.phase === "idle" && !mark && (
+            <button type="button" className="cc-action" data-photo-remove onClick={() => {
+              setBefore(false);
+              setMark(edit.region ?? full);
+            }}>{t("photo.remove")}</button>
+          )}
+          {mark && (
+            <>
+              <p>{t(chip.attachmentId ? "photo.removalScope" : "photo.draftRemovalScope")}</p>
+              {limit && <p role="status">{t(limit)}</p>}
+              <div className="cc-photo-actions">
+                <button type="button" className="cc-action" data-photo-run disabled={before || !!limit || !validRemoval(source, mark)}
+                  onClick={() => {
+                    if (history.job.start(photo, history.edits, {
+                      originalSha256: history.sha256, revision: history.current, edit, region: mark,
+                    })) setMark(undefined);
+                  }}>{t("photo.fill")}</button>
+                <button type="button" className="cc-action" data-photo-cancel-mark onClick={() => setMark(undefined)}>
+                  {t("photo.cancelMark")}
                 </button>
-                <div className="cc-photo-actions">
-                  <button type="button" className="cc-action" data-photo-adopt onClick={() => {
-                    append(candidate);
-                    setComparing(false);
-                    history.job.discard();
-                  }}>{t("photo.adopt")}</button>
-                  <button type="button" className="cc-action" data-photo-discard onClick={() => {
-                    setComparing(false);
-                    history.job.discard();
-                  }}>{t("photo.discard")}</button>
-                </div>
               </div>
-            )}
-            {(job.phase === "unknown" || job.phase === "unchanged") && <>
-              <p role="alert">{t(job.phase === "unknown" ? "photo.unknown" : "photo.unchanged")}</p>
-              <button type="button" className="cc-action" data-photo-dismiss onClick={() => history.job.discard()}>
-                {t("photo.dismiss")}
+            </>
+          )}
+          {job.phase === "working" && <>
+            <p role="status">{t("photo.removing")}</p>
+            <button type="button" className="cc-action" data-photo-stop onClick={() => history.job.discard()}>{t("photo.stopFill")}</button>
+          </>}
+          {candidate && (
+            <div className="cc-photo-tools" data-photo-result={candidate.id} data-photo-input={candidate.fill.edit.id}
+              data-photo-input-sha={candidate.fill.inputSha256} data-photo-output-sha={candidate.fill.outputSha256}>
+              <p role="status">{fillMessage(t(candidate.fill.edit.id === edit.id ? "photo.ready" : "photo.late"), {
+                version: candidate.fill.revision ? fillMessage(t("photo.revision"), { n: candidate.fill.revision }) : t("photo.source"),
+              })}</p>
+              <button type="button" className="cc-action" data-photo-view-result aria-pressed={comparing}
+                onClick={() => { setBefore(false); setComparing(!comparing); }}>
+                {t(comparing ? "photo.showCurrent" : "photo.showResult")}
               </button>
-            </>}
-          </fieldset>
-        )}
+              <div className="cc-photo-actions">
+                <button type="button" className="cc-action" data-photo-adopt onClick={() => {
+                  append(candidate);
+                  setComparing(false);
+                  history.job.discard();
+                }}>{t("photo.adopt")}</button>
+                <button type="button" className="cc-action" data-photo-discard onClick={() => {
+                  setComparing(false);
+                  history.job.discard();
+                }}>{t("photo.discard")}</button>
+              </div>
+            </div>
+          )}
+          {(job.phase === "unknown" || job.phase === "unchanged") && <>
+            <p role="alert">{t(job.phase === "unknown" ? "photo.unknown" : "photo.unchanged")}</p>
+            <button type="button" className="cc-action" data-photo-dismiss onClick={() => history.job.discard()}>
+              {t("photo.dismiss")}
+            </button>
+          </>}
+        </fieldset>
       </div>
       <div className="cc-photo-tools">
         {voiceClient && (

@@ -67,6 +67,7 @@ export {
 } from "./blocks.tsx";
 export { TerminalCardBlock } from "./terminal-card.tsx";
 export { Conversation, type ConversationProps } from "./Conversation.tsx";
+export { LocalPhotoTray, useLocalPhotos } from "./LocalPhotoTray.tsx";
 export { desktopBridge, requestWindowMode, sessionFromBridge } from "./desktop-compact.ts";
 export { DesktopChrome } from "./desktop-chrome.tsx";
 export { DotGrid } from "./dot-grid.tsx";

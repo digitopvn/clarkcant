@@ -278,6 +278,9 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
+- On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
+  their edits stay in this window through setup. This tray never attaches images or opens the microphone.
+  Export copies before removing drafts, reloading or closing the window.
 - A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
   type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
@@ -288,10 +291,10 @@ The origin stays with the work it started:
   Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
-- **Remove an object** on an attached PNG uses an on-device fill. Draw a tight rectangle or enter its
+- **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
   coordinates, leaving some background outside. **Create preview** starts a local worker that fills the
   rectangle with surrounding colors. It works best on plain backgrounds and cannot identify objects
-  automatically. No image leaves the device during the edit and there is no charge. The attachment
+  automatically. No image leaves the device during the edit and there is no charge. Each photo
   keeps the result separate, tied to the original file digest, the input revision, its adjustments,
   the rectangle and the input and output pixel digests. Keep editing or reopen the same draft to
   compare. **Use this version** adopts the result from that input. Undo restores the edit that was open
@@ -299,7 +302,7 @@ The origin stays with the work it started:
   processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
   1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
   If full, export and open a copy to continue without losing the current history.
-- **Adjust by voice** in the photo editor listens for one instruction on the visible revision. Try
+- **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
   The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
   returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.

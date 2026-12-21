@@ -137,6 +137,20 @@ log driver for the running service and expects `none`. Podman machine reaches th
 Record in the PR or in this section: the operating system and its version, the engine and its version, and the verbose
 test output. A failure is a finding for its own change. Do not adjust the test to fit the machine.
 
+## First desktop launch and private photo drafts
+
+Use a fresh desktop profile with no saved window placement. Check that the client starts as a silent Orb with
+keyboard focus. Press Enter to open the welcome screen, then try dropping a PNG directly on the collapsed Orb.
+Both paths should reach a usable window without requesting a microphone or an account. Reopen with a saved window
+placement and check that the normal window returns.
+
+On the welcome screen choose **Edit a PNG**, drop a file or paste an image. Try up to four supported PNGs, each
+at most 8 MiB. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
+and opening and closing Settings in the same window preserve the edits. The local tray is separate from message
+attachments. Pasting into the composer still attaches a file. Verify that the tray sends no photos and that
+removing a draft, clearing the tray, reloading or closing the window discards the corresponding local edits.
+Export copies first.
+
 ## Linux windows: X11, native Wayland and Hyprland
 
 The window modes (normal, expanded, compact, orb), the pin, focus, minimize and full screen go through one semantic
