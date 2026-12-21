@@ -2291,7 +2291,8 @@ describe("one spoken adjustment for a local photo preview", () => {
 
   it.each([
     ["Làm sáng ảnh này", ".", { kind: "adjust", field: "brightness", delta: 10 }],
-    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh.", { kind: "clarify" }],
+    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh.", { kind: "select-removal", brighten: true }],
+    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh và gửi đi.", { kind: "clarify" }],
     ["Open settings", "", { kind: "clarify" }],
   ])("waits beyond a pause in %s and returns only the bound final", async (first, rest, edit) => {
     const { adapter, client, conversationCalls, emit, gateway, deps } = await openPhoto();

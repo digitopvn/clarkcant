@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
 
 import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
 import { saveForPerson } from "./download.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { LocalPhotoJob } from "./local-photo-job.ts";
+import { photoBase, validRemoval, type PhotoRevision } from "./local-photo-removal.ts";
 import {
   adjustPhoto, editedPhotoName, exportPhoto, previewPhoto, readLocalPhoto,
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
@@ -21,8 +23,9 @@ export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
 const original: PhotoAdjustment = { brightness: 0, contrast: 0 };
 export interface PhotoHistory {
   sha256: string;
-  edits: PhotoAdjustment[];
+  edits: PhotoRevision[];
   current: number;
+  job: LocalPhotoJob;
 }
 
 interface EditorProps {
@@ -33,7 +36,11 @@ interface EditorProps {
 }
 
 /** A preview belongs to the picked bytes, never to whichever file is first when decoding finishes. */
-export function LocalPhotoEditor({ chip, histories, onClose, voiceClient }: EditorProps): ReactElement {
+export function LocalPhotoEditor(props: EditorProps): ReactElement {
+  return <PhotoDialog key={props.chip.id} {...props} />;
+}
+
+function PhotoDialog({ chip, histories, onClose, voiceClient }: EditorProps): ReactElement {
   const t = useT();
   const [photo, setPhoto] = useState<LocalPhoto>();
   const [failed, setFailed] = useState(false);
@@ -59,8 +66,15 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(() => {
     const prior = histories.get(chip);
-    return prior?.sha256 === photo.sha256 ? prior : { sha256: photo.sha256, edits: [original], current: 0 };
+    return prior?.sha256 === photo.sha256 ? prior : {
+      sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(),
+    };
   });
+  const job = useSyncExternalStore(history.job.subscribe, history.job.read);
+  const [mark, setMark] = useState<PhotoRegion>();
+  const [comparing, setComparing] = useState(false);
+  const candidate = job.phase === "ready" ? job.result : undefined;
+  const viewing = comparing && candidate;
   const [before, setBefore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -71,8 +85,10 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   const { source } = photo;
   const { width, height } = source;
   const full = { x: 0, y: 0, width, height };
-  const edit = history.edits[history.current] ?? original;
-  const box = area ?? edit.region ?? full;
+  const edit = history.edits[history.current]!;
+  const visible = viewing || edit;
+  const base = useMemo(() => photoBase(source, visible.fill), [source, visible.fill]);
+  const box = area ?? mark ?? edit.region ?? full;
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -83,14 +99,20 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   useLayoutEffect(() => {
     const node = canvas.current;
     if (!node) return;
-    const image = previewPhoto(source, before ? original : edit);
+    const image = before ? previewPhoto(source, original) : previewPhoto(base, visible);
     if (node.width !== image.width || node.height !== image.height) {
       node.width = image.width;
       node.height = image.height;
     }
     node.getContext("2d")?.putImageData(image, 0, 0);
-  }, [source, edit, before]);
+  }, [source, base, visible, before]);
 
+  const append = (next: PhotoRevision, from = history) => {
+    const edits = [...from.edits.slice(0, from.current + 1), next];
+    setHistory({ ...from, current: edits.length - 1, edits });
+    setBefore(false);
+    setNotice("");
+  };
   const change = (next: PhotoAdjustment, from = history) => {
     setBefore(false);
     setNotice("");
@@ -100,8 +122,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
       setHistory(from);
       return;
     }
-    const edits = [...from.edits.slice(0, from.current + 1), next];
-    setHistory({ sha256: photo.sha256, current: edits.length - 1, edits });
+    append({ ...next, id: crypto.randomUUID(), ...(previous?.fill && { fill: previous.fill }) }, from);
   };
   const go = (by: number) => {
     slide.current = undefined;
@@ -112,6 +133,13 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   // Only this client owns the pixels. The node can suggest one change, never save or send.
   const voice = usePhotoVoice(voiceClient, (intent) => {
     switch (intent.kind) {
+      case "select-removal": {
+        if (!chip.attachmentId || history.job.read().phase !== "idle") return t("photo.removalBusy");
+        if (intent.brighten) change({ ...edit, brightness: Math.min(100, edit.brightness + 10) });
+        setBefore(false);
+        setMark(edit.region ?? full);
+        return t("photo.markObject");
+      }
       case "adjust": {
         const { field, delta } = intent;
         const value = Math.max(-100, Math.min(100, edit[field] + delta));
@@ -136,6 +164,10 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   });
   const choose = (region: PhotoRegion) => {
     voice.stop();
+    if (mark) {
+      setMark(region);
+      return;
+    }
     const { brightness, contrast } = edit;
     change(region.width === width && region.height === height
       ? { brightness, contrast } : { brightness, contrast, region });
@@ -158,12 +190,12 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   };
 
   const save = async () => {
-    if (saving) return;
+    if (saving || viewing) return;
     voice.stop();
     setSaving(true);
     setNotice("");
     try {
-      const png = await exportPhoto(adjustPhoto(source, edit));
+      const png = await exportPhoto(adjustPhoto(base, edit));
       if (!mounted.current) return;
       const result = await saveForPerson(png, editedPhotoName(chip.filename), {
         mimeType: "image/png", labels: desktopDialogLabels(t), createOnly: true,
@@ -180,7 +212,8 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   };
 
   return (
-    <div className="cc-photo" data-photo-editor={chip.attachmentId ?? chip.id} data-photo-source={photo.sha256}>
+    <div className="cc-photo" data-photo-editor={chip.attachmentId ?? chip.id} data-photo-source={photo.sha256}
+      data-photo-revision={edit.id}>
       <div className="cc-photo-stage">
         <div className="cc-photo-meta">
           <bdi>{chip.filename}</bdi><span>{width} × {height}</span>
@@ -190,7 +223,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
             <canvas
               ref={canvas} data-photo-preview role="img" aria-label={chip.filename}
               onPointerDown={(event) => {
-                if (saving || before || !event.isPrimary || event.button !== 0) return;
+                if (saving || before || viewing || !event.isPrimary || event.button !== 0) return;
                 voice.stop();
                 event.currentTarget.setPointerCapture(event.pointerId);
                 drag.current = { ...point(event), pointer: event.pointerId };
@@ -210,7 +243,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
                 }
               }}
             />
-            {!before && (area || edit.region) && (
+            {!before && !viewing && (area || edit.region || (mark && validRemoval(source, mark))) && (
               <span className="cc-photo-selection" style={{
                 left: `${box.x / width * 100}%`, top: `${box.y / height * 100}%`,
                 width: `${box.width / width * 100}%`, height: `${box.height / height * 100}%`,
@@ -219,16 +252,76 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
           </div>
         </div>
         <div className="cc-photo-meta">
-          <span>{before || !history.current ? t("photo.source") : fillMessage(t("photo.revision"), { n: history.current })}</span>
-          <button type="button" className="cc-action" data-photo-compare aria-pressed={before} onClick={() => { voice.stop(); setBefore(!before); }}>
+          <span>{viewing ? t("photo.result") : before || !history.current ? t("photo.source") : fillMessage(t("photo.revision"), { n: history.current })}</span>
+          <button type="button" className="cc-action" data-photo-compare disabled={!!viewing} aria-pressed={before} onClick={() => { voice.stop(); setBefore(!before); }}>
             {t(before ? "photo.after" : "photo.before")}
           </button>
         </div>
+        {chip.attachmentId && (
+          <fieldset className="cc-photo-tools" data-photo-job={job.phase} disabled={saving || !!area}
+            onClickCapture={voice.stop}>
+            {job.phase === "idle" && !mark && (
+              <button type="button" className="cc-action" data-photo-remove onClick={() => {
+                setBefore(false);
+                setMark(edit.region ?? full);
+              }}>{t("photo.remove")}</button>
+            )}
+            {mark && (
+              <>
+                <p>{t("photo.removalScope")}</p>
+                <div className="cc-photo-actions">
+                  <button type="button" className="cc-action" data-photo-run disabled={before || !validRemoval(source, mark)}
+                    onClick={() => {
+                      if (history.job.start(photo, base, {
+                        originalSha256: history.sha256, revision: history.current, edit, region: mark,
+                      })) setMark(undefined);
+                    }}>{t("photo.fill")}</button>
+                  <button type="button" className="cc-action" data-photo-cancel-mark onClick={() => setMark(undefined)}>
+                    {t("photo.cancelMark")}
+                  </button>
+                </div>
+              </>
+            )}
+            {job.phase === "working" && <>
+              <p role="status">{t("photo.removing")}</p>
+              <button type="button" className="cc-action" data-photo-stop onClick={() => history.job.discard()}>{t("photo.stopFill")}</button>
+            </>}
+            {candidate && (
+              <div className="cc-photo-tools" data-photo-result={candidate.id} data-photo-input={candidate.fill.edit.id}
+                data-photo-input-sha={candidate.fill.inputSha256} data-photo-output-sha={candidate.fill.outputSha256}>
+                <p role="status">{fillMessage(t(candidate.fill.edit.id === edit.id ? "photo.ready" : "photo.late"), {
+                  version: candidate.fill.revision ? fillMessage(t("photo.revision"), { n: candidate.fill.revision }) : t("photo.source"),
+                })}</p>
+                <button type="button" className="cc-action" data-photo-view-result aria-pressed={comparing}
+                  onClick={() => { setBefore(false); setComparing(!comparing); }}>
+                  {t(comparing ? "photo.showCurrent" : "photo.showResult")}
+                </button>
+                <div className="cc-photo-actions">
+                  <button type="button" className="cc-action" data-photo-adopt onClick={() => {
+                    append(candidate);
+                    setComparing(false);
+                    history.job.discard();
+                  }}>{t("photo.adopt")}</button>
+                  <button type="button" className="cc-action" data-photo-discard onClick={() => {
+                    setComparing(false);
+                    history.job.discard();
+                  }}>{t("photo.discard")}</button>
+                </div>
+              </div>
+            )}
+            {(job.phase === "unknown" || job.phase === "unchanged") && <>
+              <p role="alert">{t(job.phase === "unknown" ? "photo.unknown" : "photo.unchanged")}</p>
+              <button type="button" className="cc-action" data-photo-dismiss onClick={() => history.job.discard()}>
+                {t("photo.dismiss")}
+              </button>
+            </>}
+          </fieldset>
+        )}
       </div>
       <div className="cc-photo-tools">
         {voiceClient && (
           <>
-            <button type="button" className="cc-action" data-photo-voice disabled={saving || !!area}
+            <button type="button" className="cc-action" data-photo-voice disabled={saving || !!area || !!viewing}
               aria-pressed={voice.phase !== "idle"} onClick={() => void voice.toggle()}>
               {t(voice.phase === "idle" ? "photo.voice" : "photo.voiceStop")}
             </button>
@@ -238,7 +331,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
             </p>
           </>
         )}
-        <fieldset className="cc-photo-tools" disabled={saving} onInputCapture={voice.stop}
+        <fieldset className="cc-photo-tools" disabled={saving || !!viewing} onInputCapture={voice.stop}
           onPointerDownCapture={voice.stop} onClickCapture={voice.stop}>
           {(["brightness", "contrast"] as const).map((field) => (
             <label key={field}>
@@ -255,7 +348,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
             </label>
           ))}
           <div className="cc-photo-meta">
-            <strong>{t("photo.area")}</strong>
+            <strong>{t(mark ? "photo.removalArea" : "photo.area")}</strong>
             <button type="button" className="cc-action" data-photo-full onClick={() => choose(full)}>{t("photo.full")}</button>
           </div>
           <div className="cc-photo-area">
@@ -287,13 +380,13 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
               );
             })}
           </div>
-          <p>{t("photo.drag")}</p>
+          <p>{t(mark ? "photo.markObject" : "photo.drag")}</p>
           <div className="cc-photo-actions">
             <button type="button" className="cc-action" data-photo-undo disabled={!history.current} onClick={() => go(-1)}>{t("photo.undo")}</button>
             <button type="button" className="cc-action" data-photo-redo disabled={history.current + 1 === history.edits.length} onClick={() => go(1)}>{t("photo.redo")}</button>
           </div>
         </fieldset>
-        <button type="button" data-photo-export className="cc-action" data-emphasis="primary" aria-disabled={saving} aria-busy={saving} onClick={() => void save()}>
+        <button type="button" data-photo-export className="cc-action" data-emphasis="primary" disabled={!!viewing} aria-disabled={saving || !!viewing} aria-busy={saving} onClick={() => void save()}>
           {t(saving ? "photo.saving" : "photo.save")}
         </button>
         {notice && <p role="status">{notice}</p>}

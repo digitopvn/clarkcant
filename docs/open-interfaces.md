@@ -285,13 +285,24 @@ The origin stays with the work it started:
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
   the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
   with sRGB or no color profile, without EXIF or an embedded ICC profile.
-  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total. The editor calls no image provider.
+  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
+- **Remove an object** on an attached PNG uses an on-device fill. Draw a tight rectangle or enter its
+  coordinates, leaving some background outside. **Create preview** starts a local worker that fills the
+  rectangle with surrounding colors. It works best on plain backgrounds and cannot identify objects
+  automatically. No image leaves the device during the edit and there is no charge. The attachment
+  keeps the result separate, tied to the original file digest, the input revision, its adjustments,
+  the rectangle and the input and output pixel digests. Keep editing or reopen the same draft to
+  compare. **Use this version** adopts the result from that input. Undo restores the edit that was open
+  when you adopted it. **Discard result** leaves it unchanged. Stop or a 30-second timeout ends local
+  processing without retry. Dismiss an unconfirmed result before starting a new request.
 - **Adjust by voice** in the photo editor listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
-  The default step is 10. Sliders stay within −100 to 100. A mixed or unsupported final asks for a single
-  instruction. Stopping the mic leaves the preview and any background work in place.
+  The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
+  returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
+  “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
+  unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.
   The only fields of this `/voice` auth frame are `type`, `token` and `photoEdit: { version: 1, revision }`
   with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
   file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
