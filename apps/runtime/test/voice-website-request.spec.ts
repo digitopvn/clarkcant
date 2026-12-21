@@ -82,4 +82,15 @@ describe("spoken website destinations", () => {
     expect(request.refused).toBe(true);
     expect(request.dispatched).toBe(false);
   });
+
+  it.each([true, false])("keeps mixed concurrent proposals consistent with the spoken verdict (stale first %s)", async (staleFirst) => {
+    const request = corrected("b.example");
+    request.hold(() => undefined);
+    const hosts = staleFirst ? ["a.example", "b.example"] : ["b.example", "a.example"];
+    const pending = hosts.map((host) => request.current().beforeTool("start_browser_task", { urls: ["https://" + host] }));
+    request.resume();
+    expect(await Promise.all(pending)).toEqual([!staleFirst, false]);
+    expect(request.refused).toBe(staleFirst);
+    expect(request.dispatched).toBe(!staleFirst);
+  });
 });

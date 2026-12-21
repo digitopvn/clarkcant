@@ -88,7 +88,7 @@ export class VoiceWebsiteRequest {
   #snapshot(text: string, corrected = false): Revision {
     const { signal } = this.#controller;
     const claim = (name?: string, params?: Record<string, unknown>): boolean | Promise<boolean> => {
-      if (signal.aborted) return false;
+      if (signal.aborted || this.#mismatch) return false;
       if (this.#hold) return this.#hold.wait.then(() => claim(name, params));
       if (name && LOOKUPS.has(name)) return true;
       if (this.#sent) return false;
