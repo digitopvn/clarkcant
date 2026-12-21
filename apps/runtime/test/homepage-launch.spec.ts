@@ -91,15 +91,21 @@ describe("a named homepage in the person's default browser", () => {
     }
   });
 
-  it.each(["voice", "chat"] as const)("keeps exactly one %s launch on the actual host approval path", async (channel) => {
-    const input = request("Mở website Google", channel);
+  it.each([
+    ["voice", "Mở website Google", "Facebook"],
+    ["chat", "Mở website Google", "Google"],
+    ["voice", "website Google đi", "Google"],
+    ["chat", "website Google đi", "Google"],
+  ] as const)("keeps exactly one %s launch on the actual host approval path for %s", async (channel, text, target) => {
+    const input = request(text, channel);
     const speech = new VoiceWebsiteRequest(input.text, "Google");
     if (channel === "voice") {
-      speech.hold(() => {});
-      expect(speech.replace("Facebook", false)).toBe(true);
+      if (target !== "Google") {
+        speech.hold(() => {});
+        expect(speech.replace(target, false)).toBe(true);
+      }
       input.voiceRevision = speech.current;
     }
-    const target = channel === "voice" ? "Facebook" : "Google";
     const command = homepageLaunch(target)!.command;
     const proposals = [
       { command: "open https://github.com/" }, { command, where: "somewhere" }, { command, secretRef: "unused" },

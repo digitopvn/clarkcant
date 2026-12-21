@@ -476,8 +476,9 @@ describe("one spoken turn with selected files", () => {
 
   it.each([
     ["vi", "Mở website Google lên đi.", "À không, Facebook đi.", "Được, chờ mình chút!", "Rõ, để mình đổi sang Facebook."],
+    ["vi", "website Google đi", "À không, Facebook đi.", "Được, chờ mình chút!", "Rõ, để mình đổi sang Facebook."],
     ["en", "Open the website Atlas.", "Actually, Northwind instead.", "Sure, one moment.", "Got it, switching to Northwind."],
-  ] as const)("speaks both acknowledgements before the same pending answer finishes (%s)", async (language, initial, correction, first, second) => {
+  ] as const)("speaks both acknowledgements before the same pending answer finishes (%s, %s)", async (language, initial, correction, first, second) => {
     gatewayOptions.speechLocale = () => language;
     const client = connect(url);
     await client.opened;
@@ -551,8 +552,10 @@ describe("one spoken turn with selected files", () => {
     await client.closed;
   });
 
-  it.each(["joined", "separate", "echo", "withdrawn"] as const)(
-    "holds a homepage when the next speech starts before the Live final (%s)", async (kind) => {
+  it.each(["Mở Google lên đi.", "website Google đi"].flatMap((initial) =>
+    ["joined", "separate", "echo", "withdrawn"].map((kind) => ({ initial, kind })),
+  ))(
+    "holds a homepage when the next speech starts before the Live final ($initial, $kind)", async ({ initial, kind }) => {
       const readers: Reader[] = [];
       gatewayOptions.acknowledgeRequests = true;
       gatewayOptions.speechLocale = () => "vi";
@@ -584,7 +587,7 @@ describe("one spoken turn with selected files", () => {
       const { client } = await openLookup("initial");
       try {
         adapter.activity({ kind: "start", sample: 0 });
-        adapter.emitTranscript("Mở Google lên đi.", "user", false);
+        adapter.emitTranscript(initial, "user", false);
         adapter.activity({ kind: "end", sample: 16000 });
         await expect.poll(() => readers[0]?.spoken).toEqual(["Được, chờ mình chút!"]);
         readers[0]!.startSpeaking(new Uint8Array([1, 2]));
@@ -606,7 +609,7 @@ describe("one spoken turn with selected files", () => {
         } else {
           await expect.poll(() => proposed).toEqual([kind === "echo" ? "Google" : "Facebook"]);
           if (kind !== "echo") expect(spokenTurns().map((turn) => turn.text)).toEqual([
-            "Mở Google lên đi.", "À không, Facebook đi.",
+            initial, "À không, Facebook đi.",
           ]);
         }
       } finally {
