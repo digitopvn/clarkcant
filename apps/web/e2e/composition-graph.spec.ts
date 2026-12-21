@@ -63,6 +63,115 @@ async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 }
 
+test("dragging a duration previews named calculations and undo preserves an independent edit after reload", async ({ page, request }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page);
+  const image = await page.screenshot();
+  const uploaded = await request.post(`${GATEWAY}/images`, {
+    headers: { authorization: `Bearer ${token()}` },
+    data: { dataBase64: image.toString("base64"), mimeType: "image/png", altText: "First frame" },
+  });
+  expect(uploaded.ok()).toBe(true);
+  const input = (kind: string, label: string, key: string, previous: string) => ({
+    kind: "widget", widget: "canvas.input@1", props: { label, kind, min: 1, max: 9, step: 1 },
+    on: [{ event: "input.change", steps: [{ op: "adjust", key, previous }] }],
+  });
+  const start = (initial: number) => ({ type: "number", initial });
+  // Only the proposal is supplied by the test. The imported PNG, its length, both edits and the reload are real.
+  const proposal = {
+    title: "Opening sequence",
+    state: { duration: start(5), oldDuration: start(5), copies: start(1), oldCopies: start(1) },
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.image@1", props: {} },
+      input("slider", "Seconds", "duration", "oldDuration"),
+      input("number", "Copies", "copies", "oldCopies"),
+      { kind: "widget", widget: "canvas.details@1", props: { title: "Estimate", items: [
+        { label: "Rate", value: "3 USD/s" }, { label: "Frame size", value: `${String(image.length)} B` },
+      ] }, feed: [
+        { op: "scale", key: "duration", label: "Shot cost", factor: 3, unit: "USD" },
+        { op: "compare", key: "duration", label: "Audio", expected: 5, equal: "In sync", different: "Out of sync" },
+        { op: "scale", key: "copies", label: "Storage", factor: image.length, unit: "B" },
+      ] },
+    ] },
+  };
+  await say(page, "bố cục JSON " + JSON.stringify(proposal));
+  const inline = page.locator("[data-layout-root]").last();
+  const result = (surface: Locator, name: string) => surface.locator(`[data-calculated-item="${name}"] strong`);
+  const slider = (surface: Locator) => surface.getByRole("slider", { name: "Seconds" });
+  const apply = (surface: Locator) => surface.getByRole("button", { name: "Áp dụng", exact: true });
+  await expect(result(inline, "Shot cost")).toHaveText("15 USD", { timeout: 25_000 });
+  let writes = 0;
+  page.on("request", (sent) => { if (sent.method() === "POST" && ACTION_ROUTE.test(sent.url())) writes += 1; });
+  await slider(inline).press("ArrowRight");
+  await apply(inline).click();
+  await expect(result(inline, "Shot cost")).toHaveText("18 USD");
+  expect(writes).toBe(0);
+  await page.locator("[data-open-live]").last().click();
+  const live = page.locator("[data-pin-live]").last().locator("[data-ownership='owner'] [data-surface-composition]");
+  await expect(slider(live)).toHaveValue("5", { timeout: 20_000 });
+  await expect(result(live, "Audio")).toHaveText("In sync");
+  await slider(live).scrollIntoViewIfNeeded();
+  const bounds = await slider(live).boundingBox();
+  if (!bounds) throw new Error("missing duration control");
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(bounds.x + bounds.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width - 2, y, { steps: 8 });
+  await page.mouse.up();
+  const preview = live.locator("[data-adjustment-preview]").first();
+  await expect(preview).toContainText("15 USD → 27 USD");
+  await expect(preview).toContainText("In sync → Out of sync");
+  await expect(result(live, "Shot cost")).toHaveText("15 USD");
+  expect(writes).toBe(0);
+  await apply(live).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("adjustment-preview.png") });
+  const persisted = () => page.waitForResponse((response) => response.request().method() === "POST" && ACTION_ROUTE.test(response.url()));
+  const first = persisted();
+  await apply(live).click();
+  const response = await first;
+  expect(response.status()).toBe(200);
+  expect((response.request().postDataJSON() as { input: unknown }).input).toEqual({ event: "input.change", payload: { value: 9 } });
+  await expect(result(live, "Audio")).toHaveText("Out of sync");
+  const copies = live.getByRole("spinbutton", { name: "Copies" });
+  await copies.fill("30");
+  await expect(apply(live)).toBeDisabled();
+  await copies.press("Escape");
+  await expect(copies).toHaveValue("1");
+  expect(writes).toBe(1);
+  await copies.fill("2");
+  const second = persisted();
+  await copies.press("Enter");
+  expect((await second).status()).toBe(200);
+  // Closing the owning view releases the lease. A hard reload alone can leave the old page in control until expiry.
+  const released = page.waitForResponse((answer) => answer.request().method() === "DELETE" && answer.url().endsWith("/live-owner"));
+  await page.locator("[data-close-live]").last().click();
+  expect((await released).status()).toBe(200);
+  await page.reload();
+  await page.locator("[data-open-live]").last().click();
+  await expect(slider(live)).toHaveValue("9", { timeout: 20_000 });
+  await expect(result(live, "Audio")).toHaveText("Out of sync");
+  await expect(result(live, "Shot cost")).toHaveText("27 USD");
+  await expect(copies).toHaveValue("2");
+  const third = persisted();
+  await live.getByRole("button", { name: "Hoàn tác về 5" }).click();
+  expect((await third).status()).toBe(200);
+  await expect(slider(live)).toHaveValue("5");
+  await expect(result(live, "Audio")).toHaveText("In sync");
+  await expect(result(live, "Shot cost")).toHaveText("15 USD");
+  await expect(result(live, "Storage")).toHaveText(`${new Intl.NumberFormat("vi").format(image.length * 2)} B`);
+  await expect(result(inline, "Shot cost")).toHaveText("15 USD");
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+  expect(writes).toBe(3);
+  await result(live, "Storage").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("adjustment-undo.png") });
+  await page.reload();
+  const restored = page.locator("[data-pin-live]").last().locator("[data-surface-composition]");
+  await expect(slider(restored)).toHaveValue("5", { timeout: 20_000 });
+  await expect(restored.getByRole("spinbutton", { name: "Copies" })).toHaveValue("2");
+  await expect(result(restored, "Audio")).toHaveText("In sync");
+});
+
 test("a choice switches the chart's series and a search narrows the table, and the live surface keeps both", async ({ page, request }, testInfo) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });

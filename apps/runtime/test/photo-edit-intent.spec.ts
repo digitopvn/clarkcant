@@ -34,11 +34,20 @@ describe("one local photo edit", () => {
   });
 
   it.each([
-    "", "Increase", "Increase brightness by", "Làm sáng ảnh này, xoá thùng rác bên cạnh",
-    "Brighten this photo and remove the trash can", "Undo. Redo.", "Undo?", "don't undo",
+    ["Làm sáng ảnh này, xoá thùng rác bên cạnh", true],
+    ["Làm sáng ảnh này, rồi xóa vật thể đã chọn.", true],
+    ["Brighten this photo and remove the trash can", true],
+    ["Remove the trash can", false], ["Xóa vết bẩn", false],
+  ])("requests a local selection without authorizing removal for %j", (text, brighten) => {
+    expect(photoEditIntent(text)).toEqual({ kind: "select-removal", brighten });
+  });
+
+  it.each([
+    "", "Increase", "Increase brightness by", "Làm sáng ảnh này, xoá thùng rác bên cạnh và gửi đi",
+    "Brighten this photo and remove the trash can and save", "Undo. Redo.", "Undo?", "don't undo",
     "Tăng độ sáng 0", "Giảm độ sáng 101", "Decrease contrast by -1", "Increase contrast by 2.5",
     "Reduce brightness by 3%", "Giảm độ sáng 2,5", "Tăng độ sáng 1e2", "Tăng độ sáng lên 20",
-    "Show original and save", "Undo task", "Open settings", "yes", "stop", "Remove the trash can",
+    "Show original and save", "Undo task", "Open settings", "yes", "stop", "Remove the file",
   ])("leaves the preview unchanged for %j", (text) => {
     expect(photoEditIntent(text)).toEqual({ kind: "clarify" });
   });

@@ -2468,7 +2468,7 @@ describe("one spoken adjustment for a local photo preview", () => {
   const photoEdit = { version: 1, revision: "22c83034-51a4-4f02-82d0-292050e37436" };
   const auth = { type: "auth", token: TOKEN, photoEdit };
 
-  async function openPhoto() {
+  async function openPhoto(optIn = true) {
     const adapter = new FakeAdapter();
     let clock = AT;
     const conversationCalls: string[] = [];
@@ -2487,9 +2487,10 @@ describe("one spoken adjustment for a local photo preview", () => {
     const ready = await client.control("ready");
     if (ready.binary) throw new Error("Expected a photo microphone");
     expect(ready.control).toEqual({
-      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, inputSampleRateHz: 16000, willRecord: false,
+      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, photoRemovalVersion: 1, inputSampleRateHz: 16000, willRecord: false,
     });
     expect(voiceLiveUtterance.sendUserText).toBeUndefined();
+    if (optIn) client.send({ type: "photo-removal", ...photoEdit });
     client.sendAudio([1, 2]);
     await expect.poll(() => adapter.frames.length).toBe(1);
     const emit = (text: string, fragmentIndex: number, final = false) => {
@@ -2501,9 +2502,27 @@ describe("one spoken adjustment for a local photo preview", () => {
     };
   }
 
+  it("keeps the original clarify intent for a client without removal support", async () => {
+    const { client, emit } = await openPhoto(false);
+    emit("Làm sáng ảnh này, xoá thùng rác bên cạnh", 0, true);
+    await client.closed;
+    expect(client.received.slice(1)).toEqual([{
+      binary: false, control: { type: "photo-edit", ...photoEdit, edit: { kind: "clarify" } },
+    }]);
+  });
+
+  it("revokes capture if removal opt-in arrives after audio", async () => {
+    const { client, emit } = await openPhoto(false);
+    client.send({ type: "photo-removal", ...photoEdit });
+    await client.closed;
+    emit("Remove the object", 0, true);
+    expect(client.received).toHaveLength(1);
+  });
+
   it.each([
     ["Làm sáng ảnh này", ".", { kind: "adjust", field: "brightness", delta: 10 }],
-    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh.", { kind: "clarify" }],
+    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh.", { kind: "select-removal", brighten: true }],
+    ["Làm sáng ảnh này", ", xoá thùng rác bên cạnh và gửi đi.", { kind: "clarify" }],
     ["Open settings", "", { kind: "clarify" }],
   ])("waits beyond a pause in %s and returns only the bound final", async (first, rest, edit) => {
     const { adapter, client, conversationCalls, emit, gateway, deps } = await openPhoto();

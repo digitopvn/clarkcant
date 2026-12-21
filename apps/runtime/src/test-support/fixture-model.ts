@@ -3228,7 +3228,9 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * proposals the host refuses.
      */
     const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm|bản đồ ảnh|bản đồ nhiều ảnh)$/iu.exec(input.text.trim());
-    if (arranged !== null) {
+    // A browser journey can propose its own graph over data it just measured. The catalog still compiles every leaf.
+    const suppliedLayout = /^bố cục JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
+    if (arranged !== null || suppliedLayout !== undefined) {
       const compose = deps.wiring.compose();
       if (compose === undefined) return undefined;
       const view = buildViewCatalog(deps.services().conductor, compose).find((entry) => entry.id === "canvas.overview@1");
@@ -3239,7 +3241,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         props,
         ...(label === undefined ? {} : { label }),
       });
-      const which = (arranged[1] ?? "").toLowerCase();
+      const which = (arranged?.[1] ?? "").toLowerCase();
       const wired = (node: Record<string, unknown>, on?: unknown[], feed?: unknown[]): Record<string, unknown> => ({
         ...node,
         ...(on === undefined ? {} : { on }),
@@ -3448,7 +3450,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
             name: "expenses", columns: ["item", "cost", "place"],
             rows: expenses.map(({ title, subtitle, meta }) => ({ item: title, cost: subtitle, place: meta })),
           }] } : {}),
-          props: {
+          props: suppliedLayout !== undefined ? JSON.parse(suppliedLayout) as Record<string, unknown> : {
             layout,
             title:
               which === "đầy đủ"

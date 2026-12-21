@@ -747,7 +747,7 @@ counts into a number. The graph is data the host owns and checks, built from thr
 - **State**: `props.state` on `canvas.overview@1`, at most 16 keys, each `{ "type": "string" | "number" | "boolean" |
   "string-list", "initial": … }`.
 - **On**: a leaf's `on` list. Each entry names an event its definition emits and the steps that write state:
-  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `take` and `count`.
+  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `adjust`, `take` and `count`.
 - **Feed**: a leaf's `feed` list. `{ "op": "query", "key" }` for a table or a list, `{ "op": "filter-equals",
   "field", "key" }` for a table column, a list's `title`, `subtitle` or `meta`, or a chart's `series`.
 
@@ -776,7 +776,36 @@ counts into a number. The graph is data the host owns and checks, built from thr
 }
 ```
 
-What the host guarantees:
+#### Preview and undo a numeric edit
+
+Use `adjust` as the only step of a slider or number input. Give it two numeric keys with the same initial
+value. Only that input can write them. The following `canvas.overview@1` props let a person change the
+duration of a shot and see both the cost and whether the duration matches a known audio length.
+
+```json
+{
+  "state": { "seconds": { "type": "number", "initial": 5 }, "before": { "type": "number", "initial": 5 } },
+  "layout": { "kind": "stack", "children": [
+    { "kind": "widget", "widget": "canvas.input@1",
+      "props": { "kind": "slider", "label": "Shot length in seconds", "min": 1, "max": 15, "step": 1 },
+      "on": [{ "event": "input.change", "steps": [{ "op": "adjust", "key": "seconds", "previous": "before" }] }] },
+    { "kind": "widget", "widget": "canvas.details@1",
+      "props": { "items": [{ "label": "Rate", "value": "3 USD/s" }, { "label": "Audio", "value": "5 s" }] },
+      "feed": [
+        { "op": "scale", "key": "seconds", "label": "Shot cost", "factor": 3, "unit": "USD" },
+        { "op": "compare", "key": "seconds", "label": "Soundtrack", "expected": 5, "equal": "In sync", "different": "Out of sync" }
+      ] }
+  ] }
+}
+```
+
+Each calculation needs a unique label. `scale` multiplies by a fixed factor and can display a unit.
+`compare` checks numeric equality. It does not inspect media. A draft previews affected results locally.
+Escape discards it. In the current view, Apply sends only the new value. The host checks bounds, step and
+revision, and keeps one previous value per input across reloads. Undo swaps those two values without changing
+other inputs. A conversation snapshot allows local trials only. A view controlled elsewhere disables editing.
+
+#### Host guarantees
 
 - **A leaf never names another leaf.** It says which key it writes and which key it reads, so two widgets are
   connected only through a value the host holds and can check.

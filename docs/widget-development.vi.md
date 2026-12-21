@@ -752,7 +752,7 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 - **State**: `props.state` trên `canvas.overview@1`, tối đa 16 khoá, mỗi khoá là `{ "type": "string" | "number" |
   "boolean" | "string-list", "initial": … }`.
 - **On**: danh sách `on` của một lá. Mỗi mục nêu một sự kiện mà định nghĩa của lá phát ra, và các bước ghi state:
-  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `take` và `count`.
+  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `adjust`, `take` và `count`.
 - **Feed**: danh sách `feed` của một lá. `{ "op": "query", "key" }` cho bảng hoặc danh sách, `{ "op": "filter-equals",
   "field", "key" }` cho một cột của bảng, `title`, `subtitle` hay `meta` của danh sách, hoặc `series` của biểu đồ.
 
@@ -781,7 +781,37 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 }
 ```
 
-Host bảo đảm:
+#### Xem trước và hoàn tác khi sửa số
+
+Dùng `adjust` làm bước duy nhất của thanh trượt hoặc ô nhập số. Khai báo hai khoá kiểu số có cùng giá trị
+ban đầu. Chỉ ô nhập đó được ghi vào hai khoá này. Với các props sau của `canvas.overview@1`, người dùng có thể
+đổi thời lượng cảnh quay, xem chi phí và kiểm tra thời lượng có khớp với độ dài âm thanh đã biết hay không.
+
+```json
+{
+  "state": { "seconds": { "type": "number", "initial": 5 }, "before": { "type": "number", "initial": 5 } },
+  "layout": { "kind": "stack", "children": [
+    { "kind": "widget", "widget": "canvas.input@1",
+      "props": { "kind": "slider", "label": "Thời lượng cảnh quay tính bằng giây", "min": 1, "max": 15, "step": 1 },
+      "on": [{ "event": "input.change", "steps": [{ "op": "adjust", "key": "seconds", "previous": "before" }] }] },
+    { "kind": "widget", "widget": "canvas.details@1",
+      "props": { "items": [{ "label": "Đơn giá", "value": "3 USD/s" }, { "label": "Âm thanh", "value": "5 giây" }] },
+      "feed": [
+        { "op": "scale", "key": "seconds", "label": "Chi phí cảnh quay", "factor": 3, "unit": "USD" },
+        { "op": "compare", "key": "seconds", "label": "Nhạc nền", "expected": 5, "equal": "Khớp", "different": "Lệch" }
+      ] }
+  ] }
+}
+```
+
+Mỗi phép tính cần có tên riêng. `scale` nhân với hệ số cố định và có thể hiển thị đơn vị.
+`compare` kiểm tra hai số có bằng nhau hay không. Phép này không phân tích tệp âm thanh. Bản nháp cho xem
+trước các kết quả bị ảnh hưởng ngay trên máy. Nhấn Escape để bỏ thay đổi. Trong bản hiện tại, nút Áp dụng chỉ
+gửi giá trị mới. Host kiểm tra giới hạn, bước nhảy và phiên bản rồi giữ một giá trị trước đó cho mỗi ô kể cả
+sau khi tải lại. Hoàn tác đổi chỗ hai giá trị mà vẫn giữ nguyên các ô khác. Người dùng có thể thử trên bản lưu
+trong hội thoại mà không ghi lên máy chủ. Khi một nơi khác đang giữ quyền điều khiển, ô nhập bị vô hiệu hoá.
+
+#### Những điều host bảo đảm
 
 - **Lá không bao giờ gọi tên lá khác.** Nó chỉ nói nó ghi khoá nào và đọc khoá nào, nên hai widget chỉ nối với nhau qua
   một giá trị host giữ và kiểm được.

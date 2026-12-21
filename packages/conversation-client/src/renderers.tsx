@@ -48,6 +48,8 @@ import {
   eventsOnDay,
   fieldFromProps,
   type FormField,
+  type GraphCalculation,
+  graphCalculationValue,
   isEmptyValue,
   isKnownTimeZone,
   isOnDay,
@@ -262,6 +264,15 @@ export interface RendererProps {
   /** Resolved by the host from an opaque reference; `undefined` means unavailable. */
   dataset?: RendererDataset | undefined;
   state?: Record<string, unknown> | undefined;
+  /** Only a validated composition supplies an editable number and the facts that depend on it. */
+  adjustment?: {
+    current: number;
+    previous: number;
+    calculations: GraphCalculation[];
+    snapshot: boolean;
+    commit: ((value: number) => void) | undefined;
+  } | undefined;
+  calculatedFacts?: { feed: GraphCalculation; value: number }[] | undefined;
   /** Reports the revision the user saw, so a stale action is refused server-side. */
   /**
    * `leaving` marks a write sent as the page goes away: the host sends it at once, with `keepalive`. `stateOnly` marks a
@@ -3578,6 +3589,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
 function StandaloneField({
   props,
   state,
+  adjustment,
   onAction,
   onStateChange,
   event,
@@ -3600,6 +3612,7 @@ function StandaloneField({
       </Frame>
     );
   }
+  if (adjustment) return <AdjustmentField field={field} adjustment={adjustment} controlId={controlId} />;
   const problem = checkFieldValue(field, value);
   return (
     <div className="cc-card" data-widget-role={role}>
@@ -3629,6 +3642,89 @@ function ChoiceControl(props: RendererProps): ReactElement {
 
 function InputControl(props: RendererProps): ReactElement {
   return <StandaloneField {...props} event="input.change" role="input" />;
+}
+
+function calculatedText(feed: GraphCalculation, input: number, locale: string): string {
+  const result = graphCalculationValue(feed, input);
+  if (result === undefined) return "—";
+  if (typeof result === "string") return result;
+  const amount = new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(result);
+  return feed.op === "scale" && feed.unit !== undefined ? `${amount} ${feed.unit}` : amount;
+}
+
+/** Dragging changes a draft only. Apply and Undo both send exactly one ordinary, revisioned input event. */
+function AdjustmentField({ field, adjustment, controlId }: {
+  field: FormField;
+  adjustment: NonNullable<RendererProps["adjustment"]>;
+  controlId: string;
+}): ReactElement {
+  const t = useT();
+  const locale = useLocale();
+  const { current, previous, calculations, snapshot, commit } = adjustment;
+  const form = useRef<HTMLFormElement>(null);
+  const [draft, setDraft] = useSurfaceViewState<{ base: number; value: unknown } | undefined>("adjustment", undefined);
+  // A change from another client replaces an obsolete preview. A sibling changing its own key does not.
+  if (draft !== undefined && draft.base !== current) setDraft(undefined);
+  const value = draft?.base === current ? draft.value : current;
+  const dirty = value !== current;
+  const issue = checkFieldValue({ ...field, required: true }, value);
+  const valid = issue === undefined && typeof value === "number" && calculations.every((feed) => graphCalculationValue(feed, value) !== undefined);
+  const reset = () => {
+    form.current?.querySelector("input")?.focus({ preventScroll: true });
+    setDraft(undefined);
+  };
+  return (
+    <div className="cc-card" data-widget-role="input">
+      <form ref={form} className="cc-card-body" noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!dirty || !valid || !commit) return;
+          reset();
+          commit(value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !dirty) return;
+          event.preventDefault();
+          event.stopPropagation();
+          reset();
+        }}
+      >
+        <FieldControl field={field} value={value} controlId={controlId} disabled={!commit}
+          error={issue ? fieldProblemText(t, issue) : valid ? undefined : t("widgets.adjustment.overflow")}
+          onChange={(next) => setDraft({ base: current, value: next })}
+          onBlur={() => { if (!dirty) setDraft(undefined); }}
+        />
+        {snapshot && <p className="cc-field-help">{t("widgets.adjustment.local")}</p>}
+        <div role="status" className="cc-details-box" data-adjustment-preview="">
+          {dirty && valid && (
+            <>
+              <p className="cc-field-help">{t("widgets.adjustment.preview").replace("{value}", String(current))}</p>
+              <dl className="cc-details">
+                {calculations.map((feed) => (
+                  <div key={feed.label} className="cc-details-row">
+                    <dt>{feed.label}</dt>
+                    <dd>{calculatedText(feed, current, locale)} → {calculatedText(feed, value, locale)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+        </div>
+        {dirty ? (
+          <div className="cc-card-actions">
+            <button className="cc-action" data-emphasis="primary" type="submit" disabled={!valid || !commit}>{t("widgets.adjustment.apply")}</button>
+            <button className="cc-action" type="button" onClick={reset}>{t("widgets.adjustment.cancel")}</button>
+          </div>
+        ) : previous !== current && commit && (
+          <div className="cc-card-actions">
+            <button className="cc-action" type="button" onClick={() => { reset(); commit(previous); }}>
+              {t("widgets.adjustment.undo").replace("{value}", String(previous))}
+            </button>
+          </div>
+        )}
+      </form>
+    </div>
+  );
 }
 
 /** How long typing has to pause before a search settles. */
@@ -5589,8 +5685,9 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
   );
 }
 
-function DetailsCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function DetailsCardView({ props, calculatedFacts, statedAt, sample }: RendererProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const content = useMemo(() => readStatusCard("details", props), [props]);
   const title = typeof props.title === "string" && props.title !== "" ? props.title : t("widgets.details.title");
   if (content?.kind !== "details") {
@@ -5613,6 +5710,24 @@ function DetailsCardView({ props, statedAt, sample }: RendererProps): ReactEleme
             </div>
           ))}
         </dl>
+        {calculatedFacts && calculatedFacts.length > 0 && (
+          <>
+            <p className="cc-field-help">{t("widgets.adjustment.calculated")}</p>
+            <dl className="cc-details" aria-live="polite">
+              {calculatedFacts.map(({ feed, value }) => (
+                <div key={feed.label} className="cc-details-row" data-calculated-item={feed.label}>
+                  <dt>{feed.label}</dt>
+                  <dd>
+                    <strong>{calculatedText(feed, value, locale)}</strong>
+                    <div className="cc-field-help">
+                      {String(value)} {feed.op === "scale" ? `× ${String(feed.factor)}` : `${value === feed.expected ? "=" : "≠"} ${String(feed.expected)}`}
+                    </div>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
       </div>
       <Provenance asOf={content.card.asOf} stated={false} statedAt={statedAt} sample={sample} />
     </Frame>
