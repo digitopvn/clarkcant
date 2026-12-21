@@ -5,6 +5,7 @@ import { FakePiAdapter } from "@clarkcant/pi-adapter";
 
 import { createModelTurn } from "../src/model-turn.ts";
 import { additiveVoiceInstruction } from "../src/voice-steering.ts";
+import { VoiceWebsiteRequest } from "../src/voice-website-request.ts";
 
 /**
  * A turn that stays open until it is released, so "is anything running" can be asked while something is.
@@ -215,6 +216,259 @@ describe("adding a spoken requirement to one running answer", () => {
     } finally {
       adapter.release?.();
       await answer;
+    }
+  });
+});
+
+describe("correcting a spoken destination before dispatch", () => {
+  const input = {
+    conversationId: CONVERSATION, principal: PRINCIPAL, text: "Open the website first.example",
+    channel: "voice" as const, origin: "person" as const, messageId: "reply", userMessageId: "request",
+  };
+  const navigate = (site: string) => ({ goal: "Open https://" + site, urls: ["https://" + site] });
+  const browser = (opened: string[]) => ({
+    name: "start_browser_task", label: "Browse", description: "Open a page", parameters: { type: "object", properties: {} },
+    execute: async (params: Record<string, unknown>) => { opened.push(String(params.urls)); return { text: "Opened" }; },
+  });
+
+  it.each(["replace", "cancel", "Stop"])("holds a text-only answer while the user is speaking (%s)", async (action) => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new FakePiAdapter();
+    const words: string[] = [];
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const first = request.current();
+    const check = first.beforeTool;
+    let settling!: () => void;
+    const waiting = new Promise<void>((resolve) => { settling = resolve; });
+    first.beforeTool = (...args) => {
+      if (args.length === 0) settling();
+      return check(...args);
+    };
+    request.hold(() => {});
+    const answer = turn.answer({ ...input, voiceRevision: request.current, onEvent(event) {
+      if (event.type === "text-delta") words.push(event.text);
+    } });
+    try {
+      await Promise.race([waiting, answer]);
+      expect(turn.answering()).toEqual([CONVERSATION]);
+      expect(words).toEqual([]);
+      if (action === "replace") {
+        expect(request.replace("second.example", true)).toBe(true);
+        expect((await answer).text).toContain("second.example");
+        expect(words.join("")).toContain("second.example");
+        expect(words.join("")).not.toContain("first.example");
+      } else {
+        if (action === "Stop") expect(turn.interrupt(CONVERSATION)).toBe(true);
+        else request.cancel();
+        await expect(answer).resolves.toMatchObject({ stopped: true, text: "", segments: [] });
+        expect(words).toEqual([]);
+      }
+      expect(() => adapter.listenerCount("fake-session-1")).toThrow(/disposed/);
+      expect(turn.running()).toEqual([]);
+    } finally {
+      request.cancel();
+    }
+  });
+
+  it("discards a held tool and its speculative words, then answers the same message in a fresh session", async () => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new HangingAdapter({ script: ["Opened the corrected page."] });
+    let emit!: Parameters<typeof adapter.subscribe>[1];
+    const subscribe = adapter.subscribe.bind(adapter);
+    adapter.subscribe = (id, listener) => {
+      if (id === "fake-session-1") emit = listener;
+      return subscribe(id, listener);
+    };
+    const opened: string[] = [];
+    const words: string[] = [];
+    const reasoning: string[] = [];
+    const progress: string[] = [];
+    const turn = (await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      history: async () => [
+        { role: "user", text: "Use my default browser.", messageId: "earlier" },
+        { role: "user", text: input.text, messageId: input.userMessageId },
+      ],
+      extraTools: () => [browser(opened), ...["read_context", "find_project"].map((name) => ({
+        name, label: name, description: name, parameters: { type: "object", properties: {} },
+        execute: async () => ({ text: "Checked" }),
+      }))],
+    }))!;
+    const answer = turn.answer({ ...input, voiceRevision: request.current, onEvent(event) {
+      if (event.type === "text-delta") words.push(event.text);
+      if (event.type === "reasoning-delta") reasoning.push(event.text);
+      if (event.type === "tool-start" || event.type === "tool-end") progress.push(event.type);
+    } });
+    await adapter.promptsReached(1);
+    const first = adapter.release;
+    const watching = turn.watchAnswer(CONVERSATION);
+    try {
+      emit({ type: "thinking-delta", sessionId: "fake-session-1", delta: "Checking" });
+      emit({ type: "text-delta", sessionId: "fake-session-1", delta: "Premature success" });
+      await adapter.callTool("fake-session-1", "read_context", {});
+      await adapter.callTool("fake-session-1", "find_project", { query: "first.example" });
+      expect(progress).toEqual(["tool-start", "tool-end", "tool-start", "tool-end"]);
+      expect(request.dispatched).toBe(false);
+      expect(reasoning).toEqual(["Checking"]);
+      expect(words).toEqual([]);
+      request.hold(() => {});
+      const stale = adapter.callTool("fake-session-1", "start_browser_task", navigate("first.example"));
+      expect(request.replace("second.example", true)).toBe(true);
+      await adapter.promptsReached(2);
+      emit({ type: "text-delta", sessionId: "fake-session-1", delta: "Too late" });
+      expect(await stale).toContain("no longer current");
+      expect(watching()).toBe(false);
+      expect(adapter.prompts[1]).toContain("second.example");
+      expect(adapter.prompts[1]).toContain("Use my default browser.");
+      expect(adapter.prompts[1]).not.toContain("first.example");
+      await adapter.callTool("fake-session-2", "start_browser_task", navigate("second.example"));
+      expect(request.replace("third.example", true)).toBe(false);
+      expect(opened).toEqual(["https://second.example"]);
+    } finally {
+      first?.();
+      adapter.release?.();
+      await answer;
+    }
+    expect((await answer).text).toBe("Opened the corrected page.");
+    expect(words.join("")).toBe("Opened the corrected page.");
+    expect(turn.running()).toEqual([]);
+  });
+
+  it("keeps a destination replaceable when the host refuses a proposed command", async () => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new HangingAdapter({ script: ["Done"] });
+    const commandLimit = { forbidden: false };
+    const turn = (await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      extraTools: () => [{
+        name: "run_command", label: "Command", description: "Command", parameters: { type: "object", properties: {} },
+        execute: async () => { throw new Error("Unexpected command"); },
+      }],
+    }))!;
+    const answer = turn.answer({ ...input, voiceRevision: request.current, commandLimit });
+    await adapter.promptsReached(1);
+    const first = adapter.release;
+    try {
+      commandLimit.forbidden = true;
+      expect(await adapter.callTool("fake-session-1", "run_command", {})).toContain("does not allow commands");
+      expect(request.dispatched).toBe(false);
+      request.hold(() => {});
+      expect(request.replace("second.example", true)).toBe(true);
+      await adapter.promptsReached(2);
+      expect(adapter.prompts[1]).toContain("second.example");
+    } finally {
+      first?.();
+      adapter.release?.();
+      await answer;
+    }
+  });
+
+  it("never sends an obsolete prompt when speech changes while the host is preparing it", async () => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new FakePiAdapter({ script: ["Done"] });
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const turn = (await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter,
+      memoryBrief: async (_id, text) => {
+        if (text === input.text) {
+          request.hold(() => {});
+          request.replace("second.example", true);
+          await held;
+        }
+        return "";
+      },
+    }))!;
+    try {
+      await turn.answer({ ...input, voiceRevision: request.current });
+      expect(adapter.allPrompts()).toEqual([request.current().text]);
+      expect(adapter.allPrompts()[0]).toContain("second.example");
+    } finally {
+      finish();
+    }
+  });
+
+  it("respects an explicit veto even if the provider tries to report success", async () => {
+    const opened: string[] = [];
+    const adapter = new FakePiAdapter({ script: [{
+      callTool: { name: "start_browser_task", params: navigate("first.example") }, reply: "Opened",
+    }] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, extraTools: () => [browser(opened)] }))!;
+    const revision = { text: input.text, signal: new AbortController().signal, beforeTool: () => false };
+    const reply = await turn.answer({ ...input, voiceRevision: () => revision });
+    expect(reply).toMatchObject({ stopped: true, text: "", segments: [] });
+    expect(opened).toEqual([]);
+  });
+
+  it("replaces a pending setup without waiting for, adopting, or prompting its obsolete session", async () => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new FakePiAdapter({ script: ["Done"] });
+    const create = adapter.createWorkerSession.bind(adapter);
+    let started!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    adapter.createWorkerSession = async (brief) => {
+      const session = await create(brief);
+      if (session.sessionId === "fake-session-1") { started(); await held; }
+      return session;
+    };
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const answer = turn.answer({ ...input, voiceRevision: request.current });
+    await waiting;
+    request.hold(() => {});
+    try {
+      expect(request.replace("second.example", true)).toBe(true);
+      expect((await answer).text).toBe("Done");
+    } finally {
+      finish();
+    }
+    await turn.answer({ ...input, text: "Thanks", messageId: "next" });
+    expect(adapter.promptsFor("fake-session-2")).toEqual([request.current().text, "Thanks"]);
+    expect(() => adapter.listenerCount("fake-session-1")).toThrow(/disposed/);
+  });
+
+  it("does not stop the unrelated answer a corrected request is waiting behind", async () => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new HangingAdapter({ script: ["Earlier reply", "Corrected reply"] });
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter }))!;
+    const earlier = turn.answer({
+      conversationId: CONVERSATION, principal: PRINCIPAL, text: "Summarize this", messageId: "earlier",
+    });
+    await adapter.promptsReached(1);
+    const active = turn.watchAnswer(CONVERSATION);
+    const waiting = turn.answer({ ...input, voiceRevision: request.current });
+    request.hold(() => {});
+    request.replace("second.example", true);
+    expect(active()).toBe(true);
+    adapter.release?.();
+    expect((await earlier).text).toBe("Earlier reply");
+    await adapter.promptsReached(2);
+    adapter.release?.();
+    expect((await waiting).text).toBe("Corrected reply");
+    expect(adapter.prompts).toEqual(["Summarize this", request.current().text]);
+  });
+
+  it.each(["voice", "Stop"] as const)("cancels a held call on %s without dispatch or retry", async (kind) => {
+    const request = new VoiceWebsiteRequest(input.text, "first.example");
+    const adapter = new HangingAdapter({ script: ["Stale success"] });
+    const opened: string[] = [];
+    const turn = (await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, extraTools: () => [browser(opened)] }))!;
+    const answer = turn.answer({ ...input, voiceRevision: request.current });
+    await adapter.promptsReached(1);
+    request.hold(() => {});
+    try {
+      const call = adapter.callTool("fake-session-1", "start_browser_task", navigate("first.example"));
+      if (kind === "Stop") expect(turn.interrupt(CONVERSATION)).toBe(true);
+      else request.cancel();
+      await expect(answer).resolves.toMatchObject({ stopped: true, text: "", segments: [] });
+      await call;
+      expect(opened).toEqual([]);
+      expect(adapter.prompts).toHaveLength(1);
+      expect(turn.running()).toEqual([]);
+    } finally {
+      request.cancel();
+      adapter.release?.();
     }
   });
 });

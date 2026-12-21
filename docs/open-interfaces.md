@@ -242,6 +242,10 @@ The origin stays with the work it started:
   `end` names the stored assistant message if there is one. Refresh the timeline then and discard transient
   activity on disconnect. Never replay a tool, act on a progress frame or send its contents to speech.
   Voice captions and playback omit command receipts and model notes. Chat retains the details.
+  If the speaker changes the destination of an explicit website request before dispatch, Clark acknowledges
+  the change aloud. With `progressRevisions: true` in auth, `revised` clears the draft for the same turn.
+  Otherwise the node sends `end` then `begin`. Refresh Chat to show the correction. Once the action has
+  started, Clark cannot retract it and asks for a fresh request.
 - To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
   count every binary output frame on that socket, starting
   at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.

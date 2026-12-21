@@ -79,6 +79,8 @@ import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voi
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
+import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./voice-website-request.ts";
+import { indexMessages } from "./session-search.ts";
 import { additiveVoiceInstruction, missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
@@ -236,6 +238,7 @@ export interface VoiceGatewayOptions {
      */
     onText?: (text: string) => void;
     onProgress?: (frame: VoiceProgress) => void;
+    voiceRevision?: ModelTurnInput["voiceRevision"];
     /**
      * Forwards a `control_app` decision made while answering this utterance, so it reaches the renderer
      * through the same wire frame a deterministic spoken app-command already uses - `{type: "app-intent",
@@ -706,6 +709,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     /** Whether the page said it can hand a `widget-perform` to a mounted frame and report back (the auth frame). */
     let performsWidgets = false;
     let reportsProgress = false;
+    let reportsRevisions = false;
     /** The `onWidgetPerform` a turn, a decided approval or a spoken press carries: present only when `performsWidgets`. */
     const frameSink = (): { onWidgetPerform?: VoiceFrameSink } =>
       performsWidgets ? { onWidgetPerform: (request) => send({ type: "widget-perform", request }) } : {};
@@ -773,7 +777,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type WidgetPress = { action: VoiceWidgetAction; target: WidgetTarget };
     const stillFocused = (target: WidgetTarget | undefined) => isDeepStrictEqual(target, focusedTarget());
     type AnswerTarget = { commandLimit: { forbidden: boolean }; current: () => boolean };
+    type Navigation = { request: VoiceWebsiteRequest; turnId: VoiceProgress["turnId"]; current: () => boolean };
+    let navigation: Navigation | undefined;
+    let navigationAtActivity: Navigation | undefined;
+    let acknowledgement: string | undefined;
     type Onset = {
+      navigation?: Navigation;
       // null means work existed but could not be bound to one authorized spoken reply.
       answerTarget?: AnswerTarget | null;
       epoch: number; reply: number | null; workQuestionId: string | undefined; jobs: string;
@@ -831,7 +840,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // The first PCM frame can arrive before the provider reports "speaking".
       deferred = undefined;
       speech = "requested";
-      requestedAttention = text === ATTENTION_REPLY.vi || text === ATTENTION_REPLY.en ? text : undefined;
+      requestedAttention = text === acknowledgement || text === ATTENTION_REPLY.vi || text === ATTENTION_REPLY.en ? text : undefined;
       if (performance.now() >= queuedUntil) audibleAttention = undefined;
       try {
         if (reader) reader.read(text);
@@ -895,6 +904,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       inputEpoch++;
       if (source === "activity") {
         lastActivity = inputEpoch;
+        navigationAtActivity = navigation;
+        holdNavigation(navigationAtActivity);
         const prompts = promptsNow();
         // Noise may have no transcript. Extra starts for the same prompt cannot change
         // the target. If the target changes, withhold answers for the whole mixed group.
@@ -943,6 +954,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (conflictingStarts) conflictingStarts--;
       if (startsWithoutWords) startsWithoutWords--;
       const answerTarget = atActivity ? answerAtActivity : captureAnswer();
+      const pendingOpen = atActivity ? navigationAtActivity : navigation;
+      if (!atActivity) holdNavigation(pendingOpen);
       const jobs = atActivity ? jobsAtActivity : workRevision(conversationId);
       const project = atActivity ? projectAtActivity : lookupPrompt();
       noteInput("words");
@@ -950,10 +963,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
       const reply = wasPlaying || interrupted ? replyNumber : null;
       const attentionEcho = reply === null ? undefined : audibleAttention;
-      return { ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply, attentionEcho, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
+      return { ...(pendingOpen && { navigation: pendingOpen }), ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply, attentionEcho, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
     const prepareReply = (onset: Onset, words: string) => {
-      if (options.prepareReply && onset.reply === null && !muted && !closing && currentSession() && !bareStop(words)) {
+      if (options.prepareReply && (onset.reply === null || onset.navigation?.request.held) &&
+          !muted && !closing && currentSession() && !bareStop(words)) {
         reader?.prepare();
       }
     };
@@ -1232,7 +1246,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const liveShadow = new LiveShadow();
     let shadowHeardWithFocus = false;
 
+    const holdNavigation = (pending: Navigation | undefined): void => {
+      pending?.request.hold(() => {
+        if (navigation === pending && currentSession()) unfinished();
+      });
+    };
+
     const unfinished = (): void => {
+      if (navigation?.request.held) navigation.request.cancel();
       forgetReview();
       if (projectMode) return rejectProject();
       if (picks) return discardPicks();
@@ -1274,6 +1295,48 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const held = heldForEcho?.reply === onset.reply ? heldForEcho.answer : undefined;
       heldForEcho = undefined;
       if (sentence !== 1 || playbackOnly) forgetReview();
+      const pending = onset.navigation;
+      const target = pending && !cue && !playbackOnly && !retryId ? websiteCorrection(heard) : undefined;
+      if (target !== undefined && pending && conversationId) {
+        const { request } = pending;
+        const en = locale() === "en";
+        localTurn = sentence;
+        if (!target || pending !== navigation || !pending.current() || !currentSession() || muted ||
+            onset.ambiguousStart || onset.ambiguousFocus || onset.fromShadow || onset.epoch !== inputEpoch ||
+            onset.focus || focusedTarget() || onset.approval || onset.questionId || onset.intent || onset.widget) {
+          request.cancel();
+          return unfinished();
+        }
+        if (request.dispatched) {
+          const late = en
+            ? "The first action has already been sent. Please repeat the new destination."
+            : "Mình đã gửi lệnh trước rồi. Bạn nói lại trang mới cần mở nhé.";
+          send({ type: "transcript", role: "assistant", text: late, final: true });
+          speakerFor(sentence, onset.epoch)(late);
+          return;
+        }
+        const prior = request.current();
+        if (!request.replace(target, en)) return unfinished();
+        const correction = recordVoiceTranscript(options.services.conductor, {
+          conversationId, userText: heard, assistantText: "", at,
+        });
+        answeredMessages += correction.length;
+        indexMessages(options.services.search, { conversationId, messages: correction, at });
+        pending.current = unchangedConversation(conversationId);
+        if (reportsProgress && prior !== request.current()) {
+          const frame = { type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId: pending.turnId } as const;
+          if (reportsRevisions) send({ ...frame, event: { type: "revised" } });
+          else {
+            send({ ...frame, event: { type: "end" } });
+            send({ ...frame, event: { type: "begin" } });
+          }
+        }
+        acknowledgement = en ? `Got it, switching to ${target}.` : `Rõ, để mình đổi sang ${target}.`;
+        send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
+        speakerFor(sentence, onset.epoch)(acknowledgement);
+        return;
+      }
+      pending?.request.resume();
       // Local turns can't consume a card, a selection receipt or an image correction.
       // Keep the original expiry and revalidate the files when the correction itself arrives.
       const progress = !cue && !playbackOnly && !projectMode && !selection && !pickContextCurrent &&
@@ -2139,6 +2202,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           }
           // Accumulate here so the voice surface never needs to merge overlapping updates.
           let draft = "";
+          const websiteTarget = !reserved && !reviewIntent && !opening && !widgetTarget && !check && !stopWork &&
+            !correctionId && !independentOfLookup && !commandLimit.forbidden && currentSession() && !muted &&
+            epoch === inputEpoch && turn === sentence && !onset.fromShadow && !onset.ambiguousStart && websiteDestination(text);
+          const openingSite = websiteTarget ? new VoiceWebsiteRequest(text, websiteTarget) : undefined;
           const result = await answer({
             conversationId: askIn,
             ...(independentOfLookup ? { independentOfLookup: true as const } : {}),
@@ -2160,9 +2227,17 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 send({ type: "attachments-used", attachmentIds });
               },
             }),
-            ...(reportsProgress && {
+            ...(openingSite && { voiceRevision: openingSite.current }),
+            ...((reportsProgress || openingSite) && {
               onProgress: (frame: VoiceProgress) => {
-                if (currentSession() && frame.conversationId === askIn) send(frame);
+                if (!currentSession() || frame.conversationId !== askIn) return;
+                if (reportsProgress) send(frame);
+                if (openingSite && frame.event.type === "begin") {
+                  navigation = { request: openingSite, turnId: frame.turnId, current: unchangedConversation(askIn) };
+                  acknowledgement = locale() === "en" ? "Sure, one moment." : "Được, chờ mình chút!";
+                  send({ type: "transcript", role: "assistant", text: acknowledgement, final: true });
+                  say(acknowledgement);
+                }
               },
             }),
             onText: (textSoFar) => {
@@ -2178,6 +2253,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             ...frameSink(),
             ...(widgetContext === undefined ? {} : { widgetContext }),
             ...(widgetTarget && { widgetTarget }),
+          }).finally(() => {
+            if (openingSite && navigation?.request === openingSite) {
+              if (openingSite.held) openingSite.cancel();
+              navigation = undefined;
+              acknowledgement = undefined;
+            }
           });
           if (reserved !== undefined && !accepted) {
             rejectSelection();
@@ -2190,7 +2271,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             previousImages = { ...reserved, messageId: originalId, text };
           }
           answeredMessages += result.recordedMessages;
-          const reply = result.reply.trim();
+          const reply = openingSite?.refused ? (locale() === "en"
+            ? "I couldn't verify the corrected destination. I didn't open it. Please say the full website address."
+            : "Mình chưa xác minh được trang mới nên chưa mở. Bạn đọc đầy đủ tên miền nhé.") : result.reply.trim();
           // Preserve the stored text even when playback fails. A prompt takes
           // priority over the summary, including when there is no summary.
           if (reply) send({ type: "transcript", role: "assistant", text: reply, final: true });
@@ -2240,6 +2323,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (finishing) return;
       finishing = true;
       closing = true;
+      if (navigation?.request.held) navigation.request.cancel();
       if (photo) clearTimeout(photo.timeout);
       cancelRecognizerStart?.();
       if (projectMode) checkingSymbol?.controller.abort();
@@ -2414,6 +2498,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // Mute is applied at the adapter as well as at the client's track. Two layers on purpose:
         // a mute that depends on one is a mute that fails silently when that one is broken.
         muted = control["muted"] === true;
+        if (muted && navigation?.request.held) navigation.request.cancel();
         if (muted) {
           void reader?.discardPreparation();
           forgetReview();
@@ -2496,6 +2581,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       conversationId = typeof requested === "string" && requested !== "" ? (requested as ConversationId) : undefined;
       performsWidgets = message["widgetPerform"] === WIDGET_PERFORM_VERSION;
       reportsProgress = message["progressVersion"] === VOICE_PROGRESS_VERSION && conversationId !== undefined && options.answer !== undefined;
+      reportsRevisions = reportsProgress && message["progressRevisions"] === true;
       reportsPlayback = message["playbackVersion"] === VOICE_PLAYBACK_VERSION;
 
       if (message["attachmentSelection"] !== undefined) {

@@ -33,6 +33,7 @@ export function applyVoiceProgress(current: LiveVoiceReply | undefined, frame: V
     return { turnId, segments: [] };
   }
   if (current?.turnId !== turnId || current.messageId) return current;
+  if (event.type === "revised") return { turnId, segments: [] };
   if (event.type === "end") {
     if (!event.messageId) return undefined;
     // A stopped turn can lack the result of its last tool. Do not leave a running indicator behind.

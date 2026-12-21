@@ -433,7 +433,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           type: "auth",
           token: options.token,
           playbackVersion: VOICE_PLAYBACK_VERSION,
-          ...(events.onProgress && options.conversationId && { progressVersion: VOICE_PROGRESS_VERSION }),
+          ...(events.onProgress && options.conversationId && { progressVersion: VOICE_PROGRESS_VERSION, progressRevisions: true }),
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
           ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
           ...(projectSelection && { projectSelection }),
