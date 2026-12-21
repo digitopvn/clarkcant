@@ -23,6 +23,15 @@ describe("a spoken reply in Chat", () => {
     type: "voice-progress", version: 1, conversationId: "conv_chat", turnId, event,
   });
 
+  it("drops speculative steps only when this active request is revised", () => {
+    let reply = applyVoiceProgress(undefined, frame({ type: "begin" }));
+    reply = applyVoiceProgress(reply, frame({ type: "reasoning-delta", text: "First destination" }));
+    expect(applyVoiceProgress(reply, frame({ type: "revised" }, "msg_other"))).toBe(reply);
+    expect(applyVoiceProgress(reply, frame({ type: "revised" }))).toEqual({ turnId: "msg_words", segments: [] });
+    const done = applyVoiceProgress(reply, frame({ type: "end", messageId: messageIdSchema.parse("msg_end") }));
+    expect(applyVoiceProgress(done, frame({ type: "revised" }))).toBe(done);
+  });
+
   it("shows thinking only upon acceptance and keeps the live steps in order until storage", () => {
     let reply = applyVoiceProgress(undefined, frame({ type: "begin" }));
     expect(reply).toEqual({ turnId: "msg_words", segments: [] });

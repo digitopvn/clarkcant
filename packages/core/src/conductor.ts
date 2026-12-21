@@ -260,6 +260,8 @@ export interface ModelTurnInput {
   widgetTarget?: { instanceId: string; current: () => boolean };
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
+  /** See UserMessageInput.voiceRevision. */
+  voiceRevision?: UserMessageInput["voiceRevision"];
   conversationId: ConversationId;
   principal: Principal;
   text: string;
@@ -437,6 +439,15 @@ export interface UserMessageInput {
   projectLookupRetryId?: string;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
+  /** Host-only. Replacing an uncommitted spoken request installs a new snapshot before aborting its predecessor. */
+  voiceRevision?: () => {
+    text: string;
+    signal: AbortSignal;
+    /** No arguments when settling a reply that has not dispatched an effect. */
+    beforeTool: (toolName?: string, params?: Record<string, unknown>) => boolean | Promise<boolean>;
+    /** Read-only lookups leave the destination open to corrections. */
+    dispatched?: () => boolean;
+  };
   conversationId: ConversationId;
   principal: Principal;
   text: string;
@@ -1067,6 +1078,7 @@ async function runModelTurn(
       userMessageId,
       ...(input.projectLookupOnly ? { projectLookupOnly: true as const } : {}),
       ...(input.commandLimit ? { commandLimit: input.commandLimit } : {}),
+      ...(input.voiceRevision ? { voiceRevision: input.voiceRevision } : {}),
       ...(projectTimer ? { projectTimer } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),

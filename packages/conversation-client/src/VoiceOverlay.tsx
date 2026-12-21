@@ -459,8 +459,8 @@ export function VoiceOverlay({
               if (next === liveReply) return;
               liveReply = next;
               onLiveReply(next);
-              // The host has stored the user's words at begin and settled the reply at end.
-              if (frame.event.type === "begin" || frame.event.type === "end") onAnswered?.();
+              // Both the original words and each accepted correction belong to the stored timeline.
+              if (frame.event.type === "begin" || frame.event.type === "revised" || frame.event.type === "end") onAnswered?.();
               if (frame.event.type === "end") onProgress?.();
             },
           }),

@@ -470,6 +470,81 @@ describe("one spoken turn with selected files", () => {
     return { client, questions };
   }
 
+  it.each([
+    ["vi", "Mở website Google lên đi.", "À không, Facebook đi.", "Được, chờ mình chút!", "Rõ, để mình đổi sang Facebook."],
+    ["en", "Open the website Atlas.", "Actually, Northwind instead.", "Sure, one moment.", "Got it, switching to Northwind."],
+  ] as const)("speaks both acknowledgements before the same pending answer finishes (%s)", async (language, initial, correction, first, second) => {
+    gatewayOptions.speechLocale = () => language;
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, progressVersion: 1, progressRevisions: true });
+    await client.control("ready");
+    const events = () => client.received.flatMap((message) =>
+      !message.binary && message.control["type"] === "voice-progress" ? [voiceProgressSchema.parse(message.control)] : []);
+    const { requests, release } = delayReply();
+    let current: Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0]["voiceRevision"];
+    const answer = gatewayOptions.answer!;
+    gatewayOptions.answer = (input) => {
+      current = input.voiceRevision;
+      return answer(input);
+    };
+    try {
+      sayFor(adapter, initial);
+      await expect.poll(() => adapter.spoken).toEqual([first]);
+      const before = current?.();
+      expect(before?.text).toBe(initial);
+      adapter.activity({ kind: "start", sample: 0 });
+      const pending = before?.beforeTool();
+      expect(pending).toBeInstanceOf(Promise);
+      sayFor(adapter, correction);
+      await expect.poll(() => adapter.spoken).toEqual([first, second]);
+      expect(await pending).toBe(false);
+      expect(before?.signal.aborted).toBe(true);
+      expect(current?.().text).toContain(language === "en" ? "Northwind" : "Facebook");
+      expect(current?.().text).not.toContain(language === "en" ? "Atlas" : "Google");
+      expect(requests).toHaveLength(1);
+      expect(spokenTurns().map((turn) => turn.text)).toEqual([initial, correction]);
+      await expect.poll(() => events().map((frame) => frame.event.type)).toEqual(["begin", "revised"]);
+      expect(events()[0]?.turnId).toBe(events()[1]?.turnId);
+    } finally {
+      release();
+    }
+    await expect.poll(() => adapter.spoken).toEqual([first, second, "Done."]);
+    await expect.poll(() => events().map((frame) => frame.event.type)).toEqual(["begin", "revised", "end"]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it("does not release a later correction when an earlier progress question settles", async () => {
+    gatewayOptions.speechLocale = () => "en";
+    const { client } = await openLookup("initial");
+    const { release } = delayReply();
+    const answer = gatewayOptions.answer!;
+    let current: Parameters<typeof answer>[0]["voiceRevision"];
+    gatewayOptions.answer = (input) => {
+      current = input.voiceRevision;
+      return answer(input);
+    };
+    try {
+      sayFor(adapter, "Open the website Atlas.");
+      await expect.poll(() => adapter.spoken).toEqual(["Sure, one moment."]);
+      const prior = current!();
+      sayFor(adapter, "How is the work going?");
+      const proposed = prior.beforeTool("run_command", { command: "open https://atlas.com" });
+      adapter.activity({ kind: "start", sample: 16_000 });
+      await expect.poll(() => client.received.some((item) => !item.binary &&
+        item.control["role"] === "user" && item.control["text"] === "How is the work going?")).toBe(true);
+      sayFor(adapter, "Actually, Northwind instead.");
+      expect(await proposed).toBe(false);
+      expect(prior.signal.aborted).toBe(true);
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Got it, switching to Northwind.");
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
   describe("checking or cancelling live work", () => {
     let previous: ReturnType<typeof nodeWork>;
     let finishReport: () => Promise<void>;

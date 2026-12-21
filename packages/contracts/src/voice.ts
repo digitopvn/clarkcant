@@ -42,6 +42,7 @@ export const voiceProgressSchema = z.strictObject({
   turnId: messageIdSchema,
   event: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("begin") }),
+    z.strictObject({ type: z.literal("revised") }),
     z.strictObject({ type: z.literal("text-delta"), text: z.string() }),
     z.strictObject({ type: z.literal("reasoning-delta"), text: z.string() }),
     z.strictObject({

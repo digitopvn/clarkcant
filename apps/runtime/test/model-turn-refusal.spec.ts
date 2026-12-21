@@ -16,6 +16,7 @@ import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder
 import { startBackgroundWork } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
 import { planToolDisclosure } from "../src/tool-disclosure.ts";
+import { VoiceWebsiteRequest } from "../src/voice-website-request.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
 import { WorkAbort, configureNodeWork, createWorkSupervisor, nodeWork } from "../src/work-supervisor.ts";
 
@@ -393,11 +394,110 @@ describe("a named local project request that reaches the model", () => {
 });
 
 describe("falling back when the chosen model refuses", () => {
+  const navigate = (site: string) => ({ goal: "Open https://" + site, urls: ["https://" + site] });
   function gate() {
     let resolve!: () => void;
     const promise = new Promise<void>((done) => { resolve = done; });
     return { promise, resolve };
   }
+
+  it("retires refused tools before a corrected voice request reaches the fallback provider", async () => {
+    const selecting = gate();
+    const choose = gate();
+    const request = new VoiceWebsiteRequest("Open first.example", "first.example");
+    const opened: unknown[] = [];
+    const prompts: string[] = [];
+    let stale!: ToolDefinition;
+    class DelayedCall extends RefusingAdapter {
+      override async createWorkerSession(brief: WorkerBrief) {
+        stale ??= brief.customTools![0]!;
+        return await super.createWorkerSession(brief);
+      }
+      override async prompt(sessionId: string, text: string) {
+        prompts.push(text);
+        if (prompts.length > 1) await stale.execute(navigate("first.example"));
+        await super.prompt(sessionId, text);
+      }
+    }
+    const adapter = new DelayedCall({ script: [{
+      callTool: { name: "start_browser_task", params: navigate("second.example") }, reply: "Opened.",
+    }] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = (await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      fallbackModels: async () => { selecting.resolve(); await choose.promise; return []; },
+      extraTools: () => [{
+        name: "start_browser_task", label: "Open", description: "Open", parameters: { type: "object", properties: {} },
+        execute: async (params) => { opened.push(params.urls); return { text: "Opened" }; },
+      }],
+    }))!;
+    const answer = turn.answer({
+      conversationId: CONVERSATION, principal: PRINCIPAL, text: request.current().text, messageId: "reply",
+      channel: "voice", origin: "person", voiceRevision: request.current,
+    });
+    await selecting.promise;
+    request.hold(() => {});
+    expect(request.replace("second.example", true)).toBe(true);
+    choose.resolve();
+    const reply = await answer;
+    expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(prompts).toEqual(["Open first.example", request.current().text]);
+    expect(opened).toEqual([["https://second.example"]]);
+    expect(turn.running()).toEqual([]);
+  });
+
+  it("releases a cancelled voice answer during fallback selection, even after a second destination", async () => {
+    const selecting = gate();
+    const choose = gate();
+    const request = new VoiceWebsiteRequest("Open first.example", "first.example");
+    const adapter = new RefusingAdapter({ script: ["Unexpected fallback"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = (await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      fallbackModels: async () => { selecting.resolve(); await choose.promise; return []; },
+    }))!;
+    const answer = turn.answer({
+      conversationId: CONVERSATION, principal: PRINCIPAL, text: request.current().text, messageId: "reply",
+      channel: "voice", origin: "person", voiceRevision: request.current,
+    });
+    await selecting.promise;
+    request.hold(() => {});
+    request.replace("second.example", true);
+    request.cancel();
+    try {
+      await expect(answer).resolves.toMatchObject({ stopped: true, text: "", segments: [] });
+      expect(adapter.prompted).toEqual(["anthropic/claude-opus-5-5"]);
+    } finally {
+      choose.resolve();
+    }
+  });
+
+  it("never retries a spoken request after a dispatched tool and a failed provider stream", async () => {
+    const request = new VoiceWebsiteRequest("Open first.example", "first.example");
+    const opened: unknown[] = [];
+    class FailedStream extends RefusingAdapter {
+      override async prompt(sessionId: string, text: string) {
+        await this.callTool(sessionId, "start_browser_task", navigate("first.example"));
+        await super.prompt(sessionId, text);
+        throw new Error("Provider disconnected");
+      }
+    }
+    const adapter = new FailedStream({ script: ["Unexpected fallback"] });
+    adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);
+    const turn = (await createModelTurn({
+      env: BOOT, cwd: process.cwd(), model: () => CHOSEN, adapter,
+      extraTools: () => [{
+        name: "start_browser_task", label: "Open", description: "Open", parameters: { type: "object", properties: {} },
+        execute: async (params) => { opened.push(params.urls); return { text: "Opened" }; },
+      }],
+    }))!;
+    await expect(turn.answer({
+      conversationId: CONVERSATION, principal: PRINCIPAL, text: request.current().text, messageId: "reply",
+      channel: "voice", origin: "person", voiceRevision: request.current,
+    })).rejects.toThrow(/provider refused/);
+    expect(opened).toEqual([["https://first.example"]]);
+    expect(adapter.prompted).toEqual(["anthropic/claude-opus-5-5"]);
+  });
 
   it("stops a project answer while selecting a fallback and lets a later message run", async () => {
     const selecting = gate();
