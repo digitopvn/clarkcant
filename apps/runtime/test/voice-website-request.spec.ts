@@ -12,7 +12,10 @@ describe("spoken website destinations", () => {
     expect(websiteCorrection("Đang làm tới đâu rồi?")).toBeUndefined();
     expect(websiteDestination("Mở thư mục dự án.")).toBeUndefined();
     expect(websiteDestination("Mở website Atlas và thêm unit test.")).toBeUndefined();
-    for (const text of ["À không…", "Actually, file:///tmp", "No, one and two", "À không, mở cả hai nhé?", "No, stop!"]) {
+    for (const text of [
+      "À không…", "Actually, file:///tmp", "No, one and two", "À không, mở cả hai nhé?", "No, stop!",
+      "No, never mind.", "Actually, forget it.", "Actually, wait.", "À không, bỏ qua đi.", "À không, khoan đã.",
+    ]) {
       expect(websiteCorrection(text)).toBe("");
     }
   });

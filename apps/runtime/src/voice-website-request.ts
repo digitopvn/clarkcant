@@ -30,6 +30,8 @@ export function websiteCorrection(raw: string): string | undefined {
   if (!match) return;
   const next = match[1]!.replace(/^(?:mở |open |(?:hãy )?đổi (?:sang|thành) |(?:mình|tôi|anh) (?:muốn|chọn) )/iu, "")
     .replace(/^(?:trang web|website|web|trang|the website) /iu, "");
+  // A withdrawal after a correction cue is not another website name.
+  if (/^(?:please |just |thôi |cứ )?(?:never ?mind|forget (?:it|that)|scratch that|wait|hold on|skip|leave it|nothing|don['’]?t|bỏ qua|bỏ đi|bỏ luôn|khoan|đợi|chờ|từ từ|khỏi|ngừng|bỏ|hủy|huỷ)(?:[ ,.!?]|$)/iu.test(next)) return "";
   return destination(next) ?? "";
 }
 
