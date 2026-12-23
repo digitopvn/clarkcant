@@ -642,7 +642,9 @@ The origin stays with the work it started:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` and `expiresAt`. It says that this shot waits for
   the person. It is not a captured image. A desktop client captures a region with that `shotId`, so the reference
   carries it, and sends `POST /tasks/{taskId}/desktop-shot` with `version: 1`, `conversationId`, `shotId`, the unchanged
-  region reference as `ref` and the PNG as `contentBase64` (at most 8 MiB). The
+  region reference as `ref`, the milliseconds that reference still has on the desktop's own clock as `remainingMs`, and
+  the PNG as `contentBase64` (at most 8 MiB). The node counts that time down from when the picture first came and never
+  compares the two computers' time of day. The
   [host](../apps/runtime/src/desktop-shot.ts) answers `200` with a separate preview `card`. Sending the same picture
   again returns the same card. Refusals: `400 INVALID_SCHEMA`, `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` for a
   machine surface, `409` `SHOT_MISMATCH`, `CAPTURE_CHANGED`, `SHOT_TAKEN` or `SHOT_BUSY`, `410` `SHOT_NOT_WAITING` or

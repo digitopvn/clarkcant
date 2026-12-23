@@ -656,7 +656,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` và `expiresAt`. Trường này cho biết ảnh đó đang
   chờ người dùng, chưa phải ảnh đã chụp. Ứng dụng máy tính chụp một vùng kèm `shotId` để tham chiếu mang theo mã này,
   rồi gọi `POST /tasks/{taskId}/desktop-shot` với `version: 1`, `conversationId`, `shotId`, nguyên tham chiếu vùng chụp
-  trong `ref` và ảnh PNG trong `contentBase64` (tối đa 8 MiB). [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
+  trong `ref`, số mili giây tham chiếu đó còn hiệu lực theo đồng hồ của chính máy chụp trong `remainingMs` và ảnh PNG
+  trong `contentBase64` (tối đa 8 MiB). Node đếm lùi khoảng đó từ lúc ảnh đến lần đầu và không bao giờ so giờ của hai
+  máy. [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
   kèm `card` xem trước riêng. Gửi lại đúng ảnh đó sẽ nhận lại đúng thẻ cũ. Các mã từ chối: `400 INVALID_SCHEMA`,
   `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` khi máy yêu cầu, `409` với `SHOT_MISMATCH`, `CAPTURE_CHANGED`,
   `SHOT_TAKEN` hoặc `SHOT_BUSY`, `410` với `SHOT_NOT_WAITING` hoặc `CAPTURE_EXPIRED` và `422 CAPTURE_REFUSED` khi ảnh

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-import { DESKTOP_CONTEXT_VERSION, type ProtectedShot } from "@clarkcant/contracts";
+import { DESKTOP_CONTEXT_VERSION, type ProtectedShot, desktopRefExpiresAt } from "@clarkcant/contracts";
 
 import { GatewayError } from "./api.ts";
 import type { ContextRefusal, DesktopContextClient } from "./desktop-context.ts";
@@ -37,8 +37,11 @@ export async function captureForShot(
     if (ref.shotId !== shot.shotId) return { kind: "desktop", refusal: { ok: false, refused: "NO_ANSWER" } };
     const answer = await client.attach(ref.handle);
     if (!answer.ok) return { kind: "desktop", refusal: answer };
+    const contentBase64 = await base64(answer.file);
     await take(taskId, {
-      version: DESKTOP_CONTEXT_VERSION, conversationId: shot.conversationId, shotId: shot.shotId, ref, contentBase64: await base64(answer.file),
+      version: DESKTOP_CONTEXT_VERSION, conversationId: shot.conversationId, shotId: shot.shotId, ref,
+      // This window is on the desktop that took it, so both ends of this are one clock.
+      remainingMs: Math.max(0, desktopRefExpiresAt(ref) - Date.now()), contentBase64,
     });
     return { kind: "taken" };
   } catch (cause) {

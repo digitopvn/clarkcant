@@ -44,9 +44,23 @@ describe("capturing one waiting shot from the desktop app", () => {
     const sent: Parameters<TakeShot>[] = [];
     expect(await captureForShot(client, "task_one", shot, async (...input) => void sent.push(input))).toEqual({ kind: "taken" });
     expect(asked).toEqual([shotId]);
-    expect(sent).toEqual([["task_one", { version: 1, conversationId: "conv_one", shotId, ref, contentBase64: bytes.toString("base64") }]]);
+    expect(sent).toEqual([["task_one", { version: 1, conversationId: "conv_one", shotId, ref, remainingMs: expect.any(Number), contentBase64: bytes.toString("base64") }]]);
     expect(desktopShotRequestSchema.safeParse(sent[0]![1]).success).toBe(true);
     expect(released).toEqual([ref.handle]);
+  });
+
+  it("says how long the picture still has, by the clock it was taken on", async () => {
+    const left = async (takenAgoMs: number): Promise<number> => {
+      const old = { ...ref, observedAt: new Date(Date.now() - takenAgoMs).toISOString() as typeof ref.observedAt };
+      const { client } = shell({ pickRegion: async () => ({ ok: true, collection: { items: [old], skipped: [], incomplete: false } }) });
+      let sent = -1;
+      await captureForShot(client, "task_one", shot, async (_task, request) => { sent = request.remainingMs; });
+      return sent;
+    };
+    const most = await left(60_000);
+    expect(most).toBeLessThanOrEqual(540_000);
+    expect(most).toBeGreaterThan(500_000);
+    expect(await left(700_000)).toBe(0);
   });
 
   it("sends nothing when the desktop refuses, or cannot say what the picture was for", async () => {
