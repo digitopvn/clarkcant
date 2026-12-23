@@ -1,4 +1,4 @@
-import { type AssumedValues, assumedAmong } from "./composition-assumed.ts";
+import { type AssumedValues, type LeftOutValues, assumedAmong, leftOutAmong } from "./composition-assumed.ts";
 import type { CellValue } from "./composition-expression.ts";
 import { type CompositionGraph, type GraphValues, graphKeepsRow } from "./composition-graph.ts";
 import type { PartRows } from "./composition-edits.ts";
@@ -83,6 +83,8 @@ export interface ProjectedPart {
   shown: number;
   /** The values behind the drawing that nobody gave; absent when there are none. */
   assumed?: AssumedValues;
+  /** Empty values the drawn numbers were added up without; absent when there are none. */
+  leftOut?: LeftOutValues;
 }
 
 type RoleNeed = (table: CompositionTable, rows: PartRows) => string | undefined;
@@ -175,9 +177,9 @@ export function partRowsProblems(spec: CompositionDataSpec, definitionId: string
 
 const YES_NO = { en: ["yes", "no"], vi: ["có", "không"] } as const;
 
-/** A number the way a person reads it here, with its unit when it has one. */
+/** A number the way a person reads it here, with its unit when it has one. A very small one is never shown as 0. */
 export function formatAmount(value: number, unit: string | undefined, locale: PartLocale): string {
-  const text = value.toLocaleString(locale === "vi" ? "vi-VN" : "en-US", { maximumFractionDigits: 3 });
+  const text = value.toLocaleString(locale === "vi" ? "vi-VN" : "en-US", value !== 0 && Math.abs(value) < 0.01 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 });
   return unit === undefined ? text : `${text} ${unit}`;
 }
 
@@ -196,7 +198,10 @@ export function readAmount(text: string, locale: PartLocale, grouped = true): nu
 
 /** A number in a field, which `readAmount` reads back as the same one: no thousands, no unit, nothing rounded. */
 export function writeAmount(value: number, locale: PartLocale): string {
-  return locale === "vi" ? String(value).replace(".", ",") : String(value);
+  const plain = String(value);
+  // Written out in full where JavaScript would shorten it to a power of ten, which nobody types and nothing here reads.
+  const text = plain.includes("e") ? value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 17 }) : plain;
+  return locale === "vi" ? text.replace(".", ",") : text;
 }
 
 export function formatCell(value: CellValue | undefined, column: Pick<CompositionColumn, "type" | "unit">, locale: PartLocale): string {
@@ -265,14 +270,16 @@ function drawnFields(part: PartRequestView, table: CompositionTable): string[] {
   return fields.filter((field): field is string => field !== undefined);
 }
 
-/** One part, drawn from the rows it names, with which of the values behind it were only assumed. */
+/** One part, drawn from the rows it names, with which of the values behind it were only assumed or still missing. */
 export function projectPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
   const totals = part.definitionId === "canvas.details@1" && part.rows.fields === undefined;
-  const assumed = assumedAmong(part.rows.tables.flatMap((key) => {
+  const drawn = part.rows.tables.flatMap((key) => {
     const table = derived.find((entry) => entry.key === key);
     return table === undefined ? [] : [{ table, rows: totals ? table.rows : rowsInView(table, graph, values, part.sectionId), fields: drawnFields(part, table.spec) }];
-  }), derived);
-  return { ...drawPart(part, derived, graph, values, locale), ...(assumed === undefined ? {} : { assumed }) };
+  });
+  const assumed = assumedAmong(drawn, derived);
+  const leftOut = leftOutAmong(drawn, derived);
+  return { ...drawPart(part, derived, graph, values, locale), ...(assumed === undefined ? {} : { assumed }), ...(leftOut === undefined ? {} : { leftOut }) };
 }
 
 function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
@@ -447,8 +454,8 @@ export function describeTotal(total: DerivedTotal, table: CompositionTable, loca
 }
 
 const PART_TEXT = {
-  en: { more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}` },
-  vi: { more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}` },
+  en: { more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}`, without: (count: number, names: string) => `Worked out without ${String(count)} empty value${count === 1 ? "" : "s"}: ${names}` },
+  vi: { more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}`, without: (count: number, names: string) => `Chưa tính ${String(count)} giá trị còn trống: ${names}` },
 } as const;
 
 /**
@@ -463,6 +470,7 @@ export function partText(part: PartRequestView, derived: readonly DerivedTable[]
   // First, so a text cut short never leaves it out.
   const assumed = projected.assumed;
   const lines: string[] = assumed === undefined ? [] : [assumed.all ? say.example : say.assumed(assumed.names.join(", "), assumed.count - assumed.names.length)];
+  if (projected.leftOut !== undefined) lines.push(say.without(projected.leftOut.count, `${projected.leftOut.names.join(", ")}${projected.leftOut.count > projected.leftOut.names.length ? "…" : ""}`));
   if (part.definitionId === "canvas.details@1") {
     for (const item of projected.props.items as { label: string; value: string }[]) lines.push(`${item.label}: ${item.value}`);
   } else {

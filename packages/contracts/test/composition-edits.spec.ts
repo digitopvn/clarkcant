@@ -5,6 +5,7 @@ import {
   type CompositionDocument,
   type CompositionEdit,
   type CompositionEditContext,
+  type CompositionExpression,
   MAX_COMPOSITION_DOCUMENT_BYTES,
   MAX_COMPOSITION_HISTORY,
   MAX_TABLE_ROWS,
@@ -18,6 +19,7 @@ import {
   openCompositionDocument,
   partText,
   previewCompositionEdit,
+  projectPart,
   questionsFor,
   readAmount,
   readableColumns,
@@ -325,6 +327,160 @@ describe("editing without losing anything else", () => {
   });
 });
 
+describe("a value nobody gave", () => {
+  const rent: CompositionDataSpec = {
+    tables: [
+      {
+        key: "sites", label: "Địa điểm", origin: "user", rowId: "id",
+        columns: [
+          { key: "name", label: "Tên", type: "text" },
+          { key: "rent", label: "Tiền thuê", type: "number", unit: "USD", origin: "assumed" },
+          { key: "guests", label: "Khách", type: "number" },
+          { key: "each", label: "Mỗi khách", type: "number", unit: "USD", calculate: { op: "divide", args: [{ field: "rent" }, { field: "guests" }] } },
+          { key: "fee", label: "Phí", type: "number", unit: "USD" },
+        ],
+        roles: { label: "name" },
+      },
+      { key: "days", label: "Ngày", origin: "user", rowId: "id", columns: [{ key: "price", label: "Giá", type: "number" }] },
+    ],
+  };
+  const rows = { sites: [{ id: "a", name: "Quán A", rent: 100, guests: 10, fee: 5 }, { id: "b", name: "Quán B", rent: 80, guests: 4, fee: 7 }], days: [{ id: "d", price: 1 }] };
+  const context = editContext(rent);
+  const byClark = editContext(rent, { by: "agent" });
+  const change = (field: string, to: CompositionExpression) => ({ kind: "transform" as const, transform: { name: "Đổi", table: "sites", set: [{ field, to }] } });
+  const originOf = (document: CompositionDocument, field: string, row = 0) => table(document, "sites", rent).rows[row]?.origins[field];
+  const assumedIn = (document: CompositionDocument, value: string) =>
+    projectPart({ sectionId: "chart", definitionId: "canvas.bar@1", props: {}, rows: { tables: ["sites"], value } }, deriveTables(rent, document.tables), undefined, {}, "vi").assumed;
+
+  it("stays assumed when a transformation only works on it, also through a calculation or another table", () => {
+    const less = edit(start(rent, rows), change("rent", { op: "multiply", args: [{ field: "rent" }, 0.9] }), context);
+    expect(table(less, "sites", rent).rows[0]?.cells.rent).toBe(90);
+    expect(originOf(less, "rent")).toBe("assumed");
+    expect(assumedIn(less, "rent")).toMatchObject({ count: 2, names: ["Quán A (Tiền thuê)", "Quán B (Tiền thuê)"] });
+    expect(originOf(edit(start(rent, rows), change("fee", { field: "each" }), context), "fee")).toBe("assumed");
+    const elsewhere = edit(start(rent, rows), { kind: "set", table: "days", row: "d", cells: { price: 3 }, origin: "assumed" }, byClark);
+    expect(originOf(edit(elsewhere, change("fee", { op: "add", args: [{ field: "fee" }, { total: "sum", of: "price", from: "days" }] }), context), "fee")).toBe("assumed");
+    // What was given and then worked on is a result, not a guess.
+    expect(originOf(edit(start(rent, rows), change("fee", { op: "multiply", args: [{ field: "fee" }, 2] }), context), "fee")).toBe("calculated");
+  });
+
+  it("is what Clark wrote into every row, until the person applies it themselves", () => {
+    const written = change("fee", 500);
+    expect(originOf(edit(start(rent, rows), written, byClark), "fee")).toBe("assumed");
+    expect(originOf(edit(start(rent, rows), written, context), "fee")).toBe("user");
+    const proposed = applyCompositionOperation(start(rent, rows), "data.propose", { edit: written }, byClark);
+    if (!proposed.ok) throw new Error(proposed.problem);
+    const applied = (by: CompositionEditContext) => {
+      const outcome = applyCompositionOperation(proposed.document, "data.apply", {}, by);
+      if (!outcome.ok) throw new Error(outcome.problem);
+      return outcome.document;
+    };
+    expect(originOf(applied(context), "fee")).toBe("user");
+    expect(applied(context).past[0]?.by).toBe("agent");
+    expect(originOf(applied(byClark), "fee")).toBe("assumed");
+  });
+
+  it("is the person's once they say it is right, without changing it", () => {
+    const confirmed = edit(start(rent, rows), { kind: "set", table: "sites", row: "a", cells: { rent: 100 } }, context);
+    expect(originOf(confirmed, "rent")).toBe("user");
+    expect(assumedIn(confirmed, "rent")).toMatchObject({ count: 1, names: ["Quán B (Tiền thuê)"] });
+    const undone = applyCompositionOperation(confirmed, "data.undo", {}, context);
+    expect(undone.ok && originOf(undone.document, "rent")).toBe("assumed");
+    // Clark writing the same number again confirms nothing, and a value that was given keeps where it came from.
+    expect(applyCompositionEdit(start(rent, rows), { kind: "set", table: "sites", row: "a", cells: { rent: 100 } }, byClark)).toMatchObject({ ok: true, changed: false });
+    const film = start();
+    expect(applyCompositionEdit(film, { kind: "set", table: "scenes", row: "s1", cells: { length: 4 } }, editContext(FILM))).toMatchObject({ ok: true, changed: false });
+  });
+});
+
+describe("a number added up while something is still missing", () => {
+  const rota: CompositionDataSpec = {
+    tables: [
+      {
+        key: "people", label: "Người", origin: "user", rowId: "id", roles: { label: "name" },
+        columns: [
+          { key: "name", label: "Tên", type: "text" }, { key: "rate", label: "Lương giờ", type: "number", unit: "VND" },
+          { key: "hours", label: "Giờ", type: "number", unit: "h", calculate: { total: "sum", of: "hours", from: "shifts", matching: { theirs: "person", mine: "id" } } },
+          { key: "pay", label: "Lương", type: "number", unit: "VND", calculate: { op: "multiply", args: [{ field: "hours" }, { field: "rate" }] } },
+          { key: "shifts", label: "Số ca", type: "number", calculate: { total: "count", from: "shifts", matching: { theirs: "person", mine: "id" } } },
+        ],
+      },
+      { key: "shifts", label: "Ca", origin: "user", rowId: "id", roles: { label: "name" }, columns: [{ key: "name", label: "Ca", type: "text" }, { key: "person", label: "Người", type: "text" }, { key: "hours", label: "Số giờ", type: "number", unit: "h" }] },
+    ],
+  };
+  const rows = {
+    people: [{ id: "an", name: "An", rate: 45_000 }, { id: "bi", name: "Bình", rate: 52_000 }],
+    shifts: [{ id: "a", name: "Sáng T2", person: "an", hours: 8 }, { id: "b", name: "Đêm T2", person: "bi", hours: 8 }, { id: "c", name: "Sáng CN", person: "an", hours: null }],
+  };
+  const chart = (value: string) => ({ sectionId: "chart", definitionId: "canvas.bar@1", props: {}, rows: { tables: ["people"], value } });
+  const leftOut = (value: string, from = rows) => projectPart(chart(value), deriveTables(rota, start(rota, from).tables), undefined, {}, "vi").leftOut;
+
+  it("says which values the result was worked out without, also through another calculation", () => {
+    expect(table(start(rota, rows), "people", rota).rows.map((row) => row.cells.pay)).toEqual([360_000, 416_000]);
+    expect(leftOut("hours")).toEqual({ count: 1, names: ["Sáng CN (Số giờ)"] });
+    expect(leftOut("pay")).toEqual({ count: 1, names: ["Sáng CN (Số giờ)"] });
+    expect(partText(chart("pay"), deriveTables(rota, start(rota, rows).tables), undefined, {}, "en", 2000).split("\n")[0]).toBe("Worked out without 1 empty value: Sáng CN (Số giờ)");
+  });
+
+  it("says nothing for a count, for given values or once nothing it adds up is missing", () => {
+    expect(leftOut("shifts")).toBeUndefined();
+    expect(leftOut("rate")).toBeUndefined();
+    expect(leftOut("pay", { ...rows, shifts: rows.shifts.map((shift) => ({ ...shift, hours: 8 })) })).toBeUndefined();
+    // A shift nobody is on belongs to no person's pay.
+    expect(leftOut("pay", { ...rows, shifts: rows.shifts.map((shift) => (shift.id === "c" ? { ...shift, person: "" } : shift)) })).toBeUndefined();
+  });
+});
+
+describe("a burst that ends where it began", () => {
+  it("leaves nothing to undo", () => {
+    const own = edit(start(), { kind: "move", table: "scenes", row: "s1", duration: 6 });
+    const burst = editContext(FILM, { gesture: "keys-1" });
+    const there = edit(own, { kind: "move", table: "scenes", row: "s1", duration: 7 }, burst);
+    const back = edit(there, { kind: "move", table: "scenes", row: "s1", duration: 6 }, burst);
+    expect(back.tables).toEqual(own.tables);
+    expect(back.past).toEqual(own.past);
+  });
+});
+
+describe("what a cell may hold", () => {
+  const spec: CompositionDataSpec = { tables: [{ key: "t", label: "T", origin: "user", rowId: "id", columns: [{ key: "name", label: "Tên", type: "text" }, { key: "n", label: "Số", type: "number" }], roles: { label: "name" }, totals: [{ label: "Tổng", total: "sum", of: "n" }] }] };
+  const rows = { t: [{ id: "a", name: "A", n: 1_234_567_890_123 }, { id: "b", name: "B", n: 2 }] };
+  const context = editContext(spec);
+
+  it("keeps every digit of a large amount, typed, loaded or added up", () => {
+    const document = start(spec, rows);
+    expect(table(document, "t", spec).rows[0]?.cells.n).toBe(1_234_567_890_123);
+    expect(table(document, "t", spec).totals[0]?.value).toBe(1_234_567_890_125);
+    expect(table(edit(document, { kind: "set", table: "t", row: "b", cells: { n: 9_876_543_210_987 } }, context), "t", spec).rows[1]?.cells.n).toBe(9_876_543_210_987);
+    expect(table(edit(document, { kind: "set", table: "t", row: "b", cells: { n: 1_234_567_890.75 } }, context), "t", spec).rows[1]?.cells.n).toBe(1_234_567_890.75);
+  });
+
+  it("drops characters that make a name read differently from how it is drawn, and keeps the letters and line breaks", () => {
+    const document = start(spec, { t: [{ id: "a", name: "Quán\u202etaeb\u200b", n: 1 }] });
+    expect(document.tables.t?.[0]?.cells.name).toBe("Quántaeb");
+    const typed = edit(document, { kind: "set", table: "t", row: "a", cells: { name: "Dòng một\nCà phê\u2066 sữa 👨‍👩‍👧" } }, context);
+    expect(typed.tables.t?.[0]?.cells.name).toBe("Dòng một\nCà phê sữa 👨‍👩‍👧");
+    expect(edit(document, { kind: "set", table: "t", row: "a", cells: { name: "\u200b" } }, context).tables.t?.[0]?.cells.name).toBeNull();
+  });
+});
+
+describe("the heaviest transformation the contract takes", () => {
+  it("is worked out without holding up everything else on the node", () => {
+    const spec: CompositionDataSpec = {
+      tables: [{ key: "t", label: "T", origin: "user", columns: [{ key: "g", label: "G", type: "text" }, ...Array.from({ length: 8 }, (_, index) => ({ key: `v${String(index)}`, label: `V${String(index)}`, type: "number" as const }))] }],
+    };
+    const total: CompositionExpression = { total: "sum", of: "v0", matching: { theirs: "g", mine: "g" } };
+    const many: CompositionExpression = { op: "add", args: Array.from({ length: 5 }, () => ({ op: "add" as const, args: Array.from({ length: 11 }, () => total) })) };
+    const document = start(spec, { t: Array.from({ length: MAX_TABLE_ROWS }, () => ({ g: "one", ...Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`v${String(index)}`, 1])) })) });
+    const began = performance.now();
+    const after = edit(document, { kind: "transform", transform: { name: "x", table: "t", set: Array.from({ length: 8 }, (_, index) => ({ field: `v${String(index)}`, to: many })) } }, editContext(spec));
+    const took = performance.now() - began;
+    expect(after.tables.t?.[0]?.cells.v3).toBe(55 * MAX_TABLE_ROWS);
+    // Several seconds when every total was added up again for every row; a busy machine is still far below this.
+    expect(took).toBeLessThan(2_000);
+  });
+});
+
 describe("a number typed by hand", () => {
   it("is read the way it is shown in each language, thousands and decimals alike", () => {
     expect([readAmount("1.160", "vi"), readAmount("1,160", "en"), readAmount("20 000", "vi"), readAmount("-1.234.567,5", "vi")]).toEqual([1160, 1160, 20_000, -1_234_567.5]);
@@ -337,9 +493,14 @@ describe("a number typed by hand", () => {
     expect(["", "12abc", "0x10", "1e5", "1.2.3", "1.160,5,5"].map((text) => readAmount(text, "vi"))).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 
+  it("is never shown as nothing when it is something", () => {
+    expect([0.0004, -0.0001, 0.00012345, 0, 0.125, 1160.5, -0.5].map((value) => formatAmount(value, undefined, "en"))).toEqual(["0.0004", "-0.0001", "0.000123", "0", "0.125", "1,160.5", "-0.5"]);
+    expect(formatAmount(0.0004, "USD", "vi")).toBe("0,0004 USD");
+  });
+
   it("stands in a field so that leaving it alone changes nothing", () => {
     for (const locale of ["en", "vi"] as const) {
-      for (const value of [0, 8.5, 10.125, 1160, 20_000.75, -4]) expect(readAmount(writeAmount(value, locale), locale)).toBe(value);
+      for (const value of [0, 8.5, 10.125, 1160, 20_000.75, -4, 1e-7, -0.00000025, 1e21, 9_876_543_210_987]) expect(readAmount(writeAmount(value, locale), locale)).toBe(value);
     }
     expect(readAmount(formatAmount(1160, undefined, "vi"), "vi")).toBe(1160);
   });
