@@ -121,6 +121,26 @@ const rename = (name: string, title: string): SceneEdit => ({ type: "item.rename
 const rows = () =>
   ["workspace_scenes", "scene_items", "scene_groups", "scene_conflicts", "scene_commands", "scene_revisions"].map((table) => allRows(db, `SELECT * FROM ${table}`));
 
+describe("a scene kept before its histories were", () => {
+  it("is read, edited and asked again after the upgrade, and a screen that was open reads it afresh", () => {
+    const old = openDatabase({ path: join(dir, "old.sqlite") });
+    migrate(old, MIGRATIONS.filter((migration) => migration.version < 52));
+    ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_main", sceneId: SCENE, at: AT });
+    old.prepare("UPDATE workspace_scenes SET revision = 7 WHERE scene_id = ?").run(SCENE);
+    closeDatabase(db);
+    db = old;
+    migrate(db);
+
+    const upgraded = snapshot();
+    expect(upgraded.revision).toBe(7);
+    expect(readSceneChanges(db, { ...scope, after: sceneCursor(7, "0".repeat(32)) })).toMatchObject({ ok: false, code: "CURSOR_EXPIRED" });
+    expect(send(add("later")).status).toBe("applied");
+    expect(readSceneChanges(db, { ...scope, after: upgraded.cursor })).toMatchObject({ ok: true });
+    // A scene nobody had touched has no history to give.
+    expect(allRows(db, "SELECT revision FROM scene_revisions ORDER BY revision")).toEqual([{ revision: 7 }, { revision: 8 }]);
+  });
+});
+
 describe("the default workspace", () => {
   it("is made once, and is not there for another principal", () => {
     const again = ensureDefaultWorkspace(db, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_other", sceneId: "scene_other", at: after(1) });
