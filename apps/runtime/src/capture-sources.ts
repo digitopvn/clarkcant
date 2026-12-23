@@ -14,7 +14,8 @@ import { machineName } from "./machine-names.ts";
  * - A page behind the person's own sign-in is never opened by it. That shot waits, and goes on in one of two ways the
  *   person starts: a rectangle of their own screen from the desktop app, allowed there (`desktop-shot.ts`), or the
  *   reviewed browser at a terminal, where they sign in and mask themselves (`dashboard-review.ts`).
- * - Another of their machines hands over only the pictures the person chose there (`browser-node-shots.ts`).
+ * - Another of their machines captures and masks there. Only the pictures the person kept are sent, as the files of a
+ *   task handed over to the machine with the checkout, by digest and after they saw which (`delegated-inputs.ts`).
  *
  * No way is a fallback for another: a refusal is said, and nothing moves to the person's screen by itself.
  */
