@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type APIRequestContext, type Locator, type Page, expect, test } from "@playwright/test";
+import { type APIRequestContext, type Locator, type Page, type TestInfo, expect, test } from "@playwright/test";
 
 /**
  * Tools composed over tables a person can change: a timeline, a survey, a set of candidates.
@@ -416,7 +416,8 @@ test("what cannot be done here keeps the rest working and offers two ways on, ne
   expect(others.filter((path) => /package|install|extension|marketplace/iu.test(path))).toEqual([]);
 });
 
-async function importPicture(request: APIRequestContext, page: Page, altText: string, colour: string): Promise<void> {
+async function importPicture(request: APIRequestContext, page: Page, testInfo: TestInfo, name: string, colour: string): Promise<string> {
+  const altText = `${name} (${String(testInfo.repeatEachIndex)}.${String(testInfo.retry)})`;
   // A real picture with a shape in it, so a crop and a thumbnail are of something.
   const dataBase64 = await page.evaluate((fill) => {
     const canvas = document.createElement("canvas");
@@ -434,19 +435,20 @@ async function importPicture(request: APIRequestContext, page: Page, altText: st
   }, colour);
   const uploaded = await request.post(`${GATEWAY}/images`, { headers: { authorization: `Bearer ${token()}` }, data: { dataBase64, mimeType: "image/png", altText } });
   expect(uploaded.ok()).toBe(true);
+  return altText;
 }
 
 test("a survey keeps a place nobody gave off the map, ranks by a rule said in words and lets its table be edited", async ({ page, request }, testInfo) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await openApp(page);
-  await importPicture(request, page, "Ruộng bậc thang", "#3a7d44");
-  await importPicture(request, page, "Bến thuyền", "#2f5d8a");
+  const terraces = await importPicture(request, page, testInfo, "Ruộng bậc thang", "#3a7d44");
+  const pier = await importPicture(request, page, testInfo, "Bến thuyền", "#2f5d8a");
   const { live } = await composed(page, {
     title: "Khảo sát thực địa",
     data: { sites: { rows: [
-      { id: "n1", name: "Ruộng Mù Cang", photo: "Ruộng bậc thang", lon: 104.08, lat: 21.85, cost: 300, visitors: 60 },
-      { id: "n2", name: "Bến Ninh Kiều", photo: "Bến thuyền", lon: 105.79, lat: 10.03, cost: 200, visitors: 80 },
+      { id: "n1", name: "Ruộng Mù Cang", photo: terraces, lon: 104.08, lat: 21.85, cost: 300, visitors: 60 },
+      { id: "n2", name: "Bến Ninh Kiều", photo: pier, lon: 105.79, lat: 10.03, cost: 200, visitors: 80 },
       { id: "n3", name: "Xưởng gốm", photo: null, lon: null, lat: null, cost: 90, visitors: 10 },
     ] } },
     tables: [{
@@ -541,13 +543,13 @@ test("candidates are chosen, left out, put in order and cropped before anything 
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page);
-  await importPicture(request, page, "Mèo trên ghế", "#7d3a5e");
-  await importPicture(request, page, "Mèo ngoài sân", "#6b6b2f");
+  const chair = await importPicture(request, page, testInfo, "Mèo trên ghế", "#7d3a5e");
+  const yard = await importPicture(request, page, testInfo, "Mèo ngoài sân", "#6b6b2f");
   const { live } = await composed(page, {
     title: "Ý bạn là ảnh nào?",
     data: { shots: { rows: [
-      { id: "p1", name: "Mèo trên ghế", photo: "Mèo trên ghế", crop: null, use: null, line: "Ánh sáng ấm" },
-      { id: "p2", name: "Mèo ngoài sân", photo: "Mèo ngoài sân", crop: null, use: null, line: "Nắng gắt" },
+      { id: "p1", name: "Mèo trên ghế", photo: chair, crop: null, use: null, line: "Ánh sáng ấm" },
+      { id: "p2", name: "Mèo ngoài sân", photo: yard, crop: null, use: null, line: "Nắng gắt" },
     ] } },
     tables: [{
       key: "shots", label: "Ảnh ứng viên", origin: "file", rowId: "id",
@@ -600,14 +602,14 @@ test("a time filter, photos and notes work together, and changing one of them ke
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await openApp(page);
-  await importPicture(request, page, "Sáng sớm", "#8a5a2f");
-  await importPicture(request, page, "Buổi trưa", "#2f8a7d");
-  await importPicture(request, page, "Chiều muộn", "#5a2f8a");
+  const morning = await importPicture(request, page, testInfo, "Sáng sớm", "#8a5a2f");
+  const noon = await importPicture(request, page, testInfo, "Buổi trưa", "#2f8a7d");
+  const dusk = await importPicture(request, page, testInfo, "Chiều muộn", "#5a2f8a");
   const { live } = await composed(page, {
     title: "Nhật ký một ngày",
     data: {
       photos: { rows: [
-        { id: "a", name: "Sáng sớm", photo: "Sáng sớm", hour: 6 }, { id: "b", name: "Buổi trưa", photo: "Buổi trưa", hour: 12 }, { id: "c", name: "Chiều muộn", photo: "Chiều muộn", hour: 17 },
+        { id: "a", name: "Sáng sớm", photo: morning, hour: 6 }, { id: "b", name: "Buổi trưa", photo: noon, hour: 12 }, { id: "c", name: "Chiều muộn", photo: dusk, hour: 17 },
       ] },
       notes: { rows: [
         { id: "k1", text: "Sương còn dày", hour: 6 }, { id: "k2", text: "Bóng gắt", hour: 12 }, { id: "k3", text: "Màu đẹp nhất", hour: 17 },
@@ -646,6 +648,8 @@ test("a time filter, photos and notes work together, and changing one of them ke
   await live.locator("[data-rank='notes']").selectOption("hour desc");
   await expect.poll(notes).toEqual(["k3", "k2"]);
   await sayEdit(page, { action: "edit", edit: { kind: "set", table: "photos", row: "c", cells: { name: "Hoàng hôn" } } });
+  // The next change is made on what is on screen, so Clark's has to be there first; one made on older rows is refused.
+  await expect(live.locator("[data-section-id='pictures-1']")).toContainText("Hoàng hôn", { timeout: 15_000 });
   await live.locator("[data-part-widget='table-1']").selectOption("canvas.list@1");
   await expect(live.locator("[data-section-id='table-1'] [data-widget-role='list'], [data-section-id='table-1'] [data-list-item]").first()).toBeVisible({ timeout: 15_000 });
   const list = live.locator("[data-section-id='table-1'] [data-list-item]");
