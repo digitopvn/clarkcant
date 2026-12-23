@@ -86,6 +86,15 @@ describe("what a sentence points at", () => {
     expect(data.pointedAt).toMatchObject([{ number: 1, name: "Ảnh núi", chosenBecause: "pressed", now: "there" }, { number: 2, name: "Ảnh biển" }]);
   });
 
+  it("takes a press on a row for the row or for the whole thing, as it was said", () => {
+    const row = "widget:winst_1/row:r2";
+    const evidence = seen(PHOTOS, { things: [...PHOTOS.map(thing), { ...thing(PHOTOS[0]!), ref: row, kind: "row", label: "Tháng 2" }] }, [row]);
+    widgets = { winst_1: 1 };
+    expect(did(say("xóa cái này", evidence))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(say("xóa dòng này", evidence)).toMatchObject({ kind: "data", targets: [{ ref: row, why: "pressed" }] });
+    expect(say("xóa dòng này", seen(PHOTOS, {}, ["item:sitem_sea"]))).toEqual({ kind: "none" });
+  });
+
   it("leaves a sentence alone when nothing on the screen can be what it means", () => {
     expect(say("cái này là gì?", seen())).toEqual({ kind: "none" });
     expect(say("dọn cái bên trái", seen())).toEqual({ kind: "none" });

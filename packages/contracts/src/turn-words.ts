@@ -23,6 +23,8 @@ export interface TurnReference {
   count: number | null;
   /** The words between, which narrow it: "ảnh biển" in "cái ảnh biển này". Empty when there were none. */
   named: string;
+  /** Set when a piece of something was meant and not the whole of it: "dòng này", "this section". */
+  part: "row" | "section" | null;
 }
 
 export interface TurnWords {
@@ -77,6 +79,8 @@ const BEFORE_FIRST = new Set(["previous", "earlier", "last"]);
 const POINTING = ["này", "đó", "kia", "ấy"] as const;
 const POINTING_FIRST = new Set(["this", "that", "these", "those"]);
 const CLASSIFIERS = ["cái", "mục", "tấm", "bức", "chiếc", "thẻ", "món", "ô", "one", "ones", "item", "items", "thing", "things", "card", "cards"] as const;
+/** Names for a piece of a thing. A canvas action is never done to one of these. */
+const PART_NOUNS: Readonly<Record<string, "row" | "section">> = { dòng: "row", hàng: "row", row: "row", rows: "row", line: "row", lines: "row", phần: "section", đoạn: "section", section: "section", sections: "section" };
 const MANY = ["mấy", "những", "các", "these", "those"] as const;
 const CORRECTED = phrases("à không, a không, à nhầm, ý tôi là, ý mình là, no wait, no i mean, i mean, wait no");
 const JOINS = ["và", "với", "cùng", "and", "with"] as const;
@@ -97,7 +101,7 @@ const ARTICLES = new Set(["the", "a", "cả", "both", "all", "of"]);
 const isNoun = (tokens: readonly Token[], at: number): boolean => {
   const token = tokens[at];
   if (token === undefined) return false;
-  if (CLASSIFIERS.some((word) => same(token, word))) return true;
+  if (CLASSIFIERS.some((word) => same(token, word)) || Object.hasOwn(PART_NOUNS, token.word)) return true;
   // A name for a kind of thing, alone or as the end of one: "ảnh", "bảng", "screenshot", "biểu đồ".
   return readRecallQuery(token.word).terms.some((term) => term.looks.length > 0) || (at > 0 && readRecallQuery(`${tokens[at - 1]?.word ?? ""} ${token.word}`).terms.some((term) => term.words.length === 2));
 };
@@ -124,7 +128,7 @@ function headBefore(tokens: readonly Token[], marker: number, stop: number): num
   for (let at = marker - 1; at >= Math.max(stop, marker - 6); at -= 1) {
     if (JOINS.some((word) => same(tokens[at], word)) || VERBS.some(([, among]) => among.some((phrase) => phrase.length === 1 && same(tokens[at], phrase[0] ?? "")) && at === stop)) break;
     if (isNoun(tokens, at)) head = at;
-    if (isClassifier(tokens[at])) break;
+    if (isClassifier(tokens[at]) || Object.hasOwn(PART_NOUNS, tokens[at]?.word ?? "")) break;
   }
   return head;
 }
@@ -139,10 +143,14 @@ function nounEnd(tokens: readonly Token[], at: number): number {
   return end;
 }
 
+/** The piece that was named: before the pointing word in Vietnamese, last in English. */
+const partNamed = (tokens: readonly Token[], from: number, to: number): "row" | "section" | null =>
+  tokens.slice(from, to).map((token) => (Object.hasOwn(PART_NOUNS, token.word) ? PART_NOUNS[token.word] : undefined)).find((part) => part !== undefined) ?? null;
+
 const spoken = (tokens: readonly Token[], from: number, to: number): string =>
   tokens
     .slice(from, to)
-    .filter((token) => !isClassifier(token) && !ARTICLES.has(token.word))
+    .filter((token) => !isClassifier(token) && !ARTICLES.has(token.word) && !Object.hasOwn(PART_NOUNS, token.word))
     .map((token) => token.word)
     .join(" ");
 
@@ -153,7 +161,7 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
     const head = headBefore(tokens, at, stop);
     if (head === undefined) {
       // "Xóa bên trái": the place is all there is, straight after what to do with it.
-      return by === "place" && at === stop && stop > 0 ? { by, place, count: 1, named: "", from: at, to: at + length } : undefined;
+      return by === "place" && at === stop && stop > 0 ? { by, place, count: 1, named: "", part: null, from: at, to: at + length } : undefined;
     }
     let from = head;
     let count: number | null = 1;
@@ -161,9 +169,9 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
     if (asked !== undefined) {
       from = head - 1;
       count = asked;
-    } else if (same(tokens[head], "ones") || same(tokens[head], "items") || same(tokens[head], "things")) count = null;
+    } else if (["ones", "items", "things", "rows", "lines", "sections"].includes(tokens[head]?.word ?? "")) count = null;
     while (from > stop && ARTICLES.has(tokens[from - 1]?.word ?? "")) from -= 1;
-    return { by, place, count, named: spoken(tokens, head, at), from, to: at + length };
+    return { by, place, count, named: spoken(tokens, head, at), part: partNamed(tokens, head, at), from, to: at + length };
   };
 
   for (const [place, among] of PLACES) {
@@ -182,14 +190,14 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
     const alone = to === next;
     // "That" also begins a clause, and "this" a time ("this week"). On its own it points only when nothing it could belong to follows.
     if (alone && next < tokens.length && !JOINS.some((word) => same(tokens[next], word)) && taken(tokens, next, POLITE_AFTER) === 0 && taken(tokens, next, CORRECTED) === 0) return undefined;
-    return { by: "this", place: null, count: asked ?? (many ? null : 1), named: spoken(tokens, next, to), from: at, to };
+    return { by: "this", place: null, count: asked ?? (many ? null : 1), named: spoken(tokens, next, to), part: partNamed(tokens, next, to), from: at, to };
   }
   const first = Object.hasOwn(PLACED_FIRST, token.word) ? PLACED_FIRST[token.word] : undefined;
   if ((first !== undefined || BEFORE_FIRST.has(token.word)) && same(tokens[at - 1], "the")) {
     const to = nounEnd(tokens, at + 1);
     if (to === at + 1) return undefined;
-    const many = ["ones", "items", "things", "cards"].includes(tokens[to - 1]?.word ?? "");
-    return { by: first === undefined ? "before" : "place", place: first ?? null, count: many ? null : 1, named: spoken(tokens, at + 1, to), from: at - 1, to };
+    const many = ["ones", "items", "things", "cards", "rows", "lines", "sections"].includes(tokens[to - 1]?.word ?? "");
+    return { by: first === undefined ? "before" : "place", place: first ?? null, count: many ? null : 1, named: spoken(tokens, at + 1, to), part: partNamed(tokens, at + 1, to), from: at - 1, to };
   }
   const before = taken(tokens, at, BEFORE);
   if (before === 0) return undefined;
@@ -244,8 +252,8 @@ export function readTurnWords(text: string): TurnWords | undefined {
     at += length + again;
   }
   return {
-    references: references.map(({ by, place, count, named }) => ({ by, place, count, named: onlyNaming(foldRecallText(named)) ? "" : named })),
-    verb: whole ? verb : null,
+    references: references.map(({ by, place, count, named, part }) => ({ by, place, count, named: onlyNaming(foldRecallText(named)) ? "" : named, part })),
+    verb: whole && references.every((reference) => reference.part === null) ? verb : null,
   };
 }
 

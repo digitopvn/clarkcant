@@ -126,7 +126,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   }
   const now = evidence ?? question.evidence;
   const limited: TurnEvidence = options.length === 0 ? now : { ...now, snapshot: { ...now.snapshot, things: now.snapshot.things.filter((thing) => options.some((option) => option.ref === thing.ref)) } };
-  const pointed = evidence !== undefined && evidence.pressed.length > 0 && again === undefined ? [{ by: "this" as const, place: null, count, named: "" }] : again?.references;
+  const pointed = evidence !== undefined && evidence.pressed.length > 0 && again === undefined ? [{ by: "this" as const, place: null, count, named: "", part: null }] : again?.references;
   if (pointed?.length === 1) {
     const [outcome] = resolveReferences(pointed, limited, describe);
     if (outcome !== undefined && "found" in outcome) return answered(outcome.found);
@@ -181,7 +181,7 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
     // Nobody saw when the sentence began and the screen was moving: a place then says less than it seems to.
     if (!evidence.snapshot.settled && targets.some((target) => target.why === "place" || target.why === "before")) return ask(at, "changed", targets, say.moved(targets, verb));
   }
-  const targets = settled.flatMap((found) => found ?? []);
+  const targets = settled.flatMap((found) => found ?? []).map((target) => (read.verb === null ? target : wholeOf(deps, target)));
   const itemIds = targets.flatMap((target) => target.itemId ?? []);
   const marks = marked("found", targets);
   if (read.verb !== null && itemIds.length === targets.length) {
@@ -193,6 +193,13 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
     return { kind: "intent", intent: { kind, canvasItemIds }, marks };
   }
   return { kind: "data", request, targets, evidence, marks };
+}
+
+/** A press on a table lands on one of its rows. "Xóa cái này" is still about the item it is on; "xóa dòng này" is not said this way. */
+function wholeOf(deps: GroundingDeps, target: TurnTarget): TurnTarget {
+  if (target.itemId === null || target.ref === `item:${target.itemId}`) return target;
+  const item = deps.candidates.find((candidate) => candidate.itemId === target.itemId);
+  return { ...target, ref: `item:${target.itemId}`, label: (item?.title ?? item?.name ?? target.label).slice(0, 60) };
 }
 
 /** Everything there is to choose between, when that is few enough to number. */

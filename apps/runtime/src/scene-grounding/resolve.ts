@@ -37,6 +37,9 @@ export const OPTIONS_MAX = 6;
 /** The things a place is said of: what a person sees as one thing, not the rows within it. */
 const isWhole = (thing: TurnThing): boolean => thing.kind === "item" || (thing.itemId === null && (thing.kind === "widget" || thing.kind === "artifact"));
 
+/** `row` for `widget:…/row:…`, and nothing for a whole thing. */
+const kindOf = (ref: string): string | undefined => ref.split("/")[1]?.split(":")[0];
+
 export function resolveReferences(references: readonly TurnReference[], evidence: TurnEvidence, describe: Describe): ReferenceOutcome[] {
   const { snapshot, lost } = evidence;
   const things = new Map(snapshot.things.map((thing) => [thing.ref as string, thing]));
@@ -75,7 +78,13 @@ export function resolveReferences(references: readonly TurnReference[], evidence
     ["open", snapshot.focus === null ? [] : [snapshot.focus]],
   ];
 
-  function pointedAt({ count, named }: TurnReference): ReferenceOutcome {
+  function pointedAt({ count, named, part }: TurnReference): ReferenceOutcome {
+    if (part !== null) {
+      // "Dòng này" is the row that was pressed or is chosen, or else it is not about the screen.
+      const [why, refs] = ([["pressed", presses], ...strength] as const).map(([reason, held]) => [reason, held.filter((ref) => !used.has(ref) && kindOf(ref) === part)] as const).find(([, held]) => held.length > 0) ?? (["pressed", []] as const);
+      if (refs.length === 0) return { unknown: true };
+      return !unclear && (count === null || refs.length === count) ? { found: targets(refs, why) } : { options: targets(refs, why) };
+    }
     const among = [...presses, ...snapshot.pinned, ...snapshot.selection, ...(snapshot.focus === null ? [] : [snapshot.focus]), ...whole.map((thing) => thing.ref)];
     const fits = fitting(named, among);
     if (fits !== undefined) {
@@ -99,10 +108,11 @@ export function resolveReferences(references: readonly TurnReference[], evidence
     return { options: targets((fits ?? []).slice(0, OPTIONS_MAX), "named") };
   }
 
-  function placed({ place, count, named }: TurnReference): ReferenceOutcome {
-    const fits = fitting(named, whole.map((thing) => thing.ref));
-    if (fits?.length === 0) return { unknown: true };
-    const pool = whole.filter((thing) => fits === undefined || fits.includes(thing.ref));
+  function placed({ place, count, named, part }: TurnReference): ReferenceOutcome {
+    const among = part === null ? whole : snapshot.things.filter((thing) => thing.kind === part);
+    const fits = fitting(named, among.map((thing) => thing.ref));
+    if (fits?.length === 0 || (part !== null && among.length === 0)) return { unknown: true };
+    const pool = among.filter((thing) => fits === undefined || fits.includes(thing.ref));
     if (pool.length === 0) return { options: [] };
     const there = place === "middle" ? inTheMiddle(pool) : atTheEdge(pool, place ?? "left", count);
     const refs = there.map((thing) => thing.ref as string);

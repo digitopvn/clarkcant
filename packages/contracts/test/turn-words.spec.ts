@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { callsOff, readCaptureWords, readTurnWords, type TurnReference } from "../src/index.ts";
 
-const ref = (by: TurnReference["by"], rest: Partial<TurnReference> = {}): TurnReference => ({ by, place: null, count: 1, named: "", ...rest });
+const ref = (by: TurnReference["by"], rest: Partial<TurnReference> = {}): TurnReference => ({ by, place: null, count: 1, named: "", part: null, ...rest });
 
 describe("what a sentence points at", () => {
   it("reads places in either language, mixed, and without tone marks", () => {
@@ -23,6 +23,12 @@ describe("what a sentence points at", () => {
     expect(readTurnWords("open this")).toEqual({ references: [ref("this")], verb: "open" });
     expect(readTurnWords("mở ảnh biển bên trái")).toEqual({ references: [ref("place", { place: "left", named: "ảnh biển" })], verb: "open" });
     expect(readTurnWords("xóa bảng ngân sách này")).toEqual({ references: [ref("this", { named: "bảng ngân sách" })], verb: "remove" });
+  });
+
+  it("keeps a piece of a thing apart from the whole of it", () => {
+    expect(readTurnWords("xóa dòng này")).toEqual({ references: [ref("this", { part: "row" })], verb: null });
+    expect(readTurnWords("explain this section")).toEqual({ references: [ref("this", { part: "section" })], verb: null });
+    expect(readTurnWords("tô đậm hàng trên cùng")).toEqual({ references: [ref("place", { place: "top", part: "row" })], verb: null });
   });
 
   it("reads what was there before", () => {
