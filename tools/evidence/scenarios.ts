@@ -298,6 +298,8 @@ export const RELEASE_BOXES: readonly Scenario[] = [
     title: "Code work, a photo and an exact review by voice, one correction, nothing dispatched twice",
     issues: [783, 788, 793, 795],
     proofs: [
+      chromium("apps/web/e2e/journeys/release.spec.ts",
+        "code work, a photo and a review of the exact change by voice, with one correction and nothing done twice"),
     ],
     openGates: ["real-speech", "live-agents", "paid-images"],
   },
@@ -334,6 +336,8 @@ export const RELEASE_BOXES: readonly Scenario[] = [
     proofs: [
       chromium("apps/web/e2e/canvas.spec.ts",
         "turned off in Settings there is only the chat, which does everything; turned on again the canvas is as it was"),
+      chromium("apps/web/e2e/journeys/release.spec.ts",
+        "with the workspace turned off, the same requests through chat leave the same history, draft, pin and counts"),
     ],
     openGates: ["people", "real-speech"],
   },
