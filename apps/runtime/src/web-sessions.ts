@@ -123,9 +123,9 @@ export class WebAccess {
     const code = normalizeSignInCode(input.typed);
     const spent = code === undefined ? ({ ok: false, reason: "unknown" } as const) : spendSignInCode(db, sha256(code), at);
     if (!spent.ok || spent.workspaceId !== this.workspaceId) {
-      this.#throttle.failed(input.client, Date.parse(at));
+      const recorded = this.#throttle.failed(input.client, Date.parse(at));
       const reason = spent.ok ? "unknown" : spent.reason;
-      this.#audit(`a browser's sign-in was refused: the code was ${reason === "unknown" ? "not one this node issued" : reason}`, "refused");
+      if (recorded) this.#audit(`a browser's sign-in was refused: the code was ${reason === "unknown" ? "not one this node issued" : reason}`, "refused");
       return { ok: false, reason };
     }
 
