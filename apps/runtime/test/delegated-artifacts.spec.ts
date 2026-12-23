@@ -32,7 +32,7 @@ import { blobPathForDigest } from "../src/blobs.ts";
 import { prepareDelegatedArtifacts, receiveArtifactOffer, returnableFileBytes } from "../src/delegated-artifacts.ts";
 import { taskGrant } from "../src/delegation.ts";
 import { hostText } from "../src/host-text.ts";
-import { NO_FILES_ALLOWED, keptFiles, peerAnswerText } from "../src/peer-answers.ts";
+import { NO_FILES_ALLOWED, keptFiles, peerAnswerText, readmeDraftAnswer } from "../src/peer-answers.ts";
 import { type TaskOutputFile, grantedOutputs } from "../src/task-dispatch.ts";
 
 /**
@@ -144,6 +144,10 @@ describe("the files a node offers back for a task it ran", () => {
     expect(sent).not.toMatch(/\p{Script=Latin}*[ăâđêôơư]/u);
     expect(peerAnswerText(`done${NO_FILES_ALLOWED}`, hostText("en"))).toBe(`done${NO_FILES_ALLOWED}`);
     expect(peerAnswerText(`done${NO_FILES_ALLOWED}`, hostText("vi"))).toBe("done Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.");
+    // The same after an answer that opens with what became of a README there.
+    const draft = readmeDraftAnswer("clark/one");
+    expect(peerAnswerText(`${draft} done${NO_FILES_ALLOWED}`, hostText("vi"))).toBe(`${hostText("vi").tasks.readmeDraftOnly("clark/one")} done ${hostText("vi").delegation.filesStayThere}`);
+    expect(peerAnswerText(`${draft} done${keptFiles(["page.html (files of type text/html are not sent back)"])}`, hostText("vi"))).toContain("page.html (loại text/html không được gửi về)");
   });
 
   it("offers up to the bytes one task may offer and leaves out the file past them", () => {
