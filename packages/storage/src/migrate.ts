@@ -2109,6 +2109,16 @@ export const MIGRATIONS: readonly Migration[] = [
           updated_at     TEXT NOT NULL
         );
         CREATE INDEX idx_task_routes_node ON task_routes(role, node_id, created_at);
+        -- Messages that went out and got nothing definite back. The peer may have taken one, whatever it answers to a
+        -- later try, so giving up on it is then "not known" and never "it did not arrive".
+        CREATE TABLE outbox_unanswered (
+          message_id TEXT PRIMARY KEY,
+          since      TEXT NOT NULL
+        );
+        INSERT INTO outbox_unanswered (message_id, since)
+          SELECT message_id, last_attempt_at FROM outbox
+          WHERE last_attempt_at IS NOT NULL AND acknowledged_at IS NULL
+            AND (last_error IS NULL OR last_error NOT LIKE 'the peer answered 4__');
       `);
     },
   },

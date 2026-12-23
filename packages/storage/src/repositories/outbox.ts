@@ -37,8 +37,23 @@ export function enqueueOutbox(
   ).run(input.messageId, input.peerNodeId, input.correlationId, toJson(input.document), input.createdAt);
 }
 
+/**
+ * Count an attempt before it is made. Until something definite comes back the peer may have taken the message, also when
+ * this node stops while it is on its way, so that is written down first.
+ */
 export function markOutboxAttempt(db: Database, messageId: string, at: Instant): void {
+  db.prepare("INSERT OR IGNORE INTO outbox_unanswered (message_id, since) VALUES (?, ?)").run(messageId, at);
   db.prepare("UPDATE outbox SET attempts = attempts + 1, last_attempt_at = ? WHERE message_id = ?").run(at, messageId);
+}
+
+/** Whether a peer may have taken a message without this node hearing so, on any attempt so far. */
+export function outboxMayHaveArrived(db: Database, messageId: string): boolean {
+  return oneRow<{ one: number }>(db, "SELECT 1 AS one FROM outbox_unanswered WHERE message_id = ?", messageId) !== undefined;
+}
+
+/** What became of a message is known: it was taken, or the only attempts so far are known not to have been. */
+export function markOutboxAnswered(db: Database, messageId: string): void {
+  db.prepare("DELETE FROM outbox_unanswered WHERE message_id = ?").run(messageId);
 }
 
 /**
@@ -67,6 +82,7 @@ export function outboxRetryState(
 
 export function markOutboxAcknowledged(db: Database, messageId: string, at: Instant): void {
   db.prepare("UPDATE outbox SET acknowledged_at = ? WHERE message_id = ?").run(at, messageId);
+  markOutboxAnswered(db, messageId);
 }
 
 /**

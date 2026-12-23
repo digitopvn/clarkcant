@@ -83,6 +83,33 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
     expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({ answered: false });
   });
 
+  it.each([
+    ["the other machine ended the pairing", (home: MeshNode, gpu: MeshNode) => gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)],
+    ["the person ended the pairing here", (home: MeshNode, gpu: MeshNode) => home.ask("POST", `/peers/${identityOf(gpu).nodeId}/revoke`)],
+  ])("stays unknown, and is not run again, when after it %s", async (_when, end) => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    let taken = 0;
+    const network = await networkBetween(home, gpu, (request, answered) => {
+      if (answered.status !== 200 || !request.body.toString("utf8").includes('"kind":"delegate"')) return undefined;
+      taken += 1;
+      return "drop";
+    });
+    closing.push(network.close);
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => taken > 0 && gpu.runs() === 1, "the work to start there without this machine hearing so");
+    // What it says about the task from now on does not arrive either.
+    gpu.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
+    expect((await end(home, gpu)).status).toBe(200);
+    await giveUp(home, () => home.services.peerDelivery?.kick(), () => getTask(home.services.runtime.db, taskId)?.state !== "running");
+
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("uncertain");
+    const again = await home.ask("POST", "/mesh/tasks", work(gpu, onHome, { node: "Laptop" }));
+    expect(again).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    expect(gpu.runs()).toBe(1);
+    expect(home.runs()).toBe(0);
+  });
+
   it("is known never to have run when the other machine has not heard of it", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
     await allow(gpu, onGpu, home);
