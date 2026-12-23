@@ -42,6 +42,8 @@ export interface CliIo {
   stdinLines?: () => AsyncIterable<string>;
   fetch?: typeof fetch;
   readFile?: (path: string) => string;
+  /** The addresses this machine has on its networks. A node bound to one of them is still a node on this machine. */
+  ownAddresses?: () => readonly string[];
 }
 
 export interface Connection {
@@ -130,7 +132,7 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   };
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
-  if ((token === undefined || token === "") && isLoopbackUrl(url)) {
+  if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
     const dataDir = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
     try {
       const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
@@ -143,14 +145,20 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   return { url, token: token === "" ? undefined : token };
 }
 
-function isLoopbackUrl(url: string): boolean {
+/**
+ * Whether a URL names this machine: its loopback, or an address it holds itself, which is where a node listens when it
+ * was started on a private network. An address is compared as written and a name is never looked up, so nothing a
+ * network answers can make another host pass for this one.
+ */
+function isOnThisMachine(url: string, ownAddresses: CliIo["ownAddresses"]): boolean {
   let host: string;
   try {
-    host = new URL(url).hostname;
+    host = new URL(url).hostname.replace(/^\[|\]$/g, "");
   } catch {
     return false;
   }
-  return host === "localhost" || host === "[::1]" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+  if (host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return ownAddresses?.().includes(host) ?? false;
 }
 
 class CliError extends Error {}
