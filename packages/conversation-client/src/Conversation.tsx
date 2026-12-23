@@ -1097,6 +1097,7 @@ export function Conversation({
         conversationId={conversationId}
         onTimeline={applyTimeline}
         {...(onOpenConversation === undefined ? {} : { onOpenConversation })}
+        {...(screenShape === "phone" ? { onShowConversation: canvas.controller.close } : {})}
         onChanged={() => setInboxTick((tick) => tick + 1)}
         switchGuard={switchGuard}
         onAskClark={noticeActions.askClark}

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { openBench } from "./journeys/release-bench.ts";
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
@@ -35,6 +35,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 let node: OwnNode | undefined;
 let api: Api;
 let screens: Screen[] = [];
+let closeBench: (() => Promise<void>) | undefined;
 const open = async (...args: Parameters<typeof openScreen> extends [infer B, infer N, ...infer Rest] ? [B, N, ...Rest] : never): Promise<Screen> => {
   const screen = await openScreen(...args);
   screens.push(screen);
@@ -52,6 +53,8 @@ test.afterEach(async ({ browserName: _ }, info) => {
   screens = [];
   await node?.stop();
   node = undefined;
+  await closeBench?.();
+  closeBench = undefined;
 });
 
 /** Where one screen looks: no other screen may change it. */
@@ -180,7 +183,7 @@ test("a question the phone does not have in full cannot be approved there, says 
   await send(desktop.page, "chạy lệnh thử dài");
   await expect(desktop.page.locator("[data-host-card='approval']")).toBeVisible();
 
-  const phone = await open(browser, home, "phone");
+  const phone = await open(browser, home, "phone", { colorScheme: "dark" });
   await canvasMark(phone.page).tap();
   const waiting = phone.page.locator("[data-phone-waiting]");
   await expect(waiting).toHaveCount(1);
@@ -196,17 +199,35 @@ test("a question the phone does not have in full cannot be approved there, says 
   await inbox.locator("[data-inbox-open-conversation]").first().tap();
   const card = phone.page.locator("[data-host-card='approval']");
   await expect(card).toContainText("bao-cao/thang-130.csv");
-  await expect(card.locator("[data-approve]")).toBeVisible();
+  const cut = await card.locator("pre").evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight).length);
+  expect(cut, "nothing of it is off to the side or in a box that has to be scrolled").toBe(0);
+  const order = await card.evaluate((element) => {
+    const command = element.querySelector("pre")!.getBoundingClientRect();
+    return element.querySelector("[data-approve]")!.getBoundingClientRect().top >= command.bottom;
+  });
+  expect(order, "the answer comes after the whole command").toBe(true);
   await card.locator("[data-approve]").scrollIntoViewIfNeeded();
   await shoot(phone.page, "phone-whole");
-  await card.locator("[data-approve]").tap();
-  await expect(card.locator("[data-approval-decision]")).toBeVisible({ timeout: 15_000 });
+  await card.locator("[data-deny]").tap();
+  await expect(card.locator("[data-approval-decision]")).toHaveAttribute("data-approval-decision", "denied", { timeout: 15_000 });
+
+  // One the phone does have whole is approved from the list, once, and the desktop sees that it was.
+  await send(phone.page, "chạy lệnh thử");
+  await expect(phone.page.locator("[data-host-card='approval']")).toHaveCount(2);
+  await canvasMark(phone.page).tap();
+  await expect(waiting).toContainText("Xem");
+  await waiting.locator("button").tap();
+  await inbox.locator("[data-inbox-approve]").tap();
+  await expect(waiting).toHaveCount(0, { timeout: 20_000 });
+  const { waiting: left } = await api<{ waiting: unknown[] }>("GET", "/inbox");
+  expect(left, "answered once, for every screen").toEqual([]);
+  await expect(desktop.page.locator(".cc-scroll")).toContainText("fixture ran", { timeout: 20_000 });
 });
 
 test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {
   const home = await ownNode("away");
   await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);
-  const phone = await open(browser, home, "phone");
+  const phone = await open(browser, home, "phone", { colorScheme: "dark" });
   await send(phone.page, "chạy lệnh thử");
   await expect(phone.page.locator("[data-host-card='approval']")).toBeVisible();
   await canvasMark(phone.page).tap();
@@ -340,8 +361,11 @@ test("turning the phone, choosing with a finger, a refused microphone, speech cu
     if (await end.isVisible()) await end.tap();
     await expect(end).toHaveCount(0);
     await expect(composer(phone.page)).toHaveValue("tin nhắn viết dở");
-    // What was said and answered is in the conversation once, whether or not it was heard to its end.
-    await expect(phone.page.locator("[data-role='user']")).toHaveCount(2, { timeout: 20_000 });
+    // What was said is in the conversation once, whether or not the answer was heard to its end.
+    const { conversations } = await api<{ conversations: { conversationId: string }[] }>("GET", "/conversations");
+    const stored = async (): Promise<number> => (await api<{ messages: { role: string }[] }>("GET", `/conversations/${conversations[0]!.conversationId}/timeline`)).messages.filter(({ role }) => role === "user").length;
+    expect(await stored()).toBeGreaterThan(1);
+    await expect.poll(async () => (await phone.page.locator("[data-role='user']").count()) === (await stored()), { timeout: 20_000 }).toBe(true);
   });
 
   await test.step("the session runs out, and the person comes back", async () => {
@@ -360,7 +384,7 @@ test("a note written on the tablet while away joins a change made on the desktop
   const home = await ownNode("merging");
   await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0]);
   const desktop = await open(browser, home, "desktop");
-  const tablet = await open(browser, home, "tablet");
+  const tablet = await open(browser, home, "tablet", { colorScheme: "dark" });
   const on = (screen: Screen) => screen.page.locator("[data-canvas-item='sitem_plan']");
   for (const { page } of [desktop, tablet]) await canvasMark(page).click();
   await expect(on(desktop)).toBeVisible();
@@ -406,37 +430,49 @@ test("a note written on the tablet while away joins a change made on the desktop
   expect(await sceneNow(api)).toMatchObject({ conflicts: [], items: [{ title: "Tên đặt trên máy tính bảng", pinned: true }] });
 });
 
-test("a photo picked on the phone reaches the README preview on the desktop, and lets the phone do nothing more", async ({ browser }) => {
+/** Pick a photo on the phone, ask for it in a README, and leave the desktop on the same conversation. */
+async function photoFromPhone(browser: Browser): Promise<{ bench: Awaited<ReturnType<typeof openBench>>; phone: Screen; before: unknown; allowed: () => Promise<unknown> }> {
   const bench = await openBench(browser, "chat", true);
-  try {
-    const { page: desktop } = bench;
-    await composer(desktop).fill(SHORT);
-    await composer(desktop).press("Enter");
-    await expect(desktop.locator("[data-role='assistant']").last()).toContainText(TALK, { timeout: 20_000 });
-    const allowed = (): Promise<unknown> => bench.api("GET", "/preferences");
-    const before = await allowed();
+  closeBench = bench.close;
+  const { page: desktop } = bench;
+  await composer(desktop).fill(SHORT);
+  await composer(desktop).press("Enter");
+  await expect(desktop.locator("[data-role='assistant']").last()).toContainText(TALK, { timeout: 20_000 });
+  const allowed = (): Promise<unknown> => bench.api("GET", "/preferences");
+  const before = await allowed();
 
-    const phone = await open(browser, bench.node, "phone");
-    await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: rgbaPng(48, 32, new Uint8Array(48 * 32 * 4).fill(180)) });
-    await expect(phone.page.locator("[data-attachment-chip]")).toBeVisible();
-    await shoot(phone.page, "phone-photo");
-    await send(phone.page, "Thêm ảnh này vào README của demo-app");
-    const upload = phone.page.locator("[data-transfer-upload]");
-    if (await upload.isVisible({ timeout: 2_000 }).catch(() => false)) {
-      await upload.tap();
-      await expect(phone.page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
-      await composer(phone.page).press("Enter");
-    }
-
-    const card = desktop.locator("[data-readme-preview]");
-    await expect(card).toBeVisible({ timeout: 60_000 });
-    await card.click();
-    await expect(desktop.locator(".cc-readme-preview")).toBeVisible({ timeout: 30_000 });
-    await shoot(desktop, "desktop-readme");
-    expect(await allowed(), "sending a photo allows nothing new").toEqual(before);
-    expect(await phone.heard()).toEqual({ microphones: 0, voices: 0, notices: [] });
-    expect(await phone.page.evaluate(() => "clarkcant" in window), "the desktop's own bridge is not in it").toBe(false);
-  } finally {
-    await bench.close();
+  const phone = await open(browser, bench.node, "phone");
+  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: rgbaPng(48, 32, new Uint8Array(48 * 32 * 4).fill(180)) });
+  await expect(phone.page.locator("[data-attachment-chip]")).toBeVisible();
+  await shoot(phone.page, "phone-photo");
+  await send(phone.page, "Thêm ảnh này vào README của demo-app");
+  const upload = phone.page.locator("[data-transfer-upload]");
+  if (await upload.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await upload.tap();
+    await expect(phone.page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+    await composer(phone.page).press("Enter");
   }
+  return { bench, phone, before, allowed };
+}
+
+test("a photo picked on the phone becomes the image of a README draft the desktop shows, and lets the phone do nothing more", async ({ browser }) => {
+  const { bench, phone, before, allowed } = await photoFromPhone(browser);
+  const { page: desktop } = bench;
+  // It is the desktop that says it: the draft is of that photo, and the photo came with the phone's own message.
+  await expect(desktop.locator("[data-role='assistant']").filter({ hasText: "Đã xếp hàng tạo bản nháp README cho demo-app với 1 ảnh" })).toBeVisible({ timeout: 30_000 });
+  await expect(desktop.locator("[data-role='user']").last()).toContainText("quan-ca-phe.png");
+  expect(await allowed(), "sending a photo allows nothing new").toEqual(before);
+  expect(await phone.heard()).toEqual({ microphones: 0, voices: 0, notices: [] });
+  expect(await phone.page.evaluate(() => "clarkcant" in window), "the desktop's own bridge is not in it").toBe(false);
+});
+
+test("the desktop's README preview shows the photo that was picked on the phone", async ({ browser }) => {
+  const { bench } = await photoFromPhone(browser);
+  const { page: desktop } = bench;
+  // The draft checks each image in a sandboxed browser of its own, so a machine that cannot start one stops here.
+  const preview = desktop.locator("[data-readme-preview]");
+  await expect(preview, "the node could decode the photo").toBeVisible({ timeout: 60_000 });
+  await preview.click();
+  await expect(desktop.locator(".cc-readme-preview")).toBeVisible({ timeout: 30_000 });
+  await shoot(desktop, "desktop-readme");
 });

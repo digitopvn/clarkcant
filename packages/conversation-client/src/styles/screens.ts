@@ -50,8 +50,23 @@ export const SCREENS_CSS = `
 .cc-phone-body[data-look="widget"] { height: min(60dvh, 480px); }
 .cc-phone-body .cc-canvas-note { min-height: 140px; font-size: max(16px, 1em); }
 
+/* On its side a phone is wide and very low: the two buttons stand beside the list, which gets the height. */
+@media (max-height: 480px) {
+  .cc-phone { display: grid; grid-template: "lists head" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) auto; }
+  .cc-phone-lists { grid-area: lists; }
+  .cc-phone-head { grid-area: head; flex-direction: column; padding-inline-start: 0; }
+  .cc-phone-head h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cc-phone .cc-canvas-foot { grid-area: foot; }
+}
+
 /* A change is read from its first line to its last, so on a phone nothing of it is off to the side or in a box of its own. */
-.cc-shell[data-screen-shape="phone"] :is([data-host-card="approval"] .cc-code-body, .cc-inbox-command) { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; }
+.cc-shell[data-screen-shape="phone"] :is([data-host-card="approval"] :is(.cc-code-body, .cc-code-body code), .cc-inbox-command, .cc-inbox-command code) {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: none;
+}
+/* The id of a task in a sentence is one long word, and a narrow column has no edge to scroll to. */
+.cc-shell:is([data-screen-shape="phone"], [data-canvas-open="beside"]) [data-role="assistant"] p { overflow-wrap: anywhere; }
+.cc-shell[data-canvas-open="beside"] .cc-setup-card { flex-wrap: wrap; }
+.cc-shell[data-canvas-open="beside"] .cc-setup-card > .cc-setting-text { flex-basis: 100%; }
 
 .cc-not-shown { margin: 0; padding-inline-start: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-warning); color: var(--cc-text); }
 

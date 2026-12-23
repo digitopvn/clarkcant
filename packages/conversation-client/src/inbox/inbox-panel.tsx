@@ -67,6 +67,8 @@ export interface InboxPanelProps {
    * a control that looks usable before its action exists is the thing the design forbids.
    */
   onOpenConversation?: (conversationId: string) => void;
+  /** The person asked for a conversation, this one or another: whatever lies over it on this screen makes way. */
+  onShowConversation?: () => void;
   /** Something in the inbox changed, so the header mark should read again now rather than at its next tick. */
   onChanged: () => void;
   /**
@@ -151,6 +153,7 @@ export function InboxPanel({
   conversationId,
   onTimeline,
   onOpenConversation,
+  onShowConversation,
   onChanged,
   switchGuard,
   onAskClark,
@@ -822,6 +825,7 @@ export function InboxPanel({
           data-inbox-open-conversation={targetId}
           disabled={blocked}
           onClick={() => {
+            onShowConversation?.();
             if (isCurrent) onClose();
             else onOpenConversation?.(targetId);
           }}
