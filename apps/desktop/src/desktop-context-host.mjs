@@ -11,6 +11,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { createDesktopContext } from "./desktop-context.mjs";
 import { captureQuestion, desktopText, languageOf } from "./desktop-context-messages.mjs";
+import { withPixelOrigins } from "./desktop-geometry.mjs";
 import { createDesktopSystem } from "./desktop-system.mjs";
 import { extensionsForType, writeFileWhole } from "./file-bridge.mjs";
 import { pickRegion } from "./region-picker.mjs";
@@ -105,7 +106,8 @@ export function startDesktopContext({ handle, getWindow, session, summonShell, s
         ? { screen: systemPreferences.getMediaAccessStatus("screen"), accessibility: systemPreferences.isTrustedAccessibilityClient(false) }
         : {},
     screen: {
-      displays: () => screen.getAllDisplays(),
+      displays: () =>
+        process.platform === "win32" ? withPixelOrigins(screen.getAllDisplays(), (point) => screen.dipToScreenPoint(point)) : screen.getAllDisplays(),
       picture: pictureOf,
       conceal,
       async confirm(details, signal) {
