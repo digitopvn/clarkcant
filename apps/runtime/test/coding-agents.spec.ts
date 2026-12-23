@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { gitObservationResponseSchema, selectedPatchResponseSchema } from "@clarkcant/contracts";
+import { setConfinementForTests } from "@clarkcant/execution-supervisor";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
@@ -21,6 +22,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await settled();
+  setConfinementForTests(undefined);
   await node.close();
 });
 
@@ -73,18 +75,20 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
   });
 
   it("starts Codex writing only in its working copy, without the network, and asking the person for the rest", async () => {
-    const taskId = await codex("[[write a.txt|one]]");
+    const stray = `${basename(node.dir)}-left-over`;
+    const leave = `[[run echo x > "$TMPDIR/${stray}"]]`;
+    const taskId = await codex(`[[write a.txt|one]] ${leave}`);
     expect((await node.settled(taskId)).state).toBe("succeeded");
     const checkout = node.worktree(taskId);
-    await node.settled(await node.started("Have Codex carry on", { action: "continue", agent: "codex", instructions: "[[write b.txt|two]]" }));
+    await node.settled(await node.started("Have Codex carry on", { action: "continue", agent: "codex", instructions: `[[write b.txt|two]] ${leave}` }));
+    expect(node.fake.notes("codex", "ran").map(({ status }) => status)).toEqual([0, 0]);
     const launches = node.fake.notes("codex", "launches") as { method: string; temp: string }[];
     expect(launches.map(({ method }) => method)).toEqual(["thread/start", "thread/resume"]);
     for (const launch of launches) {
       // Opened able to write, Codex would mark the person's own project as trusted and run what the repository configures.
       expect(launch).toMatchObject({ params: { cwd: checkout, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" } });
       // A folder of this run's own stands in for the shared temporary one, and goes with it.
-      expect(launch.temp).toContain("clarkcant-agent-");
-      expect(existsSync(launch.temp)).toBe(false);
+      expect(existsSync(join(launch.temp, stray))).toBe(false);
     }
     for (const turn of node.fake.notes("codex", "turns")) {
       expect(turn).toMatchObject({ params: {
@@ -308,7 +312,8 @@ describe.skipIf(process.platform === "win32")("one agent reviewing another's cha
     expect(selectedPatchResponseSchema.parse(opened.body).status).toBe("changed");
   });
 
-  it("drops a review from a reviewer that changed its copy", async () => {
+  it("drops a review from a reviewer that changed its copy, where nothing but its own limits kept it from that", async () => {
+    setConfinementForTests({ available: false, gap: "not-installed" });
     await node.settled(await codex("[[write account.ts|export const getUserId = () => 1;]]"));
     const review = await node.started("Have Claude review what Codex did", { action: "review", agent: "claude", instructions: "[[scribble account.ts]]" });
     expect((await node.settled(review)).state).toBe("failed");

@@ -71,6 +71,8 @@ export interface ExecutionScopes {
   forTask(input: { cwd: string; writable: readonly string[]; readable?: readonly string[] }): ReachAnswer;
   /** Where a command that named no folder starts: this one when it is a project, or an empty private folder. */
   startFolder(preferred: string): string;
+  /** What must stay out of sight of something held to these folders: this node's own data, and every other known project. */
+  hiddenFrom(allowed: readonly string[]): string[];
 }
 
 export interface ExecutionScopesInput {
@@ -349,6 +351,7 @@ export function createExecutionScopes(input: ExecutionScopesInput): ExecutionSco
       return { ok: true, reach: { kind: "project", scope: () => scopeOf(folders, shown) } };
     },
     startFolder: (preferred) => (forFolder(preferred).ok ? preferred : privateStartFolder()),
+    hiddenFrom: (allowed) => hiddenFrom(real(allowed)),
   };
 }
 

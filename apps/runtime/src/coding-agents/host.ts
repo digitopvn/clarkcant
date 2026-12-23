@@ -5,6 +5,7 @@ import {
 import { getPreference } from "@clarkcant/core";
 import { codingAgentRun } from "@clarkcant/storage";
 
+import { executionScopesOf } from "../execution-scope.ts";
 import { agentRunBinding, readAgentPatch } from "../git-observation.ts";
 import { ownerLocale } from "../host-text.ts";
 import { retainReviewedPatch } from "../reviewed-patches.ts";
@@ -35,9 +36,10 @@ export function createCodingAgentHost(
   services: Services, source: () => NodeJS.ProcessEnv = () => process.env, adapters: readonly CodingAgentAdapter[] = CODING_AGENTS,
 ): CodingAgentHost {
   const { runtime, conductor } = services;
+  const scopes = executionScopesOf(services);
   return {
     agents: adapters.map((adapter) => new InstalledAgent({
-      adapter, nodeId: runtime.identity.nodeId, cwd: runtime.dataDir, source, now: conductor.now,
+      adapter, nodeId: runtime.identity.nodeId, cwd: runtime.dataDir, source, now: conductor.now, hidden: (folder) => scopes.hiddenFrom([folder]),
     })),
     posture: () => codingAgentPosture(services),
     reviews: agentReviews(services),

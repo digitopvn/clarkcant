@@ -6,18 +6,23 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { follow, lines, note, writer } from "./script.mjs";
+import { endLeft, follow, lines, note, state, writer } from "./script.mjs";
 
 const { CODEX_HOME: home } = process.env;
 if (process.argv[2] === "--version") {
   process.stdout.write("codex-cli 0.150.0\n");
   process.exit(0);
 }
+if (process.argv[2] === "sandbox") {
+  process.stdout.write(existsSync(state(home, "open-sandbox")) ? "open\n" : "held\n");
+  process.exit(0);
+}
 
 const send = writer();
-const threads = join(home, "threads");
+const threads = join(home, "sessions");
 mkdirSync(threads, { recursive: true });
 let turnId;
+let interrupted = false;
 const waiting = new Map();
 let nextId = 900;
 
@@ -37,6 +42,7 @@ async function run(threadId, words, readOnly) {
   // Another thread of the same server. Nothing it says is about this run.
   await send({ method: "turn/completed", params: { threadId: "thr_other", turn: { id: "turn_other", status: "completed" } } });
   const { error } = await follow(words, home, { readOnly, ask: ask(threadId) });
+  if (interrupted) return;
   const said = /BEGIN (\S+)/u.test(words) ? "account.ts:1 returns a constant, so every caller gets the same id." : "Đã xong phần được giao.";
   await send({ method: "item/completed", params: { threadId, turnId, item: { id: "item_2", type: "agentMessage", text: said } } });
   await send({ method: "turn/completed", params: { threadId, turn: error === undefined
@@ -56,7 +62,7 @@ for await (const message of lines()) {
       await answer({ userAgent: "fake" });
       break;
     case "account/read":
-      await answer(existsSync(join(home, "signed-out"))
+      await answer(existsSync(state(home, "signed-out"))
         ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt" }, requiresOpenaiAuth: true });
       break;
     case "thread/start": {
@@ -84,6 +90,13 @@ for await (const message of lines()) {
       }
       note(home, "heard", { threadId: params.threadId, words: params.input.map(({ text }) => text).join("\n") });
       await answer({ turnId });
+      break;
+    case "turn/interrupt":
+      note(home, "interrupts", { params });
+      interrupted = true;
+      endLeft();
+      await answer({});
+      await send({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: turnId, status: "interrupted" } } });
       break;
     default:
       if (id !== undefined) await send({ id, error: { code: -32601, message: "unknown method" } });

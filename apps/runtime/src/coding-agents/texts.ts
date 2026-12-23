@@ -20,6 +20,8 @@ export type CodingAgentProblem =
   | "checkout-busy"
   | "secret"
   | "not-started"
+  | "not-held"
+  | "linked-settings"
   | "failed"
   | "signed-out"
   | "no-result"
@@ -41,12 +43,13 @@ interface AgentTexts {
   changed: (agent: string, posture: CodingAgentPosture) => string;
   unchanged: (agent: string, posture: CodingAgentPosture) => string;
   refusedSome: string;
+  settingsReplaced: (agent: string, names: readonly string[]) => string;
   said: (words: string) => string;
   /** The effect the person is asked to approve before a run starts. */
   startEffect: (input: { agent: string; posture: CodingAgentPosture; project: string; goal: string; review: boolean }) => string;
   startParked: (agent: string) => string;
-  /** One thing a running agent asks for, as the inbox shows it. */
-  request: (agent: string, question: AgentQuestion) => string;
+  /** One thing a running agent asks for, as the inbox shows it, and how far a yes reaches when the system holds the agent. */
+  request: (agent: string, question: AgentQuestion, held: boolean) => string;
   requestGranted: (agent: string) => string;
   requestDenied: (agent: string) => string;
   interrupted: (goal: string, agent: string, resumable: boolean) => string;
@@ -86,6 +89,10 @@ const EN: AgentTexts = {
         return `This would send what looks like a password or key to ${agent}, so it was not sent. Remove it and ask again.`;
       case "not-started":
         return `${agent} could not be started on this machine.`;
+      case "not-held":
+        return `Clark could not keep ${agent} inside its separate copy on this machine, so nothing was started. Your files are unchanged.`;
+      case "linked-settings":
+        return `Part of ${agent}’s own settings folder is a link, so Clark cannot keep ${agent} from replacing it, and nothing was started. Settings shows which part.`;
       case "failed":
         return `${agent} stopped with an error. Whatever it changed is still in its separate copy.${quoted}`;
       case "signed-out":
@@ -108,6 +115,8 @@ const EN: AgentTexts = {
   unchanged: (agent, posture) =>
     `${agent} finished and changed no files.` + (posture === "full-access" ? " It ran with full access to this machine." : ""),
   refusedSome: "Some of what it asked to do was refused.",
+  settingsReplaced: (agent, names) =>
+    `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
   said: (words) => `It said: “${words}”`,
   startEffect: ({ agent, posture, project, goal, review }) => review
     ? `Have ${agent} read one set of changes to ${project} and report on them. It changes nothing.`
@@ -116,11 +125,12 @@ const EN: AgentTexts = {
         ? "with full access to this machine: it can run any command, use the network and change files anywhere."
         : "where it can only write inside that copy.") + `\n${goal}`,
   startParked: (agent) => `Open the inbox to review starting ${agent}.`,
-  request: (agent, { kind, target, cwd, reason }) => {
+  request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
       : kind === "network" ? `connect to ${target ?? ""}` : `change ${target ?? ""}, outside its separate copy`;
-    return `${agent} asks to ${what}, once.${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
+    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects and lets it change nothing outside its copy." : "";
+    return `${agent} asks to ${what}, once.${reach}${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
   },
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
   requestDenied: (agent) => `Denied. ${agent} was told no and is carrying on without it.`,
@@ -163,6 +173,10 @@ const VI: AgentTexts = {
         return `Nội dung này có vẻ chứa mật khẩu hoặc khóa nên chưa được gửi cho ${agent}. Hãy bỏ phần đó rồi yêu cầu lại.`;
       case "not-started":
         return `Không khởi động được ${agent} trên máy này.`;
+      case "not-held":
+        return `Clark không giữ được ${agent} trong bản sao riêng trên máy này nên chưa bắt đầu gì. Các tệp của bạn vẫn giữ nguyên.`;
+      case "linked-settings":
+        return `Một phần thư mục cài đặt của ${agent} là liên kết nên Clark không ngăn được ${agent} thay thế nó, vì vậy chưa bắt đầu gì. Phần Cài đặt cho biết đó là phần nào.`;
       case "failed":
         return `${agent} dừng vì lỗi. Những gì nó đã sửa vẫn nằm trong bản sao riêng.${quoted}`;
       case "signed-out":
@@ -185,6 +199,8 @@ const VI: AgentTexts = {
   unchanged: (agent, posture) =>
     `${agent} đã làm xong và không sửa tệp nào.` + (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
+  settingsReplaced: (agent, names) =>
+    `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,
   said: (words) => `Nó báo: “${words}”`,
   startEffect: ({ agent, posture, project, goal, review }) => review
     ? `Cho ${agent} đọc một bộ thay đổi của ${project} rồi nhận xét. Nó không sửa gì.`
@@ -193,11 +209,12 @@ const VI: AgentTexts = {
         ? "với toàn quyền trên máy này: nó có thể chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu."
         : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
   startParked: (agent) => `Mở hộp thư để duyệt việc khởi động ${agent}.`,
-  request: (agent, { kind, target, cwd, reason }) => {
+  request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
       : kind === "network" ? `kết nối tới ${target ?? ""}` : `sửa ${target ?? ""}, bên ngoài bản sao riêng`;
-    return `${agent} xin ${what}, một lần.${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
+    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác hay sửa gì ngoài bản sao của nó." : "";
+    return `${agent} xin ${what}, một lần.${reach}${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
   },
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,
   requestDenied: (agent) => `Đã từ chối. ${agent} được báo là không và đang làm tiếp mà không có việc đó.`,

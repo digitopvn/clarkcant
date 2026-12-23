@@ -2,7 +2,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import {
   record, text, versionIn,
-  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession,
+  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
 
@@ -20,6 +20,28 @@ import {
  * what is read, and it does not hold the MCP servers and apps the person set up in Codex. The page does not describe the
  * fields of its token updates, so usage is not recorded and that trait stays unknown.
  */
+
+/**
+ * `~/.codex`, by https://learn.chatgpt.com/docs/config-file/config-advanced and the Codex sources (read on 2026-12-23).
+ * Its environment file there is read into every Codex as it starts. The two app-server folders hold the socket of a Codex
+ * that runs in the background, `tmp` the helper programs of each one that is open, and `worktrees` the Codex app's copies
+ * of other projects.
+ */
+const SETTINGS: AgentSettings = {
+  variable: "CODEX_HOME",
+  folder: ".codex",
+  beside: [],
+  writes: /^(?:auth\.json|sessions|archived_sessions|session_index\.jsonl|history\.jsonl|memories|attachments|log|logs|cache|version\.json|installation_id|\.personality_migration|.*_cache\.json|.*\.sqlite(?:-.*)?|.*\.lock|.*\.tmp.*)$/u,
+  decides: [
+    { name: "config.toml", neutral: "" }, { name: "hooks.json", neutral: "{}\n" }, { name: ".env", neutral: "" },
+    { name: "AGENTS.md", neutral: "" }, { name: "AGENTS.override.md", neutral: "" },
+    ...["rules", "hooks", "prompts", "skills", "plugins", "agents", "packages"].map((name) => ({ name })),
+  ],
+  outOfSight: ["app-server-control", "app-server-daemon", "shell_snapshots", "tmp", ".tmp", "worktrees"],
+};
+
+/** What Codex's own sandbox is asked to stop, in a folder the process could write to without it. */
+const SANDBOX_CHECK = "if echo x > clark-check; then echo open; else echo held; fi";
 
 /** A request past this without an answer means the server is not going to give one. */
 const ANSWER_MS = 60_000;
@@ -100,7 +122,7 @@ export const codex: CodingAgentAdapter = {
     spawn: "supported", observe: "supported", resume: "supported", steer: "supported", stop: "supported",
     "event-stream": "supported", "host-approval-bridge": "supported",
   },
-  settingsVariables: ["CODEX_HOME"],
+  settings: SETTINGS,
 
   async probe(tools) {
     const version = versionIn((await tools.run(["--version"])).stdout);
@@ -117,6 +139,12 @@ export const codex: CodingAgentAdapter = {
     } catch {
       return { state: "unsupported", version };
     }
+  },
+
+  async ownSandboxHolds(tools) {
+    // `codex sandbox` runs one command the way a session would, with no session, sign-in or model behind it.
+    const { code, stdout } = await tools.run(["sandbox", "-c", 'sandbox_mode="read-only"', "--", "/bin/sh", "-c", SANDBOX_CHECK]);
+    return code === 0 && stdout.trim() === "held";
   },
 
   argv: () => ["app-server"],

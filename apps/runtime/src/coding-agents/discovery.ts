@@ -1,4 +1,6 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, mkdirSync, statSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
 import {
@@ -10,6 +12,7 @@ import {
 import { probeTools } from "./agent-process.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
+import { holdAgent, type HoldAnswer } from "./hold.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
 /** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
@@ -17,6 +20,22 @@ export const CODING_AGENTS: readonly CodingAgentAdapter[] = [claudeCode, codex];
 
 /** How long an answer is reused. A person who signs in or installs one and asks again gets a new answer. */
 const FRESH_MS = 30_000;
+/** How long a check of whether an agent works held to a folder is reused, for the same version of it. */
+const HOLDS_MS = 10 * 60_000;
+
+/**
+ * What the operating system can hold this agent to here, found by running its own status commands held.
+ *
+ * `restricted`: it keeps to its limits and is held as well. `ownCopy`: it can be let work freely, because the hold alone
+ * keeps it in its copy. `linked` names the settings of its that are links, which is why it cannot.
+ */
+export interface AgentHolds {
+  restricted: boolean;
+  ownCopy: boolean;
+  linked?: readonly string[];
+}
+
+const NO_HOLD: AgentHolds = { restricted: false, ownCopy: false };
 
 /**
  * Where the command is on this node's PATH.
@@ -58,17 +77,25 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   readonly #cwd: string;
   readonly #source: () => NodeJS.ProcessEnv;
   readonly #now: () => Instant;
+  readonly #hidden: (folder: string) => readonly string[];
+  #holds: AgentHolds = NO_HOLD;
+  #holdsChecked: { of: string; at: number } | undefined;
   #state: CodingAgentState = "unknown";
   #version: string | undefined;
   #executable: string | undefined;
   #checked: { at: number; status: Promise<RuntimeStatus> } | undefined;
 
-  constructor(input: { adapter: CodingAgentAdapter; nodeId: string; cwd: string; source: () => NodeJS.ProcessEnv; now: () => Instant }) {
+  constructor(input: {
+    adapter: CodingAgentAdapter; nodeId: string; cwd: string; source: () => NodeJS.ProcessEnv; now: () => Instant;
+    /** What stays out of sight of an agent held to a folder: this node's data and the person's other projects. */
+    hidden?: (folder: string) => readonly string[];
+  }) {
     this.adapter = input.adapter;
     this.#nodeId = input.nodeId;
     this.#cwd = input.cwd;
     this.#source = input.source;
     this.#now = input.now;
+    this.#hidden = input.hidden ?? (() => [input.cwd]);
   }
 
   get state(): CodingAgentState {
@@ -78,6 +105,17 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   /** The program the last look found, only while it is one work can be handed to. */
   get executable(): string | undefined {
     return this.#state === "available" ? this.#executable : undefined;
+  }
+
+  /** What the last look found the system can hold it to. */
+  get holds(): AgentHolds {
+    return this.#holds;
+  }
+
+  /** Prepare to run it held to one folder. `strict` is for a run in which nobody is asked about its commands. */
+  hold(input: { folder: string; mode: "write" | "review"; tempDir: string; strict: boolean }): HoldAnswer {
+    if (this.#executable === undefined) return { ok: false, why: "not-held" };
+    return holdAgent({ ...input, adapter: this.adapter, executable: this.#executable, source: this.#source(), hidden: this.#hidden(input.folder) });
   }
 
   descriptor(): RuntimeDescriptor {
@@ -106,12 +144,12 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   probe(fresh = false): Promise<RuntimeStatus> {
     const at = Date.now();
     if (!fresh && this.#checked !== undefined && at - this.#checked.at < FRESH_MS) return this.#checked.status;
-    const status = this.#look();
+    const status = this.#look(fresh);
     this.#checked = { at, status };
     return status;
   }
 
-  async #look(): Promise<RuntimeStatus> {
+  async #look(fresh: boolean): Promise<RuntimeStatus> {
     const source = this.#source();
     const found = findExecutable(this.adapter.command, source.PATH ?? source.Path);
     let probe: AgentProbe | undefined;
@@ -122,10 +160,47 @@ export class InstalledAgent implements AgentRuntimeAdapter {
     this.#executable = found === undefined || found === "shim" ? undefined : found.path;
     this.#version = probe?.version;
     this.#state = found === undefined ? "not-installed" : found === "shim" ? "unsupported" : (probe?.state ?? "unknown");
+    const of = `${String(this.#executable)} ${String(this.#version)}`;
+    if (this.#state !== "available") {
+      this.#holds = NO_HOLD;
+      this.#holdsChecked = undefined;
+    } else if (fresh || this.#holdsChecked?.of !== of || Date.now() - this.#holdsChecked.at > HOLDS_MS) {
+      this.#holds = await this.#checkHolds(source).catch(() => NO_HOLD);
+      this.#holdsChecked = { of, at: Date.now() };
+    }
     return {
       state: this.#state === "available" ? "available" : this.#state === "unknown" ? "unknown" : "unavailable",
       checkedAt: this.#now(),
     };
+  }
+
+  /**
+   * Run the agent's own status commands held to a throwaway folder: whether it starts there, still finds its sign-in, and
+   * can start the sandbox it has of its own. No session, and nothing that is sent anywhere.
+   */
+  async #checkHolds(source: NodeJS.ProcessEnv): Promise<AgentHolds> {
+    const scratch = await mkdtemp(join(tmpdir(), "clarkcant-agent-check-"));
+    try {
+      const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), mode: "write" } as const;
+      for (const folder of [at.folder, at.tempDir]) mkdirSync(folder);
+      const answer = this.hold({ ...at, strict: false });
+      if (!answer.ok || this.#executable === undefined) return NO_HOLD;
+      let works = false;
+      let nests = true;
+      try {
+        const tools = probeTools(this.adapter, this.#executable, at.folder, source, answer.hold);
+        works = (await this.adapter.probe(tools)).state === "available";
+        if (works && this.adapter.ownSandboxHolds !== undefined) nests = await this.adapter.ownSandboxHolds(tools).catch(() => false);
+      } finally {
+        answer.hold.release();
+      }
+      if (!works) return NO_HOLD;
+      const strict = this.hold({ ...at, strict: true });
+      if (strict.ok) strict.hold.release();
+      return { restricted: nests, ownCopy: strict.ok, ...(strict.ok || strict.names === undefined ? {} : { linked: strict.names }) };
+    } finally {
+      await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 }
 

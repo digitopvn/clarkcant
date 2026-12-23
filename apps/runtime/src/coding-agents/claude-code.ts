@@ -4,7 +4,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import {
   atLeast, count, record, text, versionIn,
-  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentUsage,
+  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
 
@@ -31,6 +31,24 @@ export const CLAUDE_CODE_MINIMUM = "2.1.259";
 /** What an agent held to its own copy may use. Nothing here runs a command or leaves the folder. */
 const RESTRICTED_TOOLS = "Edit,Glob,Grep,NotebookEdit,Read,Write";
 
+/**
+ * `~/.claude`, by https://code.claude.com/docs/en/claude-directory (read on 2026-12-23): the files a person writes there,
+ * and the data Claude Code writes as it works. `~/.claude.json` also holds the person's own MCP servers, which are programs.
+ */
+const SETTINGS: AgentSettings = {
+  variable: "CLAUDE_CONFIG_DIR",
+  folder: ".claude",
+  beside: [".claude.json"],
+  writes: /^(?:projects|sessions|file-history|agent-memory|todos|tasks|plans|debug|cache|paste-cache|image-cache|uploads|backups|logs|child-logs|statsig|telemetry|usage-data|feedback|feedback-bundles|history\.jsonl|stats-cache\.json|policy-limits\.json.*|\.credentials\.json|\.last-cleanup|.*-cache\.json|.*\.lock|.*\.tmp.*)$/u,
+  decides: [
+    { name: "settings.json", neutral: "{}\n" }, { name: "settings.local.json", neutral: "{}\n" },
+    { name: "remote-settings.json", neutral: "{}\n" }, { name: "remote-settings-consent.json", neutral: "{}\n" },
+    { name: "keybindings.json", neutral: "{}\n" }, { name: "CLAUDE.md", neutral: "" },
+    ...["rules", "hooks", "commands", "agents", "skills", "plugins", "output-styles", "workflows", "themes", "local"].map((name) => ({ name })),
+  ],
+  outOfSight: ["ide", "daemon", "jobs", "session-env", "shell-snapshots"],
+};
+
 /** How long a finished turn waits for guidance the agent has not taken up, before its input is closed. */
 const UNREAD_GRACE_MS = 30_000;
 /** How long a steer waits for the agent to confirm it before saying only that it was handed over. */
@@ -46,7 +64,7 @@ export const claudeCode: CodingAgentAdapter = {
     spawn: "supported", observe: "supported", resume: "supported", steer: "supported", stop: "supported",
     "event-stream": "supported", usage: "supported",
   },
-  settingsVariables: ["CLAUDE_CONFIG_DIR"],
+  settings: SETTINGS,
   // A refusal to start is then a structured result on stdout, not only words on stderr.
   // Work it would leave running past the end of its turn runs inside the turn, because the end of the turn ends the run.
   environment: { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },

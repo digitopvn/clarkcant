@@ -90,6 +90,29 @@ export interface AgentProbeTools {
   exchange<T>(args: readonly string[], talk: (channel: AgentChannel, done: (value: T) => void) => (message: Record<string, unknown>) => void): Promise<T>;
 }
 
+/**
+ * What an agent keeps on this machine for itself: its settings, its sign-in and its sessions.
+ *
+ * An agent held to its working copy still writes here, or its sign-in could not be renewed and its session could not be
+ * gone back to. What decides what it runs the next time, for the person and outside any hold, is kept as it is.
+ */
+export interface AgentSettings {
+  /** The variable a person moves the folder with, and the folder's name in the home folder when they have not. */
+  variable: string;
+  folder: string;
+  /** Files it keeps in the home folder, beside that one, and inside it once it has been moved. Read, never written. */
+  beside: readonly string[];
+  /** Names it writes as it works. Anything else already there is the person's, whether or not it is known here. */
+  writes: RegExp;
+  /** What decides what runs later, so it may not be made either. `neutral` is what a file says when nothing is set. */
+  decides: readonly { name: string; neutral?: string }[];
+  /**
+   * Folders that would let it act through the person's own sessions: where one takes requests, and the scripts one runs
+   * while it is open. Copies of other projects too. The agent gets empty ones of its own where the system can do that.
+   */
+  outOfSight: readonly string[];
+}
+
 export interface CodingAgentAdapter {
   /** Clark's own name for it on every node; the display name is what a person calls it. */
   runtimeId: RuntimeId;
@@ -100,10 +123,14 @@ export interface CodingAgentAdapter {
   integration: RuntimeIntegration;
   /** The traits this adapter uses and the agent documents. Claimed only once a probe found a version that has them. */
   traits: Partial<Record<RuntimeFeatureName, "supported" | "unsupported">>;
-  /** Environment names holding where the agent keeps its settings, passed on when the person set them. Never a key. */
-  settingsVariables: readonly string[];
+  settings: AgentSettings;
   environment?: Readonly<Record<string, string>>;
   probe(tools: AgentProbeTools): Promise<AgentProbe>;
+  /**
+   * For an agent that puts its commands in a sandbox of its own: whether that sandbox starts, and holds, where `tools`
+   * runs things. Absent when it has none.
+   */
+  ownSandboxHolds?(tools: AgentProbeTools): Promise<boolean>;
   argv(launch: AgentLaunch): string[];
   open(launch: AgentLaunch, channel: AgentChannel, observer: AgentObserver): AgentSession;
 }

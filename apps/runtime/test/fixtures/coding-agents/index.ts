@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,10 +9,15 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
   const bin = join(dir, "bin");
   const homes = { claude: join(dir, "claude-home"), codex: join(dir, "codex-home") };
   type Agent = keyof typeof homes;
-  for (const folder of [bin, homes.claude, homes.codex]) mkdirSync(folder, { recursive: true });
+  // Its notes are kept where a real one keeps what it writes for itself: the rest of the folder is held away from it.
+  const kept = (agent: Agent, name: string): string => join(homes[agent], "cache", name);
+  for (const folder of [bin, join(homes.claude, "cache"), join(homes.codex, "cache")]) mkdirSync(folder, { recursive: true });
+  // Installed whole, because an agent that is held sees its own program and none of this repository.
+  copyFileSync(join(here, "script.mjs"), join(bin, "script.mjs"));
   for (const name of which) {
     const program = join(bin, name);
-    writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${join(here, `fake-${name}.mjs`)}' "$@"\n`);
+    copyFileSync(join(here, `fake-${name}.mjs`), join(bin, `fake-${name}.mjs`));
+    writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${join(bin, `fake-${name}.mjs`)}' "$@"\n`);
     chmodSync(program, 0o755);
   }
   return {
@@ -23,12 +28,13 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
     }),
     /** What an agent wrote down about how it was started, told or answered. */
     notes(agent: Agent, name: string): Record<string, unknown>[] {
-      const file = join(homes[agent], `${name}.jsonl`);
+      const file = kept(agent, `${name}.jsonl`);
       return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>) : [];
     },
     /** Whether the agent got as far as `[[wait name]]`, and letting it go on. */
-    reached: (agent: Agent, name: string) => existsSync(join(homes[agent], `at-${name}`)),
-    release(agent: Agent, name: string) { writeFileSync(join(homes[agent], `go-${name}`), ""); },
-    set(agent: Agent, flag: "signed-out" | "old") { writeFileSync(join(homes[agent], flag), ""); },
+    reached: (agent: Agent, name: string) => existsSync(kept(agent, `at-${name}`)),
+    release(agent: Agent, name: string) { writeFileSync(kept(agent, `go-${name}`), ""); },
+    /** `open-sandbox`: the sandbox Codex has of its own does not start where it runs. */
+    set(agent: Agent, flag: "signed-out" | "old" | "open-sandbox") { writeFileSync(kept(agent, flag), ""); },
   };
 }

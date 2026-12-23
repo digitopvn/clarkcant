@@ -5,18 +5,18 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { follow, lines, note, writer } from "./script.mjs";
+import { follow, lines, note, state, writer } from "./script.mjs";
 
 const { CLAUDE_CONFIG_DIR: home, ...rest } = process.env;
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
 if (args[0] === "--version") {
-  process.stdout.write(`${existsSync(join(home, "old")) ? "2.0.1" : "2.1.357"} (Claude Code)\n`);
+  process.stdout.write(`${existsSync(state(home, "old")) ? "2.0.1" : "2.1.357"} (Claude Code)\n`);
   process.exit(0);
 }
 if (args[0] === "auth") {
-  const signedIn = !existsSync(join(home, "signed-out"));
+  const signedIn = !existsSync(state(home, "signed-out"));
   process.stdout.write(JSON.stringify({ loggedIn: signedIn }));
   process.exit(signedIn ? 0 : 1);
 }

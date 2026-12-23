@@ -83,6 +83,8 @@ export interface AgentTaskEnd {
   changed: boolean;
   refusedSome: boolean;
   said?: string;
+  /** Names among the agent's own settings that somebody replaced while it was held away from them. */
+  settingsReplaced?: readonly string[];
 }
 
 export const refusalOf = (problem: CodingAgentProblem, agent: string, detail?: string): CodingAgentRefusal => ({
@@ -241,7 +243,9 @@ export async function runCodingAgentTask(input: {
   let sessionId: string | undefined;
   let foreign = false;
   let child: ChildProcess | undefined;
-  const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name };
+  // Held by the system as well wherever a look at this agent found that it works that way.
+  const held = agent.holds.restricted && input.posture !== "full-access";
+  const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name, held };
 
   /** The process that announced this session is still the one that owns the run, in the copy it was given. */
   const current = (): boolean => {
@@ -272,9 +276,10 @@ export async function runCodingAgentTask(input: {
     },
   });
 
-  audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""})`, "done");
+  audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""}${held ? ", held by the system" : ""})`, "done");
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
+    ...(held ? { hold: (tempDir: string) => agent.hold({ folder: tree.path, mode, tempDir, strict: false }) } : {}),
     launch: {
       cwd: tree.path, prompt, posture: input.posture, mode, sessionId: randomUUID(),
       ...(input.resume === undefined ? {} : { resume: input.resume }),
@@ -319,6 +324,8 @@ export async function runCodingAgentTask(input: {
   const outcome = end.outcome;
   const stopped = input.ending();
   const usage = outcome?.usage;
+  const replaced = end.settingsReplaced === undefined ? {} : { settingsReplaced: end.settingsReplaced };
+  if (end.settingsReplaced !== undefined) audit("command", `${name}'s own settings were replaced while it worked: ${end.settingsReplaced.join(", ")}`, "done");
   const close = (state: "succeeded" | "failed" | "stopped" | "unknown"): void => { endCodingAgentRun(db, runId, state, deps.now()); };
   const keep = (evidence: Evidence[]): void => {
     const record = {
@@ -342,7 +349,7 @@ export async function runCodingAgentTask(input: {
       audit("command", `${name} ended without a result`, "failed");
       return { started, verdict: "unknown", refusal: refusalOf("no-result", name), changed: false, refusedSome };
     }
-    const reason = foreign ? "no-session" : !end.started ? "not-started" : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
+    const reason = foreign ? "no-session" : !end.started ? (end.refused ?? "not-started") : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
     const detail = outcome?.kind === "failed" ? outcome.detail : undefined;
     audit("command", `${name} did not finish (${reason})`, "failed");
     return failed(reason, detail);
@@ -370,7 +377,7 @@ export async function runCodingAgentTask(input: {
   keep([verified ? observed : { kind: "file-diff", verdict: "not-verified", observedAt: deps.now(), summary: "The host could not verify the diff for this run." }]);
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
   if (!verified) return failed("unverified");
-  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
 }
 
 const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session" } as const;
