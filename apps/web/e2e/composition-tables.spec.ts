@@ -627,6 +627,9 @@ test("a time filter, photos and notes work together, and changing one of them ke
   const notes = () => live.locator("[data-section-id='table-1'] tbody tr[data-row-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")));
   const pictures = live.locator("[data-section-id='pictures-1'] img");
   await expect(pictures).toHaveCount(3, { timeout: 15_000 });
+  // What tells the rows apart is not something a person reads.
+  await expect(live.locator("[data-section-id='table-1'] thead")).toContainText("Giờ");
+  await expect(live.locator("[data-section-id='table-1'] thead")).not.toContainText("id");
   await page.screenshot({ path: testInfo.outputPath("journal.png"), fullPage: true });
   const slider = live.getByRole("slider", { name: "Từ giờ" });
   await slider.focus();

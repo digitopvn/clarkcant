@@ -20,6 +20,7 @@ import {
   previewCompositionEdit,
   questionsFor,
   readAmount,
+  readableColumns,
   startCompositionDocument,
   writeAmount,
 } from "../src/index.ts";
@@ -251,6 +252,13 @@ describe("editing without losing anything else", () => {
     let given = start();
     for (const row of ["s1", "s2", "s3"]) given = edit(given, { kind: "set", table: "scenes", row, cells: { rate: 1200 } });
     expect(text(given, "cost")).not.toContain("Assumed");
+  });
+
+  it("leaves a row's own identifier out of the columns nobody chose, unless it says something to a person", () => {
+    const notes = (label: string, columns: readonly string[] = ["text"]) => ({ key: "notes", label: "Ghi chú", origin: "user" as const, rowId: "id", columns: [...columns.map((key) => ({ key, label: key, type: "text" as const })), { key: "id", label, type: "text" as const }] });
+    expect(readableColumns(notes("id")).map((column) => column.key)).toEqual(["text"]);
+    expect(readableColumns(notes("Mã đơn")).map((column) => column.key)).toEqual(["text", "id"]);
+    expect(readableColumns(notes("id", [])).map((column) => column.key)).toEqual(["id"]);
   });
 
   it("chooses one row, leaves another out and takes a choice back", () => {

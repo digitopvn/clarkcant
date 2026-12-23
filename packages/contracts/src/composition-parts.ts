@@ -216,6 +216,18 @@ const oneLine = (text: string, most: number) => {
 };
 const UNREADABLE: readonly ColumnType[] = ["picture", "crop"];
 
+/**
+ * The columns that say something in words when nobody chose which to show.
+ *
+ * A row's own name ("k1") is for telling rows apart, so it is left out unless somebody gave its column a name people
+ * read or the rows have no other.
+ */
+export function readableColumns(table: CompositionTable): CompositionColumn[] {
+  const readable = table.columns.filter((column) => !UNREADABLE.includes(column.type));
+  const said = readable.filter((column) => column.key !== table.rowId || column.label !== column.key || column.key === table.roles?.label);
+  return said.length === 0 ? readable : said;
+}
+
 /** The rows a part shows now: its table's order, narrowed by whatever the surface's controls say. */
 export function rowsInView(table: DerivedTable, graph: CompositionGraph | undefined, values: GraphValues, sectionId: string): DerivedRow[] {
   return table.ranked.filter((row) => graphKeepsRow(graph, values, sectionId, row));
@@ -234,7 +246,7 @@ function drawnFields(part: PartRequestView, table: CompositionTable): string[] {
   const label = part.rows.label ?? roles.label;
   const fields: (string | undefined)[] = (() => {
     switch (part.definitionId) {
-      case "canvas.table@1": return part.rows.fields ?? table.columns.filter((column) => !UNREADABLE.includes(column.type)).map((column) => column.key);
+      case "canvas.table@1": return part.rows.fields ?? readableColumns(table).map((column) => column.key);
       case "canvas.list@1": return [...(part.rows.fields ?? [roles.note]), part.rows.value, label];
       // A total has no row to name.
       case "canvas.details@1": return part.rows.fields ?? (table.totals ?? []).map((total) => total.of);
@@ -277,7 +289,7 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
 
   switch (part.definitionId) {
     case "canvas.table@1": {
-      const columns = (part.rows.fields ?? table.spec.columns.map((entry) => entry.key)).flatMap((key) => column(key) ?? []).filter((entry) => part.rows.fields !== undefined || !UNREADABLE.includes(entry.type));
+      const columns = part.rows.fields?.flatMap((key) => column(key) ?? []) ?? readableColumns(table.spec);
       return {
         ...base,
         rows: rows.map((row) => ({ ...Object.fromEntries(columns.map((entry) => [entry.key, UNREADABLE.includes(entry.type) ? formatCell(row.cells[entry.key], entry, locale) : row.cells[entry.key] ?? null])), id: row.id })),
@@ -462,7 +474,7 @@ export function partText(part: PartRequestView, derived: readonly DerivedTable[]
       if (rows.length === 0) lines.push(say.none);
       const label = part.rows.label ?? table.spec.roles?.label;
       const interval = table.spec.roles?.interval;
-      const fields = part.rows.fields ?? (part.definitionId === TRACK_ID && interval !== undefined ? [interval.start, interval.duration] : table.spec.columns.filter((column) => !UNREADABLE.includes(column.type)).map((column) => column.key));
+      const fields = part.rows.fields ?? (part.definitionId === TRACK_ID && interval !== undefined ? [interval.start, interval.duration] : readableColumns(table.spec).map((column) => column.key));
       for (const row of rows) {
         const values_ = fields.filter((field) => field !== label && field !== table.spec.rowId).flatMap((field) => {
           const column = table.spec.columns.find((entry) => entry.key === field);

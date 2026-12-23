@@ -66,7 +66,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
   const settled = useRef(false);
   const options = optionsFor(host, table, column);
   const write = (value: string): boolean => {
-    const typed = typedValue(column, value, host.locale, placeColumns(table).includes(column.key));
+    const typed = typedValue(column, value, host.locale, placeColumns(table.spec).includes(column.key));
     const read = typed === undefined ? undefined : columnValue(column, typed);
     if (read?.ok !== true) {
       setProblem(wantedText(t, column, (number) => formatAmount(number, column.unit, host.locale)));

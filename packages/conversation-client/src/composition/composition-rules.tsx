@@ -13,6 +13,7 @@ import {
   describeExpression,
   isEditable,
   partRowsProblems,
+  readableColumns,
   rowLabel,
 } from "@clarkcant/contracts";
 
@@ -88,7 +89,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
   const field = fields.find((entry) => entry.key === fieldKey) ?? fields.find((entry) => entry.type === "number" && !placeColumns(table).includes(entry.key)) ?? fields[0];
   if (field === undefined) return null;
   const how: Change = field.type === "number" ? change : "set";
-  const tested = table.columns.filter((column) => column.type !== "picture" && column.type !== "crop");
+  const tested = readableColumns(table);
   const by = tested.find((entry) => entry.key === byKey) ?? tested[0];
   const tests: Test[] = by?.type === "number" ? ["all", "equals", "at-least", "at-most"] : ["all", "equals"];
   const against_ = tests.includes(test) ? test : "all";
@@ -150,7 +151,7 @@ const fieldRank = (column: CompositionColumn, order: "asc" | "desc", t: (key: Me
 function RankSelect({ handle, table }: { handle: CompositionHandle; table: CompositionTable }): ReactElement {
   const t = useT();
   const id = useId();
-  const choices = table.columns.filter((column) => column.type !== "picture" && column.type !== "crop").flatMap((column) => (["asc", "desc"] as const).map((order) => ({ key: `${column.key} ${order}`, rank: fieldRank(column, order, t) })));
+  const choices = readableColumns(table).flatMap((column) => (["asc", "desc"] as const).map((order) => ({ key: `${column.key} ${order}`, rank: fieldRank(column, order, t) })));
   const same = choices.find((choice) => table.rank !== undefined && table.rank.order === choice.rank.order && JSON.stringify(table.rank.by) === JSON.stringify(choice.rank.by));
   const value = table.rank === undefined ? "" : same?.key ?? "said";
   return (
