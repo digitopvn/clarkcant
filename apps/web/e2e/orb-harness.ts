@@ -17,13 +17,15 @@ export interface Voice {
   /** Every control frame the page sent. */
   frames: Record<string, unknown>[];
   fromNode: (frame: string) => void;
+  /** Two seconds of the answer being read, as the provider sends it. */
+  readAloud: () => void;
 }
 
 /** The microphone's sound stops at a gate that opens for one sentence. Set before the page is opened, whose sockets it stands in. */
 export async function gateVoice(page: Page, node = () => ({ origin: GATEWAY, token: token() })): Promise<Voice> {
   let left = 0;
   const frames: Record<string, unknown>[] = [];
-  let toPage: ((frame: string) => void) | undefined;
+  let toPage: ((frame: string | Buffer) => void) | undefined;
   await page.routeWebSocket((url) => url.pathname === "/voice", (socket) => {
     const server = socket.connectToServer();
     toPage = (frame) => socket.send(frame);
@@ -49,6 +51,7 @@ export async function gateVoice(page: Page, node = () => ({ origin: GATEWAY, tok
   return {
     frames,
     fromNode: (frame) => toPage?.(frame),
+    readAloud: () => toPage?.(Buffer.alloc(96_000, 12)),
     script,
     speak,
     sayOnTheOrb: async (words) => {
