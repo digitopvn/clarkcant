@@ -2,11 +2,13 @@
 
 > [English](platform-smoke.md) (mặc định) · Tiếng Việt
 
-Tài liệu này tồn tại vì ba thứ trong dự án **không kiểm được trên máy Windows đã dùng để phát triển**, và cách xử lý
+Tài liệu này tồn tại vì bốn thứ trong dự án **không kiểm được trên máy Windows đã dùng để phát triển**, và cách xử lý
 đúng là nói ra chứ không phải im lặng bỏ qua. Không có mục nào ở đây được ghi là "đã pass".
 
 **Điều kiện còn thiếu: một máy macOS có màn hình thật (và một người ngồi trước nó để trả lời hộp thoại của hệ
-điều hành).** Không có runner macOS trong repo này.
+điều hành).** [CI](../.github/workflows/ci.yml) có chạy trên một runner macOS được cung cấp sẵn: bộ unit test, công cụ
+làm widget và các hành trình trình duyệt của theme mẫu. Không ai ngồi trước máy đó để trả lời hộp thoại, và smoke của
+desktop shell không nằm trong những gì nó chạy, nên nó không thay thế được phần bên dưới.
 
 ## Bốn thứ không kiểm được ở nơi khác
 
@@ -254,7 +256,7 @@ quả từng bước. Sai khác là phát hiện cho một thay đổi riêng.
 ## Vì sao không có test bị skip
 
 Một test `skip` trên máy này sẽ khiến bộ kiểm tra nói "xanh" trong khi thứ nó định kiểm chưa từng chạy. Thứ đúng
-là: không có test nào tồn tại cho ba mục macOS trong phần "Ba thứ không kiểm được ở nơi khác", và tài liệu này nói rõ
+là: không có test nào tồn tại cho ba mục đầu trong phần "Bốn thứ không kiểm được ở nơi khác", và tài liệu này nói rõ
 điều kiện còn thiếu cùng cách chạy chúng ở nơi chạy được. Bộ test service container là ngoại lệ đã nêu ở trên: nó có
 tồn tại, chạy trong CI ở mọi nơi có engine trả lời, và chỉ skip ở nơi không có engine nào, điều mà lần chạy thủ công
 trong phần "Service container trên macOS và Windows" phủ.
