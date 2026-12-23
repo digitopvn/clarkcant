@@ -961,7 +961,8 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
 - **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều
   không mang nó trở lại. Chủ máy viết lại thì được. Hội thoại vẫn giữ tin nhắn gốc cho tới khi bị xoá, và bản sao lưu
-  tạo trước đó vẫn còn ghi nhớ này.
+  tạo trước đó vẫn còn ghi nhớ này. Bản ghi riêng của model về những lượt nó đã trả lời khi ghi nhớ còn đó cũng vậy; các
+  lượt sau không được gửi lại ghi nhớ này.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
 

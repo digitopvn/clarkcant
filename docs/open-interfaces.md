@@ -935,7 +935,8 @@ corrected name is a spelling the owner put right and the one approved project it
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
   notes does not bring it back. The owner writing it again does. The conversation keeps the message it came from until
-  that is deleted, and a backup made earlier still holds the note.
+  that is deleted. A backup made earlier still holds the note, and so does the model's own record of turns it answered
+  while the note was there; a later turn is not given it again.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
