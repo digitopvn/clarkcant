@@ -94,4 +94,15 @@ describe("finding something on a canvas", () => {
     expect(settled("bảng lương")).toBe(false);
     expect(settled("bảng")).toBe(true);
   });
+
+  it("is not settled by the one thing that answers only part of what was said", () => {
+    const quote = [item("hoa-phat", { look: "table", name: "Báo giá Hoà Phát" }), item("app", { look: "app", name: "Chọn nhà cung cấp", headings: ["Đơn giá", "Phí vận chuyển"] })];
+    const settled = (query: string) => recallSettles(query, recallSceneItems(query, quote));
+    expect(settled("báo giá Hoà Phát")).toBe(true);
+    expect(settled("báo giá Việt Đức")).toBe(false);
+    expect(settled("báo giá Việt Đức hồi nãy")).toBe(false);
+    expect(settled("the Hoà Phát contract")).toBe(false);
+    // The table is inside the mini-app, and its column says which.
+    expect(settled("bảng phí vận chuyển")).toBe(true);
+  });
 });
