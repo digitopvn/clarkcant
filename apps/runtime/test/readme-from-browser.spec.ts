@@ -19,7 +19,7 @@ import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finde
 import type { WebsiteCaptureHost } from "../src/project-website.ts";
 import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
-import { acceptedShots } from "../src/shot-measurements.ts";
+import { acceptedShots, recordShotsAccepted } from "../src/shot-measurements.ts";
 import { chunk, png } from "./fixtures/selected-images.ts";
 import { type Browser, type BrowserNode, asOwner, send, signedIn, startBrowserNode } from "./web-browser.ts";
 
@@ -375,6 +375,11 @@ describe("a dashboard that needs the person's own sign-in", () => {
     expect((await send(taskId, id, shot.shotId, good)).json()["card"]).toEqual(accepted.json()["card"]);
     expect((await send(taskId, id, shot.shotId, other)).json()["code"]).toBe("SHOT_TAKEN");
     expect(await cards(id)).toHaveLength(2);
+    // The desktop's clock is not this node's, so how long the capture took is not made up from the two.
+    recordShotsAccepted(node.services.conductor, { conversationId: id, taskId }, [good.ref.region!.digest]);
+    expect(acceptedShots(node.services.runtime.db, taskId)).toEqual([
+      { about: `README screenshot ${good.ref.region!.digest}`, timings: [], costs: [{ name: "capture", usd: 0, estimated: true }] },
+    ]);
     // Nothing was stored or attached by itself.
     expect(allRows(node.services.runtime.db, "SELECT attachment_id FROM attachments")).toEqual([]);
   });

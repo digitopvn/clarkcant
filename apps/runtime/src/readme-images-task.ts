@@ -96,11 +96,12 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   if (!selection.ok) return failure(selection.reason);
   const source = await currentReadmeSource(host, task, request, signal);
   // The person was told which images stay as they are. Anything else in the README now is a different request.
-  const shown = await readmeImagesPresent(tree.path, request.head, source.text, selection.images.map(({ ref }) => ref.sha256), signal);
-  if (shown.size !== (request.present?.length ?? 0) || request.present?.some((digest) => !shown.has(digest))) return failure(changed);
+  const shown = await readmeImagesPresent(tree.path, request.head, source.text, selection.images.map(({ ref }) => ref), signal);
+  if (shown.size !== (request.present?.length ?? 0) || request.present?.some((digest) => !shown.has(digest)) ||
+    [...shown.values()][0] !== request.beside) return failure(changed);
   const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
   const plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
-    ({ filename: ref.filename, digest: ref.sha256, bytes })));
+    ({ filename: ref.filename, digest: ref.sha256, bytes })), request.beside);
   const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
   const normalized = (text: string) => text.replaceAll("\r\n", "\n");
   if (normalized(draft.before) !== normalized(source.text) || normalized(draft.after) !== normalized(plan.after)) return failure(changed);

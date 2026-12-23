@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type AttachmentRef, type IntentOrigin, type MessageRecord, type TurnOrigin,
+  conversationIdSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type AttachmentRef, type IntentOrigin, type MessageRecord, type TaskState, type TurnOrigin,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
@@ -138,9 +138,15 @@ export function readmeImagesToAdd(request: ImageRequest, refs: readonly Attachme
   return refs.filter(({ sha256 }) => !request.present?.some((digest) => digest === sha256));
 }
 
+/** A draft that ends by itself or on the person's answer. One asked to stop, or whose end is not known, is neither. */
+const BEING_MADE: ReadonlySet<TaskState> = new Set([
+  "queued", "resolving", "waiting_capability", "waiting_approval", "dispatched", "running", "verifying",
+]);
+
 /**
- * A finished draft of exactly these images on this very revision, still in its own checkout. Asking again after a lost
- * answer finds it instead of making a second one. One the person has undone, or whose checkout is gone, does not count.
+ * A draft of exactly these images on this very revision: one still being made or waiting for the person, or a finished
+ * one still in its own checkout. Asking again after a lost answer finds it instead of making a second one. One the
+ * person has undone or stopped, or whose checkout is gone, does not count.
  */
 async function earlierDraft(
   tasks: TaskServiceDeps, conversationId: string, principalId: string, path: string,
@@ -153,7 +159,7 @@ async function earlierDraft(
     origin?.kind === "interactive" && origin.readmeUndo ? [origin.readmeUndo.taskId as string] : []));
   const same = drafts.find(({ taskId, state, origin }) => {
     const request = origin?.kind === "interactive" ? origin.readmeImages : undefined;
-    if (state !== "succeeded" || undone.has(taskId) || !request) return false;
+    if ((state !== "succeeded" && !BEING_MADE.has(state)) || undone.has(taskId) || !request) return false;
     const { projectId, repositoryId, head, branch } = request;
     // The repository's identity is bound to each task, so it is worked out again for that one.
     const earlier = isDeepStrictEqual({ projectId, head, branch }, wanted) && managedRepositoryId(taskId, path) === repositoryId &&
@@ -162,10 +168,11 @@ async function earlierDraft(
       isDeepStrictEqual(earlier.refs.map((ref) => ref.sha256), refs.map((ref) => ref.sha256));
   });
   if (!same) return;
+  if (same.state !== "succeeded") return { taskId: same.taskId, ready: false };
   const checkouts = await inspectionGit(["worktree", "list", "--porcelain"], path, signal);
   const checkout = checkouts.split(/\r?\n\r?\n/).find((entry) =>
     entry.split(/\r?\n/).includes("branch refs/heads/" + managedBranchFor(same.taskId)));
-  return checkout && !/^prunable/m.test(checkout) ? same.taskId : undefined;
+  return checkout && !/^prunable/m.test(checkout) ? { taskId: same.taskId, ready: true } : undefined;
 }
 
 /** The host and tool can only bind the same stored request to the same named local checkout. */
@@ -202,7 +209,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     if (getTask(tasks.db, taskId)) return existing;
     const { name, path } = bound;
     const { repositoryId, head, branch, text: readme } = await inspectReadmeSource(path, taskId, signal);
-    const shown = await readmeImagesPresent(path, head, readme, refs.map((ref) => ref.sha256), signal);
+    const shown = await readmeImagesPresent(path, head, readme, refs, signal);
     const drafted = shown.size < count &&
       await earlierDraft(tasks, conversationId, principalId, path, { projectId, head, branch }, refs, signal);
     if (getTask(tasks.db, taskId)) return existing;
@@ -210,11 +217,11 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     if (!isDeepStrictEqual(messageById(tasks.db, conversationId, messageId), request.record) ||
       readmeDestination(tasks, text, count) !== projectId || !isDeepStrictEqual(target(), bound)) return missing;
     if (shown.size === count) return { kind: "present", name, count } as const;
-    if (drafted) return { kind: "drafted", taskId: drafted, name, count } as const;
+    if (drafted) return { kind: "drafted", ...drafted, name, count } as const;
     const present = refs.flatMap(({ sha256 }) => shown.has(sha256) ? [sha256] : []);
     const added = count - present.length;
     const readmeImages: ImageRequest = {
-      version: 1, messageId, projectId, repositoryId, head, branch, selection, count, ...(present.length ? { present } : {}),
+      version: 1, messageId, projectId, repositoryId, head, branch, selection, count, ...(present.length ? { present, beside: [...shown.values()][0]! } : {}),
     };
     createTask(tasks, {
       taskId, conversationId: conversationIdSchema.parse(conversationId),
@@ -264,7 +271,9 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
         "Do not poll or claim completion. The host will post the outcome in this conversation." };
       if (result.kind === "existing") return { text: `This message already has draft task ${result.taskId}. No second task was started.` };
       if (result.kind === "present") return { text: `The README of ${name} already shows these images. Nothing was added and no draft started.` };
-      if (result.kind === "drafted") return { text: `Draft ${result.taskId} already holds exactly these images. No second draft was started.` };
+      if (result.kind === "drafted") return { text: result.ready
+        ? `Draft ${result.taskId} already holds exactly these images. No second draft was started.`
+        : `Draft ${result.taskId} with exactly these images is still being made or waits for the person. No second draft was started, and it is not finished.` };
       if (result.kind === "failed") return { text: "No edit confirmed. Check the task report and the project's tracked, unchanged README.md." };
       if (result.kind === "denied") return { text: "No draft started. Current permissions do not allow reading the local project." };
       return { text: "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +

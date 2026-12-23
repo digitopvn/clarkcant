@@ -441,6 +441,8 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       count: z.number().int().min(1).max(8),
       /** Selected images the README at `head` already shows. They stay as they are and the draft adds only the others. */
       present: z.array(digestSchema).min(1).max(7).optional(),
+      /** The path of one of those in the README at `head`. The others join the section it stands in. */
+      beside: z.string().min(1).max(1024).optional(),
     }).optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's

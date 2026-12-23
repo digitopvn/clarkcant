@@ -69,6 +69,23 @@ describe("capturing one waiting shot from the desktop app", () => {
     expect([stopped, shotOutcomeText(en, stopped)]).toEqual([{ kind: "stopped" }, undefined]);
   });
 
+  it("sends the same picture once more when the answer got lost, and does not call it refused when that is lost too", async () => {
+    const sent: unknown[] = [];
+    const lost = (times: number): TakeShot => async (_taskId, request) => {
+      sent.push(request);
+      if (sent.length <= times) throw new TypeError("Failed to fetch");
+    };
+    expect(await captureForShot(shell().client, "task_one", shot, lost(1))).toEqual({ kind: "taken" });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    sent.length = 0;
+    const { client, released } = shell();
+    const outcome = await captureForShot(client, "task_one", shot, lost(9));
+    expect(sent).toHaveLength(2);
+    expect(shotOutcomeText(en, outcome)).toBe("It is not known whether Clark took this picture. Look at the conversation before capturing it again.");
+    expect(released).toEqual([ref.handle]);
+  });
+
   it("says why the node did not take it and still forgets the picture", async () => {
     for (const [code, words] of [
       ["SHOT_NOT_WAITING", "shot.expired"], ["CAPTURE_REFUSED", "shot.refused.CAPTURE_REFUSED"], ["SHOT_TAKEN", "shot.refused.SHOT_TAKEN"],

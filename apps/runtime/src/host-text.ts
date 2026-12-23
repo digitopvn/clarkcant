@@ -113,6 +113,8 @@ export interface HostText {
     turnCame: (work: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
+    /** A README another machine, or a task of a worker here, put pictures in: what it is, and what it does not have. */
+    readmeDraftOnly: (branch: string) => string;
     worktreeKeptNoticeTitle: string;
     worktreeKeptNoticeBody: (taskId: string) => string;
     /** `work` is the task's own words, quoted. */
@@ -517,7 +519,7 @@ const VI: HostText = {
   captures: {
     protectedShot: ({ headless, handback, machines }) =>
       `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
-      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` (chẳng hạn ${machines.join(", ")})` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
+      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` có màn hình (chẳng hạn ${machines.join(", ")}, nếu máy đó có)` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
       (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
   },
   miniApp: {
@@ -634,6 +636,9 @@ const VI: HostText = {
     turnCame: (work) => `Đã đến lượt việc ${work}; nó đang chạy.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `Đây là bản nháp, chưa áp dụng: README.md gốc vẫn giữ nguyên, phần sửa nằm trong một bản sao riêng ở nhánh ${branch}. ` +
+      "Bản này chưa được xem trước ở chiều rộng 390 và 1280 px và không có Hoàn tác một lần.",
     retainedCheckout: (taskId, path, branch) =>
       `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
@@ -947,7 +952,7 @@ const EN: HostText = {
   captures: {
     protectedShot: ({ headless, handback, machines }) =>
       `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
-      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")})` : "your computer"} and capture the dashboard for this shot, ` +
+      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")}, if it has one)` : "your computer"} and capture the dashboard for this shot, ` +
       (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
   },
   miniApp: {
@@ -1073,6 +1078,9 @@ const EN: HostText = {
     turnCame: (work) => `It is the turn of ${work}; it is running now.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `This is a draft and is not applied: the original README.md is unchanged, and the edit is in a separate checkout on branch ${branch}. ` +
+      "It was not previewed at 390 and 1280 px and has no one-time Undo.",
     retainedCheckout: (taskId, path, branch) =>
       `Clark kept the checkout for task ${taskId} at ${path} (branch ${branch}). Check its contents before using it.`,
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",

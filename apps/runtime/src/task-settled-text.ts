@@ -31,6 +31,8 @@ export type DispatchRefusal =
   | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
+  /** Pictures for a README go into a draft, and there is no checkout to draft in. */
+  | { code: "readme-draft-not-made" }
   /** The files that came with a task another node handed over could not be put where its worker finds them. */
   | { code: "inputs-not-placed"; detail: string }
   | { code: "no-browser" }
@@ -85,6 +87,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "Git links could not be verified in the new checkout. No README edit was made.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
     case "inputs-not-placed":

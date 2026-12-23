@@ -27,8 +27,17 @@ const KNOWN = new Map<string, PeerAnswer>([
   ["Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "restarted"],
 ]);
 
+/** The opening of an answer about a README that got pictures there: a draft on this branch, and nothing applied. */
+export const readmeDraftAnswer = (branch: string): string =>
+  `This is a draft and is not applied: the original README.md there is unchanged, and the edit is in a separate checkout on branch ${branch}. ` +
+  "It was not previewed at 390 and 1280 px and has no one-time Undo.";
+
 /** A peer's answer as this node's owner reads it. */
 export function peerAnswerText(message: string, say: HostText): string {
+  const branch = /^This is a draft and is not applied: .{1,200} on branch ([\w./-]{1,200})\. /u.exec(message)?.[1];
+  const draft = branch === undefined ? undefined : readmeDraftAnswer(branch);
+  // What follows the opening is what the worker there said, as it came.
+  if (branch !== undefined && draft !== undefined && message.startsWith(draft)) return say.tasks.readmeDraftOnly(branch) + message.slice(draft.length);
   const known = KNOWN.get(message);
   return known === undefined ? message : say.delegation.peerAnswers[known];
 }
