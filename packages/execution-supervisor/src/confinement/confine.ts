@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
-import { GIT_KEEP_UNSEEN_WORK, type GitMetadata, gitMetadataFor } from "./git-metadata.ts";
+import { GIT_KEEP_UNSEEN_WORK, type GitMetadata, gitMetadataFor, readOnly } from "./git-metadata.ts";
 import { type HostPaths, hostPaths } from "./host-paths.ts";
 import { linuxMountPlan, planShows } from "./mount-plan.ts";
 import { bubblewrapLaunch, namespaceLaunch, type NamespaceTools, type PlannedProcess } from "./namespace-launch.ts";
@@ -160,7 +160,9 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
   const home = variables["HOME"] ?? homedir();
   const known = rememberedHostPaths(scope, variables, home);
   const host: HostPaths = { ...known, readable: [...known.readable, ...(request.alsoReadable ?? []).filter((path) => existsSync(path))] };
-  const git: GitMetadata[] = scope.writable.map(gitMetadataFor);
+  const git: GitMetadata[] = scope.git === "read-only"
+    ? [...scope.writable, ...scope.readable].map(gitMetadataFor).map(readOnly)
+    : scope.writable.map(gitMetadataFor);
   // Named only to a project that uses pnpm: npm warns about a setting it does not know.
   const usesPnpm = scope.writable.some((project) => existsSync(join(project, "pnpm-lock.yaml")));
   const pnpmStore = usesPnpm ? host.pnpmStore : undefined;
@@ -177,7 +179,13 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
         file: launcher.program,
         args: ["-p", seatbeltProfile({ scope, host, git }), request.file, ...request.args],
         cwd,
-        env: { ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }), TMPDIR: scope.tempDir },
+        env: {
+          ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }),
+          TMPDIR: scope.tempDir,
+          // zsh keeps the text of a here-document in the machine's own temporary folder, whatever TMPDIR says.
+          TMPPREFIX: join(scope.tempDir, "zsh"),
+          ...(existsSync(join(home, ".npm", "_cacache")) ? {} : { npm_config_cache: join(scope.tempDir, "npm") }),
+        },
       },
     };
   }
@@ -234,7 +242,9 @@ export function launcherHolds(launcher: Launcher): { ok: true } | { ok: false; d
     const { file, args, ...options } = answer.launch;
     const ran = spawnSync(file, args, { cwd: options.cwd, env: options.env, encoding: "utf8", timeout: PROBE_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] });
     if (ran.status === 0 && ran.stdout === "held" && existsSync(join(inside, "written"))) return { ok: true };
-    return { ok: false, detail: (ran.error?.message ?? ran.stderr.trim().split("\n")[0] ?? "").slice(0, 200) };
+    const said = ran.error?.message ?? ran.stderr.trim().split("\n")[0] ?? "";
+    // A program the system ends before its first line says nothing itself.
+    return { ok: false, detail: (said || `the check ended with ${ran.signal ?? `code ${String(ran.status)}`}`).slice(0, 200) };
   } catch (cause) {
     return { ok: false, detail: cause instanceof Error ? cause.message.slice(0, 200) : "the check could not run" };
   } finally {

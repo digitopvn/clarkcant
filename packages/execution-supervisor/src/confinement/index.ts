@@ -11,4 +11,5 @@ export {
   type LaunchRequest,
 } from "./confine.ts";
 export { SHELL_STARTUP_FILES } from "./host-paths.ts";
+export { SETUP_FAILED_EXIT } from "./namespace-launch.ts";
 export { createExecutionScope, isInside, realPath, scopeCovers, type ExecutionScope } from "./scope.ts";

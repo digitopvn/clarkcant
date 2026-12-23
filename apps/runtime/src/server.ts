@@ -10,7 +10,8 @@ import {
 
 import { WORKSPACE_LIMITS } from "@clarkcant/contracts";
 
-import { handleRequest, type GatewayResponse } from "./gateway.ts";
+import { handleRequest, type GatewayRequest, type GatewayResponse } from "./gateway.ts";
+import { UNKNOWN_CALLER_BODY_LIMIT, badRequestTarget, bodyTooLarge, refuseUnknownCaller, requestTarget } from "./request-bounds.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -65,7 +66,10 @@ const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 export const SAVED_TOOL_BODY_LIMIT = 4 * 1024 * 1024;
 const SAVED_TOOLS_PATH = /^\/+saved-tools(\/|$)/;
 
-/** The paths with a body ceiling, and each ceiling. Everything else is read as it always was. */
+/**
+ * The paths with a body ceiling, and each ceiling. Everything else is read as it always was for a caller the node knows;
+ * one it does not know is held to `UNKNOWN_CALLER_BODY_LIMIT` on every path.
+ */
 export function bodyLimitForPath(path: string): number | undefined {
   // An edited photo is sent as an attachment is: one picture in base64, with a little JSON around it.
   if (path === "/attachments" || path === "/image-edits") return ATTACHMENT_UPLOAD_BODY_LIMIT;
@@ -137,6 +141,10 @@ export function createNodeServer(options: NodeServerOptions): Server {
     handleOne({ ...options, bodyLimitFor: options.bodyLimitFor ?? bodyLimitForPath }, request, response, warn);
   });
   server.keepAliveTimeout = NODE_KEEP_ALIVE_TIMEOUT_MS;
+  // The sockets each take the path they own and leave the rest alone; one that names no path at all is nobody's.
+  server.on("upgrade", (request, socket) => {
+    if (requestTarget(request.url) === undefined) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  });
   return server;
 }
 
@@ -146,15 +154,37 @@ function handleOne(
   response: ServerResponse,
   warn: (line: string) => void,
 ): void {
-  const url = new URL(request.url ?? "/", options.origin);
+  const url = requestTarget(request.url, options.origin);
+  if (url === undefined) {
+    request.resume();
+    writeResult(response, badRequestTarget(), warn);
+    return;
+  }
   const limit = options.bodyLimitFor(url.pathname);
+  const headers = request.headers as GatewayRequest["headers"];
   const chunks: Buffer[] = [];
   let received = 0;
-  let overLimit = false;
+  let refusal: GatewayResponse | undefined;
+  /** Asked once, and only about a body large enough to matter: most requests are answered before it is needed. */
+  let known = false;
+  const refuse = (): GatewayResponse | undefined => {
+    if (limit !== undefined && received > limit) return bodyTooLarge(url.pathname, limit);
+    if (known || received <= UNKNOWN_CALLER_BODY_LIMIT) return undefined;
+    try {
+      const unknown = refuseUnknownCaller(options.services, { path: url.pathname, headers, ownCeiling: limit !== undefined });
+      known = unknown === undefined;
+      return unknown;
+    } catch {
+      // A node that is closing cannot look anybody up, so nobody is known to it.
+      return bodyTooLarge(url.pathname, UNKNOWN_CALLER_BODY_LIMIT);
+    }
+  };
 
   request.on("data", (chunk: Buffer) => {
+    if (refusal !== undefined) return;
     received += chunk.byteLength;
-    if (limit !== undefined && received > limit) {
+    refusal = refuse();
+    if (refusal !== undefined) {
       /*
        * Stop holding bytes, and stop remembering the ones already held.
        *
@@ -162,7 +192,6 @@ function handleOne(
        * broken connection instead of the reason. Memory is what the ceiling protects — the node
        * never holds more than the limit — and the wire cost of an oversized upload is the sender's.
        */
-      overLimit = true;
       chunks.length = 0;
       return;
     }
@@ -171,13 +200,8 @@ function handleOne(
 
   request.on("end", () => {
     void (async () => {
-      if (overLimit) {
-        writeJson(response, 413, {
-          error: {
-            code: "PAYLOAD_TOO_LARGE",
-            message: `a request to ${url.pathname} may carry at most ${limit ?? 0} bytes`,
-          },
-        });
+      if (refusal !== undefined) {
+        writeResult(response, refusal, warn);
         return;
       }
 
@@ -193,7 +217,7 @@ function handleOne(
             method: request.method ?? "GET",
             path: url.pathname,
             query: Object.fromEntries(url.searchParams),
-            headers: request.headers as Record<string, string | string[] | undefined>,
+            headers,
             body: body.toString("utf8"),
             rawBody: body,
             ...(request.socket.remoteAddress === undefined ? {} : { remoteAddress: request.socket.remoteAddress }),

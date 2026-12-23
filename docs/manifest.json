@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 18292,
-      "sha256": "89e6ba1c23e2067bc4ac971a8c02306fbc4ba95f2d0e3f77d84f22da4c8b5158"
+      "bytes": 18509,
+      "sha256": "05acdb5b12dc1b5b3501185a1355e78b52bc925e151c8bcba59a16159da736e9"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 22351,
-      "sha256": "5b9f40e65bfee92783f678e23fad688d403bc1ca2bb9c1240804f4e1e49e0271"
+      "bytes": 22593,
+      "sha256": "863f11194edffa0e09c854b3c4507bef1d38af438198d2ae098e347cc0fb61a3"
     },
     {
       "path": "research-and-decisions.md",
@@ -130,33 +130,33 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 182515,
-      "sha256": "b1377672deb48ec11c7060801b44e0db7b879161a2c977b931599b269a45654d"
+      "bytes": 189464,
+      "sha256": "4255d2528e21c9855d3b160cdebe673f22eec81b49fefc7ea02af5f2bc5fd514"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 221018,
-      "sha256": "60700332175d31e59972571f367734d5c449556f8d42d61ccb89db7f7aee7469"
+      "bytes": 230077,
+      "sha256": "b642bdee252dfa104e716316be2356b7a83914cafdd0400a922ddc2d5e3ddbf9"
     },
     {
       "path": "widget-development.md",
-      "bytes": 334882,
-      "sha256": "4b2d2211f7108cad9d7febe8fc5c533ca60b02cee0d77f6c315f9711ff8a9760"
+      "bytes": 340652,
+      "sha256": "8f167953039fea5445c35bc3e43a02ff22b7d5e1d749cca350520eaec13b7e84"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 406855,
-      "sha256": "786b98e47e10e3d3fab8d244b5d841af618331c38528d58a305c3691574d3a31"
+      "bytes": 413808,
+      "sha256": "a8a81901b3e4b6aa5c04cd005602d9ca37afaa6aa2311a2dc152dd1d17120183"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 81619,
-      "sha256": "ae5f65b5d8d6b00820968458a0fc6b9e67c30fb8819e5276a91bcfffdfccb746"
+      "bytes": 82230,
+      "sha256": "2d0a7830b81f34ab0a796655533ad04dfef84c0f4df543dc143462455158ce90"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 93321,
-      "sha256": "fedc6ad70a4e0e6e093c718e5e8b60fda3e4f16f812aa61ed478c06ad31e696e"
+      "bytes": 94033,
+      "sha256": "9e03e6bc3468ad4fb8d7cd6d5c2ce725ed8bdf301a80ce98428610738a9b7bd0"
     },
     {
       "path": "mini-app/jev-configuration.md",

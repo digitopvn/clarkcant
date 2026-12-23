@@ -149,6 +149,24 @@ const META: Record<string, CatalogMeta> = {
     aliases: ["map", "places", "locations", "bản đồ", "địa điểm", "vị trí"],
     status: "stable",
   },
+  "canvas.track@1": {
+    displayName: "Dải thời gian chỉnh được",
+    tags: ["track", "time", "interval"],
+    aliases: ["track", "shots", "schedule", "gantt", "dải thời gian", "phân cảnh", "lịch trình"],
+    status: "stable",
+  },
+  "canvas.picks@1": {
+    displayName: "Danh sách chọn",
+    tags: ["choose", "media", "list"],
+    aliases: ["candidates", "shot list", "thumbnails", "chọn", "ứng viên", "danh sách cảnh"],
+    status: "stable",
+  },
+  "canvas.sketch@1": {
+    displayName: "Phác thảo",
+    tags: ["input", "drawing"],
+    aliases: ["sketch", "draw", "example", "phác thảo", "vẽ", "ví dụ"],
+    status: "stable",
+  },
   "canvas.image@1": {
     displayName: "Ảnh",
     tags: ["media", "image"],

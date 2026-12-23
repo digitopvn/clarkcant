@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +64,8 @@ describe("what handles hold", () => {
 });
 
 it("looks at a bounded number of files and says when that was not all", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "desktop-shots-"));
+  // An approved folder is kept by its real path, and a Mac's temporary folder is behind a link.
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "desktop-shots-")));
   try {
     for (const name of ["a.png", "b.png", "c.png"]) await writeFile(join(folder, name), name);
     expect(await latestPictures(folder, 12, { maxEntries: 2 })).toMatchObject({ ok: true, incomplete: true, paths: [expect.any(String), expect.any(String)] });

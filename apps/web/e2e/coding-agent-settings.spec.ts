@@ -30,13 +30,21 @@ function token(): string {
 const authorized = () => ({ authorization: `Bearer ${token()}` });
 
 const agent = (runtimeId: string, displayName: string, state: string, runtimeVersion?: string) => ({
-  state,
+  state, ...(state === "available" ? { held: { restricted: true, ownCopy: true } } : {}),
   descriptor: {
     version: 1, runtimeId, displayName, nodeId: "node_example", integration: "structured-cli",
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     features: runtimeFeatures({}),
   },
 });
+
+/** What a node answers when it looks. Whether this machine can keep an agent in its copy is part of the answer, so it is given too. */
+async function looks(page: Page, isolation: object, agents: object[]) {
+  await page.unroute(`${GATEWAY}/coding-agents`);
+  await page.route(`${GATEWAY}/coding-agents`, (route) => route.fulfill({
+    json: { posture: "restricted", isolation, agents }, headers: { "access-control-allow-origin": "*" },
+  }));
+}
 
 async function openControl(page: Page) {
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -49,10 +57,8 @@ async function openControl(page: Page) {
 }
 
 test("a person sees the coding agents found and alone decides how much one may touch", async ({ page }) => {
-  await page.route(`${GATEWAY}/coding-agents`, (route) => route.fulfill({
-    json: { posture: "restricted", agents: [agent("rt_one", "Agent One", "available", "2.1.0"), agent("rt_two", "Agent Two", "not-installed")] },
-    headers: { "access-control-allow-origin": "*" },
-  }));
+  const agents = [agent("rt_one", "Agent One", "available", "2.1.0"), agent("rt_two", "Agent Two", "not-installed")];
+  await looks(page, { available: true, mechanism: "bubblewrap" }, agents);
   let section = await openControl(page);
   await expect(section.locator('[data-coding-agent-state="available"]')).toContainText("2.1.0");
   await expect(section.locator('[data-coding-agent-state="not-installed"]')).toBeVisible();
@@ -62,10 +68,16 @@ test("a person sees the coding agents found and alone decides how much one may t
   const full = section.locator('[data-segment="full-access"]');
   await expect(own).toHaveAttribute("aria-pressed", "true");
   await expect(full).toHaveAttribute("aria-pressed", "false");
+  // What each choice reaches is there to read before one is made.
+  await expect(section.locator("[data-agent-reach]")).toHaveCount(3);
+  await expect(section.locator('[data-agent-reach="own-copy"]')).toBeVisible();
+  await expect(section.locator('[data-segment="own-copy"]')).toBeEnabled();
 
   // A machine interface cannot make this choice, whatever it holds.
   const refused = await page.request.put(PREFERENCE, { headers: { ...authorized(), "x-clarkcant-surface": "cli-api" }, data: { value: "full-access" } });
   expect(refused.status()).toBe(403);
+  const freely = await page.request.put(PREFERENCE, { headers: { ...authorized(), "x-clarkcant-surface": "cli-api" }, data: { value: "own-copy" } });
+  expect(freely.status()).toBe(403);
 
   const wrote = page.waitForResponse((response) => response.url() === PREFERENCE && response.request().method() === "PUT");
   await full.press("Enter");
@@ -86,5 +98,17 @@ test("a node that cannot look for agents says so, and the choice is still there"
   const section = await openControl(page);
   await expect(section).toHaveAttribute("data-coding-agents", "failed");
   await expect(section.locator("[data-coding-agent]")).toHaveCount(0);
+  await expect(section.locator('[data-segment="own-copy"]')).toBeDisabled();
+  await expect(section.locator('[data-agent-not-held="unknown"]')).toBeVisible();
+  await expect(section.locator('[data-segment="restricted"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a machine that cannot keep an agent in its copy does not offer to let it work freely there", async ({ page }) => {
+  await looks(page, { available: false, gap: "not-installed" }, []);
+  const section = await openControl(page);
+  const freely = section.locator('[data-segment="own-copy"]');
+  await expect(freely).toBeDisabled();
+  await expect(section.locator('[data-agent-not-held="not-installed"]')).toContainText("bubblewrap");
+  await freely.click({ force: true });
   await expect(section.locator('[data-segment="restricted"]')).toHaveAttribute("aria-pressed", "true");
 });

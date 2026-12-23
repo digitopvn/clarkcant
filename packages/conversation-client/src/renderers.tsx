@@ -147,6 +147,10 @@ import type { ResolvedDataset } from "./api.ts";
 import { boardColumnForBoardState, boardPickupDrop, boardPickupPreview, type BoardPickup, rebaseBoardPickup, rebaseBoardPointerDrag } from "./board-pickup.ts";
 import { artifactReason } from "./artifact-messages.ts";
 import { formatFileSize } from "./attachments.ts";
+import { PicksView } from "./composition/picks-view.tsx";
+import { TableCell } from "./composition/row-fields.tsx";
+import { SketchView } from "./composition/sketch-view.tsx";
+import { TrackView } from "./composition/track-view.tsx";
 import { calendarWeek, eventSegment, moveDay, moveInList, nowIndex } from "./calendar-layout.ts";
 import { treeFocusTarget, treeTypeaheadTarget, visibleTreeNodes, type VisibleTreeNode } from "./tree-layout.ts";
 import { diagramKeyTarget } from "./diagram-navigation.ts";
@@ -1031,7 +1035,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
                     )}
                     {computed.columns.map((column, index) => (
                       <td key={column.key} data-align={column.align} data-type={column.type} className={stickyClass(index)}>
-                        {format(column.key, entry.row[column.key])}
+                        <TableCell rowId={entry.id} field={column.key} text={format(column.key, entry.row[column.key])} first={index === 0} />
                       </td>
                     ))}
                   </tr>
@@ -6335,6 +6339,9 @@ export const CATALOG: Record<string, CatalogRenderer> = {
   "canvas.status@1": StatusCardView,
   "canvas.progress@1": ProgressCardView,
   "canvas.details@1": DetailsCardView,
+  "canvas.track@1": TrackView,
+  "canvas.picks@1": PicksView,
+  "canvas.sketch@1": SketchView,
 };
 
 export function resolveRenderer(definitionId: string): CatalogRenderer | undefined {

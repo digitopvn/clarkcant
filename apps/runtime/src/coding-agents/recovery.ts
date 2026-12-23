@@ -2,7 +2,7 @@ import type { AppIntentLocale } from "@clarkcant/contracts";
 import { releaseLease, type CoordinationDeps } from "@clarkcant/core";
 import { abandonCodingAgentRuns, allRows, codingAgentRunForTask, getTask, unfinishedWorkRuns, type WorkRunRecord } from "@clarkcant/storage";
 
-import { isSameProcess, signalTree } from "../process-tree.ts";
+import { processStartedAt, readProcesses, signalGroups, treeOf } from "../process-table.ts";
 import { codingAgentOf } from "./task-scope.ts";
 import { agentTexts } from "./texts.ts";
 
@@ -34,13 +34,27 @@ export function recoverCodingAgentRuns(
   return abandonCodingAgentRuns(db, nodeId, deps.now());
 }
 
-/** Whether the run's process and everything in its group is gone, after ending one proven to be ours. */
-function endLeftover(run: WorkRunRecord, machineBootId: string | undefined): boolean {
+/**
+ * Whether the run's process and everything in its group is gone, after ending one proven to be ours with what it started.
+ *
+ * The proof is its start. Linux counts that from the machine's boot, so there it proves something only within the same
+ * boot. Elsewhere it is a date, which no other process with that id can have, before or after a restart.
+ */
+export function endLeftover(run: WorkRunRecord, machineBootId: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
   const { pid, pgid, procStartTime } = run;
   if (pid === undefined) return false;
   if (machineBootId !== undefined && run.machineBootId !== undefined && run.machineBootId !== machineBootId) return true;
-  if (machineBootId !== undefined && run.machineBootId === machineBootId && pgid === pid && procStartTime !== undefined &&
-      isSameProcess(pid, procStartTime)) return signalTree(pid, "SIGKILL");
+  const comparable = platform === "linux" ? machineBootId !== undefined && run.machineBootId === machineBootId : platform !== "win32";
+  if (comparable && procStartTime !== undefined && pgid === pid) {
+    const left = treeOf(readProcesses(platform), [{ pid, startedAt: procStartTime }]);
+    if (left.length > 0) {
+      signalGroups(left, "SIGKILL");
+      return true;
+    }
+    // Its id has gone to another process, which the system allows only once nothing is left of its group.
+    const now = processStartedAt(pid, platform);
+    if (now !== undefined && now !== procStartTime) return true;
+  }
   try {
     // Asks whether anything has that id, without signalling it. Only "nobody" is proof: an id in use may be anyone's.
     process.kill(process.platform === "win32" ? pid : -pid, 0);

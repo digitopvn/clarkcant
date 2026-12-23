@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   type AppIntentLocale,
+  type CompositionDocument,
   type CompositionPeriod,
   type CompiledSection,
   type CompositionSection,
@@ -11,6 +12,7 @@ import {
   type Principal,
   bucketKeyOf,
   countsByBucket,
+  currentPart,
   addDaysIso,
   donutSlices,
   isIsoDate,
@@ -749,6 +751,8 @@ export function resolveLiveSections(
     principalId: Principal["principalId"];
     composition: SurfaceCompositionSpec;
     state: Record<string, unknown>;
+    /** The surface's own rows as they are now, when it has tables and they could be read. */
+    data?: CompositionDocument;
     /** The reader's interface language, for the labels the fresh rows carry. */
     locale?: AppIntentLocale;
   },
@@ -768,7 +772,14 @@ export function resolveLiveSections(
   const availability: Record<string, RegionAvailabilityKind> = {};
   const saved = statedLayoutRows(deps.db, input.principalId, input.composition);
   const sections: CompiledSection[] = input.composition.sections.map((section) => {
-    const { rows, state: availabilityState } = rowsForSlot(section, published, deps, input.principalId, saved);
+    // The part as it is drawn now decides what it is given; the section itself stays as it was composed, so a client
+    // that takes a change back has the part it goes back to.
+    const part = currentPart(section, input.data);
+    if (part.rowsFrom !== undefined) {
+      availability[section.sectionId] = input.data === undefined ? "missing" : "cached";
+      return section;
+    }
+    const { rows, state: availabilityState } = rowsForSlot(part, published, deps, input.principalId, saved);
     availability[section.sectionId] = availabilityState;
     return {
       ...section,

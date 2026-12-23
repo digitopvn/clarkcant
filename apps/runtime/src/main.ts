@@ -15,6 +15,7 @@ import { nowInstant } from "@clarkcant/contracts";
 import { resolveFrameAncestors } from "@clarkcant/core";
 import { confinement } from "@clarkcant/execution-supervisor";
 import { applyEnvFile } from "@clarkcant/pi-adapter";
+import { DatabaseIsNewerError } from "@clarkcant/storage";
 
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
@@ -36,7 +37,8 @@ import { attachTerminalGateway } from "./terminal-gateway.ts";
 import { attachApiSocket } from "./api-socket.ts";
 import { decideBind } from "./exposure.ts";
 import { servesWebApp } from "./routes/web-app.ts";
-import { bootRuntime } from "./node.ts";
+import { type Runtime, type RuntimeOptions, bootRuntime } from "./node.ts";
+import { hostText } from "./host-text.ts";
 import { detectContainerEngine } from "./container-engine.ts";
 import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
@@ -85,6 +87,20 @@ function useBuiltWebApp(): void {
   if ((process.env["CC_WEB_DIST"] ?? "") !== "") return;
   const built = join(import.meta.dirname, "..", "..", "web", "dist");
   if (existsSync(join(built, "index.html"))) process.env["CC_WEB_DIST"] = built;
+}
+
+/** Open the node's data, or stop with the reason: a stack trace says nothing to a person who went back a version. */
+function openRuntime(options: RuntimeOptions): Runtime {
+  try {
+    return bootRuntime(options);
+  } catch (cause) {
+    if (!(cause instanceof DatabaseIsNewerError)) throw cause;
+    // In both languages: which one the person reads is kept in the very data this version cannot use.
+    for (const locale of ["vi", "en"] as const) {
+      process.stderr.write(`${hostText(locale).startup.dataIsNewer({ dataDir: options.dataDir, found: cause.found, supported: cause.supported })}\n`);
+    }
+    process.exit(2);
+  }
 }
 
 async function main(): Promise<void> {
@@ -191,7 +207,7 @@ async function main(): Promise<void> {
    * database file is one connection. Opening it later would mean the turn had already decided this node has no model,
    * which is exactly how a choice made in Settings came to be stored and never used.
    */
-  const runtime = bootRuntime({ dataDir: options.dataDir, label: options.label });
+  const runtime = openRuntime({ dataDir: options.dataDir, label: options.label });
 
   /*
    * The model a person chose, the background routing, and the turn itself.

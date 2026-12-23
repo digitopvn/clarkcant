@@ -20,7 +20,7 @@ export interface GitMetadata {
   writable: string[];
   /** Folders inside those that would name the repository's other worktrees. */
   hidden: string[];
-  /** Pointer files of worktrees kept elsewhere, so a repository can see they still exist. */
+  /** What Git only reads: pointer files of worktrees kept elsewhere, so a repository can see they still exist. */
   pointers: string[];
 }
 
@@ -110,6 +110,11 @@ export function gitMetadataFor(checkout: string): GitMetadata {
   // A Git folder inside the checkout is already allowed, and a command could have written it.
   if (gitDir === undefined || isInside(checkout, gitDir)) return NONE;
   return linkedWorktree(dotGit, gitDir) ?? submodule(checkout, gitDir) ?? NONE;
+}
+
+/** The same Git data, to be read and not written. */
+export function readOnly(git: GitMetadata): GitMetadata {
+  return { writable: [], hidden: git.hidden, pointers: [...git.pointers, ...git.writable] };
 }
 
 /**

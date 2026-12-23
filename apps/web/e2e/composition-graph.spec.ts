@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 /**
  * Widgets on one surface that affect one another through state the node holds.
@@ -381,14 +381,29 @@ async function openSurvey(page: Page, history: Locator) {
 
 const costs = (surface: Locator): Locator => surface.locator("[data-section-id='list-1'] [data-list-item]");
 
+/**
+ * Handle only the next matching request, and let later ones through.
+ *
+ * The handler stays registered on purpose. One that removes itself turns interception off just as the page sends its
+ * next request, and that request can then be left without an answer.
+ */
+async function handleNext(page: Page, url: RegExp, handle: (route: Route) => Promise<void>): Promise<void> {
+  let used = false;
+  await page.route(url, async (route) => {
+    if (used) return route.fallback();
+    used = true;
+    await handle(route);
+  });
+}
+
 /** Pause one real request until the test has made the next choice. */
 async function holdNext(page: Page, url: RegExp) {
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(url, async (route) => {
+  await handleNext(page, url, async (route) => {
     await held;
     await route.continue();
-  }, { times: 1 });
+  });
   return { release, started: page.waitForRequest(url) };
 }
 
@@ -539,7 +554,13 @@ test.describe("a map linked to survey costs", () => {
     const map = source.locator("[data-map-viewport]");
     const headers = { authorization: `Bearer ${token()}` };
     let toRemove = "";
-    for (const [key, altText] of [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const) {
+    const photos = [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const;
+    // A description must name one import, and a try that failed leaves its own on the node every try shares.
+    const { images } = (await (await request.get(`${GATEWAY}/images`, { headers })).json()) as { images: { alt: string; url: string }[] };
+    for (const left of images.filter((image) => photos.some(([, altText]) => altText === image.alt))) {
+      expect((await request.delete(GATEWAY + left.url, { headers })).status()).toBe(200);
+    }
+    for (const [key, altText] of photos) {
       await source.locator(`[data-map-select='${key}']`).tap();
       if (altText === "Hà Nội xa") await map.press("-");
       const imported = await request.post(`${GATEWAY}/images`, {
@@ -602,11 +623,11 @@ test.describe("a map linked to survey costs", () => {
       }
 
       // The next write really lands. Without its reply, the saved city alone cannot confirm either photo.
-      await page.route(ACTION_ROUTE, async (route) => {
+      await handleNext(page, ACTION_ROUTE, async (route) => {
         const response = await route.fetch();
         expect(response.status()).toBe(200);
         await route.abort();
-      }, { times: 1 });
+      });
       const afterLoss = page.waitForResponse(LIVE_ROUTE);
       await live.getByRole("button", { name: "Hà Nội gần" }).tap();
       expect((await afterLoss).status()).toBe(200);

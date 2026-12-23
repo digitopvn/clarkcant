@@ -40,6 +40,7 @@ import { tableExportRequestFrom } from "./table-model.ts";
 import { pageForInstance } from "./timeline-window.ts";
 import { desktopDialogLabels } from "./artifact-messages.ts";
 import { downloadBlob, saveForPerson } from "./download.ts";
+import { capturedCompositionData } from "./composition/composition-view.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
 
@@ -75,6 +76,7 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
   });
 
   const spec = captured.spec;
+  const data = capturedCompositionData(captured);
   return {
     compositionId: spec?.compositionId ?? "",
     instanceId: spec?.instanceId ?? captured.snapshot.instanceId ?? "",
@@ -92,6 +94,7 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
     ...(spec?.layout === undefined ? {} : { layout: spec.layout }),
     // The graph it was captured with, and no stored values: history shows the state the surface started in.
     ...(spec?.graph === undefined ? {} : { graph: spec.graph }),
+    ...(data === undefined ? {} : { data }),
     // A snapshot is history: it never acts, whatever it recorded when it was taken.
     readOnly: true,
   };

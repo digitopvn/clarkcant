@@ -6,9 +6,11 @@ import {
   type CapabilityRef,
   type CompiledSection,
   type CompositionActionRef,
+  type CompositionDataSpec,
   type CompositionGraph,
   type CompositionInitialState,
   type CompositionProvenance,
+  type CompositionSourceRows,
   type ExecutionPolicyConfig,
   type Instant,
   type LayoutNode,
@@ -20,6 +22,7 @@ import {
   type WidgetDefinition,
   type WidgetInstance,
   type WidgetSnapshot,
+  COMPOSITION_OPERATIONS,
   bindingStillValid,
   applyGraphEvent,
   checkPresentationBundle,
@@ -27,7 +30,10 @@ import {
   SURFACE_COMPOSITION_SCHEMA_VERSION,
   checkSurfaceCompositionSpec,
   compileActionBinding,
+  currentPart,
   graphValues,
+  isCompositionOperation,
+  readCompositionDocument,
   CALENDAR_ID,
   CALENDAR_STATE_VERSION,
   CALENDAR_VIEW_OPERATION,
@@ -104,6 +110,7 @@ import {
   upsertDataset,
 } from "@clarkcant/storage";
 
+import { type CompositionHost, MAX_COMPOSITION_EDIT_CHARS, applyCompositionAction, rowSelectionProblem } from "./composition-data.ts";
 import { decideExecution } from "./execution-policy.ts";
 
 /**
@@ -133,6 +140,12 @@ export interface WidgetDeps {
     definition: WidgetDefinition,
     props: Record<string, unknown>,
   ) => { ok: true } | { ok: false; problems: string[] };
+  /**
+   * What a composed surface with its own tables needs from the node to change them: the rows its datasets hold and the
+   * catalog a changed part is checked against. Injected for the same reason as the validator; without it every change
+   * to such a surface is refused.
+   */
+  compositionHost?: CompositionHost;
 }
 
 export function createInstance(
@@ -567,6 +580,10 @@ export interface CompositeCaptureInput {
   layout?: LayoutNode;
   /** The state the surface holds and how its leaves write and read it. Only beside a layout. */
   graph?: CompositionGraph;
+  /** The surface's own tables, which dataset fills each, and the rows as they are at capture. Only beside a layout. */
+  data?: CompositionDataSpec;
+  tableSources?: { table: string; ref: string }[];
+  tableRows?: CompositionSourceRows;
   /** Container props. The leaf regions live in the spec, not here. */
   props: Record<string, unknown>;
   initialState: CompositionInitialState;
@@ -693,6 +710,8 @@ export function captureCompositeSurface(
     provenance: input.provenance,
     ...(input.layout === undefined ? {} : { layout: input.layout }),
     ...(input.graph === undefined ? {} : { graph: input.graph }),
+    ...(input.data === undefined ? {} : { data: input.data }),
+    ...(input.tableSources === undefined ? {} : { tableSources: input.tableSources }),
   };
 
   const specCheck = checkSurfaceCompositionSpec(composition, {
@@ -721,6 +740,7 @@ export function captureCompositeSurface(
     capturedAt: at,
     composition,
     sections: [...input.sections],
+    ...(input.tableRows === undefined ? {} : { tableRows: Object.fromEntries(Object.entries(input.tableRows).map(([table, rows]) => [table, rows.map((row) => ({ ...row }))])) }),
     sourceRevisions: input.provenance.sourceRevisions,
   };
 
@@ -1227,6 +1247,7 @@ export const M1_VIEW_OPERATIONS = [
   "date.select",
   "view.save",
   "state.event",
+  ...COMPOSITION_OPERATIONS,
   "chart.view",
   "calendar.view",
   "timeline.select",
@@ -1249,6 +1270,13 @@ const OPERATION_BUMP: Record<string, "presentation" | "data"> = {
   "view.save": "presentation",
   // A leaf wired into the surface's graph changes what the surface shows, not the rows it reads.
   "state.event": "presentation",
+  // The rows changed, not only how they are shown. Going back and forth in their history changes them too.
+  "data.edit": "data",
+  "data.propose": "presentation",
+  "data.apply": "data",
+  "data.discard": "presentation",
+  "data.undo": "data",
+  "data.redo": "data",
   // Hiding a series or selecting a point changes what the chart shows, not the rows it reads.
   "chart.view": "presentation",
   // Switching view or selecting a day or an event changes what the calendar shows, not the events it reads.
@@ -1280,6 +1308,11 @@ export interface MiniAppActionRequest extends ActionInvocation {
    * refused as needing the approval path.
    */
   policy?: ExecutionPolicyConfig;
+  /**
+   * Who made the change. Set by the transport, never read from a request body: a value Clark wrote is shown as one it
+   * assumed, and a page must not be able to say so, nor Clark that a person did.
+   */
+  actor?: "person" | "agent";
 }
 
 export type MiniAppActionCode =
@@ -1562,11 +1595,24 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
         instanceId: instance.instanceId,
         principalId: request.principalId,
         actionBindingId: request.actionBindingId,
-        stored: current?.body.graph,
+        body: current?.body ?? {},
         input: request.input,
       });
       if (!applied.ok) return { ok: false, code: "INVALID_INPUT", message: applied.problem };
       patch = { graph: applied.values };
+    }
+    if (isCompositionOperation(operation)) {
+      const applied = applyCompositionAction(deps, {
+        instanceId: instance.instanceId,
+        principalId: request.principalId,
+        operation,
+        input: request.input,
+        by: request.actor === "agent" ? "agent" : "person",
+        stored: current?.body ?? {},
+        at,
+      });
+      if (!applied.ok) return { ok: false, code: "INVALID_INPUT", message: applied.problem };
+      patch = { data: applied.document };
     }
     // Chart, calendar, timeline and board operations each produce the widget's whole bounded view state, so each
     // replaces what was stored. This also removes a selection or pending board move that was cleared.
@@ -1661,10 +1707,13 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
       }
     }
 
+    // The rows of a surface can be most of a megabyte. The record of one press names what it became, not a copy of them.
+    const { data: _rows, ...withoutRows } = body;
+    const reported = readCompositionDocument(body.data) === undefined ? body : withoutRows;
     const result: ActionRecord["result"] = {
       revision: next.revision,
       stateRevision,
-      state: body,
+      state: reported,
       ...(pinId === undefined ? {} : { pinId }),
     };
     deps.db
@@ -1686,7 +1735,7 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
       instanceId: instance.instanceId,
       revision: next.revision,
       stateRevision,
-      state: body,
+      state: reported,
       ...(pinId === undefined ? {} : { pinId }),
     };
   });
@@ -2205,20 +2254,24 @@ type InputValidation = { ok: true; patch: Record<string, unknown> } | { ok: fals
  */
 function applyStateEvent(
   deps: WidgetDeps,
-  input: { instanceId: string; principalId: string; actionBindingId: string; stored: unknown; input: Record<string, unknown> },
+  input: { instanceId: string; principalId: string; actionBindingId: string; body: Record<string, unknown>; input: Record<string, unknown> },
 ): { ok: true; values: Record<string, unknown> } | { ok: false; problem: string } {
   const composition = findCompositionByInstance(deps.db, input.instanceId, input.principalId);
   const graph: CompositionGraph | undefined = composition?.graph;
   if (composition === undefined || graph === undefined) return { ok: false, problem: "this surface has no graph to apply the event to" };
   const sectionId = composition.actions.find((action) => action.actionBindingId === input.actionBindingId)?.sectionId;
-  const section = composition.sections.find((candidate) => candidate.sectionId === sectionId);
-  if (section === undefined) return { ok: false, problem: "the binding is not attached to a section of this surface" };
+  const placed = composition.sections.find((candidate) => candidate.sectionId === sectionId);
+  if (placed === undefined) return { ok: false, problem: "the binding is not attached to a section of this surface" };
+  const section = currentPart(placed, readCompositionDocument(input.body.data));
   const event = String(input.input.event);
-  if (section.definitionRef.id === MAP_ID && event === "map.select") {
+  if (section.rowsFrom !== undefined) {
+    const problem = rowSelectionProblem(deps, composition, section.sectionId, input.principalId, input.body, input.input.payload);
+    if (problem !== undefined) return { ok: false, problem };
+  } else if (section.definitionRef.id === MAP_ID && event === "map.select") {
     const problem = mapSelectionProblem(section.props, input.input.payload);
     if (problem) return { ok: false, problem };
   }
-  const applied = applyGraphEvent(graph, graphValues(graph, input.stored), {
+  const applied = applyGraphEvent(graph, graphValues(graph, input.body.graph), {
     sectionId: section.sectionId,
     definitionId: section.definitionRef.id,
     props: section.props,
@@ -2463,6 +2516,16 @@ function validateViewInput(operation: string, input: Record<string, unknown>): I
       }
       return { ok: true, patch: {} };
     }
+    case "data.edit":
+    case "data.propose":
+      // The envelope and its size; what an edit may say is the surface's own tables' to check, with the rows it changes.
+      if (typeof input.edit !== "object" || input.edit === null || Array.isArray(input.edit)) return { ok: false, message: `${operation} carries one edit` };
+      return JSON.stringify(input).length > MAX_COMPOSITION_EDIT_CHARS ? { ok: false, message: "this edit is larger than a surface takes at once" } : { ok: true, patch: {} };
+    case "data.apply":
+    case "data.discard":
+    case "data.undo":
+    case "data.redo":
+      return Object.keys(input).length === 0 ? { ok: true, patch: {} } : { ok: false, message: `${operation} carries no input` };
     case BOARD_MOVE_OPERATION: {
       if (Object.keys(input).some((key) => !["cardId", "fromColumnId", "toColumnId", "position", "external"].includes(key)) ||
           typeof input.cardId !== "string" || typeof input.fromColumnId !== "string" || typeof input.toColumnId !== "string" ||

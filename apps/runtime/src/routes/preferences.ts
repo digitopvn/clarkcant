@@ -19,6 +19,7 @@ import { recentEvents } from "@clarkcant/storage";
 import { writeMapTilePolicy } from "../application/map-tile-policy.ts";
 import { readAppearanceCustomization, readThemeRegistry, resolveAppearance, resolveThemeRef, themeRegistryDeps, type ThemeServices } from "../application/themes.ts";
 import { projectPolicyPreference, undoPolicyPreference, writePolicyPreference } from "../autonomy-settings.ts";
+import { commandIsolation } from "../execution-scope.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
@@ -38,6 +39,8 @@ export interface PreferenceRouteDeps {
   request: GatewayRequest;
   segments: string[];
   at: () => string;
+  /** Called once a write to the execution policy is in force: work may be waiting for exactly that answer. */
+  onPolicyWritten?: () => void;
 }
 
 /**
@@ -167,6 +170,7 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
       if (!compat.ok) {
         return fail(compat.code === "PREFERENCE_UNKNOWN" ? 404 : 400, compat.code, compat.message);
       }
+      deps.onPolicyWritten?.();
       // The answer is the policy in force, projected under the key that was written — through the one reader, so
       // the value a surface is shown is the value the node will obey.
       const policy = readExecutionPolicyPreference(preferenceDeps, runtime.identity.ownerPrincipalId);
@@ -177,6 +181,10 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
       if (view !== undefined) {
         return json(200, { preference: projectPolicyPreference(policy, view) });
       }
+    }
+    // Letting an agent work freely in its copy rests on this machine keeping it there, so it is not a choice where nothing can.
+    if (requested === CODING_AGENT_POSTURE_PREFERENCE && parsed.value.value === "own-copy" && !commandIsolation().available) {
+      return fail(409, "ISOLATION_UNAVAILABLE", "this machine cannot keep an agent inside its own copy, so the setting was kept");
     }
     /*
      * A theme is chosen only when this node can draw it. A reference no installed package provides, or one whose theme

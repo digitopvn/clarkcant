@@ -69,7 +69,7 @@ import {
 
 import { attachmentBrief } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
-import { homepageLaunch, homepageNote, homepageProposal, type HomepageLaunch } from "./homepage-launch.ts";
+import { homepageLaunch, homepageNote, homepageProposal, OPEN_HOMEPAGE, type HomepageLaunch } from "./homepage-launch.ts";
 import { workStopTarget } from "./work-stop-target.ts";
 import { type VoiceAddition, voiceAddition } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
@@ -921,7 +921,7 @@ function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>
   if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
   if (turn.homepage && !homepageProposal(turn.homepage, tool.name, params)) {
     return { text: turn.homepage.issued ? "The browser request was already submitted. Do not repeat it." :
-      "Not started: only the single host-specified browser command is available. " + homepageNote(turn.homepage) };
+      "Not started: only the single host-specified browser request is available. " + homepageNote(turn.homepage) };
   }
   const { lookupOnly, unresolved } = turn.projectLookups;
   const restrictedLookup = lookupOnly || unresolved > 0;
@@ -991,8 +991,8 @@ function withActivity(
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
       const refusal = toolRefusal(turn, tool, params);
       if (refusal) return refusal;
-      // Use only the platform command built from the host's catalog, including in the approval and audit trail.
-      if (turn.homepage) params = { command: turn.homepage.command };
+      // Use only the address from the host's catalog, including in the approval and audit trail.
+      if (turn.homepage) params = { address: turn.homepage.address };
       const label = hostText(rowLanguage()).toolLabel(tool.name, tool.label);
       const heldForVoice = attempt && channelHold(turn, tool.name, label, params, rowLanguage(), gate);
       if (attempt && !heldForVoice) {
@@ -1354,6 +1354,8 @@ export async function createModelTurn(options: {
     signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
+    /** The site the running turn's own message asked to see, read at call time. */
+    homepage: () => HomepageLaunch | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
     commandsForbidden: () => boolean;
     /** The finder binds displayed choices. Only a single exact live match settles this lookup. */
@@ -1563,6 +1565,7 @@ export async function createModelTurn(options: {
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
+      homepage: () => turn.homepage,
       commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
         turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
       beginProjectLookup: (projects) => {
@@ -1630,7 +1633,9 @@ export async function createModelTurn(options: {
     // when progressive disclosure is off or its planner returns no change.
     const scope = turn.imageScope;
     let baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
-    if (turn.homepage) baseline = turn.registeredTools.filter((name) => name === "run_command");
+    // It answers only a request the host holds, so no other turn is offered it.
+    baseline = turn.homepage ? [OPEN_HOMEPAGE] : baseline.includes(OPEN_HOMEPAGE)
+      ? baseline.filter((name) => name !== OPEN_HOMEPAGE) : baseline;
     if (turn.commandLimit.forbidden) {
       // A mention of commands may have selected only the terminal family. Keep the
       // safe setup path available, still subject to image and execution restrictions.
@@ -2873,7 +2878,7 @@ export async function createModelTurn(options: {
         // clarification's restrictions when this message only answers its question.
         if (projectLookups.attachmentIds) turn.imageScope = undefined;
         if (!refs.length && !turn.imageScope && !turn.workStop && !projectLookups.lookupOnly && !projectLookups.unresolved &&
-          !turn.commandLimit.forbidden) turn.homepage = homepage;
+          !turn.commandLimit.forbidden && turn.registeredTools.includes(OPEN_HOMEPAGE)) turn.homepage = homepage;
         attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
         const reading = Promise.all([
@@ -3543,7 +3548,7 @@ export async function createModelTurn(options: {
           // same accepted message and Stop scope. Never retry an effect whose outcome is uncertain.
           const attempt = voiceAttemptFor(input, stop);
           if (attempt?.signal.aborted) return stopped();
-          const homepage = homepageLaunch(acceptedHomepage, attempt?.revision);
+          const homepage = homepageLaunch(acceptedHomepage, attempt?.revision, input.elsewhere);
           if (attempt) commandLimit.forbidden ||= forbidsCommands(attempt.request.text);
           let reply: ModelTurnReply;
           try {

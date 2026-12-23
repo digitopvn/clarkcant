@@ -43,7 +43,10 @@ let folder: string;
 test.beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "desktop-context-e2e-"));
 });
-test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+test.afterEach(async ({ page }) => {
+  rmSync(folder, { recursive: true, force: true });
+  await setNodeLanguage(page, "vi");
+});
 
 const EDITOR = {
   id: "77", app: "Editor", title: "notes.txt", bounds: { x: 10, y: 10, width: 320, height: 200 }, frame: { x: 10, y: 10, width: 320, height: 200 },
@@ -140,14 +143,22 @@ async function openDesktop(page: Page, options: { grants?: string[]; ttlMs?: num
     };
     scope.clarkcant = { setCompactMode: async () => ({ ok: false, refused: "not in this test" }), desktopContext };
   }, options.locale ?? "en");
-  await openApp(page);
+  await openApp(page, options.locale);
   return { world, context };
 }
 
-async function openApp(page: Page): Promise<void> {
+const token = (): string => (JSON.parse(readFileSync(join(process.cwd(), ".data", "e2e", "identity.json"), "utf8")) as { localToken: string }).localToken;
+
+/** Settings follows the language saved on the node over the page's own, and every spec shares that node. */
+async function setNodeLanguage(page: Page, value: "en" | "vi"): Promise<void> {
+  const answer = await page.request.put(`${GATEWAY}/preferences/experience.language`, { headers: { authorization: `Bearer ${token()}` }, data: { value } });
+  expect(answer.ok()).toBe(true);
+}
+
+async function openApp(page: Page, locale: "en" | "vi" = "en"): Promise<void> {
+  await setNodeLanguage(page, locale);
   await page.route("**/suggestions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
-  const { localToken } = JSON.parse(readFileSync(join(process.cwd(), ".data", "e2e", "identity.json"), "utf8")) as { localToken: string };
-  await page.goto(`/?token=${localToken}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
