@@ -83,6 +83,7 @@ import { createInspectUiTool } from "../inspect-ui-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "../request-secret.ts";
 import { commandDigest } from "../run-command.ts";
 import { captureBrowserFrame, previewPageUrl } from "./browser-frame.ts";
+import { codingAgentFixtureReply } from "./fixture-coding-agents.ts";
 import { type NodeServices } from "../services.ts";
 import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
@@ -143,6 +144,8 @@ export interface FixtureModelDeps {
     | "skills"
     | "search"
     | "peerDelivery"
+    | "taskDispatch"
+    | "codingAgents"
   >;
   dataDir: string;
   wiring: FixtureModelWiring;
@@ -657,6 +660,14 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       const reply = asked.ok ? "Fixture: tui đã hỏi một câu và để nó hết hạn, không ai trả lời." : asked.message;
       if (asked.ok) sweepExpired(deps.services(), instantSchema.parse(new Date().toISOString()));
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+    }
+
+    const handedOver = await codingAgentFixtureReply(deps.services, {
+      conversationId: input.conversationId, principalId: input.principal.principalId, text: input.text,
+      userMessageId: input.userMessageId ?? input.messageId, origin: input.origin,
+    });
+    if (handedOver !== undefined) {
+      return { text: handedOver, block: { type: "text", format: "plain", content: handedOver, streaming: false } };
     }
 
     if (/^(?:kiểm tra giao diện|inspect the ui)$/iu.test(input.text.trim())) {
