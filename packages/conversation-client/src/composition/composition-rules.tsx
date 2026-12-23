@@ -64,7 +64,7 @@ export function builtTransform(form: { table: string; field: CompositionColumn; 
   return { name: form.name, table: form.table, ...(where === undefined ? {} : { where }), set: [{ field: form.field.key, to }] };
 }
 
-function TransformBuilder({ handle, host }: { handle: CompositionHandle; host: PartHost }): ReactElement | null {
+function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactElement | null {
   const t = useT();
   const base = useId();
   const changeable = (table: CompositionTable) => table.columns.filter((column) => isEditable(table, column) && column.key !== table.rowId && column.type !== "picture" && column.type !== "crop" && followedTable(table, column) === undefined);
@@ -221,7 +221,7 @@ export function CompositionRules({ handle, host, data }: { handle: CompositionHa
                 ))}
               </ul>
             )}
-            {handle.editable && <TransformBuilder handle={handle} host={host} />}
+            {handle.editable && <TransformBuilder handle={handle} />}
           </section>
         )}
         <section aria-label={t("composition.rank.title")}>
