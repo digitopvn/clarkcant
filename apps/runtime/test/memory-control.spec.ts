@@ -6,7 +6,9 @@ import {
   MEMORY_LEARNING_PREFERENCE, memoryFileSchema, memoryLearningViewSchema, type LearnedName, type MemoryFile, type MemoryImportResult, type MemoryRecord,
   type MemoryRevision,
 } from "@clarkcant/contracts";
-import { allRows, deleteConversationRows, getProject, MEMORY_REVISIONS_KEPT, transaction } from "@clarkcant/storage";
+import {
+  allRows, closeDatabase, deleteConversationRows, getProject, MEMORY_REVISIONS_KEPT, migrate, MIGRATIONS, openDatabase, transaction,
+} from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -114,6 +116,34 @@ describe("the owner's own hand", () => {
     expect((await node.call("GET", "/memory/learning", undefined, surface)).status).toBe(200);
     expect(node.texts()).toEqual(["Reports are always one page"]);
     expect(node.services.memoryLearning!.view()).toMatchObject({ mode: "on", dailyTokens: 20_000 });
+  });
+});
+
+describe("notes from before versions were kept", () => {
+  it("are all there after the upgrade, still where they counted, and can be corrected, undone and removed", async () => {
+    const path = join(dir, "node", "node.sqlite");
+    node.close();
+    await removeTestDirectory(join(dir, "node"));
+    const old = openDatabase({ path });
+    migrate(old, MIGRATIONS.filter((migration) => migration.version <= 51));
+    const insert = old.prepare(`INSERT INTO memory_records(memory_id, principal_id, conversation_id, source_message_id, kind, scope, text, created_at)
+      VALUES (?, 'prin_before', ?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z')`);
+    insert.run("mem_everywhere", "conv_gone", null, "preference", "node", "Luôn trả lời ngắn");
+    insert.run("mem_here", "conv_old", "msg_old", "decision", "conversation", "Dùng bản nháp thứ hai");
+    closeDatabase(old);
+
+    node = openMemoryNode(dir);
+    node.db.prepare("UPDATE memory_records SET principal_id = ?").run(node.principalId);
+    expect(node.notes()).toMatchObject([
+      { text: "Dùng bản nháp thứ hai", scope: "conversation", sourceConversationId: "conv_old", sourceMessageId: "msg_old", origin: "asked" },
+      { text: "Luôn trả lời ngắn", scope: "node", sourceConversationId: "conv_gone", origin: "asked" },
+    ]);
+    await ok("PUT", "/memory/mem_everywhere", { text: "Luôn trả lời dài" });
+    await ok("PUT", "/memory/mem_everywhere", { text: "Luôn trả lời vừa phải" });
+    await ok("POST", "/memory/notes/mem_everywhere/revisions/1/restore");
+    expect(node.texts()).toEqual(["Dùng bản nháp thứ hai", "Luôn trả lời ngắn"]);
+    await ok("DELETE", "/memory/mem_everywhere");
+    expect(JSON.stringify(allRows(node.db, "SELECT * FROM memory_revisions"))).not.toContain("trả lời");
   });
 });
 
