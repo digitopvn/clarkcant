@@ -9,6 +9,7 @@ import {
   EXPRESSION_TOTALS,
   MAX_EXPRESSION_NODES,
   ROW_ID_FIELD,
+  canBeDate,
   checkExpression,
   compositionExpressionSchema,
   compositionFieldSchema,
@@ -18,6 +19,7 @@ import {
   tidyNumber,
 } from "./composition-expression.ts";
 import { oneLineText, withoutHiddenCharacters } from "./text-rules.ts";
+import { type WrittenDateLocale, isIsoDay, writeDay } from "./written-dates.ts";
 
 /**
  * The tables a composed surface works on.
@@ -47,7 +49,7 @@ export const MAX_TRANSFORM_FIELDS = 8;
 export const VALUE_ORIGINS = ["user", "file", "calculated", "assumed"] as const;
 export type ValueOrigin = (typeof VALUE_ORIGINS)[number];
 
-export const COLUMN_TYPES = ["text", "number", "boolean", "choice", "picture", "crop"] as const;
+export const COLUMN_TYPES = ["text", "number", "date", "boolean", "choice", "picture", "crop"] as const;
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 
 export const compositionColumnSchema = z.strictObject({
@@ -218,8 +220,15 @@ export function writeCrop(crop: { left: number; top: number; width: number; heig
 }
 
 export function valueTypeOf(column: Pick<CompositionColumn, "type">): ValueType {
-  return column.type === "number" ? "number" : column.type === "boolean" ? "boolean" : "text";
+  return column.type === "number" || column.type === "boolean" || column.type === "date" ? column.type : "text";
 }
+
+/** Whether what a calculation gives can stand in a column. A day it writes out itself is text that stands for a date. */
+const givesColumn = (column: CompositionColumn, given: ValueType, expression: CompositionExpression): boolean =>
+  given === "empty" || given === valueTypeOf(column) || (column.type === "date" && canBeDate(expression));
+/** What to do about a result of the wrong kind, where that is not plain from the two kinds. */
+const kindHint = (column: CompositionColumn, given: ValueType): string =>
+  given !== "text" ? "" : column.type === "date" ? "; a date is written YYYY-MM-DD" : "; a formula is written as an operation, not as text";
 
 /** A value a column can hold, or why it cannot. Empty text is no value. */
 export function columnValue(column: CompositionColumn, value: unknown): { ok: true; value: CellValue } | { ok: false; problem: string } {
@@ -237,6 +246,8 @@ export function columnValue(column: CompositionColumn, value: unknown): { ok: tr
     case "choice":
       if (typeof value !== "string") return refuse("takes one of its options");
       return column.options === undefined || column.options.includes(value) ? { ok: true, value } : refuse(`takes one of ${column.options.join(", ")}`);
+    case "date":
+      return isIsoDay(value) ? { ok: true, value } : refuse("takes a date, written YYYY-MM-DD");
     case "crop":
       return readCrop(value) === undefined ? refuse("takes left,top,width,height as fractions of the picture") : { ok: true, value: value as string };
     case "picture":
@@ -366,7 +377,7 @@ function tableProblems(spec: CompositionDataSpec, table: CompositionTable, input
     if (column.calculate === undefined) continue;
     const checked = checkExpression(column.calculate, scope);
     problems.push(...checked.problems.map((problem) => `${where}, "${column.key}": ${problem}`));
-    if (checked.problems.length === 0 && checked.type !== "empty" && checked.type !== valueTypeOf(column)) {
+    if (checked.problems.length === 0 && !givesColumn(column, checked.type, column.calculate)) {
       problems.push(`${where}: "${column.key}" is a ${column.type} column and its calculation gives ${checked.type}`);
     }
   }
@@ -378,9 +389,9 @@ function tableProblems(spec: CompositionDataSpec, table: CompositionTable, input
     if (column === undefined) problems.push(`${where}: ${name} names "${key}"; ${known}`);
     else if (!types.includes(column.type)) problems.push(`${where}: ${name} needs a ${types.join(" or ")} column, and "${key}" is ${column.type}`);
   };
-  role("roles.label", roles.label, ["text", "choice", "number"]);
-  role("roles.note", roles.note, ["text", "choice", "number"]);
-  role("roles.group", roles.group, ["text", "choice"]);
+  role("roles.label", roles.label, ["text", "choice", "number", "date"]);
+  role("roles.note", roles.note, ["text", "choice", "number", "date"]);
+  role("roles.group", roles.group, ["text", "choice", "date"]);
   role("roles.picture", roles.picture, ["picture"]);
   role("roles.crop", roles.crop, ["crop"]);
   role("roles.place.longitude", roles.place?.longitude, ["number"]);
@@ -482,8 +493,8 @@ export function checkTransform(spec: CompositionDataSpec, transform: unknown, st
     else if (!isEditable(table, column)) problems.push(`${at} sets "${field}", which cannot be changed here`);
     const checked = checkExpression(to, scope);
     problems.push(...checked.problems.map((problem) => `${at}, "${field}": ${problem}`));
-    if (checked.problems.length === 0 && checked.type !== "empty" && checked.type !== valueTypeOf(column)) {
-      problems.push(`${at}: "${field}" is a ${column.type} column and this gives ${checked.type}${checked.type === "text" ? "; a formula is written as an operation, not as text" : ""}`);
+    if (checked.problems.length === 0 && !givesColumn(column, checked.type, to)) {
+      problems.push(`${at}: "${field}" is a ${column.type} column and this gives ${checked.type}${kindHint(column, checked.type)}`);
     }
   }
   return [...new Set(problems)];
@@ -544,11 +555,13 @@ export interface DerivedRow {
   stale: StaleMark[];
 }
 
-/** What a row is called: its label column, or its own name when that is empty. */
-export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "cells">, field?: string): string {
+/** What a row is called: its label column, or its own name when that is empty. A date is said in the reader's language when it is given. */
+export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "cells">, field?: string, locale?: WrittenDateLocale): string {
   const key = field ?? table.roles?.label;
   const value = key === undefined ? null : row.cells[key] ?? null;
-  return value === null || value === "" ? row.id : String(value);
+  if (value === null || value === "") return row.id;
+  const dated = locale !== undefined && typeof value === "string" && table.columns.find((column) => column.key === key)?.type === "date";
+  return dated ? writeDay(value, locale) : String(value);
 }
 
 export interface DerivedTotal extends CompositionTotal {

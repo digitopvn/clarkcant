@@ -250,6 +250,9 @@ const TABLE_NOTES =
   `follows (rows that stop matching when another table's row changes), rank {by,order,label}, totals. ` +
   `A calculation is a value, {"field"}, {"input":"<state key>"}, {"op","args"}, {"lookup":{"table","by","field"}} or {"total":"sum|average|min|max|count","of","from","matching":{"theirs","mine"}}; ` +
   `ops: ${EXPRESSION_OPS.join("|")}. Never a formula as text and never code. ` +
+  `Amounts in two units are never added, subtracted or compared: multiply one by a rate first, and show the rate. ` +
+  `Give a day the type date, copied as the person or the file wrote it or as YYYY-MM-DD; when 3/4/2026 could be two days you are told, and you ask. ` +
+  `days-between takes the earlier and the later date and is the only thing worked out from dates. ` +
   `Set origin (${VALUE_ORIGINS.join("|")}) truthfully. Leave a value nobody gave null: rows without coordinates are listed as unmapped, and a required column is asked for on the surface. ` +
   `A picture column holds exact import descriptions. For candidates to choose from use canvas.picks@1. ` +
   `Rows are narrowed with "query", "filter-equals" or {"op":"filter-range","field","key","side":"from"|"to"}; track.select and picks.select give {selectedId}, a row id or "". ` +

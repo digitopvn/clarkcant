@@ -37,6 +37,7 @@ import {
   tableRankSchema,
   totalUnit,
 } from "./composition-tables.ts";
+import { rankUnitProblems, transformUnitProblems } from "./composition-units.ts";
 import { oneLineText } from "./text-rules.ts";
 
 /**
@@ -574,7 +575,7 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       return saved.ok ? { ...draft, content: { ...draft.content, transforms: saved.transforms } } : saved;
     }
     case "save-transform": {
-      const problems = checkTransform(spec, edit.transform, context.state);
+      const problems = transformProblems(spec, edit.transform, context);
       if (problems.length > 0) return refuse(problems.join("; "));
       const saved = saveTransform(spec, edit.transform);
       return saved.ok ? { ok: true, content: { ...content, transforms: saved.transforms }, summary: { kind: edit.kind, table: edit.transform.table, name: edit.transform.name } } : saved;
@@ -587,7 +588,8 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       const table = tableOf(edit.table);
       if (table === undefined) return noTable(edit.table);
       if (edit.rank !== null) {
-        const problems = rankProblems(spec, edit.table, edit.rank, context.state);
+        const named = rankProblems(spec, edit.table, edit.rank, context.state);
+        const problems = named.length > 0 ? named : rankUnitProblems(spec, edit.table, edit.rank);
         if (problems.length > 0) return refuse(problems.join("; "));
       }
       return { ok: true, content: { ...content, ranks: { ...content.ranks, [table.key]: edit.rank } }, summary: { kind: edit.kind, table: table.key, ...(edit.rank === null ? {} : { name: edit.rank.label }) } };
@@ -664,6 +666,12 @@ function saveTransform(spec: CompositionDataSpec, transform: CompositionTransfor
   return { ok: true, transforms: [...others, transform] };
 }
 
+/** Why a transformation cannot run here. Units are looked at once every name and kind in it is known to be right. */
+function transformProblems(spec: CompositionDataSpec, transform: CompositionTransform, context: CompositionEditContext): string[] {
+  const problems = checkTransform(spec, transform, context.state);
+  return problems.length > 0 ? problems : transformUnitProblems(spec, transform);
+}
+
 /**
  * Work a transformation out for every row it is about.
  *
@@ -675,7 +683,7 @@ function saveTransform(spec: CompositionDataSpec, transform: CompositionTransfor
  */
 function runTransform(document: CompositionDocument, transform: CompositionTransform, context: CompositionEditContext, spec: CompositionDataSpec):
   { ok: true; table: CompositionTable; rows: CompositionRow[]; changed: number } | { ok: false; problem: string } {
-  const problems = checkTransform(spec, transform, context.state);
+  const problems = transformProblems(spec, transform, context);
   if (problems.length > 0) return refuse(problems.join("; "));
   const table = spec.tables.find((entry) => entry.key === transform.table);
   if (table === undefined) return refuse(`there is no table "${transform.table}"`);
