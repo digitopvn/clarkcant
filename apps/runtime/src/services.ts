@@ -84,6 +84,9 @@ import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessio
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
+import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
+import { UploadLedger } from "./upload-ledger.ts";
+import { WebAccess } from "./web-sessions.ts";
 import { createPiSessionWatcher, defaultPiSessionRoots, type PiSessionWatcher } from "./pi-session-watch.ts";
 import {
   type SessionStoreDeps,
@@ -147,6 +150,12 @@ export interface NodeServices {
    */
   widgetDev?: WidgetDevSessions;
   piSessions: PiSessionWatcher;
+  /** The browsers signed in to this node. On the services because HTTP and every socket have to agree on who is. */
+  webAccess: WebAccess;
+  /** Uploads a person may still cancel, by the name their page gave them. */
+  uploads: UploadLedger;
+  /** The names a browser may reach this node by. Loopback only, until the entry point says otherwise. */
+  exposure: Exposure;
   conductor: ConductorDeps;
   /**
    * Control of the turn that is running for a conversation, when one is.
@@ -782,6 +791,9 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     hostControl: createHostControlAcks(),
     widgetPerforms: createWidgetPerformAcks(),
     piSessions: createPiSessionWatcher({ roots: () => defaultPiSessionRoots(runtime.dataDir) }),
+    webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, now: () => nowInstant() }),
+    uploads: new UploadLedger(),
+    exposure: LOOPBACK_ONLY,
     conductor,
     model: options.model ?? null,
     jev: jevRuntime,

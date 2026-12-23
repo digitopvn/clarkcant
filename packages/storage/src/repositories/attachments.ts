@@ -126,6 +126,28 @@ export function deleteAttachmentsForConversation(
   return inTransaction(db) ? remove() : transaction(db, remove);
 }
 
+/**
+ * Remove one attachment that no message of its conversation names, and answer what it was. The check and the removal
+ * are one statement, so a message stored in between keeps its file.
+ */
+export function deleteUnsentAttachment(
+  db: Database,
+  attachmentId: string,
+  principalId: string,
+): AttachmentRecord | undefined {
+  const record = getAttachment(db, attachmentId, principalId);
+  if (record === undefined) return undefined;
+  const result = db
+    .prepare(
+      `DELETE FROM attachments WHERE attachment_id = ? AND principal_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM messages
+            WHERE messages.conversation_id = attachments.conversation_id AND instr(messages.document, ?) > 0)`,
+    )
+    .run(attachmentId, principalId, attachmentId);
+  return Number(result.changes) > 0 ? record : undefined;
+}
+
 /** Total stored bytes for one principal. The single source the quota is read from. */
 export function attachmentUsageForPrincipal(db: Database, principalId: string): number {
   const row = oneRow<{ used: number | null }>(

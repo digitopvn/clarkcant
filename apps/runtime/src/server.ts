@@ -80,6 +80,7 @@ export const HOST_OWNED_HEADERS: readonly string[] = [
   "access-control-allow-origin",
   "access-control-allow-headers",
   "access-control-allow-methods",
+  "set-cookie",
 ];
 
 export interface NodeServerOptions {
@@ -181,6 +182,7 @@ function handleOne(
             headers: request.headers as Record<string, string | string[] | undefined>,
             body: body.toString("utf8"),
             rawBody: body,
+            ...(request.socket.remoteAddress === undefined ? {} : { remoteAddress: request.socket.remoteAddress }),
           },
         );
       } catch (cause) {
@@ -312,6 +314,7 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
 
   headers["content-type"] = "application/json";
   if (result.cache === "no-store") headers["cache-control"] = "no-store";
+  if (result.setCookie !== undefined) headers["set-cookie"] = result.setCookie;
   response.writeHead(result.status, headers);
   response.end(`${JSON.stringify(result.body)}\n`);
 }
@@ -329,9 +332,10 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 function baseHeaders(): Record<string, string> {
   return {
-    // The browser client is served from a different origin during development, and the gateway is
-    // token-authenticated rather than cookie-authenticated, so a wildcard origin here grants nothing
-    // a caller does not already need the token for.
+    // The browser client is served from a different origin during development, and what authorizes a request is a
+    // token it has to present, so a wildcard origin here grants nothing a caller does not already need that for. A
+    // signed-in browser's cookie is not an exception: a browser refuses to pair a wildcard with credentials, and the
+    // cookie alone authorizes nothing (`authorization.ts`).
     "access-control-allow-origin": "*",
     // The two MCP headers as well, so a browser-hosted MCP client's preflight is not refused before it starts, and the
     // composer's own mark on a message it posts (`COMPOSER_SURFACE_HEADER`), and the page's word that it runs a widget

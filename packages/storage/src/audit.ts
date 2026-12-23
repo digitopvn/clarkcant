@@ -25,6 +25,9 @@ import type { Database } from "./db.ts";
  * `instructions` is a package's instruction snippet stated to a model, or withheld from it: the package id and version
  * and the snippet's name — never its text.
  *
+ * `web-session` is a browser let into this node, refused, or shut out: the session's id and label — never its code or
+ * its cookie.
+ *
  * `pending` is an outcome still waiting for the person: an approval card was shown, and the decision gets its own line.
  */
 export type AuditKind =
@@ -40,7 +43,8 @@ export type AuditKind =
   | "browser-token"
   | "connection"
   | "widget-artifact"
-  | "instructions";
+  | "instructions"
+  | "web-session";
 export type AuditOutcome = "done" | "failed" | "refused" | "stopped" | "pending";
 
 export interface AuditEvent {
