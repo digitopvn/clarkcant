@@ -535,9 +535,10 @@ describe("a database from before workspaces", () => {
     const manifest = createBackup({ db: old, destination: backup, now: () => AT });
 
     // Upgrade, and use what is new.
-    expect(migrate(old).applied).toContain(VERSION);
+    expect(migrate(old, MIGRATIONS.filter((migration) => migration.version <= VERSION)).applied).toEqual([VERSION]);
+    expect(schemaOf(old).filter((entry) => schema.some((known) => known.name === entry.name)), "scenes alter no table that was there").toEqual(schema);
+    migrate(old);
     expect(contents(old)).toEqual(before);
-    expect(schemaOf(old).filter((entry) => schema.some((known) => known.name === entry.name))).toEqual(schema);
     ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_1", sceneId: "scene_1", at: AT });
     const placed = applySceneCommands(old, {
       sceneId: "scene_1", ownerPrincipalId: OWNER, nodeId: NODE, clientId: desktop, at: AT,
