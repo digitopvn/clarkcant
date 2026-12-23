@@ -79,6 +79,8 @@ export interface CanvasControllerDeps {
   text: () => (key: MessageKey) => string;
   /** The newest result of the conversation on screen, for "put this on the canvas". */
   latestResult: () => CanvasResult | undefined;
+  /** The item whose widget the keyboard is in now. */
+  held?: () => string | undefined;
   now?: () => Date;
 }
 
@@ -166,7 +168,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   function liveIn(next: CanvasState): ReadonlySet<string> {
     const { scene, view } = next.store ?? {};
-    if (!next.open || !scene || view === undefined) return next.live.size === 0 ? next.live : new Set();
+    // Before the first look the camera is not where it is about to be, and what started on the way would go on running there.
+    if (!next.open || !scene || view === undefined || !looked) return next.live.size === 0 ? next.live : new Set();
     const candidates = shownItems(scene.items, view.collapsedGroupIds).filter(
       (item) => item.target.kind === "widget" && next.contents.get(item.itemId)?.state === "ready" && !(isBeside(next) && next.inChat.has(item.target.instanceId)),
     );
@@ -181,6 +184,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       selection: view.selection,
       recent: next.visits.map((visit) => visit.itemId),
       running: next.live,
+      held: deps.held?.(),
     });
     return sameSet(chosen, next.live) ? next.live : chosen;
   }
@@ -221,6 +225,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
     set(patch);
     firstLook();
+    // The field of a note that is gone is gone too, so nothing else would keep the words being written in it.
+    if (next.status === "live" && next.unsent === 0) for (const itemId of [...state.notes.keys()]) if (itemOf(itemId) === undefined) keepNote(itemId);
     const ids = held.map((item) => item.itemId).sort().join(" ");
     if (next.status === "live" && next.unsent === 0 && next.scene !== null && ids !== describedIds) void describe();
   }
@@ -306,6 +312,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     looked = true;
     const untouched = view.camera.x === 0 && view.camera.y === 0 && view.zoom === 1 && view.focusItemId === null;
     if (untouched && (scene()?.items.length ?? 0) > 0) look(cameraOnAll(), { glide: false });
+    else set({});
   }
 
   function reveal(itemId: string): void {
@@ -676,7 +683,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const title = named(first);
     for (const item of items) if (!edit({ type: "item.remove", itemId: item.itemId }).ok) return false;
     dropNotes([...gone]);
-    canUndo({ kind: "edit", run: () => restore(written, titles) });
+    // One a newer edit from another screen kept is still there, and putting it back would make a second.
+    canUndo({ kind: "edit", run: () => restore(written.filter((item) => itemOf(item.itemId) === undefined), titles) });
     const last = Math.max(...items.map((item) => before.indexOf(item.itemId)));
     const next = before.slice(last + 1).find((id) => !gone.has(id)) ?? before.slice(0, last).reverse().find((id) => !gone.has(id));
     if (next === undefined) set({ cursor: undefined });
@@ -826,19 +834,28 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const baseRevision = state.notes.get(itemId)?.baseRevision ?? scene()?.revision;
     if (baseRevision === undefined) return;
     // A pasted control character would have the whole note refused; line breaks and tabs are words here.
-    const words = text.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n\t]/gu, "").slice(0, WORKSPACE_LIMITS.noteMaxChars);
-    const notes = new Map(state.notes).set(itemId, { text: words, baseRevision });
+    const words = text.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n\t]/gu, "");
+    const notes = new Map(state.notes).set(itemId, { text: words.slice(0, WORKSPACE_LIMITS.noteMaxChars), baseRevision });
     writeNotes(tab, KEY.notes, notes);
     set({ notes });
+    // Said while there is still something to do about it: the rest is only where it was copied from.
+    const full = t("canvas.said.noteFull");
+    if (words.length > WORKSPACE_LIMITS.noteMaxChars && state.said?.text !== full) say("canvas.said.noteFull");
   }
 
   /** The words as they are now become the note's. Based on the scene they were started from, so a newer edit is met, not lost. */
   function keepNote(itemId: string): void {
     const draft = state.notes.get(itemId);
+    if (draft === undefined || scene() === null) return;
     const item = itemOf(itemId);
-    if (draft === undefined || item === undefined) return;
-    const before = item.note;
     const note = draft.text.trim() === "" ? null : draft.text;
+    if (item === undefined) {
+      // Removed on another screen meanwhile. The node keeps the words beside the removal, for the person to look at.
+      // SAFETY: the id came from an item of this scene; the edit is checked against the contract as it leaves.
+      if (note === null || edit({ type: "note.edit", itemId: itemId as SceneItemId, note }, { baseRevision: draft.baseRevision }).ok) dropNotes([itemId]);
+      return;
+    }
+    const before = item.note;
     if (note !== before) {
       if (!edit({ type: "note.edit", itemId: item.itemId, note }, { baseRevision: draft.baseRevision }).ok) return;
       canUndo({ kind: "edit", run: () => itemOf(nowId(itemId))?.note === note && edit({ type: "note.edit", itemId: nowId(item.itemId), note: before }).ok });

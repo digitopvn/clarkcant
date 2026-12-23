@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  type CapabilityRef, conversationIdSchema, type IntentOrigin, nodeIdSchema, principalIdSchema, taskIdSchema, websiteReviewIntent,
+  conversationIdSchema, type IntentOrigin, nodeIdSchema, principalIdSchema, taskIdSchema, websiteReviewIntent,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
@@ -10,12 +10,12 @@ import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { getTask, listProjects, messageById } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
 import { personTextOf } from "./browser-task-tool.ts";
 import { lookupPublicWebsite, resolveProjectHomepage } from "./project-website.ts";
 import type { ReadmeImagesToolDeps } from "./readme-images-tool.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
-export const WEBSITE_CAPTURE_CAPABILITY = "browser.public-homepage@1" as CapabilityRef;
 export type CaptureRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["websiteCapture"]>;
 
 /** Neither an attached document nor a remote participant can request a local review action. */

@@ -33,7 +33,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf. So is
  * removing a copy an agent worked in, which can hold the only version of its work.
  * Settling an edit that met another on a workspace scene is the person's too: it lets go of words somebody wrote, and
- * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting.
+ * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting; the commands
+ * route refuses it any edit that would let one go.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
  * code could hand the node to anyone. Inviting another machine to pair, using its code and writing it down are the
  * person's like confirming it is, and so is starting a task that may run on another of their machines and take files

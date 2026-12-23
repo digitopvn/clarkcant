@@ -17,7 +17,7 @@ import { createOpenHomepageTool } from "../src/open-homepage-tool.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { decideApprovalForNode } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { VoiceWebsiteRequest } from "../src/voice-website-request.ts";
+import { VoiceWebsiteRequest, websiteDestination } from "../src/voice-website-request.ts";
 
 const conversationId = conversationIdSchema.parse("conv_homepage");
 let dir: string;
@@ -90,6 +90,18 @@ describe("a named homepage in the person's default browser", () => {
     expect(homepageProposal(scope, "start_browser_task", { urls: ["https://www.google.com/"] })).toBe(false);
     expect(homepageProposal(scope, "ask_user", {})).toBe(false);
     expect(homepageProposal({ ...scope, issued: true }, "open_homepage", { address: scope.address })).toBe(false);
+  });
+
+  it("knows a site on that list by its own address too, and still guesses nothing beside it", () => {
+    for (const [said, address] of [
+      ["Open github.com", "https://github.com/"], ["mở google.com", "https://www.google.com/"], ["Mở trang web www.youtube.com", "https://www.youtube.com/"],
+    ] as const) expect(homepageLaunch(websiteDestination(said))?.address, said).toBe(address);
+    for (const said of ["Open google.net", "open www.google.com.uk", "open google.com.evil.example", "open github.io"]) {
+      expect(homepageLaunch(websiteDestination(said)), said).toBeUndefined();
+    }
+    const scope = homepageLaunch("github.com")!;
+    expect(homepageProposal(scope, "open_homepage", { address: scope.address })).toBe(true);
+    expect(homepageProposal(scope, "open_homepage", { address: "https://gitlab.com/" })).toBe(false);
   });
 
   /** The browser of this computer, recording what it was handed. */

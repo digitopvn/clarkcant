@@ -131,6 +131,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
   /** Read a correction against the preceding host reply before a private path can enter the transcript. */
   resolveProjectCorrection?: (input: UserMessageInput, locale: AppIntentLocale) =>
     { text: string; messageId?: string; userText?: string } | undefined;
+  /** Told of every stored user message before anything answers it. It must not throw. */
+  onUserMessage?: (message: MessageRecord) => void;
   /** Resolve local project requests before any general-purpose runner can claim the message. */
   resolveLocalProject?: (input: UserMessageInput, message: MessageRecord, locale: AppIntentLocale) =>
     { text: string; messageId?: string; timer?: NonNullable<ModelTurnInput["projectTimer"]>; scopedModel?: true } | undefined;
@@ -817,6 +819,7 @@ export async function handleUserMessage(
       ...(input.inReplyToMessageId === undefined ? {} : { inReplyToMessageId: input.inReplyToMessageId }),
     },
   );
+  deps.onUserMessage?.(userMessage);
   input.onAccepted?.(userMessage);
   // A clarification narrows the target. Its words never select a composer, timer or task runner.
   if (input.projectLookupOnly) {

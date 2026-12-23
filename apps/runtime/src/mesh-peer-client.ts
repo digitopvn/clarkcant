@@ -37,7 +37,8 @@ export type PeerAnswer<T> =
   | { ok: true; answer: T }
   /**
    * `UNREACHABLE`: nothing answered, or it answered that it is in trouble. `PROTOCOL_INCOMPATIBLE`: it answered, and
-   * not in a way this build reads. `NODE_UNKNOWN`: this node is not paired with it.
+   * not in a way this build reads. `NODE_UNKNOWN`: this node is not paired with it, or its owner has not confirmed the
+   * pairing or ended it.
    */
   | { ok: false; code: "NODE_UNKNOWN" | "UNREACHABLE" | "PROTOCOL_INCOMPATIBLE"; message: string };
 
@@ -70,6 +71,10 @@ async function ask<T>(
     return { ok: false, code: "UNREACHABLE", message: `it did not answer (${detail})` };
   }
   const text = await readAnswer(response, deadline);
+  // A build that takes these questions turns away only a node it is not paired with; an older one knows none of them.
+  if (response.status === 401 && peer.features?.includes("routing") === true) {
+    return { ok: false, code: "NODE_UNKNOWN", message: "it is not paired with this node" };
+  }
   if (!response.ok) {
     // An error of its own may pass; anything else says it does not know the question, or this node.
     return { ok: false, code: response.status >= 500 ? "UNREACHABLE" : "PROTOCOL_INCOMPATIBLE", message: `it answered ${String(response.status)}` };

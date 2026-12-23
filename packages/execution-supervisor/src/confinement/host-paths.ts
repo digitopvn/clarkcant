@@ -208,6 +208,8 @@ export interface HostPathsInput {
   platform?: NodeJS.Platform;
   /** The checkouts being worked in, asked which pnpm store they are linked from. */
   projects?: readonly string[];
+  /** The checkouts' Git data is only read, so nothing in there signs or pushes with a key of the person's. */
+  gitOnlyReads?: boolean;
   /**
    * Every folder known to hold somebody's work, this process's own included. A program found in one is part of that
    * work and not a tool of the machine, and a link in one is not followed: a command could have put it there to reach

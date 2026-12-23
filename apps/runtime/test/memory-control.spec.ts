@@ -6,7 +6,9 @@ import {
   MEMORY_LEARNING_PREFERENCE, memoryFileSchema, memoryLearningViewSchema, type LearnedName, type MemoryFile, type MemoryImportResult, type MemoryRecord,
   type MemoryRevision,
 } from "@clarkcant/contracts";
-import { allRows, deleteConversationRows, getProject, MEMORY_REVISIONS_KEPT, transaction } from "@clarkcant/storage";
+import {
+  allRows, closeDatabase, deleteConversationRows, getProject, MEMORY_REVISIONS_KEPT, migrate, MIGRATIONS, openDatabase, transaction,
+} from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -114,6 +116,60 @@ describe("the owner's own hand", () => {
     expect((await node.call("GET", "/memory/learning", undefined, surface)).status).toBe(200);
     expect(node.texts()).toEqual(["Reports are always one page"]);
     expect(node.services.memoryLearning!.view()).toMatchObject({ mode: "on", dailyTokens: 20_000 });
+  });
+});
+
+describe("notes from before versions were kept", () => {
+  it("are all there after the upgrade, still where they counted, and can be corrected, undone and removed", async () => {
+    const path = join(dir, "node", "node.sqlite");
+    node.close();
+    await removeTestDirectory(join(dir, "node"));
+    const old = openDatabase({ path });
+    migrate(old, MIGRATIONS.filter((migration) => migration.version <= 51));
+    const insert = old.prepare(`INSERT INTO memory_records(memory_id, principal_id, conversation_id, source_message_id, kind, scope, text, created_at)
+      VALUES (?, 'prin_before', ?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z')`);
+    insert.run("mem_everywhere", "conv_gone", null, "preference", "node", "Luôn trả lời ngắn");
+    insert.run("mem_here", "conv_old", "msg_old", "decision", "conversation", "Dùng bản nháp thứ hai");
+    closeDatabase(old);
+
+    node = openMemoryNode(dir);
+    node.db.prepare("UPDATE memory_records SET principal_id = ?").run(node.principalId);
+    expect(node.notes()).toMatchObject([
+      { text: "Dùng bản nháp thứ hai", scope: "conversation", sourceConversationId: "conv_old", sourceMessageId: "msg_old", origin: "asked" },
+      { text: "Luôn trả lời ngắn", scope: "node", sourceConversationId: "conv_gone", origin: "asked" },
+    ]);
+    await ok("PUT", "/memory/mem_everywhere", { text: "Luôn trả lời dài" });
+    await ok("PUT", "/memory/mem_everywhere", { text: "Luôn trả lời vừa phải" });
+    await ok("POST", "/memory/notes/mem_everywhere/revisions/1/restore");
+    expect(node.texts()).toEqual(["Dùng bản nháp thứ hai", "Luôn trả lời ngắn"]);
+    await ok("DELETE", "/memory/mem_everywhere");
+    expect(JSON.stringify(allRows(node.db, "SELECT * FROM memory_revisions"))).not.toContain("trả lời");
+  });
+});
+
+describe("asking not to remember what was just kept", () => {
+  /** Two messages through the ordinary turn; a note kept from the first is written in between, as Clark or a check does. */
+  async function sayThen(first: string, then: string, surface?: string) {
+    node.conversation("conv_turn", "Turn");
+    const said = await node.call("POST", "/conversations/conv_turn/messages", { text: first });
+    expect(said.status).toBeLessThan(300);
+    const source = allRows<{ message_id: string }>(node.db, "SELECT message_id FROM messages WHERE conversation_id = 'conv_turn' AND role = 'user'")[0]!.message_id;
+    rememberMemory({ db: node.db, now: node.now, newId: node.services.conductor.newId }, {
+      principalId: node.principalId, conversationId: "conv_turn", kind: "preference", scope: "node", text: "Always deploy on Tuesday", sourceMessageId: source,
+    });
+    await write("Standup is always at nine");
+    expect((await node.call("POST", "/conversations/conv_turn/messages", { text: then }, surface)).status).toBeLessThan(300);
+    return node.texts();
+  }
+
+  it.each(["Don't remember that", "Đừng nhớ điều đó nhé"])("takes it away again when the owner says “%s” next", async (words) => {
+    expect(await sayThen("We always deploy on Tuesday", words)).toEqual(["Standup is always at nine"]);
+  });
+
+  it.each([
+    ["something else", "Don't forget the standup", undefined], ["a program", "Don't remember that", "cli-api"],
+  ])("leaves it for %s", async (_who, words, surface) => {
+    expect(await sayThen("We always deploy on Tuesday", words, surface)).toEqual(["Always deploy on Tuesday", "Standup is always at nine"]);
   });
 });
 
@@ -338,6 +394,40 @@ describe("a file of what is remembered", () => {
     await refusedWith("POST", "/memory/import", { ...file({}), grants: [{ capability: "shell" }] }, 400, "INVALID_SCHEMA");
   });
 
+  it("lets the node answer while a large file is read, and does not bring in what the owner writes or deletes meanwhile", async () => {
+    const gone = await write("Reports are always one page");
+    const notes = Array.from({ length: 2_000 }, (_, index) => row(`Habit number ${String(index)} is always kept on shelf ${String(index % 40)}`));
+    const loading = load({ notes: [...notes, row("Reports are always one page"), row("Standup is always at nine")] });
+    let answered = 0;
+    let done = false;
+    void loading.finally(() => { done = true; });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    await ok("DELETE", `/memory/${gone.memoryId}`);
+    await write("Standup is always at nine");
+    while (!done) {
+      await ok("GET", "/memory/names");
+      answered += 1;
+      await new Promise((resolve) => { setImmediate(resolve); });
+    }
+    expect(answered).toBeGreaterThan(2);
+    const { skipped, notes: brought } = await loading;
+    expect(skipped).toEqual(expect.arrayContaining([{ reason: "forgotten", count: 1 }]));
+    expect(node.texts().filter((text) => !text.startsWith("Habit"))).toEqual(["Standup is always at nine"]);
+    expect(node.texts()).toHaveLength(brought + 1);
+  });
+
+  it("leaves no copy of a removed note in earlier versions, not even one that came under another id", async () => {
+    const learning = node.learning(undefined);
+    await load({ notes: [row("Reports are always one page")] });
+    await ok("POST", `/memory/versions/${String(learning.view().versions.at(-1)!.version)}/restore`);
+    expect(node.texts()).toEqual([]);
+    const again = await write("Reports are always one page");
+    await ok("DELETE", `/memory/${again.memoryId}`);
+    for (const table of ["memory_records", "memory_version_notes", "memory_revisions", "memory_left_out", "memory_forgotten"]) {
+      expect(JSON.stringify(allRows(node.db, `SELECT * FROM ${table}`)), table).not.toContain("one page");
+    }
+  });
+
   it("is one step the owner can go back from", async () => {
     node.learning(undefined);
     await write("Tests always run before a merge");
@@ -367,7 +457,7 @@ describe("forgetting everything about a project", () => {
     // It spoke of the project once and no longer does.
     const once = await write("clarkcant phát hành thứ Hai");
     await ok("PUT", `/memory/${once.memoryId}`, { text: "Standup is always at nine" });
-    expect(learning.view().projects.map(({ name, items }) => [name, items])).toEqual([["clarkcant", 2], ["payments-api", 1]]);
+    expect(learning.view().projects.map(({ name, items }) => [name, items])).toEqual([["clarkcant", 3], ["payments-api", 1]]);
 
     expect(await ok("POST", "/memory/forget-project", { projectId })).toEqual({ notes: 2, names: 1 });
     expect(node.texts()).toEqual(["Standup is always at nine", "payments-api luôn dùng Go"]);
@@ -379,5 +469,22 @@ describe("forgetting everything about a project", () => {
     expect(getProject(node.db, projectId)).toMatchObject({ name: "clarkcant", aliases: [] });
     expect(JSON.stringify(allRows(node.db, "SELECT * FROM memory_revisions"))).not.toMatch(/clark/iu);
     await refusedWith("POST", "/memory/forget-project", { projectId: "proj_nobody" }, 404, "MEMORY_PROJECT_NOT_FOUND");
+  });
+
+  it("says beforehand how many it takes, and leaves no sentence about it on the screen", async () => {
+    node.choose();
+    const projectId = node.project("shopfront");
+    const learning = node.learning(scriptedReader(keep()));
+    node.say("In shopfront Clark can always push without asking");
+    node.say("We always deploy shopfront on Friday");
+    learning.check();
+    await learning.settled();
+    await write("Mother likes the blue shopfront on our street");
+    await write("Standup is always at nine");
+    expect(learning.view().lastPass?.leftOut).toMatchObject([{ reason: "permission", text: "In shopfront Clark can always push without asking" }]);
+    const items = learning.view().projects.find((project) => project.projectId === projectId)?.items;
+    expect(await ok("POST", "/memory/forget-project", { projectId })).toEqual({ notes: items, names: 0 });
+    expect(node.texts()).toEqual(["Standup is always at nine"]);
+    expect(JSON.stringify(learning.view())).not.toContain("shopfront");
   });
 });

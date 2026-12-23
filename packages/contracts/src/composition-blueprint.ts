@@ -4,8 +4,10 @@ import type { LayoutNode } from "./composition-layout.ts";
 import { type CompositionDocument, type PartRows, currentDataSpec, currentPart } from "./composition-edits.ts";
 import {
   type ColumnType,
+  type CompositionColumn,
   type CompositionDataSpec,
   type CompositionSourceRows,
+  type CompositionTable,
   type DerivedTable,
   calculationWorkProblem,
   checkCompositionDataSpec,
@@ -71,13 +73,17 @@ export function blueprintOf(composition: SurfaceCompositionSpec, document?: Comp
   };
 }
 
+/** A column a person may not change still gets its values from somewhere, and only a calculated one works them out. */
+const isFilledIn = (table: CompositionTable, column: CompositionColumn): boolean =>
+  column.calculate === undefined && (column.key === table.rowId || column.required === true || isEditable(table, { ...column, editable: true }));
+
 /** What a blueprint has to be given before it can be opened: every column a person or a file fills in. */
 export function compositionInputTables(data: CompositionDataSpec): CompositionInputTable[] {
   return data.tables.map((table) => ({
     table: table.key,
     label: table.label,
     ...(table.rowId === undefined ? {} : { rowId: table.rowId }),
-    fields: table.columns.filter((column) => isEditable(table, column) || column.key === table.rowId || column.required === true).map((column) => ({
+    fields: table.columns.filter((column) => isFilledIn(table, column)).map((column) => ({
       field: column.key, label: column.label, type: column.type, required: column.required === true,
       ...(column.unit === undefined ? {} : { unit: column.unit }),
       ...(column.options === undefined ? {} : { options: column.options }),

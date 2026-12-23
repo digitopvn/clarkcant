@@ -244,6 +244,11 @@ người dùng đã thấy (`expectedRevision`) trong cảnh họ thấy nó (`a
 mới hơn vừa tới hoặc cảnh đó không nằm trong lịch sử của node, `409 CONFLICT_ALREADY_RESOLVED` khi người khác đã giải quyết.
 Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `base`; bố cục gần nhất hoàn tác được một lần.
 
+Một chỉnh sửa thông thường cũng có thể kết thúc xung đột: nó thay bản nháp của chính màn hình đó, viết đúng nội dung của
+một bản nháp, hoặc bỏ mục đó đi. Chỉ màn hình của người dùng được làm vậy. Khi một yêu cầu từ [bề mặt máy](#mcp) sẽ bỏ đi
+bất kỳ bản nháp nào đang chờ, kể cả bản nháp do chính nó gửi, cả yêu cầu bị từ chối với `403 PERSON_ONLY` và không phần
+nào được áp dụng.
+
 **Một mục đang hiển thị gì.** `contents` mô tả từng mục từ bản ghi của chính node, không cấp quyền, không khởi chạy và không
 lưu gì. `look` là loại của mục, dùng cho biểu tượng và cho những từ như "tấm ảnh". `name` và `summary` là chữ của chính nó,
 `null` khi không có. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
@@ -912,7 +917,9 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
-cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi node không còn một phần, công cụ thành
+cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi có nhiều `sources` mà chưa có binding, mỗi đầu vào được
+đề xuất nguồn có nhiều cột trùng tên nhất; khi hai nguồn ngang nhau, hoặc không nguồn nào có, `sourceId` là `null` cho đến khi
+người dùng chọn. Tệp xuất ra không kèm tiêu đề cột của dữ liệu khác (`knownAs`). Khi node không còn một phần, công cụ thành
 `needs-replacement`: `versions` nhận `replace` để dùng phần khác thay được, hoặc `leaveOut` để dùng tiếp mà không có nó. Những
 gì công cụ có thể đọc trên node (việc cần làm, lịch, ảnh) đều tắt ở mỗi lần mở cho đến khi `allow` nêu tên, và không bao giờ
 được lưu.
@@ -945,18 +952,24 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
 | POST | `/memory/forget-project` | `{ projectId }`: ghi nhớ về dự án, các bản trước của chúng và các tên đã sửa. **Chỉ con người** |
 
 - **Chỉ lời của chính chủ máy.** Công cụ `remember` chỉ giữ một ghi nhớ khi tin nhắn của chủ máy nói điều đó, và từ
-  chối nếu nó dựa vào kết quả công cụ, trang web, widget, người khác trong kênh, máy khác hoặc câu trả lời của Clark.
+  chối nếu nó dựa vào kết quả công cụ, trang web, widget, người khác trong kênh, máy khác, chương trình dùng API hoặc câu
+  trả lời của Clark. Phần trích dẫn, khối mã và văn bản dán vào trong tin nhắn không phải lời chủ máy; văn bản đi kèm yêu
+  cầu dịch, tóm tắt hoặc trả lời nó cũng vậy. Khi tự học chưa bật, chủ máy còn phải yêu cầu nhớ. "Đừng nhớ điều này" áp
+  dụng cho chính tin nhắn đó, và nếu nói ngay sau một tin nhắn thì cho cả tin trước: ghi nhớ vừa giữ từ đó bị xoá.
 - **Không bao giờ giữ mật khẩu hay khoá.** `remember` cắt bỏ chúng trước khi lưu. Tự học, Cài đặt và tệp nhập bỏ cả câu,
-  và cũng làm vậy với địa chỉ email, số điện thoại hoặc thư mục riêng.
+  và cũng làm vậy với địa chỉ email, số điện thoại hoặc thư mục riêng. Mật khẩu nói bằng lời thường ("mã PIN của tôi là
+  ...") bị `remember` và tự học từ chối; Cài đặt và tệp nhập chỉ nhận ra theo hình dạng.
 - **Tự học tắt cho tới khi chủ máy bật**, bằng tuỳ chọn `memory.learning`,
-  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. Khi đó mỗi lần đọc gửi những câu mới của chủ
-  máy, cùng các ghi nhớ liên quan, tới model chạy nền của node. Model không có công cụ nào và chỉ được chỉ vào một câu.
+  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. Khi đó mỗi lần đọc gửi những câu chưa đọc của
+  chủ máy, kể cả câu nói trước khi bật, cùng các ghi nhớ liên quan, tới model chạy nền của node. Model không có công cụ nào và chỉ được chỉ vào một câu.
   Node đối chiếu từng lựa chọn với các ghi nhớ đúng vào lúc đó, và không bao giờ thay ghi nhớ mà chủ máy đã yêu cầu,
   tự viết hoặc đã sửa.
 - **Lần đọc bị lỗi, bị dừng, hoặc gặp thay đổi của chủ máy trong lúc đọc thì không đổi gì cả.** Nếu chưa đọc được, `now`
   nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
 - **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều
-  không mang nó trở lại. Chủ máy viết lại thì được.
+  không mang nó trở lại. Chủ máy viết lại thì được. Hội thoại vẫn giữ tin nhắn gốc cho tới khi bị xoá, và bản sao lưu
+  tạo trước đó vẫn còn ghi nhớ này. Bản ghi riêng của model về những lượt nó đã trả lời khi ghi nhớ còn đó cũng vậy; các
+  lượt sau không được gửi lại ghi nhớ này.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
 

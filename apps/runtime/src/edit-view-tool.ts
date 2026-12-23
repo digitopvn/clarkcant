@@ -136,7 +136,7 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
 function doneText(action: EditViewAction, before: ComposedView): string {
   const { past, future, pending } = before.document;
   const step = action === "undo" ? past[past.length - 1] : action === "redo" ? future[0] : undefined;
-  const steps = step === undefined ? "" : `: ${describeStep(step.summary)}`;
+  const steps = step === undefined ? "" : `: ${describeStep(step)}`;
   switch (action) {
     case "propose": {
       return "Waiting: the view shows this change with every row before and after, and the person applies or drops it. Nothing has moved yet; do not say it is done.";

@@ -7,6 +7,7 @@ import {
   type MemoryKind,
   type MemoryRecord,
   type MemoryScope,
+  type MessageRecord,
 } from "@clarkcant/contracts";
 import {
   clearForgotten,
@@ -26,8 +27,9 @@ import {
 } from "@clarkcant/storage";
 
 import { conversationLabel } from "./composer-suggestions.ts";
+import { isOwnerSpeaking, type EvidenceDeps } from "./memory-evidence.ts";
 import { forgetNotes, ownText } from "./memory-forgetting.ts";
-import { noteDigest, ownSentences, relationOf } from "./memory-words.ts";
+import { asksNotToKeep, givesSecret, noteDigest, ownSentences, relationOf } from "./memory-words.ts";
 
 /**
  * What the node remembers, and what it is willing to put in front of the model.
@@ -71,6 +73,7 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
   // of a pasted key becomes storable once the key is gone.
   const text = redactSecrets(input.text).trim();
   if (text.length === 0) return { refused: "không có gì để ghi nhớ" };
+  if (givesSecret(text)) return { refused: "đó là mật khẩu, mã PIN hoặc khoá; những thứ này không được ghi nhớ" };
   if (text.length > MEMORY_TEXT_MAX_CHARS) {
     return { refused: `một điều ghi nhớ tối đa ${MEMORY_TEXT_MAX_CHARS} ký tự` };
   }
@@ -159,6 +162,26 @@ export function memoryCounts(deps: MemoryDeps, principalId: string): Record<Memo
     "project-fact": all.filter((row) => row.kind === "project-fact").length,
     decision: all.filter((row) => row.kind === "decision").length,
   };
+}
+
+/**
+ * “Do not remember that”, said right after it was kept, takes the note away again. Only a note that rests on this
+ * message or on the owner's one before it, and none they have changed since.
+ */
+export function forgetTakenBack(deps: MemoryDeps & EvidenceDeps, message: MessageRecord): void {
+  const { db, nodeId, principalId } = deps;
+  try {
+    const asked = asksNotToKeep(ownText(message));
+    if (asked === undefined || !isOwnerSpeaking(message, nodeId, principalId)) return;
+    const said = latestMessages(db, message.conversationId, 12).filter((one) => isOwnerSpeaking(one, nodeId, principalId)).map((one) => one.messageId);
+    const meant = said.slice(asked === "before" ? -2 : -1);
+    for (const note of listMemoryRecords(db, { principalId })) {
+      if (note.sourceMessageId !== undefined && note.editedAt === undefined && meant.includes(note.sourceMessageId as never)) deleteMemory(deps, principalId, note.memoryId);
+    }
+  } catch (cause) {
+    // The message stands and still gets its answer. The note is in the settings, where the owner can remove it.
+    process.stderr.write(`memory: a note the owner took back was not removed (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  }
 }
 
 /**

@@ -19,7 +19,8 @@ export interface LiveCandidate {
  *
  * What the person is on comes first (the focused item, then the selected, then the one used last), and after that what
  * takes most of the screen, nearest its middle. One that is running keeps running while it is in view and there is room, so moving the
- * camera a little does not stop and start widgets. In an overview nothing new starts.
+ * camera a little does not stop and start widgets. In an overview nothing new starts, and the one with the keyboard in it
+ * runs on wherever the camera goes.
  */
 export function chooseLive(input: {
   items: readonly LiveCandidate[];
@@ -30,6 +31,8 @@ export function chooseLive(input: {
   /** Used most recently first. */
   recent: readonly string[];
   running: ReadonlySet<string>;
+  /** The keyboard is in this item's widget: something may be half written there, which stopping it would lose. */
+  held?: string | undefined;
   limit?: number;
 }): Set<string> {
   const { camera, area, focusItemId, running, limit = LIVE_LIMIT } = input;
@@ -39,6 +42,7 @@ export function chooseLive(input: {
   const ranked = input.items.flatMap((item) => {
     if (item.itemId === focusItemId) return [{ itemId: item.itemId, rank: 0, area: 0, away: 0 }];
     const wasRunning = running.has(item.itemId);
+    if (wasRunning && item.itemId === input.held) return [{ itemId: item.itemId, rank: 0, area: 0, away: 0 }];
     // Focus is one item on the whole screen: the others keep what they have, and nothing new starts behind it.
     if (focusItemId !== null && !wasRunning) return [];
     if (camera.zoom < (wasRunning ? LIVE_ZOOM.leave : LIVE_ZOOM.enter)) return [];

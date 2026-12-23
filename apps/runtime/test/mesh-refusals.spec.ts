@@ -249,3 +249,34 @@ describe("what a machine that was handed work may do with it", { timeout: 60_000
     expect(tasksOn(third)).toEqual([]);
   });
 });
+
+describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
+  it("stops the work it was handed, and finds nothing allowed when it is paired again", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+
+    // The owner of the machine that runs it is done with the other one.
+    expect((await gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)).status).toBe(200);
+    expect(tasksOn(gpu).map((task) => task.state)).toEqual(["cancel_requested"]);
+
+    // The other one is told that, and not that the machine is off or needs updating.
+    const elsewhere = await conversation(home, "Lần sau");
+    const unpaired = await refusal(home, there(gpu, elsewhere, { goal: "Something else.", node: "máy GPU" }));
+    expect(unpaired).toMatchObject({ code: "NODE_UNKNOWN" });
+    expect(unpaired.message).toContain("Máy GPU chưa được ghép với máy này");
+    const [open] = tasksOn(home);
+    const asked = await home.ask("POST", `/mesh/tasks/${open?.taskId ?? ""}/reconcile`);
+    expect(asked.body).toMatchObject({ answered: false, placement: { state: "running" } });
+    expect(asked.body["text"]).toContain("Máy GPU chưa được ghép với máy này");
+
+    // Paired again later, it may do what it is allowed then, and nobody allowed it anything yet.
+    await pair(home, gpu, { advertise: true });
+    const again = await refusal(home, there(gpu, elsewhere, { goal: "Something else.", node: "máy GPU" }));
+    expect(again.code).toBe("GRANT_REVOKED");
+    expect(gpu.runs()).toBe(1);
+    await allow(gpu, onGpu, home);
+    expect(getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)?.revokedAt).toBeUndefined();
+  });
+});

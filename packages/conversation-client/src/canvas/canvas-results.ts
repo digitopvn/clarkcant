@@ -43,6 +43,9 @@ export function thingKey(thing: CanvasThing | SceneTarget): string {
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
+/** A widget a conversation shows. */
+export const widgetResult = (instanceId: string, conversationId: string): CanvasResult => ({ thing: { kind: "widget", instanceId, conversationId } });
+
 /** The file an artifact card shows, or `undefined` when the card does not say which bytes it is about. */
 export function artifactThing(block: Record<string, unknown>): CanvasResult | undefined {
   const [artifactId, revision, title] = [text(block.artifactId), text(block.digest), text(block.label)];

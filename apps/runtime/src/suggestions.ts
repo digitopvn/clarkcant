@@ -185,7 +185,8 @@ export function buildSuggestions(deps: SuggestionDeps): Suggestion[] {
 
   // (d) Something already written down. Reading the same table the Memory tab reads is the point: an offer that
   // pointed at something the person could not open would be the hidden memory this feature exists to avoid.
-  const newestMemory = listMemoryRecords(deps.db, { principalId: deps.principalId })[0];
+  // Pressing it starts a new conversation, so what counts in one conversation only is not offered.
+  const newestMemory = listMemoryRecords(deps.db, { principalId: deps.principalId }).find((note) => note.scope === "node");
   if (newestMemory !== undefined) {
     offer({
       label: say.memoryLabel(newestMemory.text),

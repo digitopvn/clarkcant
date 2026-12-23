@@ -149,6 +149,8 @@ export const CANVAS_CSS = `
   position: absolute; left: 0; bottom: 100%; width: max-content; transform-origin: 0 100%;
   display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 4px; font-size: var(--cc-text-label); cursor: grab; touch-action: none;
 }
+/* From far away the name is taller than the room above the group. It is read over what stands there, not cut by it. */
+.cc-canvas-group-head[data-far] { z-index: 1000; background: var(--cc-elevated); border-radius: var(--cc-radius-button); }
 .cc-canvas-folded {
   width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: var(--cc-space-sm); overflow: hidden;
   text-align: start; font: inherit; font-size: calc(var(--cc-text-label) * var(--cc-canvas-text, 1)); color: var(--cc-text-muted);
@@ -201,8 +203,8 @@ button.cc-canvas-line { cursor: pointer; }
 .cc-canvas-menu button {
   flex: none; min-height: 34px; padding: 6px 10px; font: inherit; text-align: start; color: var(--cc-text); background: transparent; border: 0; border-radius: var(--cc-radius-button); cursor: pointer;
 }
-.cc-canvas-menu button:is(:hover, :focus-visible) { outline: none; background: color-mix(in srgb, var(--cc-text) 10%, transparent); }
-.cc-canvas-menu button:focus-visible { box-shadow: inset 0 0 0 2px var(--cc-focus); }
+.cc-canvas-menu button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--cc-text) 10%, transparent); }
+.cc-canvas-menu button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: -2px; }
 .cc-canvas-menu button[data-tone="danger"] { color: var(--cc-danger); }
 
 .cc-canvas-finder {

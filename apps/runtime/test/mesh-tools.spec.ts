@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { setPreference } from "@clarkcant/core";
 import { getGrant, getTask, getTaskRoute } from "@clarkcant/storage";
 
 import { identityOf, pair } from "./live-nodes.ts";
@@ -62,6 +63,35 @@ describe("asking Clark to run work on one of the person's machines", { timeout: 
     const both = await useTool(home, onHome, says(home, onHome, "chạy trên GPU"), "run_on_machine", { ...logs(gpu), machine: "gpu" });
     expect(both).toContain("Có nhiều máy khớp với “gpu”: Máy GPU và GPU phòng lab");
     expect(tasksOn(gpu)).toEqual([]);
+  });
+
+  it("does not take a name the person's machines share for the one they said", async () => {
+    const home = await nodes.start("Laptop");
+    const [first, second] = [await nodes.start("gpu-tram-1"), await nodes.start("gpu-tram-2")];
+    for (const other of [first, second]) await pair(home, other, { advertise: true });
+    const onHome = await conversation(home, "Việc");
+    await allow(first, await conversation(first, "Trạm 1"), home);
+
+    const told = await useTool(home, onHome, says(home, onHome, "Tóm tắt log huấn luyện, chạy trên gpu-tram-2 nhé"), "run_on_machine", { ...logs(first), machine: "gpu-tram-1" });
+    expect(told).toContain("The person did not name gpu-tram-1");
+    const unclear = await useTool(home, onHome, says(home, onHome, "Dùng con GPU nào cũng được"), "run_on_machine", { ...logs(first), machine: "gpu-tram-1" });
+    expect(unclear).toContain("Nothing was started");
+    expect(tasksOn(first)).toEqual([]);
+    expect(tasksOn(home)).toEqual([]);
+  });
+
+  it("does not choose another machine by leaving out the one the person named", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await pair(home, await nodes.start("Studio"), { advertise: true });
+    await allow(gpu, onGpu, home);
+    const messageId = says(home, onHome, "Tóm tắt log huấn luyện, chạy trên Studio nhé", "voice");
+
+    // Studio may not take it, and the folder is on the GPU machine: that is for the person to hear, not to work around.
+    expect(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "Studio" })).toContain("Nothing was started. Tell the person this");
+    expect(await useTool(home, onHome, messageId, "run_on_machine", logs(gpu))).toContain("The person named a machine for this: Studio");
+    expect(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy GPU" })).toContain("Nothing was started");
+    expect(tasksOn(gpu)).toEqual([]);
+    expect(tasksOn(home)).toEqual([]);
   });
 });
 
@@ -160,6 +190,31 @@ describe("asking Clark to stop work on another machine", { timeout: 60_000 }, ()
     expect(getTask(home.services.runtime.db, taskId)?.state).toBe("cancelled");
     expect((await home.ask("POST", `/tasks/${taskId}/approvals/${approvalId}/decide`, { decision: "granted", digest })).status).not.toBe(200);
     expect(tasksOn(gpu)).toEqual([]);
+  });
+
+  it("is not the model's way to run the same work a second time", async () => {
+    const { home, gpu, onHome, taskId } = await running();
+    const { identity } = home.services.runtime;
+    // A folder both machines reach, so the second run could start here at once.
+    setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
+    const asksAgain = says(home, onHome, "Sao lâu vậy, chạy lại đi");
+    expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("hãy bảo tôi dừng việc đó trước");
+    await useTool(home, onHome, asksAgain, "where_is_work", { task: taskId, stop: true });
+    expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("Nothing was started");
+    expect(tasksOn(home)).toHaveLength(1);
+
+    // Told that it is stopped and may still be finishing, the person asks once more: that is their word for it.
+    const again = taskIn(await useTool(home, onHome, says(home, onHome, "Ừ, cứ chạy lại trên máy này"), "run_on_machine", { ...logs(gpu), machine: "máy này" }));
+    expect(getTaskRoute(home.services.runtime.db, again)).toMatchObject({ role: "home", nodeId: identityOf(home).nodeId });
+  });
+
+  it("lets the person ask for both in one message", async () => {
+    const { home, gpu, onHome, taskId } = await running();
+    const { identity } = home.services.runtime;
+    setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
+    const messageId = says(home, onHome, "Dừng việc đó rồi chạy lại trên máy này", "voice");
+    await useTool(home, onHome, messageId, "where_is_work", { task: taskId, stop: true });
+    expect(taskIn(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy này" }))).not.toBe("");
   });
 
   it("says that nothing on another machine is running when there is nothing to stop", async () => {

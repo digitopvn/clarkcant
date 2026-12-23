@@ -7,7 +7,7 @@ import { noteStarted, stopTree } from "../process-tree.ts";
 import { workerEnvironment } from "../worker-process.ts";
 import { type AgentHold, type HoldAnswer, type HoldRefusal, neverRan } from "./hold.ts";
 import { jsonLines } from "./json-lines.ts";
-import { stopAgentProcess } from "./stop.ts";
+import { endTraced, stopAgentProcess, traceAgent } from "./stop.ts";
 import type { AgentChannel, AgentLaunch, AgentObserver, AgentOutcome, AgentProbeTools, AgentSession, CodingAgentAdapter } from "./protocol.ts";
 
 /**
@@ -136,7 +136,10 @@ export async function runAgentProcess(input: {
   let endedByHost = false;
   let heard = false;
   let linger: NodeJS.Timeout | undefined;
+  const look = traceAgent(child);
   const channel = channelTo(child, () => {
+    // It is about to go by itself, and with it what says which commands are its own.
+    look();
     linger ??= setTimeout(() => {
       endedByHost = true;
       void stop();
@@ -144,7 +147,7 @@ export async function runAgentProcess(input: {
   });
   const session = adapter.open(launch, channel, input.observer);
   let stopping: Promise<void> | undefined;
-  const stop = (): Promise<void> => (stopping ??= stopAgentProcess(child, session));
+  const stop = (): Promise<void> => (stopping ??= stopAgentProcess(child, session, look));
   const lines = jsonLines((message) => {
     heard = true;
     session.receive(message);
@@ -178,7 +181,7 @@ export async function runAgentProcess(input: {
   session.ended();
   // The agent has gone. Anything it left running would go on writing in a working copy nobody owns, so a stop that is
   // still reaching what the agent started is waited for as well.
-  if (exit.started) await (stopping ?? stopTree(child));
+  if (exit.started) await (stopping ?? endTraced(child, look));
   child.stdout?.destroy();
   await discard();
   const settingsReplaced = hold?.release() ?? [];

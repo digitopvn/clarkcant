@@ -196,13 +196,18 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
   - Mở với dữ liệu khác thì thấy cột nào vào chỗ nào, kèm giá trị ví dụ, trước khi có gì được mở. Cột ở tiền tệ hay đơn vị
     khác, hai cột hợp như nhau, ngày hoặc dấu thập phân đọc được hai cách và ô bắt buộc bị trống đều là câu hỏi; không câu
     nào có sẵn câu trả lời. View được mở là view mới, và không việc gì view đầu đã làm bị lặp lại.
+  - Bảng mà người dùng sửa được thì được giữ cùng các cột, đơn vị, công thức, tổng, thứ tự và phép biến đổi đã lưu đúng như
+    người dùng để lại, và mỗi bảng hỏi dữ liệu riêng. Mở với các dòng khác thì vẫn sửa và hoàn tác được. Khi giữ nguyên tiền
+    tệ của dữ liệu mới thì công thức theo cùng; công thức nào sẽ trộn hai loại tiền thì chờ tỉ giá. Ảnh và vùng cắt ảnh trong
+    bảng không được mang theo.
   - Phiên bản là bất biến: sửa, khôi phục và hoàn tác đều thêm một phiên bản. Biến thể nhớ tên cột, đơn vị và chữ của một
     lần khớp, không kèm dữ liệu, và công cụ gốc giữ nguyên.
   - Công cụ có phần bị gỡ, tắt, thu hồi hoặc đã khác thì nói rõ phần nào, nêu các phần vẫn dùng được, và cho người dùng chọn
     phần tương thích hoặc dùng tiếp mà không có nó. Công cụ ở định dạng mới hơn chỉ hiện bằng chữ.
   - Hợp đồng và các route: [open-interfaces.vi.md](./open-interfaces.vi.md#công-cụ-đã-lưu). Kiểm thử:
     [saved-tools.spec.ts](../apps/runtime/test/saved-tools.spec.ts),
-    [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts), và các hành trình trên trình duyệt
+    [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts),
+    [saved-tool-tables.spec.ts](../apps/runtime/test/saved-tool-tables.spec.ts), và các hành trình trên trình duyệt
     [saved-tools.spec.ts](../apps/web/e2e/saved-tools.spec.ts), với bố cục do model fixture đề xuất.
 - **`canvas.table@1` làm đủ hợp đồng của nó** (vẫn là `@1` với state version 1, vì các prop mới đều không bắt buộc). Cột có thể khai báo nhãn, kiểu (`text`, `number`, `date`, `datetime`, `boolean`), định dạng (số chữ số thập phân, đơn vị, phần trăm) và căn lề. Bảng cũng nhận `pageSize` (5–200, mặc định 25), `rowIdField`, `selection` (`none`, `single` hoặc `multi`), `totals` (`sum`, `avg`, `min`, `max`, `count`) và `searchable`.
   - Một bộ hàm thuần trong `packages/contracts/src/table-view.ts` (`tableView`, `tableSemanticState`, `toCsv`) sắp xếp, tìm, lọc, chia trang và tính tổng các dòng. Trang web và node dùng chung bộ hàm này, nên file xuất ra chứa đúng những dòng người dùng đang xem.

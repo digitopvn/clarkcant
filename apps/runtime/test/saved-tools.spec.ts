@@ -159,6 +159,45 @@ describe("saving a mini-app as a tool", () => {
     expect((await first.call("POST", "/saved-tools", { instanceId, name: "Vé tàu SE7", keepWords: repeated })).status).toBe(409);
   });
 
+  it("lets go of a heading and an amount of the first rows everywhere the tool kept them", async () => {
+    const rows = [{ "Hạng mục": "Vé tàu", "Giá An Phú": 1450000, AnPhu2: 3 }, { "Hạng mục": "Khách sạn", "Giá An Phú": 990000, AnPhu2: 5 }];
+    const instanceId = compose(first, {
+      title: "Chi phí", data: { costs: { rows } }, state: { budget: { type: "number", initial: 1450000 } },
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", props: { title: "Bảng", datasetRef: "costs", columns: [{ key: "Hạng mục", label: "Hạng mục" }, { key: "Giá An Phú", label: "Đơn giá", type: "number" }] } },
+        { kind: "widget", widget: "canvas.bar@1", props: { title: "Cột", datasetRef: "costs", series: ["Giá An Phú"] } },
+        { kind: "widget", widget: "canvas.input@1", props: { label: "Ngân sách", kind: "number", value: 1450000 }, on: [{ event: "input.change", steps: [{ op: "select-field", key: "budget", field: "value" }] }] },
+      ] },
+    });
+    const { body: draft } = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.leftOut).toEqual([{ what: "Ngân sách", reason: "value" }]);
+    // The chart's legend and any file say the heading, so it is shown although the table calls it something else.
+    const heading = draft.words.find((word) => word.text === "Giá An Phú");
+    const plain = draft.words.find((word) => word.text === "AnPhu2");
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", {
+      instanceId, name: "Chi phí", sampleInputs: ["data-1"], words: [{ path: heading?.path, text: "Giá" }, { path: plain?.path, text: "Số đêm" }],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const kept = (await first.call<SavedToolDetail>("GET", `/saved-tools/${saved.body.toolId}`)).body.recipe;
+    expect(kept?.inputs[0]?.fields.map(({ key, label }) => [key, label])).toEqual([["Hạng mục", "Hạng mục"], ["Giá", "Đơn giá"], ["so-dem", "Số đêm"]]);
+    expect(kept?.sample?.inputs[0]?.rows[0]).toEqual({ "Hạng mục": "Vé tàu", Giá: 1450000, "so-dem": 3 });
+    const file = await first.call("GET", `/saved-tools/${saved.body.toolId}/export?withoutSample=1`);
+    expect(JSON.stringify(file.body)).not.toMatch(/An ?Phú|AnPhu|1450000|knownAs/u);
+    const opened = await first.call<SavedToolOpened>("POST", `/saved-tools/${saved.body.toolId}/open`, {
+      conversationId: "conv_first", requestId: "request-0009", sources: [{ sourceId: "file", name: "x.csv", text: "Hạng mục,Giá,Số đêm\nTaxi,1200,2" }], bindings: [{ inputId: "data-1", sourceId: "file" }],
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const view = findCompositionByInstance(first.services.runtime.db, opened.body.instanceId, owner(first) as never);
+    expect(view?.sections[1]?.props.series).toEqual(["Giá"]);
+
+    // Changed later, on the tool itself, it goes from the same places.
+    const words = (await first.call<SavedToolDetail>("GET", `/saved-tools/${saved.body.toolId}`)).body.words;
+    const again = await first.call<SavedToolSummary>("POST", `/saved-tools/${saved.body.toolId}/versions`, { expectedVersion: 1, words: [{ path: words.find((word) => word.text === "Giá")?.path, text: "Chi phí một lần" }] });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const next = (await first.call<SavedToolDetail>("GET", `/saved-tools/${saved.body.toolId}`)).body.recipe;
+    expect([next?.composition.sections[1]?.props.series, Object.keys(next?.sample?.inputs[0]?.rows[0] ?? {})]).toEqual([["Chi phí một lần"], ["Hạng mục", "Chi phí một lần", "so-dem"]]);
+  });
+
   it("stores a sample only for the data the person picked, and opens it under a title that says so", async () => {
     const instanceId = compose(first, surveyMiniApp);
     const draft = (await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId })).body;
@@ -280,6 +319,22 @@ describe("the same tool in a second project on another device", () => {
     const next = (await second.call<SavedToolPreview>("POST", `/saved-tools/${variant.body.toolId}/preview`, { sources: [{ ...source, text: SECOND_PROJECT_CSV.replaceAll("Porto", "Faro") }] })).body;
     expect(next.inputs.map((input) => input.fields[0]?.column)).toEqual(["Site name", "Expense item"]);
     expect(next.ready).toBe(true);
+  });
+
+  it("stops at money under a tool whose own unit is a word it does not know", async () => {
+    const instanceId = compose(first, {
+      title: "Chi phí", data: { spend: { rows: [{ week: "T1", cost: 12.5 }, { week: "T2", cost: 9 }] } },
+      layout: { kind: "widget", widget: "canvas.bar@1", props: { datasetRef: "spend", title: "Chi phí theo tuần", series: ["cost"], unit: "triệu đồng" } },
+    });
+    const { body } = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Chi phí" });
+    const ask = async (heading: string, extra: Partial<SavedToolBinding["fields"] & object> = {}) => (await first.call<SavedToolPreview>("POST", `/saved-tools/${body.toolId}/preview`, {
+      sources: [{ sourceId: "file", name: "x.csv", text: `week,${heading}\nW1,1200\nW2,900` }], bindings: [{ inputId: "data-1", sourceId: "file", fields: extra }],
+    })).body;
+    const issues = (preview: SavedToolPreview) => preview.inputs[0]?.fields.flatMap((field) => field.issues.map((issue) => [field.key, issue.code, issue.detail.expected, issue.detail.found]));
+    expect(issues(await ask("cost (USD)"))).toEqual([["cost", "unit-conflict", "triệu đồng", "USD"]]);
+    expect(issues(await ask("cost"))).toEqual([["cost", "unit-unknown", "triệu đồng", undefined]]);
+    const said = await ask("cost", { cost: { column: "cost", unit: { kind: "measure", symbol: "triệu đồng" } } });
+    expect([issues(said), said.ready]).toEqual([[], true]);
   });
 
   it("converts only with a rate the person gave", async () => {

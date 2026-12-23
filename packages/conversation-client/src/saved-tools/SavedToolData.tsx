@@ -16,6 +16,7 @@ import {
   choiceFor,
   withField,
   withInput,
+  withShownTable,
   withoutLostColumns,
 } from "./tool-data-request.ts";
 import { FileButton, ToolButton } from "./ToolButton.tsx";
@@ -238,7 +239,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                             field={field}
                             own={choiceFor(choices, input.inputId).fields[field.key]}
                             columns={source.columns}
-                            onChange={(choice) => change(withField(choices, input.inputId, field.key, choice))}
+                            onChange={(choice) => change(withField(withShownTable(choices, input), input.inputId, field.key, choice))}
                           />
                         ))}
                       </tbody>
@@ -246,7 +247,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                   )}
                   {input.blankRows > 0 && (
                     <label className="cc-field-check">
-                      <input type="checkbox" checked={choiceFor(choices, input.inputId).skipBlank} onChange={(event) => change(withInput(choices, input.inputId, { skipBlank: event.target.checked }))} />
+                      <input type="checkbox" checked={choiceFor(choices, input.inputId).skipBlank} onChange={(event) => change(withInput(withShownTable(choices, input), input.inputId, { skipBlank: event.target.checked }))} />
                       {fillMessage(t("savedTools.fix.skipBlank"), { count: input.blankRows, label: input.label })}
                     </label>
                   )}

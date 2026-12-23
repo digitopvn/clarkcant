@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
 import { prepareEffect } from "@clarkcant/core";
-import { allRows, getTask, upsertEffect } from "@clarkcant/storage";
+import { allRows, getTask, getTaskRoute, putTaskRoute, upsertEffect } from "@clarkcant/storage";
 
 import { reportTaskEffects } from "../src/delegation.ts";
 import { resumeHandOvers } from "../src/mesh-tasks.ts";
@@ -27,9 +27,9 @@ afterEach(async () => {
 const now = (): Instant => new Date().toISOString() as Instant;
 
 /** The machine's worker asks its paid provider for the render, once, and has not heard back. */
-function submitPaidRender(gpu: MeshNode, taskId: string): () => void {
+function submitPaidRender(gpu: MeshNode, taskId: string, clock: () => Instant = now): () => void {
   const { db, identity } = gpu.services.runtime;
-  const deps = { db, identity, now, newId: gpu.services.conductor.newId };
+  const deps = { db, identity, now: clock, newId: gpu.services.conductor.newId };
   const effect = prepareEffect(deps as never, {
     taskId, executorNodeId: identity.nodeId, category: "financial", capabilityRef: "video.render@1",
     intent: "Render the scene", operationDigest: "d".repeat(64), externalSupportsDedup: false,
@@ -124,5 +124,59 @@ describe("paid work on private footage whose machine goes away", { timeout: 60_0
     expect(paidRequests(gpu)).toBe(1);
     expect(tasksOn(gpu)).toHaveLength(1);
     expect(getTask(back.services.runtime.db, taskId)?.taskId).toBe(taskId);
+  });
+
+  it("hears that a request went out from a machine whose clock runs behind", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    const work = { conversationId: onHome, goal: "Render the scene.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }] };
+    const taskId = String((await home.ask("POST", "/mesh/tasks", work)).body["taskId"]);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+    // The person asked how it goes just before the request went out.
+    expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({ answered: true });
+    submitPaidRender(gpu, taskId, () => new Date(Date.now() - 10 * 60_000).toISOString() as Instant);
+    await waitUntil(() => getTaskRoute(home.services.runtime.db, taskId)?.lastKnown?.effects?.submitted === 1, "this machine to hear that the request went out", 5_000);
+
+    // So stopping it is not offered as a way to pay for it again.
+    expect((await home.ask("POST", `/tasks/${taskId}/cancel`)).status).toBe(200);
+    const again = await home.ask("POST", "/mesh/tasks", work);
+    expect(again).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    expect(String(again.body["message"])).not.toContain("yêu cầu lại");
+  });
+
+  it("starts once when the same work was asked for twice and both questions were answered yes", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { cost: "metered", hang: true } });
+    await allow(gpu, onGpu, home);
+    const work = { conversationId: onHome, goal: "Render the scene.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }] };
+    const [first, second] = [await home.ask("POST", "/mesh/tasks", work), await home.ask("POST", "/mesh/tasks", work)].map((placed) => String(placed.body["taskId"])) as [string, string];
+    expect((await answer(home, first, "granted")).status).toBe(200);
+    await waitUntil(() => gpu.runs() === 1, "the first to run there");
+    // That machine stopped halfway and came back: it is free, and nobody knows what became of the first.
+    gpu.services.runtime.db.prepare("UPDATE leases SET released_at = ? WHERE released_at IS NULL").run(now());
+    const dispatch = gpu.services.taskDispatch;
+    if (dispatch === undefined) throw new Error("no dispatcher");
+    gpu.services.taskDispatch = { ...dispatch, hasFreeWorker: () => true };
+    expect((await answer(home, second, "granted")).body).toMatchObject({ redispatched: false });
+
+    expect(getTask(home.services.runtime.db, second)?.state).toBe("failed");
+    const told = said(home, onHome).at(-1) ?? "";
+    expect(told).toContain("đã được giao cho Máy GPU");
+    expect(told).not.toContain("Chưa giao cho máy nào");
+    expect(getTaskRoute(home.services.runtime.db, second)?.grantId).toBeUndefined();
+    expect(tasksOn(gpu).map((task) => task.taskId)).toEqual([first]);
+  });
+
+  it("remembers work that may still be out however much was asked for since", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    const work = { conversationId: onHome, goal: "Render the scene.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }] };
+    const taskId = String((await home.ask("POST", "/mesh/tasks", work)).body["taskId"]);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+    const { db, identity } = home.services.runtime;
+    const route = getTaskRoute(db, taskId);
+    if (route?.role !== "home") throw new Error("no route");
+    for (let later = 0; later < 250; later += 1) putTaskRoute(db, { taskId: `task_later_${String(later)}`, role: "home", nodeId: identity.nodeId, document: route.document, at: now() });
+
+    expect(await home.ask("POST", "/mesh/tasks", work)).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
   });
 });
