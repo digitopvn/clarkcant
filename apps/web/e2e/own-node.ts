@@ -24,6 +24,8 @@ export interface OwnNode {
   localToken: string;
   /** Let this much time pass on the node's clock. */
   advance: (ms: number) => Promise<void>;
+  /** Kill the process and start it again on the same data and the same address. */
+  restart: () => Promise<void>;
   stop: () => Promise<void>;
 }
 
@@ -63,29 +65,38 @@ export async function startOwnNode(label: string): Promise<OwnNode> {
   writeFileSync(clock, "0");
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
-  const child: ChildProcess = spawn(
-    process.execPath,
-    ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label],
-    { cwd: ROOT, env: serverEnvironment({ CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
-  );
   let output = "";
-  child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
-  child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
-  const exited = new Promise<void>((resolve) => child.on("close", () => resolve()));
-  const stop = async (): Promise<void> => {
+  let child: ChildProcess;
+  let exited: Promise<void>;
+  const kill = async (): Promise<void> => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await exited;
+  };
+  const stop = async (): Promise<void> => {
+    await kill();
     await removeTestDirectory(directory);
   };
+  const start = async (): Promise<void> => {
+    const seen = output.length;
+    child = spawn(
+      process.execPath,
+      ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label],
+      { cwd: ROOT, env: serverEnvironment({ CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+    exited = new Promise<void>((resolve) => child.on("close", () => resolve()));
 
-  const deadline = Date.now() + 30_000;
-  while (!output.includes("listening on")) {
-    if (Date.now() > deadline || child.exitCode !== null) {
-      await stop();
-      throw new Error(`the node did not start:\n${output}`);
+    const deadline = Date.now() + 30_000;
+    while (!output.slice(seen).includes("listening on")) {
+      if (Date.now() > deadline || child.exitCode !== null) {
+        await stop();
+        throw new Error(`the node did not start:\n${output}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  };
+  await start();
 
   const { localToken } = JSON.parse(readFileSync(join(dataDir, "identity.json"), "utf8")) as { localToken: string };
   const cli = (...args: string[]): Promise<unknown> =>
@@ -104,5 +115,9 @@ export async function startOwnNode(label: string): Promise<OwnNode> {
     // Longer than the clock takes to be looked at.
     await new Promise((resolve) => setTimeout(resolve, 200));
   };
-  return { origin, dataDir, output: () => output, cli, localToken, advance, stop };
+  const restart = async (): Promise<void> => {
+    await kill();
+    await start();
+  };
+  return { origin, dataDir, output: () => output, cli, localToken, advance, restart, stop };
 }

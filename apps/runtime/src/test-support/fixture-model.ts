@@ -83,6 +83,7 @@ import { createRequestSecretTool, type RequestSecretDeps } from "../request-secr
 import { commandDigest } from "../run-command.ts";
 import { captureBrowserFrame, previewPageUrl } from "./browser-frame.ts";
 import { type NodeServices } from "../services.ts";
+import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
@@ -3448,13 +3449,17 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                         }
                       : which.startsWith("bản đồ") ? survey
                       : { kind: "grid", children: [leaf("canvas.metrics@1"), leaf("canvas.sparkle@1")] };
+      const { data: suppliedData, ...suppliedProps } = suppliedLayout === undefined ? {} : JSON.parse(suppliedLayout) as Record<string, unknown>;
+      const stated = readStatedData(suppliedData);
       try {
+        if (!stated.ok) throw new Error(stated.problem);
         const block = await view.build({
+          ...(stated.datasets.length > 0 ? { statedDatasets: stated.datasets } : {}),
           ...(which === "bản đồ ảnh" ? { statedDatasets: [{
             name: "expenses", columns: ["item", "cost", "place"],
             rows: expenses.map(({ title, subtitle, meta }) => ({ item: title, cost: subtitle, place: meta })),
           }] } : {}),
-          props: suppliedLayout !== undefined ? JSON.parse(suppliedLayout) as Record<string, unknown> : {
+          props: suppliedLayout !== undefined ? suppliedProps : {
             layout,
             title:
               which === "đầy đủ"
