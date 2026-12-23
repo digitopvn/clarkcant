@@ -111,6 +111,19 @@ export function listSavedTools(db: Database, ownerPrincipalId: string): SavedToo
   ).map(toolOf);
 }
 
+/** What each of a person's tools is called now, without reading what is in them. */
+export function listSavedToolNames(db: Database, ownerPrincipalId: string): { toolId: string; name: string }[] {
+  return allRows<{ tool_id: string; name: string }>(
+    db,
+    `SELECT tool.tool_id, version.name
+       FROM saved_tools AS tool
+       JOIN saved_tool_versions AS version ON version.tool_id = tool.tool_id AND version.version = tool.current_version
+      WHERE tool.owner_principal_id = ? AND tool.deleted_at IS NULL
+      ORDER BY tool.updated_at DESC, tool.tool_id DESC`,
+    ownerPrincipalId,
+  ).map((row) => ({ toolId: row.tool_id, name: row.name }));
+}
+
 export function getSavedTool(
   db: Database,
   toolId: string,

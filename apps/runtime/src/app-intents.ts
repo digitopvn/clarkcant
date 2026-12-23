@@ -78,6 +78,7 @@ import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { decideConversationDeletion, deletionRefusal } from "./application/conversation-delete.ts";
+import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -274,6 +275,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.inboxTarget === undefined ? {} : { inboxTarget: request.inboxTarget }),
     ...(request.themeRef === undefined ? {} : { themeRef: request.themeRef }),
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
+    ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -313,7 +315,8 @@ export function decideAppIntent(
   // sentence or click that asks for the same thing, whether it arrived as a message or while a reply was still being
   // written: one reading, one decision, one audit record. Any other command is a message, not an app intent.
   const slash = input.intent === undefined && input.request.text !== undefined ? parseSlashCommand(input.request.text) : undefined;
-  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale);
+  const savedToolTargets = () => savedToolTargetsOf(deps.db, input.principalId);
+  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets });
   if (slash !== undefined && slashIntent === undefined) return { kind: "none" };
   if (slashIntent?.kind === "refused") return { kind: "refused", say: slashIntent.say };
   const named = slashIntent?.intent ?? input.intent;
@@ -327,6 +330,7 @@ export function decideAppIntent(
       const read = themes();
       return read === undefined ? [] : themeTargets(read);
     },
+    savedToolTargets,
     locale,
   });
 
@@ -336,7 +340,9 @@ export function decideAppIntent(
 
   const themed = checkedTheme(resolution, themes, locale);
   if (themed.kind === "refused") return themed;
-  const effectAnswer = answerAboutEffect(deps, input, themed, locale);
+  const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);
+  if (tooled.kind === "refused") return tooled;
+  const effectAnswer = answerAboutEffect(deps, input, tooled, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);
   if (answered.kind === "refused") return answered;

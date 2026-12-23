@@ -25,6 +25,7 @@ import { MESSAGES_INTENTS_EN, MESSAGES_INTENTS_VI } from "./messages-intents.ts"
 import { MESSAGES_PHOTO_SERVICE_EN, MESSAGES_PHOTO_SERVICE_VI } from "./messages-photo-service.ts";
 import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-providers.ts";
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
+import { MESSAGES_SAVED_TOOLS_EN, MESSAGES_SAVED_TOOLS_VI } from "./messages-saved-tools.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
@@ -42,6 +43,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_PHOTO_SERVICE_VI,
   ...MESSAGES_PROVIDERS_VI,
   ...MESSAGES_MODEL_PICKER_VI,
+  ...MESSAGES_SAVED_TOOLS_VI,
   ...MESSAGES_SETTINGS_VI,
   ...MESSAGES_SHELL_VI,
   ...MESSAGES_TIMELINE_VI,
@@ -95,6 +97,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_PHOTO_SERVICE_EN,
   ...MESSAGES_PROVIDERS_EN,
   ...MESSAGES_MODEL_PICKER_EN,
+  ...MESSAGES_SAVED_TOOLS_EN,
   ...MESSAGES_SETTINGS_EN,
   ...MESSAGES_SHELL_EN,
   ...MESSAGES_TIMELINE_EN,

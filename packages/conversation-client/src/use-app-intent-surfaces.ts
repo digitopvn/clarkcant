@@ -22,7 +22,7 @@ import {
   type OrbProfileName,
   type SettingsTab,
 } from "@clarkcant/contracts";
-import { CLOSED_LIBRARY, applyLibraryAction, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
+import { CLOSED_LIBRARY, applyLibraryAction, type SavedToolsView, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { nodeViewRefusalText } from "./node-view-refusal.ts";
 
@@ -69,6 +69,8 @@ export interface AppIntentSurfacesState {
   widgetLibrary: WidgetLibraryState;
   setWidgetLibrary: React.Dispatch<React.SetStateAction<WidgetLibraryState>>;
   openWidgetLibrary: (mode: "browse" | "develop") => void;
+  /** Opens the library on the person's saved tools, or on the form that saves a composed widget as one. */
+  openSavedTools: (view: SavedToolsView) => void;
   /** Whether the inbox is open over the conversation. */
   inboxOpen: boolean;
   setInboxOpen: (open: boolean) => void;
@@ -175,6 +177,8 @@ export interface AppIntentSurfacesDeps {
   setTheme?: (themeRef: string, themeName: string | undefined) => Promise<string>;
   setColorScheme?: (scheme: ColorScheme) => void;
   resetAppearance?: () => Promise<void>;
+  /** The newest composed widget in the conversation, which "save this as a tool" is about. */
+  latestComposed?: () => string | undefined;
 }
 
 /**
@@ -209,6 +213,7 @@ export function useAppIntentSurfaces({
   setTheme,
   setColorScheme,
   resetAppearance,
+  latestComposed,
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
@@ -318,6 +323,14 @@ export function useAppIntentSurfaces({
     setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }));
   }, [cancelPendingSettings]);
 
+  const openSavedTools = useCallback((tools: SavedToolsView): void => {
+    cancelPendingSettings();
+    setInboxOpen(false);
+    // Said while Settings is open, it leaves that dialog rather than opening a second one over it.
+    setUiCheckOpen(false);
+    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode: "browse", tools }));
+  }, [cancelPendingSettings]);
+
   /**
    * Everything an intent can reach.
    *
@@ -418,6 +431,14 @@ export function useAppIntentSurfaces({
         }
       },
       openWidgetLibrary,
+      openSavedTools: (toolId?: string) => openSavedTools(toolId === undefined ? { view: "list" } : { view: "tool", toolId }),
+      ...(latestComposed === undefined ? {} : {
+        saveAsTool: () => {
+          const instanceId = latestComposed();
+          if (instanceId === undefined) throw new Error(t("savedTools.intent.nothingToSave"));
+          openSavedTools({ view: "save", instanceId });
+        },
+      }),
       ...(openVoice === undefined ? {} : { openVoice }),
       ...(stopTurn === undefined ? {} : { stopTurn }),
       ...(askAboutLatestNotice === undefined ? {} : { askAboutLatestNotice }),
@@ -462,6 +483,8 @@ export function useAppIntentSurfaces({
   }, [
     cancelPendingSettings,
     openWidgetLibrary,
+    openSavedTools,
+    latestComposed,
     openSettings,
     requestMode,
     attachmentInput,
@@ -648,6 +671,7 @@ export function useAppIntentSurfaces({
     widgetLibrary,
     setWidgetLibrary,
     openWidgetLibrary,
+    openSavedTools,
     inboxOpen,
     setInboxOpen,
     inboxTarget,

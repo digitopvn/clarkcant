@@ -6,6 +6,7 @@ import {
   CLOSED_LIBRARY,
   applyLibraryAction,
   familyFacets,
+  hasStepBack,
   selectedEntry,
   visibleEntries,
   type WidgetLibraryState,
@@ -104,5 +105,25 @@ describe("widget library state", () => {
 
   it("never offers the composition container", () => {
     expect(ids(opened())).not.toContain("canvas.overview@1");
+  });
+});
+
+describe("saved tools in the library", () => {
+  const act = (state: WidgetLibraryState, ...actions: Parameters<typeof applyLibraryAction>[1][]) => actions.reduce(applyLibraryAction, state);
+  const list = act(CLOSED_LIBRARY, { kind: "open", tools: { view: "list" } });
+
+  it("goes back one step at a time: from the data to the tool, to the list, and out", () => {
+    const data = act(list, { kind: "tools", view: { view: "tool", toolId: "t1", task: "data" } });
+    const tool = act(data, { kind: "back" });
+    expect(tool.tools).toEqual({ view: "tool", toolId: "t1" });
+    expect([hasStepBack(data), hasStepBack(tool), hasStepBack(list)]).toEqual([true, true, false]);
+    expect(act(tool, { kind: "back" }).tools).toEqual({ view: "list" });
+    expect(act(list, { kind: "back" })).toEqual(CLOSED_LIBRARY);
+    expect(act(CLOSED_LIBRARY, { kind: "open", tools: { view: "save", instanceId: "w1" } }, { kind: "back" })).toEqual(CLOSED_LIBRARY);
+  });
+
+  it("shares the surface with the catalog: choosing a family leaves the tools, and opening the library starts without them", () => {
+    expect(act(list, { kind: "family", value: "media" })).toMatchObject({ open: true, family: "media", tools: undefined });
+    expect(act(list, { kind: "open", mode: "browse" }).tools).toBeUndefined();
   });
 });

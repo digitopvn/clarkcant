@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   type NoticeOperationId,
@@ -22,6 +22,8 @@ import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
+import { newestComposed } from "./saved-tools/newest-composed.ts";
+import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
@@ -515,6 +517,19 @@ export function Conversation({
         t: localeState.t,
         applyColorScheme: applyThemeChoice,
       }),
+    latestComposed: () => newestComposed(timeline),
+  });
+  const { openSavedTools, setWidgetLibrary } = appIntents;
+  const saveAsTool = useCallback((instanceId: string) => openSavedTools({ view: "save", instanceId }), [openSavedTools]);
+  const openSavedTool = useOpenSavedTool({
+    client,
+    conversationId,
+    onConversationCreated: (id) => {
+      setConversationId(id);
+      onConversationReady?.(id);
+    },
+    applyTimeline,
+    onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
 
   /**
@@ -599,6 +614,7 @@ export function Conversation({
     setError,
     liveTrigger,
     onActionsRunningChange: setActionRunning,
+    onSaveTool: saveAsTool,
   });
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
@@ -944,6 +960,7 @@ export function Conversation({
       <WidgetLibrarySurface
         state={appIntents.widgetLibrary}
         client={client}
+        savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
 

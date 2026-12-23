@@ -21,6 +21,7 @@ import { CatalogRegistry } from "@clarkcant/widget-host";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { composeLayout } from "../src/compose-layout.ts";
 import { type GatewayResponse, handleRequest } from "../src/gateway.ts";
+import { decideControlApp } from "../src/node-tools.ts";
 import { toolDigest } from "../src/saved-tools/service.ts";
 import { SAVED_TOOL_BODY_LIMIT, bodyLimitForPath } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -331,6 +332,57 @@ describe("what a tool may read of a node", () => {
     expect(await open("request-tasks", ["tasks"])).toEqual(["canvas.metrics@1", "canvas.table@1"]);
     // Allowing it once is not remembered.
     expect(await open("request-later")).toEqual(["canvas.table@1"]);
+  });
+});
+
+describe("asking for a saved tool by command", () => {
+  const ask = async (node: Node, request: Record<string, unknown>) =>
+    (await node.call<{ decision: { kind: string; say?: string; readBack?: string; intent?: Record<string, unknown> } }>("POST", "/app-intents", { source: "chat", ...request })).body.decision;
+  const audited = (node: Node) => allRows<{ document: string }>(node.services.runtime.db, "SELECT document FROM events WHERE kind = 'app.intent' ORDER BY source_sequence")
+    .map(({ document }) => JSON.parse(document) as { kind: string; savedToolId?: string; source: string });
+
+  it("opens the list, the form or one tool for a command, a sentence, a press and Clark alike, and saves nothing by itself", async () => {
+    const tool = await saveSurvey(first);
+    const named = { kind: "tools.open", savedToolId: tool.toolId, savedToolName: tool.name };
+    expect((await ask(first, { text: "/tools" })).intent).toEqual({ kind: "tools.open" });
+    expect((await ask(first, { text: "/tools save" })).intent).toEqual({ kind: "tools.save" });
+    for (const request of [
+      { text: "/tools khao sat hien truong" },
+      { text: "mở công cụ đã lưu Khảo sát hiện trường", source: "voice" },
+      { kind: "tools.open", savedToolId: tool.toolId, source: "click" },
+    ]) {
+      expect(await ask(first, request), JSON.stringify(request)).toMatchObject({ kind: "intent", intent: named, readBack: "Tôi mở công cụ đã lưu “Khảo sát hiện trường” nhé." });
+    }
+    // Sent as a message, the command is answered by the host: no reply is written by a model, which this node refuses to run.
+    const typed = await first.call<{ appIntent?: { intent: unknown } }>("POST", "/conversations/conv_first/messages", { text: "/tools" });
+    expect(typed.body.appIntent?.intent).toEqual({ kind: "tools.open" });
+
+    const sent: unknown[] = [];
+    const { runtime } = first.services;
+    const clark = (params: Record<string, unknown>) => decideControlApp({
+      db: runtime.db, nodeId: runtime.identity.nodeId, now: () => AT as never, newId: (prefix: string) => `${prefix}_${String(sent.length)}_${String(Math.random()).slice(2)}`,
+      principalId: owner(first), conversationId: "conv_first" as never, onEvent: () => (event) => void sent.push(event), channel: () => "chat",
+    }, params);
+    expect(clark({ kind: "tools.open", savedTool: "khảo sát" }).status).toBe("delivered");
+    expect(sent[0]).toMatchObject({ type: "host-control", decision: { intent: named } });
+    expect(clark({ kind: "tools.save" }).status).toBe("delivered");
+    expect(clark({ kind: "tools.open", savedTool: "invoices" })).toMatchObject({ status: "refused", say: expect.stringContaining("invoices") as unknown as string });
+
+    expect(audited(first).map(({ kind, savedToolId, source: from }) => [kind, savedToolId, from])).toEqual([
+      ["tools.open", undefined, "chat"], ["tools.save", undefined, "chat"], ["tools.open", tool.toolId, "chat"], ["tools.open", tool.toolId, "voice"],
+      ["tools.open", tool.toolId, "click"], ["tools.open", undefined, "chat"], ["tools.open", tool.toolId, "agent"], ["tools.save", undefined, "agent"],
+    ]);
+    expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toHaveLength(1);
+  });
+
+  it("does not name a tool that was deleted, and says so instead of opening something else", async () => {
+    const tool = await saveSurvey(first);
+    await first.call("DELETE", `/saved-tools/${tool.toolId}`);
+    expect(await ask(first, { kind: "tools.open", savedToolId: tool.toolId, source: "click" })).toEqual({
+      kind: "refused", say: "Công cụ đã lưu đó không còn ở đây, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đang có.",
+    });
+    expect((await ask(first, { text: "/tools Khảo sát hiện trường" })).kind).toBe("refused");
+    expect(audited(first)).toEqual([]);
   });
 });
 

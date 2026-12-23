@@ -32,6 +32,7 @@ import {
   recordAppIntentEvent,
   recordEffectExecution,
   requestApproval,
+  savedToolNamed,
   type CoordinationDeps,
   type ExecutionAuditDeps,
 } from "@clarkcant/core";
@@ -89,6 +90,7 @@ import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
+import { savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
@@ -408,6 +410,8 @@ const CONTROL_APP_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "tools.open",
+  "tools.save",
 ] as const;
 
 /**
@@ -516,7 +520,9 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "work), return to the current conversation, go to the home screen, start or end voice mode, switch the configured model (cycle to the next one, or select a specific alias), " +
       "or change the Orb's style to one of its named profiles (saved the same way the Settings buttons save it), " +
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
-      "Default, or open the list of themes (each saved the same way the Settings controls save it). " +
+      "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
+      "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
+      "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one). " +
       "This is not a scripting surface — it accepts only these fixed kinds, never a URL, selector or " +
       "arbitrary command. Only call it when the user's own request implies the app itself should change, " +
       "not merely to narrate what you are about to say. The result is the screen's own report: done, " +
@@ -562,6 +568,12 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           type: "string",
           enum: [...COLOR_SCHEMES],
           description: "Required only for kind \"appearance.set-color-scheme\": light, dark, or system to follow the OS.",
+        },
+        savedTool: {
+          type: "string",
+          description:
+            "Optional, only for kind \"tools.open\": the name of the saved tool to open, in the person's words. A name that " +
+            "fits none is refused; one that fits several opens the list.",
         },
       },
     },
@@ -656,6 +668,12 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     if (!checked.ok) return { status: "refused", reason: "unsupported", say: checked.say };
     intent = checked.intent;
     readBack = checked.readBack;
+  }
+  if (intent.kind === "tools.open" && typeof params.savedTool === "string" && params.savedTool.trim() !== "") {
+    const named = savedToolNamed(params.savedTool, savedToolTargetsOf(deps.db, deps.principalId), locale);
+    if (named.kind === "refused") return { status: "refused", reason: "unsupported", say: named.say };
+    intent = named.intent;
+    readBack = describeAppIntent(intent, locale);
   }
   const onEvent = deps.onEvent();
   if (onEvent === undefined) {

@@ -14,6 +14,7 @@ import {
   getSavedTool,
   getSavedToolVersion,
   insertSavedTool,
+  listSavedToolNames,
   listSavedToolVersions,
   listSavedTools,
   setSavedToolDeleted,
@@ -60,6 +61,14 @@ describe("saved tools", () => {
       { toolId: "tool_a", version: 1, origin: "saved", name: "one", schemaVersion: 1, createdAt: at(1) },
     ]);
     expect(getSavedToolVersion(db, "tool_a", 1)?.document).toEqual({ name: "one" });
+  });
+
+  it("names every tool its owner has by its newest name, and no one else's or a deleted one", () => {
+    appendSavedToolVersion(db, { toolId: "tool_a", ownerPrincipalId: "owner", expectedVersion: 1, entry: entry("renamed"), at: at(2) });
+    insertSavedTool(db, { toolId: "tool_b", ownerPrincipalId: "owner", first: entry("other"), at: at(3) });
+    insertSavedTool(db, { toolId: "tool_c", ownerPrincipalId: "someone", first: entry("theirs"), at: at(3) });
+    setSavedToolDeleted(db, { toolId: "tool_b", ownerPrincipalId: "owner", deleted: true, at: at(4) });
+    expect(listSavedToolNames(db, "owner")).toEqual([{ toolId: "tool_a", name: "renamed" }]);
   });
 
   it("never changes a version once it is written", () => {

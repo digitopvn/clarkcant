@@ -147,6 +147,13 @@ export interface AppIntentHost {
    * be refused with a sentence that names the limitation rather than reported as having done it.
    */
   openWidgetLibrary?(mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): HostEffect;
+  /** Opens the tools the person saved, on the one named when there is one. Optional for the reason the library is. */
+  openSavedTools?(toolId?: string): HostEffect;
+  /**
+   * Opens the form that saves the newest mini-app in this conversation as a tool. Saving is the person's press in it;
+   * throws the reason when there is no mini-app to save.
+   */
+  saveAsTool?(): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -207,6 +214,9 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "appearance.reset":
     case "appearance.open-theme-gallery":
       return catalog["shell.intent.notAppearance"];
+    case "tools.open":
+    case "tools.save":
+      return catalog["savedTools.intent.unavailable"];
     default:
       return catalog["shell.intent.notDesktop"];
   }
@@ -346,6 +356,10 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
         ...(intent.definitionId === undefined ? {} : { definitionId: intent.definitionId }),
         ...(intent.family === undefined ? {} : { family: intent.family }),
       });
+    case "tools.open":
+      return host.openSavedTools?.(intent.savedToolId);
+    case "tools.save":
+      return host.saveAsTool?.();
     default: {
       // Every kind above returns. This keeps a tenth kind from being silently ignored by the executor.
       const unreachable: never = intent.kind;
@@ -401,6 +415,10 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.resetAppearance !== undefined;
     case "appearance.open-theme-gallery":
       return host.openThemeGallery !== undefined;
+    case "tools.open":
+      return host.openSavedTools !== undefined;
+    case "tools.save":
+      return host.saveAsTool !== undefined;
     default:
       return true;
   }

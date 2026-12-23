@@ -205,6 +205,8 @@ export interface SurfaceRendererDeps {
   liveTrigger: RefObject<HTMLElement | null>;
   /** Told whenever a press starts or stops waiting on the node, so the conversation can offer Stop meanwhile. */
   onActionsRunningChange?: (running: boolean) => void;
+  /** Opens the form that keeps a composed widget as a tool. Absent on a host with nowhere to show it. */
+  onSaveTool?: (instanceId: string) => void;
 }
 
 /**
@@ -231,6 +233,7 @@ export function useSurfaceRenderer({
   liveTrigger,
   t,
   onActionsRunningChange,
+  onSaveTool,
 }: SurfaceRendererDeps): (input: SurfaceBlockRef) => ReactElement {
   /*
    * A standalone widget's view (a table's sort, search, page and selection; a form's draft; a list's page and
@@ -591,6 +594,17 @@ export function useSurfaceRenderer({
                 {t("widgets.surface.openCurrent")}
               </button>
             )}
+            {onSaveTool !== undefined && (
+              <button
+                type="button"
+                className="cc-action"
+                style={{ marginTop: "var(--cc-space-xs)", marginInlineStart: "var(--cc-space-xs)" }}
+                data-save-as-tool={instance.instanceId}
+                onClick={() => onSaveTool(instance.instanceId)}
+              >
+                {t("savedTools.save")}
+              </button>
+            )}
           </div>
         );
       }
@@ -850,6 +864,7 @@ export function useSurfaceRenderer({
       instanceById,
       liveTrigger,
       mediaUrls,
+      onSaveTool,
       runAction,
       sendView,
       setError,

@@ -20,6 +20,8 @@ import { instantSchema } from "./primitives.ts";
  * `/model` brings up the model picker: every provider and model this node can run, which one is in use, which providers
  * are signed in, and a choice that changes nothing until the person confirms it (`/model <words>`: the picker, searching
  * for those words).
+ * `/tools` opens the tools the person saved (`/tools <name>`: on that one), and `/tools save` opens the form that saves
+ * the newest mini-app here as one, through the same `tools.open` and `tools.save` app intents a click reaches.
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
@@ -36,6 +38,7 @@ export const SLASH_COMMANDS = [
   "develop",
   "settings",
   "model",
+  "tools",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

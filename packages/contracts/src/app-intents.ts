@@ -73,6 +73,8 @@ export const APP_INTENT_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "tools.open",
+  "tools.save",
 ] as const;
 
 export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
@@ -133,6 +135,10 @@ export const widgetFamilySchema = z
   .max(40)
   .regex(/^[a-z][a-z0-9-]*$/, { error: "must be a catalog family name" });
 export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
+
+/** A saved tool, as `tools.open` names one: its id, and the name a read-back says. */
+export const savedToolIdSchema = z.string().min(1).max(160);
+export const appIntentSavedToolNameSchema = z.string().trim().min(1).max(200);
 
 /** A theme's display name as a read-back carries it: the same bound a theme document's `displayName` has. */
 export const appIntentThemeNameSchema = z.string().trim().min(1).max(80);
@@ -197,6 +203,17 @@ export const appIntentSchema = z
     themeName: appIntentThemeNameSchema.optional(),
     /** Carried only by `appearance.set-color-scheme`: System, Light or Dark. */
     colorScheme: colorSchemeSchema.optional(),
+    /**
+     * Carried only by `tools.open`, and only optionally: the saved tool to open the list on. The node checks it is one the
+     * person has, and fills in the name beside it, so a read-back never names a tool that is not there. Opening one shows
+     * it; it reads no data and allows nothing.
+     */
+    savedToolId: savedToolIdSchema.optional(),
+    savedToolName: appIntentSavedToolNameSchema.optional(),
+  })
+  .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined), {
+    message: "only tools.open may name a saved tool",
+    path: ["savedToolId"],
   })
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
@@ -513,6 +530,10 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
     case "appearance.open-theme-gallery":
       return "Tôi mở danh sách chủ đề giao diện nhé.";
+    case "tools.open":
+      return intent.savedToolName === undefined ? "Tôi mở các công cụ bạn đã lưu nhé." : `Tôi mở công cụ đã lưu “${intent.savedToolName}” nhé.`;
+    case "tools.save":
+      return "Tôi mở phần lưu widget mới nhất ở đây thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.";
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -588,6 +609,10 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Resetting the appearance: Clark Default, with light or dark following the system.";
     case "appearance.open-theme-gallery":
       return "Opening the list of themes.";
+    case "tools.open":
+      return intent.savedToolName === undefined ? "Opening your saved tools." : `Opening your saved tool “${intent.savedToolName}”.`;
+    case "tools.save":
+      return "Opening the form that saves the newest widget here as a tool. Nothing is saved until you press Save.";
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
@@ -688,6 +713,8 @@ export const appIntentRequestSchema = z
     themeRef: themeRefSchema.optional(),
     /** Carried so a click can name the scheme an `appearance.set-color-scheme` switches to. */
     colorScheme: colorSchemeSchema.optional(),
+    /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
+    savedToolId: savedToolIdSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
@@ -737,6 +764,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   themeRef: themeRefSchema.optional(),
   /** Recorded so the audit can answer which scheme an `appearance.set-color-scheme` chose. */
   colorScheme: colorSchemeSchema.optional(),
+  /** Recorded so the audit can answer which saved tool a `tools.open` showed. */
+  savedToolId: savedToolIdSchema.optional(),
   source: appIntentSourceSchema,
   confirmed: z.boolean(),
 });
