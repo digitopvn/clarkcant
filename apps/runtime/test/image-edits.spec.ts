@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -426,6 +426,36 @@ describe("an edit that did not end well", () => {
     expect(await outcome(edit.requestId)).toMatchObject({ state: "unknown", decision: "discarded" });
     expect(await notices()).toEqual([]);
     expect(refusal(await call("POST", "/image-edits", request({ retryOf: retry.requestId })))).toBe("IMAGE_EDIT_RETRY_INVALID");
+  });
+
+  it("lets one lost edit be repeated once, so a second window that still shows it cannot pay again", async () => {
+    service.onSubmit = "drop";
+    const lost = await sent(request());
+    await outcome(lost.requestId);
+    service.onSubmit = "accept";
+    const repeated = await sent(request({ retryOf: lost.requestId }));
+    expect((await outcome(repeated.requestId)).state).toBe("ready");
+    expect(refusal(await call("POST", "/image-edits", request({ retryOf: lost.requestId })))).toBe("IMAGE_EDIT_RETRY_INVALID");
+    expect(service.submissions).toHaveLength(2);
+  });
+
+  it("can be asked about again when the node could not keep a finished result", async () => {
+    const blobs = join(dir, "blobs");
+    // The original was already read. By the time the picture comes back there is nowhere to keep it.
+    service.render = (submission) => {
+      renameSync(blobs, `${blobs}-aside`);
+      writeFileSync(blobs, "in the way");
+      return paintMarked(submission, GREEN);
+    };
+    const { requestId } = await sent(request());
+    expect(await outcome(requestId)).toMatchObject({ state: "unknown", reason: "lost-contact", canCheck: true, charge: { kind: "reported" } });
+    expect(effectOf(requestId).state).toBe("unknown");
+    rmSync(blobs);
+    renameSync(`${blobs}-aside`, blobs);
+    service.render = (submission) => paintMarked(submission, GREEN);
+    expect((await call("POST", `/image-edits/${requestId}/check`, {})).status).toBe(202);
+    expect((await outcome(requestId)).state).toBe("ready");
+    expect(service.submissions).toHaveLength(1);
   });
 
   it("treats a server error after a submission as unknown, because the request may have been taken", async () => {
