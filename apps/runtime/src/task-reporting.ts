@@ -9,7 +9,7 @@ import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { aboutTask, workOf } from "./machine-names.ts";
+import { workOf } from "./machine-names.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -51,7 +51,7 @@ export function reportPinnedLocation(
   if (messageById(services.runtime.db, conversationId, messageId)) return;
   appendHostReply(services, {
     messageId, conversationId,
-    text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
     at: services.conductor.now(),
   });
 }
@@ -77,7 +77,7 @@ export function taskDispatchReports(
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
@@ -86,7 +86,7 @@ export function taskDispatchReports(
       // Read once, so the line in the conversation and the notice are in the same language, all the way through: the
       // host's own words are worded from their reason, never passed through under a title in another language.
       const language = ownerLocale(services.runtime);
-      const text = hostText(language).tasks.settled(outcome, aboutTask(services.runtime, taskId), taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      const text = hostText(language).tasks.settled(outcome, workOf(services.runtime.db, taskId), taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
@@ -143,7 +143,7 @@ export function taskDispatchReports(
       const at = new Date().toISOString() as Instant;
       appendHostReply(services, {
         conversationId,
-        text: ownerHostText(services.runtime).tasks.waitingApproval(aboutTask(services.runtime, taskId), message),
+        text: ownerHostText(services.runtime).tasks.waitingApproval(workOf(services.runtime.db, taskId), message),
         at,
       });
       // A task a peer handed over: its owner hears it waits here, and that only this node's owner decides.

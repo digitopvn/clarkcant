@@ -1,4 +1,4 @@
-import { type Database, getPeer, getTask, getTaskRoute } from "@clarkcant/storage";
+import { type Database, getPeer, getTask } from "@clarkcant/storage";
 
 import type { HostText } from "./host-text.ts";
 
@@ -53,14 +53,4 @@ export function quotedWork(goal: string): string {
 /** A task this node knows, by its own words. */
 export function workOf(db: Database, taskId: string): string {
   return quotedWork(getTask(db, taskId)?.goal ?? taskId);
-}
-
-/** How a task is said where any task may be meant: by its words when another machine has a part in it. */
-export function aboutTask(runtime: { db: Database; identity: { nodeId: string } }, taskId: string): string {
-  const { db, identity } = runtime;
-  const task = getTask(db, taskId);
-  const shared =
-    task !== undefined &&
-    (task.origin?.kind === "delegated" || (task.executionNodeId !== undefined && task.executionNodeId !== identity.nodeId) || getTaskRoute(db, taskId) !== undefined);
-  return shared ? workOf(db, taskId) : `task ${taskId}`;
 }

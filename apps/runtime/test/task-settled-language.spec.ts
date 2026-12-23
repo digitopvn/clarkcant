@@ -8,6 +8,7 @@ import type { Instant, Principal } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, setPreference, type TaskSettleReason } from "@clarkcant/core";
 import { allRows } from "@clarkcant/storage";
 
+import { workOf } from "../src/machine-names.ts";
 import { noticeText } from "../src/notice-text.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
@@ -330,7 +331,7 @@ function told(taskId: string, conversationId: string): { line: string; title: st
     "SELECT title, body FROM notifications WHERE dedup_key = ?",
     `worker:${taskId}`,
   );
-  const line = lines.find((text) => text.includes(`(task ${taskId}):`));
+  const line = lines.find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`));
   if (line === undefined || notice === undefined) throw new Error("the owner was not told");
   return { line, ...notice };
 }
@@ -347,7 +348,7 @@ describe("a settled task, as its owner is told it", () => {
     const { line, title, body } = told(taskId, conversationId);
     expect(title).toBe(noticeText("en").workerOutcome.failed);
     expect(body).toBe("the run produced no evidence, so it is reported as failed rather than as success");
-    expect(line).toBe(`Did not finish (task ${taskId}): ${body}`);
+    expect(line).toBe(`Did not finish (${workOf(services.runtime.db, taskId)}): ${body}`);
     expect(`${title}\n${body}\n${line}`).not.toMatch(VIETNAMESE_LETTER);
   });
 
@@ -362,7 +363,7 @@ describe("a settled task, as its owner is told it", () => {
     const { line, title, body } = told(taskId, conversationId);
     expect(title).toBe(noticeText("vi").workerOutcome.failed);
     expect(body).toBe("lần chạy không tạo ra bằng chứng nào, nên được báo là không xong chứ không phải thành công");
-    expect(line).toBe(`Không xong (task ${taskId}): ${body}`);
+    expect(line).toBe(`Không xong (${workOf(services.runtime.db, taskId)}): ${body}`);
   });
 
   it("words a refusal by the dispatcher in the owner's language, in the same language as its title", async () => {

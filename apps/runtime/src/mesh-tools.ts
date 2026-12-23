@@ -18,7 +18,7 @@ import { getTask, latestMessages, messageById } from "@clarkcant/storage";
 import { personTextOf } from "./browser-task-tool.ts";
 import { heldRevision } from "./delegated-inputs.ts";
 import { ownerHostText } from "./host-text.ts";
-import { aboutTask } from "./machine-names.ts";
+import { workOf } from "./machine-names.ts";
 import { placementOf, placementsIn, reconcileTask } from "./mesh-reconcile.ts";
 import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, placeTask } from "./mesh-tasks.ts";
 import { asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "./mesh-words.ts";
@@ -256,7 +256,7 @@ function stopThere(deps: MeshToolDeps, shown: readonly TaskPlacement[]): { text:
   const outcome = stopTaskForPerson(services, now, one.taskId);
   if (!outcome.ok) return { text: `Nothing was stopped: how it ended is not known. ${one.sentence}` };
   const { tasks } = ownerHostText(services.runtime);
-  const about = aboutTask(services.runtime, one.taskId);
+  const about = workOf(services.runtime.db, one.taskId);
   return { text: outcome.confirmed ? tasks.stopped(about) : tasks.stopRequested(about) };
 }
 

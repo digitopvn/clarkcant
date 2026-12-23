@@ -282,7 +282,10 @@ describe("a task set up in the conversation", () => {
     expect(task?.conversationId).toBe(conversationId);
     expect(task?.origin).toMatchObject({ kind: "persistent", allowedCategories: ["read", "local-write"] });
     expect(task?.resources).toEqual([{ kind: "folder", path: project, access: "write" }]);
-    expect(assistantTexts(conversationId).some((text) => text.includes(`task ${job?.taskId ?? ""} đang chạy`))).toBe(true);
+    const said = assistantTexts(conversationId).join("\n");
+    expect(said).toContain("và đang chạy trên máy này.");
+    expect(said).not.toContain(job?.taskId);
+    expect(said).not.toContain(services.runtime.identity.nodeId);
   });
 
   it("keeps a signal and its run across a node that stops, and starts the work once", async () => {

@@ -239,14 +239,15 @@ describe("what the node writes outside any turn follows its owner's interface la
   it("says a stopped task in English when the interface is English", async () => {
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
 
-    const { taskId, said } = await stopReceipt();
-    expect(said).toContain(hostText("en").tasks.stopped(`task ${taskId}`));
+    const { said } = await stopReceipt();
+    expect(said).toContain(hostText("en").tasks.stopped('"write the weekly report"'));
     expect(said).not.toMatch(VIETNAMESE_LETTER);
   });
 
   it("says it in the same Vietnamese as before when no language was ever chosen", async () => {
     const { taskId, said } = await stopReceipt();
-    expect(said).toContain(`Đã dừng task ${taskId}. Không có việc nào đang chạy nên không còn gì đang chờ.`);
+    expect(said).not.toContain(taskId);
+    expect(said).toContain(`Đã dừng "write the weekly report". Không có việc nào đang chạy nên không còn gì đang chờ.`);
   });
 });
 
@@ -396,33 +397,33 @@ describe("the host's catalog", () => {
       en.background.queueFull(2, 4),
       en.background.rebootRerun("Weekly report", true),
       en.background.rebootLost("Weekly report", false),
-      en.tasks.stopped("task task_1"),
-      en.tasks.stopRequested("task task_1"),
+      en.tasks.stopped('"ship it"'),
+      en.tasks.stopRequested('"ship it"'),
       en.tasks.approvalExpired,
       en.tasks.approvalDenied,
       en.tasks.approvalRerunning,
       en.tasks.approvalNotRerun,
-      en.tasks.settled("uncertain", "task task_1", "ok"),
-      en.tasks.waitingApproval("task task_1", "ok"),
-      en.tasks.worktreeKept("task_1", [{ path: "/tmp/w", branch: "work/1" }]),
-      en.tasks.retainedCheckout("task_1", "/tmp/w", "work/1"),
+      en.tasks.settled("uncertain", '"ship it"', "ok"),
+      en.tasks.waitingApproval('"ship it"', "ok"),
+      en.tasks.worktreeKept('"ship it"', [{ path: "/tmp/w", branch: "work/1" }]),
+      en.tasks.retainedCheckout('"ship it"', "/tmp/w", "work/1"),
       en.tasks.worktreeKeptNoticeTitle,
-      en.tasks.worktreeKeptNoticeBody("task_1"),
+      en.tasks.worktreeKeptNoticeBody('"ship it"'),
       en.tasks.waitingTurn('"ship it"'),
       en.tasks.turnCame('"ship it"'),
       en.tasks.capabilityReady('"ship it"'),
-      en.tasks.effectRecorded("task_1", "“push”", true, 2, false),
+      en.tasks.effectRecorded('"ship it"', "“push”", true, 2, false),
       en.tasks.commandInterrupted("build", true),
       en.tasks.taskInterrupted("ship it"),
       en.tasks.projectSessionOpened("clarkcant", "www/clarkcant", "node", "package.json"),
       en.automation.refused("Triage", en.automation.timer, "no grant"),
       en.automation.notStarted(undefined, en.automation.anySignal, "boom"),
-      en.automation.parked("Triage", en.automation.signal("issues.opened", " (issue 7)", "acme/widgets"), "busy", "task_1"),
+      en.automation.parked("Triage", en.automation.signal("issues.opened", " (issue 7)", "acme/widgets"), "busy"),
       en.automation.waitingForCapability("project.work"),
       en.automation.noOriginRemote("/w", "acme/widgets"),
       en.automation.wrongClone("/w", en.automation.notGitHubRemote, "github.com/acme/widgets"),
       en.automation.noLiveGrant("node_b"),
-      en.automation.started("Triage", en.automation.timer, "task_1", "node_a"),
+      en.automation.started("Triage", en.automation.timer),
       en.automation.deadSignal("issues.opened", "boom"),
       en.miniApp.templateSummary(en.miniApp.templateTitle.overview, 3, 1),
       en.miniApp.layoutTitle,
@@ -463,7 +464,7 @@ describe("the host's catalog", () => {
 
   it("keeps the Vietnamese words the node wrote before", () => {
     const vi = hostText();
-    expect(vi.tasks.stopped("task task_1")).toBe("Đã dừng task task_1. Không có việc nào đang chạy nên không còn gì đang chờ.");
+    expect(vi.tasks.stopped('"ship it"')).toBe('Đã dừng "ship it". Không có việc nào đang chạy nên không còn gì đang chờ.');
     expect(vi.automation.signal("issues.opened", "", "acme/widgets")).toBe("issues.opened ở acme/widgets");
     expect(vi.duration(90_000)).toBe("2 phút");
     expect(vi.questions.expired).toBe("Câu hỏi đã hết hạn");
