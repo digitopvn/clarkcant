@@ -66,7 +66,9 @@ These are exercised by tests in this repository, not described in prose:
   skips dependency and system trees, reports what it scanned and why it stopped, and sends
   only the matching lines to the model. (`apps/runtime/src/fs-search.ts`)
 - **A headless node that boots.** `node apps/runtime/src/main.ts` runs a node with its own
-  identity and database, and refuses any command without its bearer token.
+  identity and database, serves its own page, and needs no display, sound device or GPU. A browser
+  is let in with a single-use code (`clarkcant web code`) and can be signed out again; a program
+  needs the node's bearer token.
 - **Task dispatch.** Once the conductor picks a capability for a task, a worker actually runs
   it: a bounded pool of worker processes (queued beyond the pool), a lease per capability with
   fencing so two runs of the same capability cannot collide, confinement of the worker's roots
@@ -171,8 +173,14 @@ pnpm verify                 # invariants, typecheck, lint and the full test suit
 node apps/runtime/src/main.ts --data-dir ./.data --label dev
 ```
 
-The node prints its identity on startup. Commands require the bearer token in
-`./.data/identity.json`.
+The node prints its identity on startup. Open it in a browser with the link this prints
+(`pnpm run build` first, once, so that the node has a page to serve):
+
+```bash
+pnpm clarkcant web code --data-dir ./.data
+```
+
+A program uses the bearer token in `./.data/identity.json` instead.
 
 ```bash
 # /health, /openapi.json and /.well-known/clarkcant.json are unauthenticated; everything else needs the token.

@@ -7,7 +7,7 @@ Actually you don't need to read this — thật ra bạn không cần đọc tà
 
 ClarkCant được thiết kế theo tiêu chuẩn mở để bất kỳ ứng dụng bên thứ ba hay công cụ AI nào cũng làm việc được với
 cùng một Clark mà người dùng đang trò chuyện. Mọi bề mặt dưới đây đều do một node runtime phục vụ, cùng origin, cùng
-bearer token, và đều kết thúc ở cùng một gateway handler (`apps/runtime/src/gateway.ts`). Không có stack business
+bước kiểm tra ai đang gọi, và đều kết thúc ở cùng một gateway handler (`apps/runtime/src/gateway.ts`). Không có stack business
 logic thứ hai: một MCP tool, một frame WebSocket hay một lệnh CLI đều là một request tới route mà caller HTTP cũng gọi
 được, nên kiểm tra, từ chối và audit trail giống hệt nhau ở mọi nơi.
 
@@ -25,12 +25,51 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 
 ## Kết nối
 
-- URL mặc định `http://127.0.0.1:8765`. Node chỉ bind loopback trừ khi chạy với `--allow-public-bind`, và khi đó phải
-  có TLS phía trước (xem [cài đặt](installation.vi.md)).
-- Mọi route trừ `/health`, `/.well-known/clarkcant.json` và `/openapi.json` đều cần `Authorization: Bearer <token>`.
+- URL mặc định `http://127.0.0.1:8765`. Node chỉ bind loopback trừ khi được cho biết địa chỉ mạng được bảo vệ thế nào:
+  có TLS phía trước, hoặc là một mạng riêng (xem [cài đặt](installation.vi.md#máy-chủ-không-màn-hình-và-trình-duyệt)).
+- Mọi route trừ `/health`, `/.well-known/clarkcant.json`, `/openapi.json`, chính trang giao diện và `/web-session` đều
+  cần `Authorization: Bearer <token>`.
   Token là `localToken` trong `<data-dir>/identity.json` (mặc định `~/.clarkcant`, Docker `/data/identity.json`).
   Thiếu token và sai token nhận cùng một `401 UNAUTHENTICATED`.
 - Lời từ chối là JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+
+### Trình duyệt đăng nhập thế nào
+
+Trang trong trình duyệt không bao giờ nhận token đó. Nó đổi một mã dùng một lần từ `clarkcant web code` lấy một phiên của
+riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-và-đăng-xuất) là hướng dẫn cho người dùng).
+
+| Method | Path | |
+|---|---|---|
+| GET | `/web-session` | trình duyệt này đã đăng nhập chưa: `{ signedIn: false, protocol, ended }` hoặc `{ signedIn: true, protocol, proof, session }` |
+| POST | `/web-session` | `{ version, code, label? }` — đổi mã lấy phiên |
+| DELETE | `/web-session` | đăng xuất trình duyệt này |
+| GET | `/web-sessions` | các trình duyệt đang đăng nhập |
+| DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | đăng xuất mọi trình duyệt, mọi trình duyệt khác (`keep=current`), hoặc một trình duyệt |
+| POST | `/web-sessions/codes` | `{ label? }` — một mã và các liên kết chứa mã đó; chỉ dành cho token của chủ máy |
+| GET | `/environment` | node này có gì để làm việc: thư mục dự án, lệnh, terminal, model, giọng nói, có màn hình hay không, và các node đã ghép đôi |
+
+- **Hai nửa.** Khi đăng nhập, node đặt một cookie mà script không đọc được (`HttpOnly`, `SameSite=Strict`, thêm `Secure` và
+  tiền tố `__Host-` ở địa chỉ HTTPS) và trả về một `proof` mà trang giữ trong bộ nhớ và gửi làm bearer. Riêng một nửa thì
+  không làm được gì, nên request do một trang khác kích hoạt dù mang theo cookie vẫn bị từ chối. Socket gửi proof trong
+  frame đầu tiên.
+- **Dùng được ở đâu.** Chỉ ở địa chỉ mà node nhận trình duyệt, tức loopback, origin công khai đã khai báo hoặc địa chỉ trên
+  mạng tin cậy, và chỉ từ trang do chính node phục vụ. Trường hợp khác nhận `403 HOST_REFUSED` hoặc `403 ORIGIN_REFUSED`
+  khi đăng nhập, và `401` ở mọi nơi còn lại.
+- **Mã.** Dùng một lần, trong 10 phút. Các lời từ chối là `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` và `WEB_CODE_EXPIRED` (`403`),
+  và `WEB_SIGN_IN_THROTTLED` (`429`, kèm `retryAfterSeconds`) sau 5 lần sai trong một phút từ một client hoặc 120 lần trên
+  cả node.
+- **Phiên.** Phiên kết thúc sau 7 ngày không dùng, 30 ngày sau khi đăng nhập, hoặc khi bị đăng xuất, và những gì nó đang mở
+  kết thúc theo: câu trả lời đang stream dừng lại và socket đóng với `4401`. Sau đó các request nhận `401 SESSION_ENDED` kèm `reason`. Node chỉ lưu hash của mã và cookie.
+- **Trình duyệt không làm được gì.** Route dành cho chương trình giữ token của chủ máy, cho node đã ghép đôi hoặc cho webhook
+  có chữ ký trả lời trình duyệt bằng `403 OWNER_TOKEN_REQUIRED`. `apps/runtime/src/routes/access.ts` liệt kê từng nhóm route,
+  và nhóm nào không có trong đó thì đóng với trình duyệt.
+- **Phiên bản.** `protocol` là khoảng phiên bản mà node nói được. Trang và node không có phiên bản chung sẽ nói rõ bên nào cần
+  cập nhật (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
+- **Đường dẫn.** Request của trình duyệt nêu một đường dẫn trên thiết bị của người dùng (`~/…`, `C:\…`, `/Users/…`) làm thư
+  mục cần mở, hoặc trong một tin nhắn một dòng, nhận `422 LOCAL_PATH_NOT_ON_NODE`. Node không tìm nó trên ổ đĩa của mình.
+  Tin nhắn nói rõ đường dẫn nằm trên máy chủ thì được cho qua.
+- **Tải lên.** `POST /attachments` nhận `uploadId` do client chọn (8 đến 80 chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch
+  dưới). `DELETE /attachments/uploads/{uploadId}` huỷ lần tải lên đó dù đã xong hay chưa, và không để lại bản ghi hay tệp.
 
 ## REST
 
@@ -175,6 +214,9 @@ thì không thể nối với nhau, và bên đọc biết được điều đó
 
 `cursor` sự kiện mà timeline cũng mang theo là một con số khác. Nó cho biết bên đọc đã thấy những sự kiện nào, chứ
 không phải đang giữ những tin nhắn nào, và không bao giờ là con trỏ trang.
+
+Route này còn trả về `replying`: lúc này có câu trả lời nào đang được viết trong hội thoại hay không. Bên đọc không phải là
+bên đã hỏi, chẳng hạn trình duyệt thứ hai, có thể nói rõ điều đó rồi đọc lại thay vì gửi tin nhắn thêm lần nữa.
 
 Mọi câu trả lời có mang hội thoại đều trả về trang mới nhất của nó. Điều này áp dụng cho gửi tin nhắn, sự kiện SSE
 `done`, hành động của widget, ghim, trả lời câu hỏi và thẻ, và phê duyệt. Câu trả lời của một hành động widget còn mang
@@ -1740,12 +1782,15 @@ lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đ�
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
+| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
+| `clarkcant web sessions` | các trình duyệt đang đăng nhập |
+| `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
 | `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
 `--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`). File identity chỉ được đọc cho node trên chính máy
-này (`localhost`, `127.x`, `::1`); `--url` trỏ tới máy khác cần `--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không
-bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
+này (`localhost`, `127.x`, `::1`, hoặc một địa chỉ thuộc giao diện mạng của chính máy này); `--url` trỏ tới máy khác cần
+`--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
 lúc một lệnh gọi dài đang chạy. `--json` in JSON thô.
 
 ## Tệp hướng dẫn của dự án
