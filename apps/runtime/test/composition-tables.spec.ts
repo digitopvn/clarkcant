@@ -395,8 +395,9 @@ describe("a transformation said in words", () => {
 
 describe("what Clark reads and says about the surface", () => {
   it("accepts every form of edit the tool describes, on tables shaped like its examples", async () => {
-    const proposal = structuredClone(TABLE_EXAMPLE) as unknown as { data: Record<string, { rows: Record<string, unknown>[] }>; props: { tables: Record<string, unknown>[] } };
+    const proposal = structuredClone(TABLE_EXAMPLE) as unknown as { data: Record<string, { rows: Record<string, unknown>[] }>; props: { tables: Record<string, unknown>[]; layout: { children: unknown[] } } };
     proposal.data.scenes?.rows.push({ id: "s3", name: "Night", start: 20, duration: 3, rate: 10 });
+    proposal.props.layout.children.push({ kind: "widget", widget: "canvas.sketch@1", props: { title: "Framing", examples: ["Góc rộng", "Cận cảnh"] } });
     for (const row of proposal.data.scenes?.rows ?? []) row.use = null;
     const [scenes, audio] = proposal.props.tables;
     if (scenes === undefined || audio === undefined) throw new Error("no tables");
@@ -447,7 +448,7 @@ describe("a missing ability", () => {
     const before = packages();
     expect(await edit(instanceId, { kind: "gap", gap: "render", choice: "manual" })).toMatchObject({ ok: true });
     const document = await documentOf(instanceId);
-    expect(document.gaps).toEqual({ render: "manual" });
+    expect(document.gaps).toEqual({ render: { choice: "manual" } });
     expect(packages()).toEqual(before);
     expect(await edit(instanceId, { kind: "gap", gap: "teleport", choice: "manual" })).toMatchObject({ ok: false });
   });

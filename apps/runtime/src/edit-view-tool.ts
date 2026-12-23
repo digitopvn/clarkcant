@@ -52,6 +52,8 @@ export const EDIT_FORMS: readonly Record<string, unknown>[] = [
   { kind: "rank", table: "scenes", rank: { by: { op: "divide", args: [{ field: "cost" }, { field: "duration" }] }, order: "asc", label: "Rẻ nhất mỗi giây" } },
   { kind: "part", section: "table-1", widget: "canvas.bar@1", rows: { tables: ["scenes"], value: "cost" } },
   { kind: "sync", table: "audio", row: "v1" },
+  { kind: "gap", gap: "render", choice: "manual", step: "Dựng phim trong phần mềm của bạn" },
+  { kind: "sketch", section: "sketch-1", sketch: { example: "Góc rộng", note: "Cửa hàng ở bên trái" } },
 ];
 
 export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
@@ -68,7 +70,8 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
       ` A calculation is a value, {"field"}, {"input":"<state key>"}, {"op","args"} with ${EXPRESSION_OPS.join("|")}, ` +
       `{"lookup":{"table","by","field"}} for one row of another table, or {"total":"${EXPRESSION_TOTALS.join("|")}","of","from","matching":{"theirs","mine"}}. ` +
       "Never write code or a formula as text. chosen is true, false (left out) or null. A part takes the same widget, props and rows as in show_view; " +
-      "sync says a row matches what it follows again, only when the person says so. Set origin to user for a value the person " +
+      "sync says a row matches what it follows again, only when the person says so. gap records the way on the person chose for something the view " +
+      "cannot do: extension, manual, done or null; it installs nothing. Set origin to user for a value the person " +
       "gave, file for one read from a file, assumed for one you chose. Do not edit to fill in a value nobody gave: ask.",
     parameters: {
       type: "object",

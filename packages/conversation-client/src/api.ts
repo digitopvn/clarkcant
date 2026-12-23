@@ -12,7 +12,9 @@ import type {
   ChangelogView,
   CommandIsolation,
   CodingAgentsResponse,
+  CompositionDataSpec,
   CompositionGraph,
+  CompositionSourceRows,
   ConnectionStatus,
   DecisionProviderId,
   DecisionProviderSelection,
@@ -27,6 +29,7 @@ import type {
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
+  PartRows,
   ProviderAuthEntryView,
   ProviderSignInView,
   ReadmeReviewBinding,
@@ -337,6 +340,8 @@ export interface LiveWidgetResponse {
   state: Record<string, unknown>;
   /** The graph's values as the node holds them, with a one-line summary; null when the surface has no graph. */
   semanticState: GraphSemanticState | null;
+  /** The surface's own tables as the node holds them, or why they cannot be read. Absent when it has none. */
+  data?: { document: unknown } | { problem: string };
   ownerSurface: "inline" | "pin" | "detached" | null;
   capturedAt: null;
   tombstone: null;
@@ -354,6 +359,8 @@ export interface SnapshotPresentationResponse {
   /** Present when the message was captured with a bundle; absent for a legacy snapshot. */
   spec?: CompositionResponse["spec"];
   sections: CompositionResponse["sections"];
+  /** The rows of the surface's own tables as they were captured, by table. */
+  tableRows?: CompositionSourceRows;
   tombstone: { reason: string; at: string } | null;
   catalogDigest?: string;
 }
@@ -556,6 +563,8 @@ export interface CompositionResponse {
       definitionRef: { id: string; version: string; digest: string };
       props: Record<string, unknown>;
       dataRefs: string[];
+      /** The rows of the surface's own tables this part shows. */
+      rowsFrom?: PartRows;
       textAlternative: string;
     }[];
     initialState: { period: "week" | "month"; selectedDate?: string; timezone: string };
@@ -565,6 +574,8 @@ export interface CompositionResponse {
     layout?: LayoutNode;
     /** Present when its leaves write and read state; the values themselves live in the instance state under `graph`. */
     graph?: CompositionGraph;
+    /** Present when the surface has tables of its own; the rows as they are now travel beside it. */
+    data?: CompositionDataSpec;
   };
   bundleRef: string | null;
   tombstone: { reason: string; at: string } | null;

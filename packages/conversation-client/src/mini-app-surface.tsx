@@ -10,6 +10,9 @@ import {
   GRAPH_EVENTS,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  type PartRows,
+  PICKS_SELECT_EVENT,
+  TRACK_SELECT_EVENT,
   applyGraphEvent,
   describeLayout,
   graphFeedState,
@@ -18,11 +21,18 @@ import {
   graphRuleFor,
   graphValues,
   implicitSearchGraph,
+  isCompositionOperation,
   orderSections,
 } from "@clarkcant/contracts";
 
 import { type RendererDataset, resolveRenderer } from "./renderers.tsx";
 import { readableInstant } from "./blocks.tsx";
+import { CompositionBar } from "./composition/composition-bar.tsx";
+import { CompositionRules } from "./composition/composition-rules.tsx";
+import type { CompositionDataView } from "./composition/composition-view.ts";
+import { PartFooter } from "./composition/part-footer.tsx";
+import { type PartHost, PartHostProvider } from "./composition/part-host.tsx";
+import { useComposition } from "./composition/use-composition.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { SurfaceViewScope, useSurfaceViewState } from "./surface-view-state.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -54,6 +64,8 @@ export interface CompositeSurfaceSection {
   dataRefs: string[];
   /** Materialised rows for a live read or a snapshot. Picture rows name the imports available at that read. */
   rows?: Record<string, unknown>[];
+  /** The rows of the surface's own tables this part shows. */
+  rowsFrom?: PartRows | undefined;
   textAlternative: string;
 }
 
@@ -92,6 +104,8 @@ export interface CompositeSurfaceView {
   graph?: CompositionGraph;
   /** The graph values the node holds for a live surface. Absent for history, which shows the values it started with. */
   graphState?: unknown;
+  /** The surface's own tables, their rows and what can be undone. Absent on a surface with none. */
+  data?: CompositionDataView;
   /**
    * Set when this surface may not act.
    *
@@ -164,23 +178,28 @@ export const STATE_EVENT_OPERATION = "state.event";
  */
 const VIEW_EVENTS: ReadonlySet<string> = new Set([
   "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select",
-  "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION,
+  "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION, TRACK_SELECT_EVENT, PICKS_SELECT_EVENT,
 ]);
 
 export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], intent: SurfaceIntent): void {
   if (!VIEW_EVENTS.has(intent.action)) onIntent?.(intent);
 }
 
+/** An intent the hosts send one at a time, each against the revision the last one made: a graph event or a table edit. */
+export const isQueuedIntent = (action: string): boolean => action === STATE_EVENT_OPERATION || isCompositionOperation(action);
+
 /**
  * The binding an intent goes to: a section's `state.event` binding for a graph event, and its other binding for
  * anything else. A section can hold both, as a calendar that selects a day and also reports it to the graph does.
+ * An edit of the surface's tables belongs to the surface, whichever part it was made on.
  */
 export function actionForIntent<T extends { sectionId: string; operation?: string }>(
   actions: readonly T[],
   intent: Pick<SurfaceIntent, "sectionId" | "action">,
 ): T | undefined {
+  if (isCompositionOperation(intent.action)) return actions.find((action) => action.operation === intent.action);
   const wantsGraph = intent.action === STATE_EVENT_OPERATION;
-  return actions.find((action) => action.sectionId === intent.sectionId && (action.operation === STATE_EVENT_OPERATION) === wantsGraph);
+  return actions.find((action) => action.sectionId === intent.sectionId && !isCompositionOperation(action.operation) && (action.operation === STATE_EVENT_OPERATION) === wantsGraph);
 }
 
 /** The graph a surface runs: the one it declares, or the one its search box implies. */
@@ -206,48 +225,62 @@ function regionDataset(section: CompositeSurfaceSection, availability: RegionAva
 export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const t = useT();
   const locale = useLocale();
-  const { view, onIntent, busy } = props;
+  const { onIntent, busy } = props;
+  const given = props.view;
   // A live read can replace every picture control in a region. Only recover focus lost with that region.
   const focusedPictures = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const region = focusedPictures.current;
     if (region?.dataset.availability !== "missing" || region.ownerDocument.activeElement !== region.ownerDocument.body) return;
     region.querySelector("summary")?.focus();
-  }, [view.availability]);
+  }, [given.availability]);
   // Each section's view, and the values the page applied below: the surface's own view state, so it is still there
   // when the transcript row holding it is unmounted and mounted again (`surface-view-state.tsx`).
   const [state, setState] = useSurfaceViewState<Record<string, Record<string, unknown>>>("sections", {});
-  const sections = useMemo(() => orderSections(view.sections), [view.sections]);
-  const readOnly = view.readOnly === true;
-  const sectionById = useMemo(() => new Map(view.sections.map((section) => [section.sectionId, section])), [view.sections]);
+  const readOnly = given.readOnly === true;
 
   // A graph event's binding is plumbing, not something a person presses, so it is never announced as an action.
   const actionBySection = useMemo(() => {
     const map = new Map<string, CompositeSurfaceAction>();
-    for (const action of view.actions) if (action.operation !== STATE_EVENT_OPERATION) map.set(action.sectionId, action);
+    for (const action of given.actions) if (action.operation !== STATE_EVENT_OPERATION && !isCompositionOperation(action.operation)) map.set(action.sectionId, action);
     return map;
-  }, [view.actions]);
+  }, [given.actions]);
 
   /*
    * Sections whose events the node keeps. A search box on a surface stored without a graph narrows its tables on the
    * page only, as it always has, so it has no such binding and nothing is sent for it.
    */
   const graphBound = useMemo(
-    () => new Set(view.actions.filter((action) => action.operation === STATE_EVENT_OPERATION).map((action) => action.sectionId)),
-    [view.actions],
+    () => new Set(given.actions.filter((action) => action.operation === STATE_EVENT_OPERATION).map((action) => action.sectionId)),
+    [given.actions],
   );
 
   /*
    * The surface's state. The page applies an event at once, by the same rules the node applies it with, so the tables and
    * charts it feeds answer without a round trip; the node's values replace the page's whenever the node reports new ones.
    */
-  const graph = useMemo(() => surfaceGraph(view), [view.graph, view.sections]);
+  const graph = useMemo(() => surfaceGraph(given), [given.graph, given.sections]);
   // A refusal can leave every value unchanged. The read after that attempt still replaces the optimistic graph,
   // without remounting the controls or losing local state such as a map's camera.
-  const storedKey = JSON.stringify([props.graphReadThrough, view.graphState]);
+  const storedKey = JSON.stringify([props.graphReadThrough, given.graphState]);
   const [local, setLocal] = useSurfaceViewState<{ storedKey: string; values: GraphValues } | undefined>("graph", undefined);
   const values: GraphValues =
-    graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, view.graphState);
+    graph === undefined ? {} : local !== undefined && local.storedKey === storedKey ? local.values : graphValues(graph, given.graphState);
+
+  /*
+   * A surface with tables of its own draws every part from the rows as they are on screen, a change still being made
+   * included. The parts themselves stay ordinary catalog renderers: they are handed props and rows like any other.
+   */
+  const handle = useComposition({ view: given, graph, values, locale: locale === "vi" ? "vi" : "en", readThrough: props.graphReadThrough, onIntent });
+  const view: CompositeSurfaceView = handle === undefined ? given : { ...given, sections: handle.sections, availability: handle.availability };
+  const sections = useMemo(() => orderSections(view.sections), [view.sections]);
+  const sectionById = useMemo(() => new Map(view.sections.map((section) => [section.sectionId, section])), [view.sections]);
+  const hostFor = (sectionId: string): PartHost | undefined => handle === undefined ? undefined : {
+    sectionId, locale: locale === "vi" ? "vi" : "en", editable: handle.editable, spec: handle.spec, tables: handle.derived,
+    shown: (sectionById.get(sectionId)?.rowsFrom?.tables ?? []).flatMap((key) => handle.derived.find((table) => table.key === key) ?? []),
+    edit: handle.edit, draft: handle.draft,
+  };
+  const surfaceHost = hostFor("");
   const calculations = graph?.feed.filter((feed): feed is GraphCalculation => feed.op === "scale" || feed.op === "compare") ?? [];
 
   // A shared place cannot identify a particular photo. Remember a deliberate pick only during this selection,
@@ -340,6 +373,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         </span>
       </figcaption>
       <div className="cc-card-body">
+        {given.data !== undefined && handle === undefined && <p className="cc-freshness" role="alert" data-composition-unreadable="true">{t("composition.unreadable")}</p>}
+        {handle !== undefined && surfaceHost !== undefined && <CompositionBar handle={handle} host={surfaceHost} history={view.capturedAt !== undefined} />}
         {view.layout === undefined ? (
           <div className="cc-surface-grid" role="group" aria-label={t("widgets.surface.regionsAria")}>
             {sections.map(region)}
@@ -349,6 +384,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             <LayoutTree node={view.layout} path="root" sections={sectionById} region={region} />
           </div>
         )}
+        {handle !== undefined && surfaceHost !== undefined && given.data !== undefined && <CompositionRules handle={handle} host={surfaceHost} data={given.data} />}
       </div>
     </figure>
   );
@@ -363,6 +399,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   function region(section: CompositeSurfaceSection): ReactElement {
     const availability = view.availability?.[section.sectionId] ?? (section.rows === undefined ? "missing" : "live");
     const Renderer = resolveRenderer(section.definitionRef.id);
+    const host = hostFor(section.sectionId);
+    const projected = handle?.projected.get(section.sectionId);
     const availabilityKey = AVAILABILITY_TEXT_KEY[availability];
     const message = availabilityKey === undefined ? undefined : t(availabilityKey);
     const action = actionBySection.get(section.sectionId);
@@ -433,6 +471,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
           </p>
         ) : (
           <SurfaceViewScope id={section.sectionId}>
+          <PartHostProvider value={host}>
           <Renderer
             definitionId={section.definitionRef.id}
             props={section.props}
@@ -444,7 +483,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
             }))}
             statedAt={view.capturedAt}
             {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
-            {...(view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
+            {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
             // Local view state stays interactive everywhere: which day is selected and which
             // period is on screen are presentation, not a change to the node. Only the action
             // channel is gated, because that is the one that would reach the server.
@@ -479,6 +518,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                   },
                 })}
           />
+          {host !== undefined && projected !== undefined && <PartFooter part={projected} host={host} definitionId={section.definitionRef.id} />}
+          </PartHostProvider>
           </SurfaceViewScope>
         )}
         {action !== undefined && availability !== "denied" && (

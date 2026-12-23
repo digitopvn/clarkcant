@@ -160,7 +160,10 @@ export function composedViewText(view: ComposedView, only?: string): string {
     ...(Object.keys(view.values).length === 0 ? [] : [`Chosen now: ${Object.entries(view.values).map(([key, value]) => `${key}=${inertLine(JSON.stringify(value))}`).join(", ")}`]),
     ...shown.flatMap((table) => tableText(view, table, only === undefined ? ROWS_READ : table.rows.length)),
     ...(spec.transforms ?? []).map((transform) => `Saved transformation ${inertLine(describeTransform(spec, transform))}`),
-    ...(spec.gaps ?? []).map((gap) => `Not possible here, ${gap.id}: ${quoted(gap.need)}; the person chose ${document.gaps[gap.id] ?? "nothing yet"}`),
+    ...(spec.gaps ?? []).map((gap) => {
+      const decided = document.gaps[gap.id];
+      return `Not possible here, ${gap.id}: ${quoted(gap.need)}; the person chose ${decided === undefined ? "nothing yet" : `${decided.choice}${decided.step === undefined ? "" : `, and wrote the step as ${quoted(decided.step)}`}`}`;
+    }),
     ...Object.entries(document.sketches).map(([section, sketch]) => `Sketch in ${section}: ${String((sketch.strokes ?? []).length)} strokes${sketch.example === undefined ? "" : `, like ${quoted(sketch.example)}`}${sketch.note === undefined ? "" : `, note ${quoted(sketch.note)}`}`),
     ...(document.pending === undefined ? [] : [`Waiting for the person to apply or drop: ${inertLine(JSON.stringify(document.pending.edit))}`]),
     `Steps that can be undone: ${String(document.past.length)}${document.past.length === 0 ? "" : `, the last ${document.past.slice(-5).map((step) => describeStep(step.summary)).join("; ")}`}`,

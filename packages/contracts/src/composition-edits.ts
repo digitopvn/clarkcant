@@ -81,6 +81,11 @@ export type CompositionSketch = z.infer<typeof compositionSketchSchema>;
 
 export const GAP_CHOICES = ["extension", "manual", "done"] as const;
 export type GapChoice = (typeof GAP_CHOICES)[number];
+/** What the person decided about something no operation here can do, and the manual step in their own words. */
+export interface GapState {
+  choice: GapChoice;
+  step?: string;
+}
 
 const tableRow = { table: compositionTableKeySchema, row: rowSchema };
 
@@ -122,7 +127,8 @@ export const compositionEditSchema = z.discriminatedUnion("kind", [
   /** Say that a row matches what it follows again. Without a row, every row of the table does. */
   z.strictObject({ kind: z.literal("sync"), table: compositionTableKeySchema, row: rowSchema.optional() }),
   z.strictObject({ kind: z.literal("sketch"), section: sectionSchema, sketch: compositionSketchSchema.nullable() }),
-  z.strictObject({ kind: z.literal("gap"), gap: compositionTableKeySchema, choice: z.enum(GAP_CHOICES).nullable() }),
+  /** Decide what to do about a missing ability; `step` rewrites the manual step in the person's own words. */
+  z.strictObject({ kind: z.literal("gap"), gap: compositionTableKeySchema, choice: z.enum(GAP_CHOICES).nullable(), step: z.string().trim().min(1).max(500).optional() }),
 ]);
 export type CompositionEdit = z.infer<typeof compositionEditSchema>;
 
@@ -172,7 +178,7 @@ export interface CompositionContent {
   transforms?: CompositionTransform[];
   parts: Record<string, ChangedPart>;
   sketches: Record<string, CompositionSketch>;
-  gaps: Record<string, GapChoice>;
+  gaps: Record<string, GapState>;
 }
 
 /** Everything a surface keeps about its data: what it holds, what is proposed, and how to go back. */
@@ -370,7 +376,7 @@ function contentOf(slices: ReadonlyMap<string, unknown>): CompositionContent {
     else if (kind === "transforms") content.transforms = value as CompositionTransform[];
     else if (kind === "part") content.parts[name] = value as ChangedPart;
     else if (kind === "sketch") content.sketches[name] = value as CompositionSketch;
-    else if (kind === "gap") content.gaps[name] = value as GapChoice;
+    else if (kind === "gap") content.gaps[name] = value as GapState;
   }
   return content;
 }
@@ -604,8 +610,9 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
     case "gap": {
       const gap = (spec.gaps ?? []).find((entry) => entry.id === edit.gap);
       if (gap === undefined) return refuse(`there is no missing ability "${edit.gap}"`);
-      const { [edit.gap]: _old, ...others } = content.gaps;
-      return { ok: true, content: { ...content, gaps: edit.choice === null ? others : { ...others, [edit.gap]: edit.choice } }, summary: { kind: edit.kind, name: gap.need } };
+      const { [edit.gap]: held, ...others } = content.gaps;
+      const step = edit.step ?? held?.step;
+      return { ok: true, content: { ...content, gaps: edit.choice === null ? others : { ...others, [edit.gap]: { choice: edit.choice, ...(step === undefined ? {} : { step }) } } }, summary: { kind: edit.kind, name: gap.need } };
     }
   }
 }

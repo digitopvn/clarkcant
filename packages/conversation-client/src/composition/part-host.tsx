@@ -1,0 +1,66 @@
+import { createContext, useContext } from "react";
+
+import type { CellValue, CompositionColumn, CompositionDataSpec, CompositionEdit, CompositionTable, DerivedRow, DerivedTable, PartLocale } from "@clarkcant/contracts";
+
+import { fillMessage } from "../i18n/fill-message.ts";
+import type { MessageKey } from "../i18n/messages.ts";
+
+/**
+ * What a part of a composed surface may do with the rows it shows.
+ *
+ * Only a composed surface with tables provides one. A widget drawn anywhere else, in the library or on its own, finds
+ * none and shows what its props say without offering a change that would go nowhere.
+ */
+export interface PartHost {
+  sectionId: string;
+  locale: PartLocale;
+  editable: boolean;
+  spec: CompositionDataSpec;
+  /** Every table of the surface, so a row can be named by the row it follows. */
+  tables: readonly DerivedTable[];
+  /** The tables this part shows. */
+  shown: readonly DerivedTable[];
+  edit: (edit: CompositionEdit, gesture?: string) => boolean;
+  draft: (edit: CompositionEdit | undefined) => void;
+}
+
+const PartHostContext = createContext<PartHost | undefined>(undefined);
+export const PartHostProvider = PartHostContext.Provider;
+export const usePartHost = (): PartHost | undefined => useContext(PartHostContext);
+
+export function findRow(host: Pick<PartHost, "tables">, table: string, row: string): { table: DerivedTable; row: DerivedRow } | undefined {
+  const found = host.tables.find((entry) => entry.key === table);
+  const at = found?.rows.find((entry) => entry.id === row);
+  return found === undefined || at === undefined ? undefined : { table: found, row: at };
+}
+
+/** The table whose rows a column names, when the column is how one row follows another. */
+export function followedTable(table: CompositionTable, column: CompositionColumn): string | undefined {
+  return table.follows?.find((follows) => follows.by === column.key)?.table;
+}
+
+/** What a value typed for this column has to be, in the person's language. */
+export function wantedText(t: (key: MessageKey) => string, column: CompositionColumn, format: (value: number) => string): string {
+  if (column.type !== "number") return t("composition.value.notAccepted");
+  if (column.min !== undefined && column.max !== undefined) return fillMessage(t("composition.value.between"), { min: format(column.min), max: format(column.max) });
+  if (column.min !== undefined) return fillMessage(t("composition.value.atLeast"), { min: format(column.min) });
+  if (column.max !== undefined) return fillMessage(t("composition.value.atMost"), { max: format(column.max) });
+  return t("composition.value.number");
+}
+
+/** Read what a person typed for a column: "3,5" and "3.5" are the same number, and nothing typed is no value. */
+export function typedValue(column: Pick<CompositionColumn, "type">, text: string): CellValue | undefined {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  if (column.type !== "number") return trimmed;
+  const number = Number(trimmed.replace(/\s/gu, "").replace(",", "."));
+  return Number.isFinite(number) ? number : undefined;
+}
+
+export const typedText = (value: CellValue | undefined): string => (value === null || value === undefined ? "" : String(value));
+
+/** Move the focus to the surface's Undo after the thing that held it is gone, since undoing is the likeliest next press. */
+export function focusUndo(from: Element): void {
+  const surface = from.closest(".cc-surface");
+  requestAnimationFrame(() => surface?.querySelector<HTMLElement>("[data-composition-undo]")?.focus());
+}
