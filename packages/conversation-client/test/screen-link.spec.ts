@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Instant, OtherScreen, ScreenAnswer, ScreenReport, WorkspaceClientId } from "@clarkcant/contracts";
+import { SCREEN_LIMITS, type Instant, type OtherScreen, type ScreenAnswer, type ScreenReport, type WorkspaceClientId } from "@clarkcant/contracts";
 
 import { createScreenLink, type ScreensApi } from "../src/workspace/handoff.ts";
 
@@ -90,6 +90,36 @@ describe("a screen among the person's others", () => {
     it_.timers.at(-1)?.run();
     await settle();
     expect(here).toBe(true);
+  });
+
+  it("tells a notice itself once the screen it was left to has fallen silent, and leaves it to one that has not", async () => {
+    for (const { over, wait } of [
+      { over: { attended: true }, wait: SCREEN_LIMITS.attendedGoneMs },
+      { over: {}, wait: SCREEN_LIMITS.goneMs },
+    ]) {
+      const asked = async (then: ScreenAnswer): Promise<boolean> => {
+        const it_ = screen();
+        Object.assign(it_.doing, { attended: false, notifies: true });
+        it_.answers(answer({ others: [other(over)] }));
+        it_.link.start();
+        await settle();
+        const told = it_.link.tells();
+        await settle();
+        expect(it_.timers.at(-1)?.ms).toBe(wait);
+        it_.answers(then);
+        it_.timers.at(-1)?.run();
+        return told;
+      };
+      expect(await asked(answer({ tells: true }))).toBe(true);
+      expect(await asked(answer({ others: [other(over)] }))).toBe(false);
+    }
+  });
+
+  it("does not wait to tell what it could not show, or what the person has in front of them", async () => {
+    const it_ = screen();
+    it_.link.start();
+    await settle();
+    expect(await it_.link.tells()).toBe(false);
   });
 
   it("asks nothing more of a node that does not know about screens, and is then on its own as before", async () => {

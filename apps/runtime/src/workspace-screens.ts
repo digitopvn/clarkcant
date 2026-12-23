@@ -30,6 +30,7 @@ export function createScreens(): Screens {
   const held = new Map<string, Held>();
 
   const talks = (screen: Held, now: number): boolean => screen.report.voice && now - screen.seen < SCREEN_LIMITS.voiceGoneMs;
+  const isAt = (screen: Held, now: number): boolean => screen.report.attended && now - screen.seen < SCREEN_LIMITS.attendedGoneMs;
 
   function forget(now: number): void {
     for (const [clientId, screen] of held) if (now - screen.seen >= SCREEN_LIMITS.goneMs) held.delete(clientId);
@@ -46,9 +47,9 @@ export function createScreens(): Screens {
   }
 
   /** The screen a notice goes to: none while the person is at one of them, else the last one they used that can show it. */
-  function teller(): string | undefined {
+  function teller(now: number): string | undefined {
     const screens = [...held];
-    if (screens.some(([, screen]) => screen.report.attended)) return undefined;
+    if (screens.some(([, screen]) => isAt(screen, now))) return undefined;
     return screens.filter(([, screen]) => screen.report.notifies).sort(([idA, a], [idB, b]) => b.used - a.used || idA.localeCompare(idB))[0]?.[0];
   }
 
@@ -59,13 +60,13 @@ export function createScreens(): Screens {
       .slice(0, SCREEN_LIMITS.screens)
       .map(([, screen]) => ({
         shape: screen.report.shape,
-        attended: screen.report.attended,
+        attended: isAt(screen, now),
         conversationId: screen.report.conversationId,
         voice: talks(screen, now),
         // SAFETY: `toISOString` is the form `Instant` names.
         seenAt: new Date(screen.seen).toISOString() as Instant,
       }));
-    return { v: 1, others, tells: teller() === clientId, movedTo: held.get(clientId)?.movedTo ?? null };
+    return { v: 1, others, tells: teller(now) === clientId, movedTo: held.get(clientId)?.movedTo ?? null };
   }
 
   return {

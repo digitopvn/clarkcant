@@ -221,7 +221,8 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | DELETE | `/workspace/screens/{clientId}` | The page was closed. |
 
 **Screens.** `shape` is `phone`, `tablet` or `desktop`. `tells` is true on at most one screen: the one that shows a notice
-arriving now. This is presence, held in memory and forgotten 75 seconds after a page stops reporting. It starts no turn,
+arriving now. This is presence, held in memory and forgotten 75 seconds after a page stops reporting; after 15 seconds it
+no longer counts as the screen the person is at, so a page that was killed delays a notice and never loses it. It starts no turn,
 approves nothing and carries no camera, zoom or selection. Only the person's screens use it: [machine surfaces](#mcp) are
 refused with `403 PERSON_ONLY`. The bodies are in `packages/contracts/src/workspace-screens.ts`.
 

@@ -226,7 +226,8 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | DELETE | `/workspace/screens/{clientId}` | Trang đã đóng. |
 
 **Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
-báo vừa tới. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo. Nó không bắt đầu
+báo vừa tới. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo; sau 15 giây nó không
+còn được coi là màn hình người dùng đang ở đó, nên một trang bị tắt đột ngột chỉ làm thông báo tới muộn chứ không làm mất. Nó không bắt đầu
 lượt nào, không duyệt gì và không mang vị trí, độ phóng hay lựa chọn. Chỉ màn hình của người dùng mới dùng được:
 các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
 `packages/contracts/src/workspace-screens.ts`.

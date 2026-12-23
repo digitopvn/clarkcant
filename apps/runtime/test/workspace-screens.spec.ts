@@ -144,6 +144,18 @@ describe("the person's screens", () => {
     expect(await report(DESKTOP)).toMatchObject({ others: [], tells: true });
   });
 
+  it("one that was killed while the person was at it stops holding notices back long before it is forgotten", async () => {
+    await report(DESKTOP);
+    await report(PHONE, { attended: true });
+    expect((await report(DESKTOP)).tells).toBe(false);
+    later(SCREEN_LIMITS.attendedGoneMs);
+    const { tells, others } = await report(DESKTOP, { attended: false });
+    expect(others.map(({ attended }) => attended), "it is still remembered, with nobody at it").toEqual([false]);
+    expect(tells, "the phone was used last and could show it, until it is forgotten").toBe(false);
+    later(SCREEN_LIMITS.goneMs - SCREEN_LIMITS.attendedGoneMs);
+    expect((await report(DESKTOP)).tells).toBe(true);
+  });
+
   it("remembers a bounded number of screens", async () => {
     for (let count = 0; count < SCREEN_LIMITS.screens + 10; count += 1) {
       later(1);

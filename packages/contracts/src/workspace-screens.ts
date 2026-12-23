@@ -20,6 +20,8 @@ export type ScreenShape = z.infer<typeof screenShapeSchema>;
 export const SCREEN_LIMITS = {
   /** A page that said nothing for this long is gone. Longer than a minute: a browser lets a hidden page run once in one. */
   goneMs: 75_000,
+  /** One the person is at is in front, so it reports every ten seconds. A silent one was killed or cut off, and nobody is at it. */
+  attendedGoneMs: 15_000,
   /** One that has the microphone reports every few seconds, so a silent one is not kept waiting for. */
   voiceGoneMs: 12_000,
   /** The most screens remembered at once. The one silent for longest makes room. */

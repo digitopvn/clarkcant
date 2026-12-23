@@ -79,7 +79,12 @@ export interface ScreenLink {
   isOnlyOne(): boolean;
   /** The screen the person is talking to now, asked of the node, when it is not this one. */
   talkingElsewhere(): Promise<OtherScreen | undefined>;
-  /** Whether a notice that arrived is this screen's to show. */
+  /**
+   * Whether a notice that arrived is this screen's to show.
+   *
+   * "No" is believed only once the screen it was left to has had time to say it is still there. A page that was killed or
+   * cut off says nothing as it goes, and a notice left to it would be told by nobody.
+   */
   tells(): Promise<boolean>;
   /** Go on talking here. Resolves once every other screen has let go of the microphone, or has been silent too long to have it. */
   takeOver(): Promise<void>;
@@ -167,8 +172,15 @@ export function createScreenLink(deps: ScreenLinkDeps): ScreenLink {
       return (answer?.others ?? state.others).find((screen) => screen.voice);
     },
     async tells() {
-      const answer = await say();
-      return answer?.tells ?? true;
+      const waited = new Set<number>();
+      for (;;) {
+        const answer = await say();
+        if (answer === undefined || answer.tells) return true;
+        const wait = answer.others.some((screen) => screen.attended) ? SCREEN_LIMITS.attendedGoneMs : SCREEN_LIMITS.goneMs;
+        if (!running || !deps.read().notifies || waited.has(wait)) return false;
+        waited.add(wait);
+        await new Promise<void>((resolve) => void setTimer(resolve, wait));
+      }
     },
     async takeOver() {
       set({ taking: true });
