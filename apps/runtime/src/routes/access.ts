@@ -130,6 +130,8 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/widget-dev",
     "/work",
     "/workspace",
+    // Which of the person's screens are open, and which has the microphone. A signed-in browser is one of them.
+    "/workspace/screens",
   ),
 ];
 

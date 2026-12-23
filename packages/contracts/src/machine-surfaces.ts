@@ -96,6 +96,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // new data goes into it and what of this node it may read are the person's to decide, one opening at a time. A machine
   // surface can list the tools and read one; Clark opens the panel through an app intent and the person does the rest.
   if (first === "saved-tools") return verb !== "GET" || third === "export";
+  // Everything under /workspace/screens: which of the person's screens are open, and which one has the microphone. A
+  // program is not a screen, and one that could say the person went on somewhere else could cut them off mid-sentence.
+  if (first === "workspace" && second === "screens") return true;
   // Signing in to and out of AI providers, and following a sign-in: whose account the node's models run on is the
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.
@@ -184,7 +187,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

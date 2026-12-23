@@ -61,6 +61,7 @@ import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
 import { handleWorkspaceRoutes } from "./routes/workspace.ts";
+import { handleWorkspaceScreenRoutes } from "./routes/workspace-screens.ts";
 import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
 import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
@@ -432,7 +433,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   if (interactionResponse !== undefined) return interactionResponse;
 
   // What is on the person's workspace. It names conversations, tasks and widgets, and can change none of them.
-  const workspaceResponse = handleWorkspaceRoutes({ services, request, segments, at });
+  const workspaceResponse =
+    handleWorkspaceScreenRoutes({ services, request, segments, at }) ?? handleWorkspaceRoutes({ services, request, segments, at });
   if (workspaceResponse !== undefined) return workspaceResponse;
 
   // The mini-apps the person kept to use again, without the data they were made with.
