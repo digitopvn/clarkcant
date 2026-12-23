@@ -11,10 +11,10 @@ const EN = {
   "grant.title": "Allow Clark on this computer",
   "grant.read": "Let Clark see what you point at?",
   "grant.read.detail":
-    "Only when you ask: the files or text you have selected in another app, files you choose or drop, and the newest pictures in one folder you approve.\n\n{shortcut} then opens Clark with your current selection. Clark never watches the clipboard or your typing. You can turn this off in Settings at any time.",
+    "Only when you ask: the files or text you have selected in another app, files you choose or drop, and the newest pictures in one folder you approve. The name of that app and the title of its window come along.\n\n{shortcut} then opens Clark with your current selection. Clark never watches the clipboard or your typing. You can turn this off in Settings at any time.",
   "grant.capture": "Let Clark take pictures of parts of your screen?",
   "grant.capture.detail":
-    "Each picture is one rectangle, and you draw or confirm it every time. Your system hands over whole displays to make it; everything outside the rectangle is thrown away on this computer. You can turn this off in Settings at any time.",
+    "Each picture is one rectangle, and you draw or confirm it every time. Your system hands over whole displays to make it; everything outside the rectangle is thrown away on this computer.\n\nClark also reads the names, titles and places of your open windows, to offer them in a list and to check what is in the picture. You can turn this off in Settings at any time.",
   "grant.storage": "Let Clark keep copies of what you bring in?",
   "grant.storage.detail":
     "Files, text and pictures you bring in can then be saved to a file you choose. Attaching them to a message also needs permission to send. You can turn this off in Settings at any time.",
@@ -45,10 +45,10 @@ const VI = {
   "grant.title": "Cho phép Clark trên máy này",
   "grant.read": "Cho Clark xem thứ bạn chỉ vào?",
   "grant.read.detail":
-    "Chỉ khi bạn yêu cầu: tệp hoặc chữ bạn đang chọn ở ứng dụng khác, tệp bạn chọn hoặc thả vào, và những ảnh mới nhất trong một thư mục bạn đồng ý.\n\nSau đó {shortcut} sẽ mở Clark cùng với phần bạn đang chọn. Clark không bao giờ theo dõi bộ nhớ tạm hay những gì bạn gõ. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
+    "Chỉ khi bạn yêu cầu: tệp hoặc chữ bạn đang chọn ở ứng dụng khác, tệp bạn chọn hoặc thả vào, và những ảnh mới nhất trong một thư mục bạn đồng ý. Tên ứng dụng đó và tiêu đề cửa sổ của nó cũng đi kèm.\n\nSau đó {shortcut} sẽ mở Clark cùng với phần bạn đang chọn. Clark không bao giờ theo dõi bộ nhớ tạm hay những gì bạn gõ. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
   "grant.capture": "Cho Clark chụp từng phần màn hình của bạn?",
   "grant.capture.detail":
-    "Mỗi ảnh là một hình chữ nhật, và lần nào bạn cũng tự vẽ hoặc xác nhận. Để chụp, hệ thống đưa ra toàn bộ màn hình; mọi thứ nằm ngoài hình chữ nhật bị bỏ ngay trên máy này. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
+    "Mỗi ảnh là một hình chữ nhật, và lần nào bạn cũng tự vẽ hoặc xác nhận. Để chụp, hệ thống đưa ra toàn bộ màn hình; mọi thứ nằm ngoài hình chữ nhật bị bỏ ngay trên máy này.\n\nClark cũng đọc tên, tiêu đề và vị trí các cửa sổ đang mở, để đưa ra danh sách cho bạn chọn và để kiểm tra trong ảnh có gì. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
   "grant.storage": "Cho Clark giữ bản sao của những gì bạn đưa vào?",
   "grant.storage.detail":
     "Tệp, chữ và ảnh bạn đưa vào khi đó có thể được lưu thành tệp ở nơi bạn chọn. Muốn đính kèm vào tin nhắn thì cần thêm quyền gửi đi. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
