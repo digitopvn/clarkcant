@@ -97,6 +97,8 @@ export * from "./signals.ts";
 export * from "./ingress-mode.ts";
 export * from "./channels.ts";
 export * from "./delegation.ts";
+export * from "./mesh-routing.ts";
+export * from "./pairing-code.ts";
 export * from "./read-context.ts";
 export * from "./runtime-fabric.ts";
 export * from "./capability-discovery.ts";

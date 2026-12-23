@@ -2078,6 +2078,33 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "task_routes",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which of the person's nodes a task was placed on. On the node it was asked for on, role 'home': what was
+        -- decided and why, the grant it went under and the exact files approved to go with it, and the last thing the
+        -- other node said about it with when, which is what is shown while that node does not answer. On the node that
+        -- runs it, role 'executor': the terms it was chosen on. node_id is the other node, or this one for a task that
+        -- stayed here. silent_since is set while the other node is known not to answer, so its owner is told once.
+        CREATE TABLE task_routes (
+          task_id        TEXT PRIMARY KEY,
+          role           TEXT NOT NULL CHECK (role IN ('home','executor')),
+          node_id        TEXT NOT NULL,
+          grant_id       TEXT,
+          document       TEXT NOT NULL,
+          last_known     TEXT,
+          last_known_at  TEXT,
+          silent_since   TEXT,
+          created_at     TEXT NOT NULL,
+          updated_at     TEXT NOT NULL
+        );
+        CREATE INDEX idx_task_routes_node ON task_routes(role, node_id, created_at);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

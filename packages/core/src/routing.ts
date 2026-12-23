@@ -1,155 +1,181 @@
-import type { CapabilityDescriptor, OperatingSystem } from "@clarkcant/contracts";
+import {
+  type CapabilityDescriptor,
+  type DataClass,
+  type Instant,
+  type RouteCost,
+  type RouteReasonCode,
+  type RouteRejectionCode,
+  ROUTE_EVIDENCE_MAX_AGE_MS,
+  routeCostRank,
+} from "@clarkcant/contracts";
 
 /**
  * Task-to-node routing.
  *
- * The rule the blueprint is emphatic about: placement is not "send it wherever
- * there is capacity". Locality, credentials, allowed operations, OS drivers and
- * active leases all constrain the answer, and "sửa ứng dụng trên máy này" must not
- * be forwarded to a VPS just because the network is fast.
+ * Placement is not "send it wherever there is capacity". A node is a candidate only when its owner lets this one run
+ * work there; then what the task needs decides, in this order: the capability, where the data is, and whether the node
+ * can take it now. Only among nodes that pass all of these does the person's preference, and then the cost, choose. A
+ * node that fails a rule is out, never merely behind, so no amount of spare capacity or low cost puts a task on a node
+ * that lacks the data, and "sửa ứng dụng trên máy này" is never forwarded to a server because the network is fast.
  */
 
-export interface RoutingCandidate {
+/** Why a node may not be asked to run anything, when it may not. */
+export type RouteAuthorityProblem = "NODE_UNKNOWN" | "NOT_ALLOWED" | "GRANT_REVOKED" | "GRANT_EXPIRED";
+
+/** One node, as facts about this task on it. Facts it did not give are the closed ones. */
+export interface RouteCandidate {
   nodeId: string;
-  /** Capabilities this node can actually run right now. */
-  usableCapabilityRefs: readonly string[];
-  /** Credential-bound capabilities, which cannot move without a re-auth. */
-  connectionBoundCapabilityRefs: readonly string[];
-  operatingSystem: OperatingSystem;
-  /** Resource kinds present locally, e.g. `workspace`. */
-  localResourceKinds: readonly string[];
-  /** True when the node is currently reachable. */
-  online: boolean;
-  /** Resources already leased, so two writers are never chosen. */
-  leasedResourceIds: readonly string[];
-  activeRunCount: number;
-  maxConcurrentRuns: number;
+  /** The node the task was asked for on. */
+  here: boolean;
+  /** Absent when its owner allows this node to run work there. */
+  authority?: RouteAuthorityProblem;
+  /** Whether it speaks a protocol a routed task can be handed over in. */
+  compatible: boolean;
+  /** The capabilities it has, and whether each can be used now. */
+  capabilities: readonly { ref: string; ready: boolean }[];
+  /** Capabilities whose credentials are on this node. They are never copied, so they cannot run anywhere else. */
+  connectionBoundRefs?: readonly string[];
+  /** Which of the task's resources this node holds and may use, by their ids in the request. */
+  resourceIds: readonly string[];
+  allowedDataClasses: readonly DataClass[];
+  /** Whether it answered. A node that did not is out whatever it said before. */
+  reachable: boolean;
+  /** When it last said any of this. Absent for this node, which is read directly. */
+  answeredAt?: Instant;
+  /** It is running as much as it can. */
+  atCapacity: boolean;
+  cost: RouteCost;
 }
 
-export interface RoutingRequest {
+export interface RouteRequest {
   requiredCapabilityRefs: readonly string[];
-  /** Resources the task must be able to touch, by node. */
-  requiredResources: readonly { nodeId: string; resourceId: string; kind: string }[];
-  /** Capabilities whose credentials must not be copied to another node. */
-  connectionBoundCapabilityRefs: readonly string[];
-  /** When set, the task may not leave this node (user said "don't send this out"). */
-  pinnedNodeId?: string;
+  /** Required capabilities whose credentials must not be copied to another node. */
+  connectionBoundCapabilityRefs?: readonly string[];
+  /** The resources the task has to be able to use. */
+  requiredResourceIds: readonly string[];
+  /** The most sensitive class anything the task would send carries. */
+  dataClass: DataClass;
+  /** Files of this node's would be sent with the task if it ran elsewhere. */
+  sendsFiles: boolean;
+  /** The person asked that their data stay on this node. */
+  keepHere: boolean;
+  /** The node the person named. */
+  namedNodeId?: string;
+  at: Instant;
 }
 
-export type RoutingDecision =
-  | { ok: true; nodeId: string; rationale: string }
-  | { ok: false; code: "NO_ELIGIBLE_NODE" | "RESOURCE_LOCALITY_CONFLICT"; message: string };
+export interface RouteRefused {
+  nodeId: string;
+  code: RouteRejectionCode;
+}
+
+export type RouteOutcome =
+  | { ok: true; nodeId: string; reason: RouteReasonCode; rejected: RouteRefused[] }
+  /** `code` is why the named node, or the node that came closest, cannot run it. */
+  | { ok: false; code: RouteRejectionCode; nodeId?: string; rejected: RouteRefused[] };
+
+/** How far a node gets before it is out, furthest last: what a person has to change is the last thing in the way. */
+const GATES: readonly (readonly RouteRejectionCode[])[] = [
+  ["NODE_UNKNOWN", "NOT_ALLOWED", "GRANT_REVOKED", "GRANT_EXPIRED", "PROTOCOL_INCOMPATIBLE"],
+  ["CAPABILITY_MISSING"],
+  ["DATA_ELSEWHERE", "DATA_SPLIT", "DATA_KEPT_HERE", "DATA_CLASS"],
+  ["UNREACHABLE", "SUMMARY_STALE", "CAPABILITY_NOT_READY", "AT_CAPACITY"],
+];
+
+function gateOf(code: RouteRejectionCode): number {
+  return GATES.findIndex((codes) => codes.includes(code));
+}
+
+/** The first rule a node fails, or `undefined` when it could run the task now. */
+function problemWith(request: RouteRequest, candidate: RouteCandidate, all: readonly RouteCandidate[]): RouteRejectionCode | undefined {
+  if (candidate.authority !== undefined) return candidate.authority;
+  if (!candidate.compatible) return "PROTOCOL_INCOMPATIBLE";
+  // A node that did not answer said nothing about what it has: calling that a missing capability would be a guess.
+  if (!candidate.reachable) return "UNREACHABLE";
+
+  const has = new Map(candidate.capabilities.map((capability) => [capability.ref, capability.ready]));
+  if (request.requiredCapabilityRefs.some((ref) => !has.has(ref))) return "CAPABILITY_MISSING";
+  const bound = candidate.connectionBoundRefs ?? [];
+  if ((request.connectionBoundCapabilityRefs ?? []).some((ref) => !bound.includes(ref))) return "CAPABILITY_MISSING";
+
+  const missing = request.requiredResourceIds.filter((id) => !candidate.resourceIds.includes(id));
+  if (missing.length > 0) {
+    // Held in parts by several nodes, and whole by none: a different thing to put right than data that is one place else.
+    const held = (node: RouteCandidate): number => request.requiredResourceIds.filter((id) => node.resourceIds.includes(id)).length;
+    const wholeSomewhere = all.some((node) => held(node) === request.requiredResourceIds.length);
+    return !wholeSomewhere && held(candidate) > 0 ? "DATA_SPLIT" : "DATA_ELSEWHERE";
+  }
+  if (!candidate.here) {
+    // Files of this node's going with the task are data leaving it, which is what the person ruled out.
+    if (request.keepHere && request.sendsFiles) return "DATA_KEPT_HERE";
+    if (!candidate.allowedDataClasses.includes(request.dataClass)) return "DATA_CLASS";
+    const answered = candidate.answeredAt === undefined ? Number.NaN : Date.parse(candidate.answeredAt);
+    if (!(Date.parse(request.at) - answered <= ROUTE_EVIDENCE_MAX_AGE_MS)) return "SUMMARY_STALE";
+  }
+  if (request.requiredCapabilityRefs.some((ref) => has.get(ref) !== true)) return "CAPABILITY_NOT_READY";
+  if (candidate.atCapacity) return "AT_CAPACITY";
+  return undefined;
+}
 
 /**
- * Choose an execution node.
+ * Choose the node that runs a task.
  *
- * Eligibility is computed first and preference only breaks ties. Doing it the
- * other way round — scoring everything and picking the highest — is how a task
- * ends up on a node that cannot satisfy its credentials.
+ * Eligibility first, preference after: scoring every node and taking the highest is how a task ends up on one that
+ * cannot do it. A node the person named is the only one considered: when it cannot run the task the answer says why,
+ * and the task is never quietly put somewhere else. With no name, a task that this node can run stays here; cost only
+ * chooses among other nodes when this one cannot.
+ *
+ * Every node passed over comes back with one reason.
  */
-export function routeTask(request: RoutingRequest, candidates: readonly RoutingCandidate[]): RoutingDecision {
-  const pool = request.pinnedNodeId
-    ? candidates.filter((candidate) => candidate.nodeId === request.pinnedNodeId)
-    : candidates;
+export function routeTask(request: RouteRequest, candidates: readonly RouteCandidate[]): RouteOutcome {
+  const judged = candidates.map((candidate) => ({ candidate, problem: problemWith(request, candidate, candidates) }));
+  const named = request.namedNodeId;
 
-  if (pool.length === 0) {
-    return {
-      ok: false,
-      code: "NO_ELIGIBLE_NODE",
-      message: request.pinnedNodeId
-        ? `the task is pinned to node ${request.pinnedNodeId}, which is not a known node`
-        : "no nodes are registered",
-    };
+  if (named !== undefined) {
+    const target = judged.find((entry) => entry.candidate.nodeId === named);
+    const others = judged
+      .filter((entry) => entry.candidate.nodeId !== named)
+      .map((entry): RouteRefused => ({ nodeId: entry.candidate.nodeId, code: entry.problem ?? "OTHER_NAMED" }));
+    if (target === undefined) return { ok: false, code: "NODE_UNKNOWN", nodeId: named, rejected: others };
+    if (target.problem !== undefined) {
+      return { ok: false, code: target.problem, nodeId: named, rejected: [{ nodeId: named, code: target.problem }, ...others] };
+    }
+    return { ok: true, nodeId: named, reason: "NAMED", rejected: others };
   }
 
-  const reasons: string[] = [];
-  const eligible = pool.filter((candidate) => {
-    if (!candidate.online) {
-      reasons.push(`${candidate.nodeId}: offline`);
-      return false;
-    }
-    const missing = request.requiredCapabilityRefs.filter(
-      (ref) => !candidate.usableCapabilityRefs.includes(ref),
-    );
-    if (missing.length > 0) {
-      reasons.push(`${candidate.nodeId}: missing usable ${missing.join(", ")}`);
-      return false;
-    }
-    const boundButNotLocal = request.connectionBoundCapabilityRefs.filter(
-      (ref) =>
-        candidate.usableCapabilityRefs.includes(ref) === false ||
-        !candidate.connectionBoundCapabilityRefs.includes(ref),
-    );
-    if (boundButNotLocal.length > 0) {
-      reasons.push(
-        `${candidate.nodeId}: credentials for ${boundButNotLocal.join(", ")} live on another node and are not copied`,
-      );
-      return false;
-    }
-    return true;
-  });
-
+  const eligible = judged.filter((entry) => entry.problem === undefined).map((entry) => entry.candidate);
+  const refused = judged.flatMap((entry): RouteRefused[] =>
+    entry.problem === undefined ? [] : [{ nodeId: entry.candidate.nodeId, code: entry.problem }],
+  );
   if (eligible.length === 0) {
-    return {
-      ok: false,
-      code: "NO_ELIGIBLE_NODE",
-      message: `no node can satisfy this task. ${reasons.join("; ")}`,
-    };
+    // The node that came closest is the one worth telling the person about; this node, when none came closer.
+    const here = new Set(candidates.filter((candidate) => candidate.here).map((candidate) => candidate.nodeId));
+    const closest = [...refused].sort(
+      (a, b) => gateOf(b.code) - gateOf(a.code) || Number(here.has(b.nodeId)) - Number(here.has(a.nodeId)) || a.nodeId.localeCompare(b.nodeId),
+    )[0];
+    return closest === undefined
+      ? { ok: false, code: "NODE_UNKNOWN", rejected: [] }
+      : { ok: false, code: closest.code, nodeId: closest.nodeId, rejected: refused };
   }
 
-  // Resource locality is a hard constraint, not a preference: a file that only
-  // exists on one node cannot be worked on from another without an explicit transfer.
-  if (request.requiredResources.length > 0) {
-    const resourceNodes = new Set(request.requiredResources.map((resource) => resource.nodeId));
-    if (resourceNodes.size > 1) {
-      return {
-        ok: false,
-        code: "RESOURCE_LOCALITY_CONFLICT",
-        message: `the task references resources on multiple nodes (${[...resourceNodes].join(", ")}); split it or transfer the data explicitly`,
-      };
-    }
-    const [resourceNode] = [...resourceNodes];
-    const match = eligible.find((candidate) => candidate.nodeId === resourceNode);
-    if (match) {
-      const leased = request.requiredResources.find((resource) =>
-        match.leasedResourceIds.includes(resource.resourceId),
-      );
-      if (leased) {
-        return {
-          ok: false,
-          code: "RESOURCE_LOCALITY_CONFLICT",
-          message: `resource ${leased.resourceId} is already leased on ${match.nodeId}; wait for the current writer to finish`,
-        };
-      }
-      return {
-        ok: true,
-        nodeId: match.nodeId,
-        rationale: `resource locality: ${request.requiredResources.map((r) => r.resourceId).join(", ")} exist on ${match.nodeId}`,
-      };
-    }
-    return {
-      ok: false,
-      code: "RESOURCE_LOCALITY_CONFLICT",
-      message: `the required resources live on ${String(resourceNode)}, which cannot run the task`,
-    };
-  }
-
-  const withCapacity = eligible.filter(
-    (candidate) => candidate.activeRunCount < candidate.maxConcurrentRuns,
-  );
-  const pool2 = withCapacity.length > 0 ? withCapacity : eligible;
-  const chosen = pool2.reduce((best, candidate) =>
-    candidate.activeRunCount < best.activeRunCount ? candidate : best,
-  );
-
+  // A task this node can run stays here: nothing sent it anywhere else, and moving it would move the person's words for
+  // no reason they gave. Otherwise cost decides, then the id, so the same facts always choose the same node.
+  const chosen =
+    eligible.find((candidate) => candidate.here) ??
+    [...eligible].sort((a, b) => routeCostRank(a.cost) - routeCostRank(b.cost) || a.nodeId.localeCompare(b.nodeId))[0]!;
+  const rest = eligible.filter((candidate) => candidate.nodeId !== chosen.nodeId);
   return {
     ok: true,
     nodeId: chosen.nodeId,
-    rationale:
-      withCapacity.length > 0
-        ? `node ${chosen.nodeId} can satisfy every required capability and has ${chosen.maxConcurrentRuns - chosen.activeRunCount} free worker slot(s)`
-        : `node ${chosen.nodeId} can satisfy every required capability, though all nodes are at capacity`,
+    reason: chosen.here ? "STAYS_HERE" : rest.length > 0 ? "LOWEST_COST" : onlyReason(refused),
+    rejected: [...refused, ...rest.map((candidate): RouteRefused => ({ nodeId: candidate.nodeId, code: "NOT_PREFERRED" }))],
   };
+}
+
+/** What the only node that could run it has and the others do not, by the furthest rule any of them failed. */
+function onlyReason(refused: readonly RouteRefused[]): RouteReasonCode {
+  const furthest = Math.max(0, ...refused.map((entry) => gateOf(entry.code)));
+  return furthest === 1 ? "ONLY_CAPABILITY" : furthest === 2 ? "ONLY_DATA" : "ONLY_AVAILABLE";
 }
 
 /**

@@ -1,0 +1,87 @@
+import { z } from "zod";
+
+import { type PairInvite, pairInviteSchema } from "./nodelink.ts";
+
+/**
+ * An invitation to pair two machines, as one piece of text a person can copy from one screen to the other.
+ *
+ * It carries where the first machine is, which key it has and the single-use id it gave out: everything the second one
+ * needs to introduce itself, and nothing that opens anything. It still names an address and lets whoever holds it first
+ * ask to be paired, so it is shown once on the screen that made it, is typed into the other, and is never put in a
+ * conversation, a log or a command line.
+ */
+
+export const PAIRING_CODE_PREFIX = "clark-pair-";
+
+/** Longer than any code this module makes: an address of 500 characters and a fingerprint of 400. */
+const PAIRING_CODE_MAX = 4096;
+
+export type PairingCode = Pick<PairInvite, "inviteId" | "issuerNodeId" | "endpoint" | "fingerprint" | "expiresAt">;
+
+const carriedSchema = z.tuple([
+  z.literal(1),
+  pairInviteSchema.shape.inviteId,
+  pairInviteSchema.shape.issuerNodeId,
+  pairInviteSchema.shape.endpoint,
+  pairInviteSchema.shape.fingerprint,
+  pairInviteSchema.shape.expiresAt,
+]);
+
+export function encodePairingCode(code: PairingCode): string {
+  const bytes = new TextEncoder().encode(JSON.stringify([1, code.inviteId, code.issuerNodeId, code.endpoint, code.fingerprint, code.expiresAt]));
+  const text = btoa(String.fromCharCode(...bytes));
+  return `${PAIRING_CODE_PREFIX}${text.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
+}
+
+/** The invitation a pasted text carries, or `undefined` for anything else. Line breaks a terminal put in are dropped. */
+export function decodePairingCode(pasted: string): PairingCode | undefined {
+  const text = pasted.replace(/\s+/gu, "");
+  if (!text.startsWith(PAIRING_CODE_PREFIX) || text.length > PAIRING_CODE_MAX) return undefined;
+  let carried: unknown;
+  try {
+    const binary = atob(text.slice(PAIRING_CODE_PREFIX.length).replaceAll("-", "+").replaceAll("_", "/"));
+    carried = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+  } catch {
+    return undefined;
+  }
+  const read = carriedSchema.safeParse(carried);
+  if (!read.success) return undefined;
+  const [, inviteId, issuerNodeId, endpoint, fingerprint, expiresAt] = read.data;
+  return { inviteId, issuerNodeId, endpoint, fingerprint, expiresAt };
+}
+
+/* ------------------------------------------------------------------ *
+ * What the pairing routes answer the person's own app
+ * ------------------------------------------------------------------ */
+
+/** One machine this one knows: `trustedAt` is null until a person confirmed it here. */
+export const pairedMachineSchema = z.object({
+  nodeId: z.string().min(1),
+  label: z.string().min(1).nullable(),
+  endpoint: z.string(),
+  fingerprint: z.string().min(1),
+  pairedAt: z.string(),
+  trustedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+});
+export type PairedMachine = z.infer<typeof pairedMachineSchema>;
+
+/** This machine as the other one will see it. `endpoint` is absent when only this computer can reach it. */
+export const pairingSelfSchema = z.object({
+  nodeId: z.string().min(1),
+  label: z.string().min(1),
+  fingerprint: z.string().min(1),
+  endpoint: z.string().optional(),
+});
+export type PairingSelf = z.infer<typeof pairingSelfSchema>;
+
+export const pairingListSchema = z.object({ self: pairingSelfSchema, peers: z.array(pairedMachineSchema) });
+export type PairingList = z.infer<typeof pairingListSchema>;
+
+/** `POST /peers/invites`: the invitation, and the same thing as the text a person carries over. */
+export const pairingInviteAnswerSchema = z.object({ invite: pairInviteSchema, code: z.string().startsWith(PAIRING_CODE_PREFIX) });
+export type PairingInviteAnswer = z.infer<typeof pairingInviteAnswerSchema>;
+
+/** `POST /peers/join`: the machine that made the code, recorded here and not yet confirmed. */
+export const pairingJoinAnswerSchema = z.object({ self: pairingSelfSchema, peer: pairedMachineSchema });
+export type PairingJoinAnswer = z.infer<typeof pairingJoinAnswerSchema>;

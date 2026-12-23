@@ -334,3 +334,36 @@ export function nextOutboundSequence(db: Database, peerNodeId: string): number {
   }
   return max + 1;
 }
+
+/**
+ * The payload of the last answer queued for a peer about a task it handed over, delivered or not. What this node said
+ * is what it says again when that peer asks, so an answer lost on the way is not a different one the second time.
+ */
+export function storedOutboundResult(db: Database, peerNodeId: string, taskId: string): unknown {
+  const row = oneRow<{ payload: string | null }>(
+    db,
+    `SELECT json_extract(document, '$.payload') AS payload FROM outbox
+      WHERE peer_node_id = ? AND correlation_id = ? AND json_extract(document, '$.kind') = 'result'
+      ORDER BY rowid DESC LIMIT 1`,
+    peerNodeId,
+    taskId,
+  );
+  return row?.payload === null || row === undefined ? undefined : parseJson<unknown>(row.payload, "outbox.document");
+}
+
+/** Whether a hand-over got to its peer: still on its way, taken, or given up on without an acknowledgement. */
+export type DelegateDelivery = "pending" | "acknowledged" | "given-up";
+
+/** How delivery of the hand-over of one task to a peer stands; `undefined` when none was ever queued. */
+export function delegateDelivery(db: Database, peerNodeId: string, taskId: string): DelegateDelivery | undefined {
+  const row = oneRow<{ acknowledged_at: string | null; dead_lettered_at: string | null }>(
+    db,
+    `SELECT acknowledged_at, dead_lettered_at FROM outbox
+      WHERE peer_node_id = ? AND correlation_id = ? AND json_extract(document, '$.kind') = 'delegate'
+      ORDER BY rowid DESC LIMIT 1`,
+    peerNodeId,
+    taskId,
+  );
+  if (row === undefined) return undefined;
+  return row.acknowledged_at !== null ? "acknowledged" : row.dead_lettered_at !== null ? "given-up" : "pending";
+}

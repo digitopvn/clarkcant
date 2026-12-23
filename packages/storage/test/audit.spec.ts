@@ -61,9 +61,9 @@ describe("what is written down", () => {
     // reports until GitHub holds them; 46 records whose token sent each report.
     // 47 records the checkout that owns the project's aliases; 48 keeps workspaces, scenes and kept references; 49
     // keeps the browsers signed in to this node; 50 keeps edits of a picture by an image service; 51 keeps the
-    // coding agent runs.
+    // coding agent runs; 52 keeps which node a task was placed on.
     // The schema version is the count of migrations that have run.
-    expect(currentSchemaVersion(db)).toBe(51);
+    expect(currentSchemaVersion(db)).toBe(52);
   });
 
   it("reads back newest first, with the fields it was given", () => {

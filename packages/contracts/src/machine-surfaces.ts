@@ -31,7 +31,9 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
  * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
- * code could hand the node to anyone.
+ * code could hand the node to anyone. Inviting another machine to pair, using its code and writing it down are the
+ * person's like confirming it is, and so is starting a task that may run on another of their machines and take files
+ * with it: a machine surface that wants work done there asks Clark. Seeing where a task runs stays reachable.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -91,7 +93,11 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       return (
         (first === "app-intents" && second === "confirm") ||
         (first === "packages" && second === "install") ||
-        (first === "widget-dev" && second === "sessions")
+        (first === "widget-dev" && second === "sessions") ||
+        // POST /peers/invites, /peers/join and /peers/record: who this machine may be paired with.
+        (first === "peers" && (second === "invites" || second === "join" || second === "record")) ||
+        // POST /mesh/tasks: work, and the files named with it, on another of the person's machines.
+        (first === "mesh" && second === "tasks")
       );
     case 3:
       if (first === "tasks" && third === "website-preview") return true;
@@ -156,7 +162,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

@@ -501,3 +501,16 @@ export function writeSceneView(db: Database, scope: SceneScope & { clientId: str
     return true;
   });
 }
+
+/** One item of a scene this node is the home of, by its id alone: for work that names the item it was started from. */
+export function storedSceneItem(db: Database, input: { homeNodeId: string; itemId: string }): { document: unknown; onScene: boolean } | undefined {
+  const row = oneRow<{ document: string; removed_revision: number | null }>(
+    db,
+    `SELECT i.document, i.removed_revision FROM scene_items i
+       JOIN workspace_scenes s ON s.scene_id = i.scene_id JOIN workspaces w ON w.workspace_id = s.workspace_id
+      WHERE i.item_id = ? AND w.home_node_id = ? ORDER BY (i.removed_revision IS NULL) DESC, i.rowid DESC LIMIT 1`,
+    input.itemId,
+    input.homeNodeId,
+  );
+  return row === undefined ? undefined : { document: parseJson<unknown>(row.document, "scene_items.document"), onScene: row.removed_revision === null };
+}

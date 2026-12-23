@@ -31,6 +31,7 @@ export * from "./widget-semantic.ts";
 export * from "./signals.ts";
 export * from "./peer-allowances.ts";
 export * from "./task-artifacts.ts";
+export * from "./task-routes.ts";
 export * from "./jobs.ts";
 export * from "./conversation-deletion.ts";
 export * from "./package-connections.ts";
