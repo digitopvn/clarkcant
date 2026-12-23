@@ -138,15 +138,16 @@ export function contextWiring(deps: ContextWiringDeps): ContextWiring {
      * very next turn. Focused on the turn's text unless the planner is off: what matches comes first, the rest follows
      * newest first, and with no match the brief is exactly the unfocused one.
      */
-    memoryBrief: async (conversationId, query, allowed) => {
+    memoryBrief: async (conversationId, query, allowed, given) => {
       const db = deps.db();
       const principalId = deps.ownerPrincipalId();
       if (planner === "off") {
-        return memoryBrief({ db, now: () => new Date().toISOString(), newId: deps.newId }, { principalId, conversationId });
+        return memoryBrief({ db, now: () => new Date().toISOString(), newId: deps.newId }, { principalId, conversationId }, given);
       }
       // Withheld by data class before the selector or the provider sees a note (#433); off keeps the old brief exactly.
       const planned = await focusedMemoryBrief({ db, ...contextDecider() }, { principalId, conversationId, query, allowed });
       reportContextPlan({ conversationId, part: "memory", plan: planned.plan });
+      given?.(planned.given);
       return planned.text;
     },
 

@@ -104,6 +104,7 @@ import { type AgentRequestDecision, type AgentRequests, createAgentRequests } fr
 import { dispatchCodingAgent, grantCategory } from "./coding-agents/dispatch.ts";
 import type { CodingAgentHost, RunningAgent } from "./coding-agents/run.ts";
 import { codingAgentOf, isCodingAgentTask } from "./coding-agents/task-scope.ts";
+import { capabilityHeldUntil, exclusiveCapability } from "./task-turns.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
 import { recordWorkerUsage } from "./worker-usage.ts";
 import { bindWorkerEdit, type RunningEdit } from "./worker-edit.ts";
@@ -123,7 +124,8 @@ import type { WorkView } from "./work-supervisor.ts";
  *
  * Concurrency is bounded. A node with `maxConcurrent` workers already running queues the rest rather
  * than fork-bombing itself the moment three tasks dispatch in the same second — and the queue is bounded
- * too, so a burst past it is refused in the conversation rather than held out of sight for ever.
+ * too, so a burst past it is refused in the conversation rather than held out of sight for ever. A task whose
+ * capability another run has waits in the same queue, for `capabilityWaitMs` at most.
  */
 
 /** A file a task's worker wrote: where, the SHA-256 (hex) of what it wrote, and its name in the folder it wrote it in. */
@@ -315,12 +317,19 @@ export interface TaskDispatcherDeps {
      */
     effect: string;
   }) => void;
+  /**
+   * Told when a task has to wait because another run has the capability it needs, and again when its turn came. Not told
+   * of a wait for a free worker, which is short and says nothing the work list does not.
+   */
+  onTurn?: (input: { taskId: string; conversationId: string; capabilityRef: string; state: "waiting" | "started" }) => void;
   at?: () => Instant;
   /** Injected so a test can substitute a fake worker without spawning a real process. */
   runWorker?: (options: Parameters<typeof runWorkerProcess>[0]) => Promise<WorkerProcessResult>;
   maxConcurrent?: number;
   /** How many tasks may wait for a worker. Past this a task is failed with a reason rather than queued. */
   maxQueued?: number;
+  /** How long a task waits for a capability another run has. Past this it is failed with a reason and may be retried. */
+  capabilityWaitMs?: number;
   /** Told after a run has ended and tidied up, which is when a task that waits for its turn may start. */
   onRunEnded?: () => void;
   /** Where worker processes are written down, so a later boot can find one this process left behind. */
@@ -405,8 +414,8 @@ export interface TaskDispatcher {
    */
   reportPending(taskId: string): boolean;
   /**
-   * Whether a task for this capability could start or queue now. Two runs never hold one capability at once: the second
-   * is refused as busy, so a task that has waited for a person waits for its turn as well rather than losing it.
+   * Whether a task for this capability could start now. One that could not would wait in the queue, which a restart
+   * loses; a task that has already waited for a person is held back where its wait is written down instead.
    */
   ready?(capabilityRef: string): boolean;
   /** Running and queued tasks, as the node's work list shows them. */
@@ -421,6 +430,8 @@ export interface TaskDispatcher {
   queuedCount(): number;
   /** Whether a task handed to this node now would start at once rather than wait behind another. */
   hasFreeWorker(): boolean;
+  /** Whether a task handed to this node now would be kept, to start or to wait its turn, rather than refused. */
+  takesOneMore(): boolean;
   /**
    * Whether a task this dispatcher runs is worked by a model. False on a node with none, and for the scripted adapter:
    * a tool whose whole point is a dispatched worker doing real work is offered only when this is true.
@@ -487,6 +498,8 @@ interface UnisolatedCommand {
 const DEFAULT_MAX_CONCURRENT = 2;
 const DEFAULT_MAX_QUEUED = 10;
 const DEFAULT_LEASE_TTL_MS = 15 * 60_000;
+/** Longer than any one worker's budget, so a task gives up its turn only behind several others or a run that hangs. */
+const DEFAULT_CAPABILITY_WAIT_MS = 60 * 60_000;
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60_000;
 
 /** Told to a worker that starts again after the person answered, which knows nothing of the run that asked. */
@@ -641,7 +654,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const leaseTtlMs = deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
-  const queue: (QueuedRun & { queuedAt: string })[] = [];
+  const capabilityWaitMs = deps.capabilityWaitMs ?? DEFAULT_CAPABILITY_WAIT_MS;
+
+  interface Waiting extends QueuedRun {
+    queuedAt: string;
+    /** The capability it has to itself once it runs (`exclusiveCapability`). */
+    exclusive: string | undefined;
+    /** Set once it was found waiting for that capability: when it gives up, and whether anybody was told. */
+    turn?: { giveUp: NodeJS.Timeout; told: boolean };
+  }
+  const queue: Waiting[] = [];
+  /** Looks at the queue again when a hold nobody here will release runs out. */
+  let wake: NodeJS.Timeout | undefined;
   const liveChildren = new Map<string, { taskId: string; child: ChildProcess; edit?: RunningEdit; agent?: RunningAgent }>();
   const coordination = (): CoordinationDeps =>
     ({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId });
@@ -737,7 +761,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   };
   let closing = false;
   /** Admitted runs, including host drafts that never spawn a worker. */
-  const active = new Map<string, { startedAt: string; capabilityRef: string; capture: AbortController; hostRun: boolean }>();
+  const active = new Map<string, { startedAt: string; capabilityRef: string; exclusive: string | undefined; capture: AbortController; hostRun: boolean }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -812,10 +836,67 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     settle(job, outcome.outcome, refusal, ran, undefined, reason);
   };
 
+  const heldHere = (job: Waiting): boolean => [...active.values()].some((run) => run.exclusive === job.exclusive);
+  /** Whether the capability a queued run needs is in use, so it has to wait even with a worker free. */
+  const waitsItsTurn = (job: Waiting): boolean =>
+    job.exclusive !== undefined && (heldHere(job) || capabilityHeldUntil(deps.conductor.db, job, at()) !== undefined);
+
+  /** Take a run out of the queue, to start it or to end its wait. */
+  const leaveQueue = (job: Waiting): void => {
+    const index = queue.indexOf(job);
+    if (index >= 0) queue.splice(index, 1);
+    if (job.turn !== undefined) clearTimeout(job.turn.giveUp);
+  };
+
+  const tellTurn = (job: Waiting, state: "waiting" | "started"): void => {
+    const conversationId = getTask(deps.conductor.db, job.taskId)?.conversationId;
+    if (conversationId === undefined) return;
+    try {
+      deps.onTurn?.({ taskId: job.taskId, conversationId, capabilityRef: job.capabilityRef, state });
+    } catch (cause) {
+      // The wait is in the work list either way; a line that could not be written does not cost the task its turn.
+      process.stderr.write(`tasks: could not say that a task waits its turn (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    }
+  };
+
+  /** Bound every wait for a capability, say it once, and look again when a hold left by an earlier process runs out. */
+  const watchTurns = (): void => {
+    clearTimeout(wake);
+    wake = undefined;
+    let looksAgainAt = Number.POSITIVE_INFINITY;
+    for (const job of queue) {
+      if (!waitsItsTurn(job)) continue;
+      if (!heldHere(job)) looksAgainAt = Math.min(looksAgainAt, Date.parse(capabilityHeldUntil(deps.conductor.db, job, at()) ?? at()));
+      if (job.turn !== undefined) continue;
+      const giveUp = setTimeout(() => {
+        if (!queue.includes(job) || !deps.conductor.db.isOpen) return;
+        leaveQueue(job);
+        void track(refuse(job, { code: "capability-busy", capabilityRef: job.capabilityRef, waitedMs: capabilityWaitMs }));
+      }, capabilityWaitMs);
+      giveUp.unref?.();
+      const turn = { giveUp, told: false };
+      job.turn = turn;
+      // Said after whoever handed the task over is done with it, and only when it still waits then.
+      setImmediate(() => {
+        if (closing || !queue.includes(job) || !deps.conductor.db.isOpen) return;
+        turn.told = true;
+        tellTurn(job, "waiting");
+      });
+    }
+    if (looksAgainAt === Number.POSITIVE_INFINITY) return;
+    wake = setTimeout(() => { if (deps.conductor.db.isOpen) pump(); }, Math.max(0, looksAgainAt - Date.parse(at())) + 1);
+    wake.unref?.();
+  };
+
   const pump = (): void => {
+    // A run that outlasted the node's shutdown ends with storage closed: nothing is started for it then.
+    if (!deps.conductor.db.isOpen) return;
     while (running < maxConcurrent) {
-      const next = queue.shift();
-      if (next === undefined) return;
+      // The first that can go: one waiting for a capability does not hold back what needs another.
+      const next = queue.find((job) => !waitsItsTurn(job));
+      if (next === undefined) break;
+      leaveQueue(next);
+      if (next.turn?.told === true) tellTurn(next, "started");
       running += 1;
       // The next queued run is tracked before this one stops being: `drain` never sees a gap between them.
       void track(
@@ -826,9 +907,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }),
       );
     }
+    watchTurns();
   };
 
-  async function runOne(job: QueuedRun): Promise<void> {
+  async function runOne(job: Waiting): Promise<void> {
     const task = getTask(deps.conductor.db, job.taskId);
     if (task === undefined || isTerminal(task.state)) return;
     // Asked to stop while it waited for a slot: it never gets a worker, and the stop is confirmed by the refusal.
@@ -839,7 +921,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     reported.delete(job.taskId);
     const capture = new AbortController();
     const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.readmeUndo || task.origin.websiteCapture);
-    active.set(job.taskId, { startedAt: at(), capabilityRef: job.capabilityRef, capture, hostRun });
+    active.set(job.taskId, { startedAt: at(), capabilityRef: job.capabilityRef, exclusive: job.exclusive, capture, hostRun });
     try {
       // Never the ordinary worker, even when what makes it an agent's task is damaged: that is refused there.
       await (isCodingAgentTask(task) ? runCodingAgent : runAdmitted)(job, task, capture.signal);
@@ -1909,11 +1991,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         void track(refuse(job, { code: "shutting-down" }));
         return false;
       }
-      if (running >= maxConcurrent && queue.length >= maxQueued) {
+      const waiting: Waiting = { ...job, queuedAt: at(), exclusive: exclusiveCapability(getTask(deps.conductor.db, job.taskId), job) };
+      if (queue.length >= maxQueued && (running >= maxConcurrent || waitsItsTurn(waiting))) {
         void track(refuse(job, { code: "queue-full", running, waiting: queue.length }));
         return false;
       }
-      queue.push({ ...job, queuedAt: at() });
+      queue.push(waiting);
       pump();
       return true;
     },
@@ -1935,14 +2018,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       }
       // A queued task is failed with a reason rather than dropped: dropped, it would stay `dispatched` with nothing
       // behind it, which is the state this module exists to end.
-      for (const job of queue.splice(0)) void track(refuse(job, { code: "stopped-before-start" }));
+      for (const job of [...queue]) {
+        leaveQueue(job);
+        void track(refuse(job, { code: "stopped-before-start" }));
+      }
       return stopped.size;
     },
     stop(taskId) {
-      const queuedAt = queue.findIndex((job) => job.taskId === taskId);
-      if (queuedAt >= 0) {
-        const [job] = queue.splice(queuedAt, 1);
-        if (job !== undefined) void track(refuse(job, { code: "stopped-before-start" }));
+      const queued = queue.find((job) => job.taskId === taskId);
+      if (queued !== undefined) {
+        leaveQueue(queued);
+        void track(refuse(queued, { code: "stopped-before-start" }));
         return true;
       }
       if (!active.has(taskId)) return false;
@@ -1999,7 +2085,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     },
     runningCount: () => running,
     queuedCount: () => queue.length,
-    hasFreeWorker: () => !closing && queue.length === 0 && running < maxConcurrent,
+    // With a worker free, whatever is queued waits for a capability of its own and is in nobody else's way.
+    hasFreeWorker: () => !closing && running < maxConcurrent,
+    takesOneMore: () => !closing && queue.length < maxQueued,
     workersRunAModel: () => deps.workerModel?.available() === true,
     workersCallTools: async () => {
       if (deps.workerModel?.available() !== true || deps.workerModel.toolCalls === undefined) return undefined;
@@ -2007,6 +2095,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     },
     close() {
       closing = true;
+      clearTimeout(wake);
     },
     killAllNow() {
       for (const { child } of liveChildren.values()) {

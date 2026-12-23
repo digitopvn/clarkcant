@@ -160,6 +160,7 @@ export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";
 export * from "./readme-gallery.ts";
 export { planReadmeImages } from "./readme-placement.ts";
+export { readmeImagesPresent } from "./readme-present.ts";
 export { discoverSymbolLocations, inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";
 export * from "./worktree.ts";
 

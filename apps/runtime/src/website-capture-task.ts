@@ -9,9 +9,11 @@ import { managedRepositoryId } from "@clarkcant/project-work";
 import { getTask, recordRun, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { protectedShotFor, protectedShotText } from "./capture-sources.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
+import { recordShotTaken } from "./shot-measurements.ts";
 import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
 import { captureRequest, type CaptureRequest, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
 
@@ -218,9 +220,11 @@ export async function runWebsiteCapture(input: {
   if (!asked) return failed;
   const selected = retake?.review.shots[retake.index].slot ?? "overview";
   const target = selected === "section" ? { ...expected, guidePath: guidePath! } : expected;
+  const began = performance.now();
   const result = selected === "section"
     ? await captureProjectGuide(host(target), request.name, signal, taskId, guidePath!)
     : await captureProjectHomepage(host(target), request.name, signal, taskId);
+  const ms = performance.now() - began;
   const limit = 8 * 1024 * 1024;
   if (!result.ok && result.reason === "layout" && retake?.chartOnly && active()) {
     return { ...failed, summary: vi
@@ -234,6 +238,7 @@ export async function runWebsiteCapture(input: {
   }
   if (!result.ok || !isDeepStrictEqual(result.site, target) || !active() || result.frame.bytes.length > limit) return failed;
   const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
+  const measured = [{ digest: result.frame.digest, ms }];
   const shots = [fresh];
   let capturedGuidePath = source?.capturedGuidePath;
   if (retake && source && guidePath) {
@@ -254,7 +259,9 @@ export async function runWebsiteCapture(input: {
       if (!path || guideSignal.aborted) break;
       if (!active()) return failed;
       const guide = { ...expected, guidePath: path };
+      const secondBegan = performance.now();
       const second = await captureProjectGuide(host(guide), request.name, guideSignal, taskId, path);
+      const secondMs = performance.now() - secondBegan;
       if (!active()) return failed;
       // Only the two documents named before approval may be tried. A changed project or lost grant
       // invalidates the review, even when we already have pixels for the homepage.
@@ -270,6 +277,7 @@ export async function runWebsiteCapture(input: {
       if (!active()) return failed;
       if (first?.ok && next?.ok && first.sourceDigest === result.frame.digest && next.sourceDigest === second.frame.digest) {
         shots.push({ ref: origin + path, frame: second.frame, slot: "section" });
+        measured.push({ digest: second.frame.digest, ms: secondMs });
         capturedGuidePath = path;
         break;
       }
@@ -295,6 +303,9 @@ export async function runWebsiteCapture(input: {
     ? " Không xác minh được ảnh hướng dẫn đầu tiên nên đã dùng hướng dẫn thứ hai."
     : " The first guide could not be verified, so the preview uses the second guide.";
   const observed = retake ? [fresh] : shots;
+  // The private half is never opened here and never counted as done. It waits, with the ways on that the person has.
+  const protectedShot = !("index" in asked) && asked.dashboard ? protectedShotFor({ conversationId, expiresAt }) : undefined;
+  if (protectedShot) summary += " " + protectedShotText(deps.db, protectedShot, vi ? "vi" : "en");
   const card = taskSummaryCardSchema.parse({
     type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",
     goal: second ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
@@ -302,6 +313,7 @@ export async function runWebsiteCapture(input: {
     durationMs: Date.parse(endedAt) - Date.parse(startedAt),
     ...(second ? { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }
       : { websitePreview: first!.pointer }),
+    ...(protectedShot && { protectedShot }),
   });
   recordRun(deps.db, {
     runId, taskId, taskRevision: task.revision, executionNodeId: deps.nodeId,
@@ -310,6 +322,7 @@ export async function runWebsiteCapture(input: {
       kind: "screenshot", ref, digest: frame.digest, verdict: "verified", summary, observedAt: endedAt,
     })),
   });
+  for (const shot of measured) recordShotTaken(deps, { conversationId, taskId, runId }, shot);
   retain(deps.db, { card, request, frames, granted, ...(capturedGuidePath && { capturedGuidePath }) });
   return { kind: "screenshot" as const, verified: true, summary };
 }

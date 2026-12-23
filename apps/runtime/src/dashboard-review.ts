@@ -6,11 +6,13 @@ import { taskSummaryCardSchema, type WebsiteReview } from "@clarkcant/contracts"
 import type { Database } from "@clarkcant/storage";
 import { z } from "zod";
 
+import { setOperatorHandback } from "./capture-sources.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { verifyProject } from "./project-finder.ts";
 import { lookupPublicWebsite, stillCurrentWebsite } from "./project-website.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
+import { recordShotTaken } from "./shot-measurements.ts";
 import { dashboardSource, websiteReviewSource } from "./website-capture-task.ts";
 
 const settings = z.strictObject({
@@ -61,13 +63,17 @@ export async function configureDashboardReview(db: Database, path: string) {
   const config = await readDashboardConfig(path);
   if (!config || reviews.has(db)) return;
   reviews.set(db, { config, attempts: new WeakMap(), released: new WeakMap() });
+  setOperatorHandback(db, true);
   const { drainDashboardReview, stopDashboardReviewNow } = await import("@clarkcant/browser-playwright");
   return { drainDashboardReview, stopDashboardReviewNow };
 }
 
 export function stopDashboardReview(db: Database, shutdown: boolean) {
   const state = reviews.get(db);
-  if (shutdown) reviews.delete(db);
+  if (shutdown) {
+    reviews.delete(db);
+    setOperatorHandback(db, false);
+  }
   if (!state?.active || state.active.signal.aborted) return 0;
   state.active.abort();
   return 1;
@@ -209,6 +215,7 @@ async function runDashboardReview(
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     state.released.set(source, { pointer: card.websitePreview!, bytes });
+    recordShotTaken(conductor, { conversationId, taskId }, { digest, ms: card.durationMs ?? 0 });
     reportDashboardReview(services, taskId, conversationId, language, card, attempt);
     shared = true;
   } finally {

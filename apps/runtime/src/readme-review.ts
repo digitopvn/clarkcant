@@ -16,7 +16,7 @@ import { effectsForTask, getProject, getTask, oneRow, parseJson } from "@clarkca
 import { attachmentBytesMatch, readAttachmentBytes } from "./attachments.ts";
 import { ownerHostText } from "./host-text.ts";
 import { currentReadmeSource, ownedReadmeSourcePath } from "./readme-images-task.ts";
-import { currentReadmeSelection, readmeRequest } from "./readme-images-tool.ts";
+import { currentReadmeSelection, readmeImagesToAdd, readmeRequest } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -75,10 +75,11 @@ export function readmeTaskCard(services: ReviewServices, taskId: string, convers
   const { run, binding, endedAt } = draft;
   const copy = ownerHostText(services.runtime).tasks;
   const project = getProject(services.runtime.db, draft.request.projectId);
+  const kept = draft.request.present?.length ?? 0;
   const card = taskSummaryCardSchema.safeParse({
     type: "task-summary-card", owner: "host", taskId, cardId: run.runId,
     goal: project ? `${copy.draftTitle} · ${project.name}` : copy.draftTitle,
-    summary: copy.draftSummary(draft.request.count),
+    summary: copy.draftSummary(draft.request.count - kept) + (kept ? " " + copy.draftKept(kept) : ""),
     outcome: "succeeded", evidence: "verified", durationMs: Date.parse(endedAt) - Date.parse(run.startedAt),
     changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding,
   });
@@ -183,7 +184,7 @@ export async function reviewReadmeDraft(
       return { status: "stale", digest: binding.digest,
         ...(includeGitObservation && !settled ? { gitObservation: draftObservation(draft) } : {}) };
     }
-    if (result.files.length !== request.count + 1) return unavailable;
+    if (result.files.length !== request.count - (request.present?.length ?? 0) + 1) return unavailable;
     const recovery = eligible && !settled && hasImages() ? readReadmeRecovery(runtime.db, taskId) : undefined;
     return readmeReviewResponseSchema.parse({
       status: "current", digest: binding.digest, baseSha: request.head,
@@ -218,7 +219,8 @@ export async function previewReadmeDraft(
     // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
     // even if the original repository has since moved to another branch.
     const sources = [];
-    for (const ref of refs) {
+    const drawn = readmeImagesToAdd(draft.request, refs);
+    for (const ref of drawn) {
       if (ref.kind !== "image" || ref.mime !== "image/png" || !attachmentRefSchema.safeParse(ref).success) return unavailable;
       const blob = readAttachmentBytes(dataDir, ref);
       if (!blob.ok) return unavailable;
@@ -226,13 +228,13 @@ export async function previewReadmeDraft(
     }
     const plan = planReadmeImages(checkpoint.before, sources);
     const [readme, ...assets] = review.card.files;
-    if (readme?.path !== "README.md" || assets.length !== refs.length) return unavailable;
+    if (readme?.path !== "README.md" || assets.length !== drawn.length) return unavailable;
     const added = new Set(readme.hunks.flatMap(({ lines }) =>
       lines.filter((line) => line.kind === "add").map((line) => line.text)));
     const images = [];
     for (const [index, { path, alt }] of plan.images.entries()) {
       if (assets[index]?.path !== path || !added.has(`![${alt}](${path})`)) return unavailable;
-      const { attachmentId, sha256, sizeBytes } = refs[index]!;
+      const { attachmentId, sha256, sizeBytes } = drawn[index]!;
       images.push({ path, alt, attachmentId, sha256, sizeBytes });
     }
     return readmeGalleryResponseSchema.parse({ version: 1, status: "current", digest: review.digest, images });
@@ -261,7 +263,7 @@ export async function undoReadmeDraft(
     const id = readmeUndoId(taskId);
     createTask(conductor, {
       taskId: id, conversationId: binding.conversationId,
-      goal: ownerHostText(services.runtime).tasks.undoDraftGoal(project.name, draft.request.count),
+      goal: ownerHostText(services.runtime).tasks.undoDraftGoal(project.name, readmeImagesToAdd(draft.request, draft.refs).length),
       principal: { kind: "user", principalId: principalIdSchema.parse(ownerPrincipalId), nodeId: nodeIdSchema.parse(nodeId) },
       resources: draft.task.resources,
       origin: { kind: "interactive", principalId: ownerPrincipalId, turnOrigin: "person", readmeUndo: reference(taskId, binding) },

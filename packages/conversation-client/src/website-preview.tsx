@@ -4,6 +4,7 @@ import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase, type WebsiteSho
 import { GatewayError } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import { ProtectedShotCapture } from "./protected-shot.tsx";
 import { LiveNote } from "./surface-status.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
@@ -42,7 +43,8 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
       </div>
     );
   }
-  return (
+  const { protectedShot } = card;
+  const review = (
     <ScreenshotReview
       key={`${actions.reviews?.nodeId ?? ""}:${dashboard}:${websiteReviewKey(card.taskId, card.cardId, shots)}`}
       dashboard={dashboard}
@@ -53,6 +55,13 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
       t={t}
       locale={locale}
     />
+  );
+  if (!protectedShot || !actions.takeShot || protectedShot.conversationId !== actions.conversationId) return review;
+  return (
+    <>
+      {review}
+      <ProtectedShotCapture key={protectedShot.shotId} taskId={card.taskId} shot={protectedShot} take={actions.takeShot} t={t} />
+    </>
   );
 }
 

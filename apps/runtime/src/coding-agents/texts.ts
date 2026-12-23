@@ -1,6 +1,8 @@
 import type { AppIntentLocale, CodingAgentPosture } from "@clarkcant/contracts";
 
+import type { InputRefusal } from "./inputs.ts";
 import type { AgentQuestion } from "./protocol.ts";
+import { startTexts } from "./start-texts.ts";
 
 /**
  * What the node says about a coding agent's run, in the owner's language. An agent's own words, and the name of a
@@ -19,6 +21,7 @@ export type CodingAgentProblem =
   | "checkout-gone"
   | "checkout-busy"
   | "secret"
+  | "input"
   | "not-started"
   | "silent-start"
   | "not-held"
@@ -37,6 +40,8 @@ export interface CodingAgentRefusal {
   agent: string;
   /** What the agent said about it. Its words, not the host's. */
   detail?: string;
+  /** Which of the things it was to be given could not be, and why, when that is the problem. */
+  input?: InputRefusal;
 }
 
 interface AgentTexts {
@@ -47,7 +52,9 @@ interface AgentTexts {
   settingsReplaced: (agent: string, names: readonly string[]) => string;
   said: (words: string) => string;
   /** The effect the person is asked to approve before a run starts. */
-  startEffect: (input: { agent: string; posture: CodingAgentPosture; project: string; goal: string; review: boolean }) => string;
+  startEffect: (input: {
+    agent: string; posture: CodingAgentPosture; project: string; branch: string; goal: string; inputs: readonly string[]; review: boolean;
+  }) => string;
   startParked: (agent: string) => string;
   /** One thing a running agent asks for, as the inbox shows it, and how far a yes reaches when the system holds the agent. */
   request: (agent: string, question: AgentQuestion, held: boolean) => string;
@@ -75,7 +82,7 @@ const RAN_VI: Record<CodingAgentPosture, string> = {
 };
 
 const EN: AgentTexts = {
-  problem: ({ problem, agent, detail }) => {
+  problem: ({ problem, agent, detail, input }) => {
     const quoted = detail === undefined ? "" : ` ${agent} said: “${detail}”`;
     switch (problem) {
       case "not-installed":
@@ -98,6 +105,8 @@ const EN: AgentTexts = {
         return "Another run is still using that separate copy, so nothing was started. Wait for it, or stop it first.";
       case "secret":
         return `This would send what looks like a password or key to ${agent}, so it was not sent. Remove it and ask again.`;
+      case "input":
+        return input === undefined ? "Something it was to be given could not be read, so nothing was started." : startTexts("en").input(input, agent);
       case "not-started":
         return `${agent} could not be started on this machine.`;
       case "silent-start":
@@ -129,20 +138,21 @@ const EN: AgentTexts = {
   settingsReplaced: (agent, names) =>
     `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
   said: (words) => `It said: “${words}”`,
-  startEffect: ({ agent, posture, project, goal, review }) => review
+  startEffect: ({ agent, posture, project, branch, goal, inputs, review }) => review
     ? `Have ${agent} read one set of changes to ${project} and report on them. It changes nothing.`
-    : `Have ${agent} work in a separate copy of ${project}, ` +
+    : `Have ${agent} work in a separate copy of ${project}${startTexts("en").fromBranch(branch)}, ` +
       (posture === "full-access"
         ? "with full access to this machine: it can run any command, use the network and change files anywhere."
         : posture === "own-copy"
           ? "where it can run any command and use the internet without asking again. This machine keeps it inside that copy."
-          : "where it can only write inside that copy.") + `\n${goal}`,
+          : "where it can only write inside that copy.") +
+      (inputs.length === 0 ? "" : ` ${startTexts("en").givenFiles(inputs)}`) + `\n${goal}`,
   startParked: (agent) => `Open the inbox to review starting ${agent}.`,
   request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
       : kind === "network" ? `connect to ${target ?? ""}` : `change ${target ?? ""}, outside its separate copy`;
-    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects. Outside its copy it can change only its own records and shared download caches." : "";
+    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects. Outside its copy it can change only its own records and the package caches kept for that copy." : "";
     return `${agent} asks to ${what}, once.${reach}${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
   },
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
@@ -164,7 +174,7 @@ const EN: AgentTexts = {
 };
 
 const VI: AgentTexts = {
-  problem: ({ problem, agent, detail }) => {
+  problem: ({ problem, agent, detail, input }) => {
     const quoted = detail === undefined ? "" : ` ${agent} báo: “${detail}”`;
     switch (problem) {
       case "not-installed":
@@ -187,6 +197,8 @@ const VI: AgentTexts = {
         return "Một lượt khác vẫn đang dùng bản sao riêng đó nên chưa bắt đầu gì. Hãy đợi hoặc dừng lượt đó trước.";
       case "secret":
         return `Nội dung này có vẻ chứa mật khẩu hoặc khóa nên chưa được gửi cho ${agent}. Hãy bỏ phần đó rồi yêu cầu lại.`;
+      case "input":
+        return input === undefined ? "Có thứ cần đưa cho nó nhưng không đọc được nên chưa bắt đầu gì." : startTexts("vi").input(input, agent);
       case "not-started":
         return `Không khởi động được ${agent} trên máy này.`;
       case "not-held":
@@ -218,20 +230,21 @@ const VI: AgentTexts = {
   settingsReplaced: (agent, names) =>
     `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,
   said: (words) => `Nó báo: “${words}”`,
-  startEffect: ({ agent, posture, project, goal, review }) => review
+  startEffect: ({ agent, posture, project, branch, goal, inputs, review }) => review
     ? `Cho ${agent} đọc một bộ thay đổi của ${project} rồi nhận xét. Nó không sửa gì.`
-    : `Cho ${agent} làm việc trong một bản sao riêng của ${project}, ` +
+    : `Cho ${agent} làm việc trong một bản sao riêng của ${project}${startTexts("vi").fromBranch(branch)}, ` +
       (posture === "full-access"
         ? "với toàn quyền trên máy này: nó có thể chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu."
         : posture === "own-copy"
           ? "nơi nó chạy được mọi lệnh và dùng internet mà không hỏi lại. Máy này giữ nó trong bản sao đó."
-          : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
+          : "và chỉ được ghi trong bản sao đó.") +
+      (inputs.length === 0 ? "" : ` ${startTexts("vi").givenFiles(inputs)}`) + `\n${goal}`,
   startParked: (agent) => `Mở hộp thư để duyệt việc khởi động ${agent}.`,
   request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
       : kind === "network" ? `kết nối tới ${target ?? ""}` : `sửa ${target ?? ""}, bên ngoài bản sao riêng`;
-    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác. Ngoài bản sao, nó chỉ sửa được dữ liệu của chính nó và bộ nhớ đệm tải về dùng chung." : "";
+    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác. Ngoài bản sao, nó chỉ sửa được dữ liệu của chính nó và bộ nhớ đệm gói dành riêng cho bản sao đó." : "";
     return `${agent} xin ${what}, một lần.${reach}${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
   },
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,

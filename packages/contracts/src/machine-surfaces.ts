@@ -1,9 +1,4 @@
-import { CODING_AGENT_POSTURE_PREFERENCE } from "./coding-agents.ts";
-import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
-import { IMAGE_EDIT_ALLOWANCE_PREFERENCE } from "./image-edits.ts";
-import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
-import { MEMORY_LEARNING_PREFERENCE } from "./memory-learning.ts";
-import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
+import { isPersonOnlyPreference } from "./person-only-preferences.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
 
 /**
@@ -29,9 +24,10 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * decided by the execution policy like any other effect. Entering or removing the map tile key is the person's alone:
  * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
  * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
- * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
- * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf. So is
- * removing a copy an agent worked in, which can hold the only version of its work.
+ * enabled asks Clark, whose `manage_package` is decided by the execution policy. That policy, how much a coding agent
+ * may touch and every other setting that widens what Clark may do (`isPersonOnlyPreference`), and undoing one, are the
+ * person's alone: nothing asks Clark for them on another's behalf. So is removing a copy an agent worked in, which can
+ * hold the only version of its work.
  * Settling an edit that met another on a workspace scene is the person's too: it lets go of words somebody wrote, and
  * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting; the commands
  * route refuses it any edit that would let one go.
@@ -51,18 +47,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const [first, second, third, fourth, fifth, sixth] = segments;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
-  // PUT /preferences/maps.tilePolicy and POST /preferences/maps.tilePolicy/undo: which host every map on the node may
-  // fetch tiles from, and so tell what it shows. An AI client that could name that host could widen the node's reach.
-  // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
-  // PUT /preferences/execution.codingAgentPosture and its undo: whether a coding agent keeps to its own working copy.
-  // PUT /preferences/images.editProvider and its undo: which company may receive the person's photos and charge for it.
-  // PUT /preferences/memory.learning and its undo: whether what the person says is read in the background and kept.
-  if (
-    first === "preferences" &&
-    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE ||
-      second === DECISION_PROVIDER_PREFERENCE || second === CODING_AGENT_POSTURE_PREFERENCE ||
-      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE || second === MEMORY_LEARNING_PREFERENCE)
-  ) {
+  // PUT /preferences/<key> and POST /preferences/<key>/undo, for each setting that widens what Clark may do. An AI
+  // client that could write the execution policy could answer, once and for all, every question it would be asked.
+  if (first === "preferences" && isPersonOnlyPreference(second ?? "")) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
   // POST and DELETE under /web-sessions: a sign-in code lets a new browser in, and revoking one shuts a browser out.
@@ -107,8 +94,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   if (verb !== "POST") return false;
   switch (segments.length) {
     case 1:
-      // POST /grants
-      return first === "grants";
+      // POST /grants, and POST /autonomy: the same execution policy in the shape older clients write.
+      return first === "grants" || first === "autonomy";
     case 2:
       // POST /app-intents/confirm, and POST /packages/install: putting a package's code on the machine. Only the app's
       // own install button calls it; the agents list, uninstall and roll back packages but never install one.
@@ -124,7 +111,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
         (first === "mesh" && second === "tasks")
       );
     case 3:
-      if (first === "tasks" && third === "website-preview") return true;
+      // POST /tasks/:id/desktop-shot: a picture of the person's own screen, which only they may say belongs to a shot.
+      if (first === "tasks" && (third === "website-preview" || third === "desktop-shot")) return true;
       // POST /peers/:id/confirm, and POST /app-intents/host-control/:controlId: the screen's own report of
       // what it did with an agent's app-control action, which a machine surface must not be able to forge.
       // POST /effects/:effectId/reconcile: what the person saw of an effect whose outcome nobody observed. An AI client
@@ -188,7 +176,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

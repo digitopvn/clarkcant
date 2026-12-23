@@ -37,6 +37,8 @@ export interface MeshReadinessDeps {
   now: () => Instant;
   /** Whether a worker is free now. Absent on a node that runs no tasks, which is never free. */
   hasFreeWorker?: () => boolean;
+  /** Whether one more task may wait here for its turn. Absent on a node that runs no tasks, where none may. */
+  takesOneMore?: () => boolean;
   /** What a task run here costs. */
   cost: () => RouteCost;
 }
@@ -47,7 +49,9 @@ export function meshReadinessDepsOf(services: NodeServices, now: () => Instant):
     db: services.runtime.db,
     identity: services.runtime.identity,
     now,
-    ...(services.taskDispatch === undefined ? {} : { hasFreeWorker: () => services.taskDispatch?.hasFreeWorker() ?? false }),
+    ...(services.taskDispatch === undefined
+      ? {}
+      : { hasFreeWorker: () => services.taskDispatch?.hasFreeWorker() ?? false, takesOneMore: () => services.taskDispatch?.takesOneMore() ?? false }),
     cost: () => taskCostHere(services),
   };
 }
@@ -176,5 +180,6 @@ export function arrivalRefusal(
   const now = readinessFor(deps, peerNodeId, request);
   if (costExceeds(now.cost, accepted.cost)) return "TERMS_CHANGED";
   if (now.revision !== accepted.revision) return "SUMMARY_STALE";
-  return now.atCapacity ? "AT_CAPACITY" : undefined;
+  // Busy is no reason to turn it down once it is here: it waits its turn like a task of this node's own.
+  return deps.takesOneMore?.() === true ? undefined : "AT_CAPACITY";
 }

@@ -65,7 +65,12 @@ export function handleVoiceRoutes(deps: VoiceRouteDeps): GatewayResponse | undef
     if (typeof words !== "string" || words.trim() === "") {
       return fail(400, "INVALID_SCHEMA", "words must be a non-empty string");
     }
-    fixture.setWords(words.trim());
+    // With `seconds`, a sentence that takes that long and is said once, for a journey that does something meanwhile.
+    const { seconds } = parsed.value;
+    if (seconds !== undefined && !(typeof seconds === "number" && seconds >= 1 && seconds <= 30)) {
+      return fail(400, "INVALID_SCHEMA", "seconds must be from 1 to 30");
+    }
+    fixture.setWords(words.trim(), seconds);
     return json(200, { ok: true, words: words.trim() });
   }
 

@@ -29,6 +29,7 @@ import prBodiesCloseNothing from "./invariants/pr-bodies-close-nothing.mjs";
 import requiredChecksMatchWorkflow from "./invariants/required-checks-match-workflow.mjs";
 import clarkVersionSingleSource from "./invariants/clark-version-single-source.mjs";
 import testCleanupRetriesAsynchronously from "./invariants/test-cleanup-retries-asynchronously.mjs";
+import workspaceScenariosAreTraceable from "./invariants/workspace-scenarios-are-traceable.mjs";
 
 const CHECKS = [
   docsManifestIntegrity,
@@ -46,6 +47,7 @@ const CHECKS = [
   requiredChecksMatchWorkflow,
   clarkVersionSingleSource,
   testCleanupRetriesAsynchronously,
+  workspaceScenariosAreTraceable,
 ];
 
 const ctx = await buildContext();

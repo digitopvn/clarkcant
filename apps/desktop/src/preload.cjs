@@ -193,17 +193,17 @@ const bridge = {
     recentScreenshots: (count) => ipcRenderer.invoke("desktop:contextRecentScreenshots", count),
     /**
      * Files dropped or pasted into the page. Only a `File` the system handed over has a path, so a page cannot name one:
-     * a `File` it made itself is left out, and an empty list is refused.
+     * a `File` it made itself, or a picture that is only in the clipboard, goes on as an empty name and is refused there.
      */
     adoptFiles: (files) =>
-      ipcRenderer.invoke("desktop:contextAdoptFiles", Array.from(files, pathOf).filter((path) => path !== "")),
+      ipcRenderer.invoke("desktop:contextAdoptFiles", Array.from(files, pathOf)),
     preview: (handle) => ipcRenderer.invoke("desktop:contextPreview", handle),
     attach: (handle) => ipcRenderer.invoke("desktop:contextAttach", handle),
     save: (handle) => ipcRenderer.invoke("desktop:contextSave", handle),
     release: (handle) => ipcRenderer.invoke("desktop:contextRelease", handle),
     targets: () => ipcRenderer.invoke("desktop:contextTargets"),
     captureRegion: (request) => ipcRenderer.invoke("desktop:contextCaptureRegion", request),
-    pickRegion: () => ipcRenderer.invoke("desktop:contextPickRegion"),
+    pickRegion: (shotId) => ipcRenderer.invoke("desktop:contextPickRegion", shotId),
     stop: () => ipcRenderer.invoke("desktop:contextStop"),
     /** Told what the summon key brought in, or why nothing came. Returns the unsubscribe. */
     onCollected(callback) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { onlyRecalledItem, recallSceneItems, type RecallCandidate } from "../src/index.ts";
+import { onlyRecalledItem, recallSceneItems, recallSettles, type RecallCandidate } from "../src/index.ts";
 
 /** Finding something on a canvas from how a person speaks of it. */
 
@@ -69,5 +69,29 @@ describe("finding something on a canvas", () => {
     expect(only("ảnh hồi nãy")).toBeUndefined();
     expect(only("ảnh")).toBeUndefined();
     expect(only("không có gì như vậy")).toBeUndefined();
+  });
+
+  it("finds a mini-app by what its tables and their columns are called", () => {
+    const apps = [
+      item("quotes", { look: "app", name: "Chọn nhà cung cấp", headings: ["Báo giá", "Đơn giá", "Phí vận chuyển"] }),
+      item("trip", { look: "app", name: "Đi Huế", headings: ["Lịch trình", "Giờ đi"] }),
+    ];
+    const found = (query: string) => recallSceneItems(query, apps).map((match) => match.itemId);
+    expect(found("bảng báo giá")).toEqual(["quotes"]);
+    expect(found("phí vận chuyển")).toEqual(["quotes"]);
+    expect(found("giờ đi")).toEqual(["trip"]);
+  });
+
+  it("says when the words settle it, and when somebody has to choose", () => {
+    const settled = (query: string, items = scene) => recallSettles(query, recallSceneItems(query, items));
+    expect(settled("bảng ngân sách")).toBe(true);
+    // The screen knows which photo was open before.
+    expect(settled("ảnh hồi nãy")).toBe(true);
+    // Two photos, and nothing said about which.
+    expect(settled("ảnh")).toBe(false);
+    expect(settled("hoá đơn tiền điện")).toBe(false);
+    // The only table there is the budget: that it is a table does not make it the payroll.
+    expect(settled("bảng lương")).toBe(false);
+    expect(settled("bảng")).toBe(true);
   });
 });

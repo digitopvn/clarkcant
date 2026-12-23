@@ -39,7 +39,11 @@ function run() {
 }
 `;
 
-/** Arguments: Clark's process id, and `1` when accessibility has been granted. */
+/**
+ * Arguments: Clark's process id, `1` when accessibility has been granted, the starts of the names of the apps that are
+ * kept out, and the starts that also count for a bundle's own name. In one of those apps nothing is looked at beyond its
+ * name, compared the way `isSensitiveApp` does.
+ */
 export const SELECTION_SCRIPT = `${WINDOWS}
 function run(argv) {
   var own = Number(argv[0]);
@@ -50,6 +54,11 @@ function run(argv) {
   if (behind) { if (!at) return JSON.stringify({ kind: 'none' }); pid = at.pid; }
   var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
   var front = { app: ObjC.unwrap(app.localizedName) || '', bundle: bundle(pid), id: at ? at.id : undefined, title: at ? at.title : '' };
+  var plain = function (name) { return name.normalize('NFC').toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, ''); };
+  var keptOut = function (name, starts) { return name !== '' && (starts || '').split(' ').some(function (start) { return start !== '' && name.indexOf(start) === 0; }); };
+  if (keptOut(plain(front.app), argv[2]) || keptOut(plain(front.bundle.split('.').pop()), argv[3])) {
+    return JSON.stringify({ kind: 'none', front: front, secret: true });
+  }
   if (ObjC.unwrap(app.bundleIdentifier) === 'com.apple.finder') {
     var urls = Application('Finder').selection().slice(0, 65).map(function (item) { return item.url(); });
     return JSON.stringify({ kind: 'finder', front: front, urls: urls });
@@ -99,6 +108,7 @@ export function readMacosSelection(stdout, toPath) {
     ? { app: text(front.app, 200), windowId: Number.isInteger(front.id) ? String(front.id) : undefined, windowTitle: text(front.title, 300) }
     : undefined;
   const bundle = bundleName(front?.bundle);
+  if (answer.secret === true) return { source, bundle, secret: true };
   if (answer.kind === "finder") {
     if (!Array.isArray(answer.urls)) return undefined;
     const urls = answer.urls.filter((url) => typeof url === "string" && url.startsWith("file://"));
@@ -110,7 +120,6 @@ export function readMacosSelection(stdout, toPath) {
       virtual: answer.urls.length - urls.length,
     };
   }
-  if (answer.secret === true) return { source, bundle, secret: true };
   return { source, bundle, text: typeof answer.text === "string" ? answer.text : "" };
 }
 

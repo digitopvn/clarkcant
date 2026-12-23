@@ -1,0 +1,92 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { TURN_SCENE_VERSION, workspaceViewSchema, type TurnSceneSent, type TurnSnapshot } from "@clarkcant/contracts";
+import { createConversation } from "@clarkcant/storage";
+
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { handleRequest, type GatewayResponse } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+
+/** A typed sentence that points at the screen it was sent from, through the routes the composer uses. */
+
+const TALK = "conv_typed";
+const AT = "2026-12-01T09:00:00.000Z";
+let dir: string;
+let services: NodeServices;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-typed-scene-"));
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "typed scene test node" });
+  createConversation(services.runtime.db, { conversationId: TALK, homeNodeId: services.runtime.identity.nodeId, at: AT as never, title: "Kế hoạch mở quán" });
+});
+afterEach(async () => {
+  services.runtime.close();
+  await removeTestDirectory(dir);
+});
+
+const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = { "x-clarkcant-surface": "composer" }): Promise<GatewayResponse> =>
+  handleRequest({ services, now: () => AT as never }, {
+    method, path, query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, ...headers }, body: body === undefined ? "" : JSON.stringify(body),
+  });
+
+async function canvas(...places: readonly (readonly [id: string, title: string, x: number, y: number])[]): Promise<TurnSnapshot> {
+  const { scene } = workspaceViewSchema.parse((await call("GET", "/workspace")).body);
+  await call("POST", `/workspace/scenes/${scene.sceneId}/commands`, {
+    v: 1, clientId: "client_page", after: scene.cursor,
+    commands: places.map(([id, title, x, y], index) => ({
+      v: 1, commandId: `cmd_typed${String(index)}`, base: scene.cursor, type: "item.add", itemId: `sitem_${id}`, target: { kind: "note" }, title, note: title, position: { x, y }, size: { width: 240, height: 160 },
+    })),
+  });
+  return {
+    v: TURN_SCENE_VERSION, clientId: "client_page", surface: "canvas", sceneId: scene.sceneId, sceneRevision: scene.revision, settled: true,
+    things: places.map(([id, title, x, y]) => ({ ref: `item:sitem_${id}`, kind: "item", label: title, itemId: `sitem_${id}`, revision: 1, rect: { x, y, width: 240, height: 160 } })) as TurnSnapshot["things"],
+    selection: [], focus: null, recent: [], pinned: [],
+  };
+}
+
+/** Sends as the composer does and reads the events it gets back. */
+async function type(text: string, snapshot?: TurnSnapshot, over: Partial<TurnSceneSent> = {}, headers?: Record<string, string>): Promise<Record<string, Record<string, unknown>>> {
+  const response = await call("POST", `/conversations/${TALK}/messages/stream`, { text, ...(snapshot && { turnScene: { version: TURN_SCENE_VERSION, snapshot, captures: null, ...over } }) }, headers);
+  expect(response.status).toBe(200);
+  const events: Record<string, Record<string, unknown>> = {};
+  await response.stream?.run(async (frame) => {
+    const [, name, data] = /^event: (\S+)\ndata: (.*)$/m.exec(String(frame)) ?? [];
+    if (name !== undefined) events[name] = JSON.parse(data ?? "{}") as Record<string, unknown>;
+  });
+  return events;
+}
+
+describe("a typed sentence that points at the screen", () => {
+  it("becomes the same typed action a click would, on the thing that was there", async () => {
+    const snapshot = await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0]);
+    const events = await type("xóa cái bên trái", snapshot);
+    expect(events["turn-targets"]).toEqual({ state: "found", targets: [{ ref: "item:sitem_budget", label: "Ngân sách", why: "place" }] });
+    expect(events["done"]?.["appIntent"]).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_budget"] } });
+  });
+
+  it("asks once when two fit, does nothing meanwhile, and takes a number for the answer", async () => {
+    const snapshot = await canvas(["first", "Bảng giá", 0, 0], ["second", "Bảng ca", 0, 300], ["photos", "Ảnh quán", 600, 0]);
+    const asked = await type("xóa cái bên trái", snapshot);
+    expect(asked["turn-targets"]).toMatchObject({ state: "asking", targets: [{ ref: "item:sitem_first" }, { ref: "item:sitem_second" }] });
+    expect(asked["done"]).not.toHaveProperty("appIntent");
+    const answered = await type("số 2");
+    expect(answered["done"]?.["appIntent"]).toMatchObject({ intent: { kind: "canvas.remove", canvasItemIds: ["sitem_second"] } });
+  });
+
+  it("says why pictures that were just taken could not be brought", async () => {
+    const snapshot = await canvas();
+    const events = await type("so sánh hai ảnh vừa chụp", snapshot, { captures: "off" });
+    expect(String(events["delta"]?.["text"])).toContain("chưa được phép");
+    expect(events["done"]).not.toHaveProperty("appIntent");
+  });
+
+  it("is only ever the person's: a program's message with a screen beside it does nothing to the canvas", async () => {
+    const snapshot = await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0]);
+    const events = await type("xóa cái bên trái", snapshot, {}, {});
+    expect(events["turn-targets"]).toBeUndefined();
+    expect(events["done"] ?? {}).not.toHaveProperty("appIntent");
+  });
+});

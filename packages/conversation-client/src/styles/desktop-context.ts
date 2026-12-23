@@ -13,7 +13,6 @@ export const DESKTOP_CONTEXT_CSS = `
 }
 .cc-desk-bar, .cc-desk-actions, .cc-desk-targets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); }
 .cc-desk-bar > [role="status"] { color: var(--cc-text-muted); font-size: var(--cc-text-label); }
-.cc-desk .cc-action[data-tone="danger"] { border-color: var(--cc-danger); color: var(--cc-danger); }
 .cc-desk .cc-panel-note { margin: 0; }
 /* Not done is not broken: the warning colour, as for a file the composer could not take. */
 .cc-desk-refusal { margin: var(--cc-space-xs) 0 0; color: var(--cc-warning); font-size: var(--cc-text-label); }

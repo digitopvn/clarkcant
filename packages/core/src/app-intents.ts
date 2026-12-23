@@ -51,6 +51,7 @@ import {
 import { type Database, appendEvent } from "@clarkcant/storage";
 
 import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+import { matchLensIntent } from "./lens-intents.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -974,6 +975,8 @@ export function matchAppIntent(
   if (appearance !== undefined) return { kind: "intent", intent: appearance };
   const canvas = matchCanvasIntent(text, options?.canvasRecall);
   if (canvas !== undefined) return { kind: "intent", intent: canvas };
+  const lens = matchLensIntent(text);
+  if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
   if (!isAppCommandShaped(text)) return undefined;
@@ -1110,6 +1113,7 @@ export function recordAppIntentEvent(
     ...(input.intent.themeRef === undefined ? {} : { themeRef: input.intent.themeRef }),
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
     ...(input.intent.canvasItemId === undefined ? {} : { canvasItemId: input.intent.canvasItemId }),
+    ...(input.intent.canvasItemIds === undefined ? {} : { canvasItemIds: input.intent.canvasItemIds }),
     ...(input.intent.savedToolId === undefined ? {} : { savedToolId: input.intent.savedToolId }),
     ...(input.intent.savedToolChoice === undefined ? {} : { savedToolChoiceIds: input.intent.savedToolChoice.tools.map((tool) => tool.savedToolId) }),
     ...(input.intent.savedToolSource === undefined ? {} : { savedToolSource: input.intent.savedToolSource }),

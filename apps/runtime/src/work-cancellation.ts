@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 
-import { redactSecrets, type TurnOrigin } from "@clarkcant/contracts";
+import { redactSecrets, type MessageBlock, type TurnOrigin } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
 
 import {
@@ -9,15 +9,15 @@ import {
 import { redactLocalPaths } from "./model-turn.ts";
 import type { NodeServices } from "./services.ts";
 import { fitHead } from "./card-text.ts";
-import { cancellableWork, spokenWorkName } from "./work-stop-target.ts";
+import { agentRunsToStop, cancellableWork, spokenWorkName, workNamed } from "./work-stop-target.ts";
 import { nodeWork, type CancelOutcome, type WorkView } from "./work-supervisor.ts";
 
 // A model can supply a plausible work id. Only the person can resolve an unnamed cancellation.
 export function asksWhichWork(text: string): boolean {
   const words = text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
     .replace(/[,!?。.]+/gu, " ").replace(/\s+/gu, " ").trim();
-  return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
-    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|no|cai do)(?: nen)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
+  return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active|coding) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
+    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do)(?: nen)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
 }
 
 type Host = Pick<NodeServices, "runtime" | "conductor">;
@@ -30,8 +30,8 @@ function optionId(questionId: string, work: WorkView): string {
     .digest("base64url");
 }
 
-// Job titles can contain private text and command arguments. The reader only needs
-// the number, work kind, order and time. The owner can also dismiss the question.
+// Job titles can contain private text and command arguments. The reader only needs the
+// number, work kind or agent, order and time. The owner can also dismiss the question.
 function workPrompt(jobs: WorkView[], en: boolean): string {
   const names = en
     ? { background: "background job", command: "command", task: "task", job: "package job", terminal: "terminal" }
@@ -39,47 +39,64 @@ function workPrompt(jobs: WorkView[], en: boolean): string {
   const time = new Intl.DateTimeFormat(en ? "en-GB" : "vi-VN", { timeStyle: "medium", hourCycle: "h23" });
   const choices = jobs.map((job, index) => {
     const waiting = job.state === "queued" ? en ? "queued " : "đang chờ, " : "";
-    return String(index + 1) + ", " + waiting + names[job.kind] + ", " + time.format(new Date(job.startedAt));
+    return String(index + 1) + ", " + waiting + (job.agent ?? names[job.kind]) + ", " + time.format(new Date(job.startedAt));
   });
   return (en ? "Which job should I cancel? Newest first. " : "Bạn muốn hủy việc nào? Theo thứ tự từ mới đến cũ. ")
     + choices.join(". ") + (en ? ". Say a number, name followed by the exact title, or skip." : ". Hãy nói số, nói “tên” kèm tên đầy đủ, hoặc bỏ qua.");
 }
 
-export function workCancellationTurn(services: Host, text: string): Pick<UserMessageInput, "resolveAccepted"> {
-  if (!asksWhichWork(text)) return {};
+export function workCancellationTurn(services: Host, conversationId: string, text: string): Pick<UserMessageInput, "resolveAccepted"> {
+  // “Stop Claude” names one run, or, when Claude Code has two here, only those two.
+  const agents = agentRunsToStop(conversationId, text).length > 1;
+  if (!agents && !asksWhichWork(text)) return {};
   return { resolveAccepted(message) {
-    const en = services.conductor.locale?.(services.runtime.identity.ownerPrincipalId) === "en";
-    const jobs = cancellableWork(message.conversationId);
-    if (!jobs.length) return { text: en
+    const jobs = agents ? agentRunsToStop(message.conversationId, text) : cancellableWork(message.conversationId);
+    return askWhichWork(services, jobs, WORK_QUESTION + message.messageId) ?? { text: english(services)
       ? "There are no active jobs to cancel in this conversation."
       : "Cuộc trò chuyện này không có việc nào đang chạy hoặc chờ." };
-    const unclear = { text: en
-      ? "Please name the exact job. No stop was requested."
-      : "Hãy nêu tên chính xác của việc cần hủy. Chưa gửi yêu cầu dừng." };
-    if (jobs.length > 8) return unclear;
-    const questionId = WORK_QUESTION + message.messageId;
-    const prompt = workPrompt(jobs, en);
-    const titles = jobs.map((job) => fitHead(redactSecrets(redactLocalPaths(job.title))
-      .replace(/\s+/gu, " ").trim(), 197));
-    if (titles.some((title) => !title) || new Set(titles).size !== titles.length) return unclear;
-    const options = jobs.map((job, index) => ({
-      id: optionId(questionId, job), label: String(index + 1) + ". " + titles[index]!,
-    }));
-    const built = buildQuestionCard(services.conductor, {
-      kind: "single-choice", question: prompt, options, voicePrompt: prompt,
-    });
-    if (!built.ok) return unclear;
-    return { text: prompt, question: { ...built.card, questionId } };
   } };
 }
 
-/** Only a complete, unique title on the original card can identify a job without a screen. */
+/**
+ * A stop that names nothing, when no reply is being written but this conversation's work goes on. It may have meant
+ * that work, so nothing is stopped and the person is asked. Undefined when there is nothing it could have meant.
+ */
+export function bareStopQuestion(services: Host, conversationId: string): { messageId: string; say: string; blocks: MessageBlock[] } | undefined {
+  const messageId = services.conductor.newId("msg");
+  const asked = askWhichWork(services, cancellableWork(conversationId), WORK_QUESTION + messageId);
+  return asked?.question && {
+    messageId, say: asked.text, blocks: [{ type: "text", format: "plain", content: asked.text, streaming: false }, asked.question],
+  };
+}
+
+const english = (services: Host): boolean => services.conductor.locale?.(services.runtime.identity.ownerPrincipalId) === "en";
+
+function askWhichWork(services: Host, jobs: WorkView[], questionId: string): Awaited<ReturnType<NonNullable<UserMessageInput["resolveAccepted"]>>> | undefined {
+  if (!jobs.length) return undefined;
+  const en = english(services);
+  const unclear = { text: en
+    ? "Please name the exact job. No stop was requested."
+    : "Hãy nêu tên chính xác của việc cần hủy. Chưa gửi yêu cầu dừng." };
+  if (jobs.length > 8) return unclear;
+  const prompt = workPrompt(jobs, en);
+  // Two agents are often given the same words, so an agent's name comes first.
+  const titles = jobs.map((job) => fitHead(redactSecrets(redactLocalPaths((job.agent ? `${job.agent} · ` : "") + job.title))
+    .replace(/\s+/gu, " ").trim(), 197));
+  if (titles.some((title) => !title) || new Set(titles).size !== titles.length) return unclear;
+  const options = jobs.map((job, index) => ({
+    id: optionId(questionId, job), label: String(index + 1) + ". " + titles[index]!,
+  }));
+  const built = buildQuestionCard(services.conductor, {
+    kind: "single-choice", question: prompt, options, voicePrompt: prompt,
+  });
+  return built.ok ? { text: prompt, question: { ...built.card, questionId } } : unclear;
+}
+
+/** Only a complete, unique title or an agent's name can identify a job on the original card without a screen. */
 export function spokenWorkOption(conversationId: string, questionId: string, text: string): string[] {
   const spoken = spokenWorkName(text);
-  if (!spoken) return [];
-  const matches = cancellableWork(conversationId).filter(({ title }) =>
-    title.normalize() === spoken || title.normalize() === spoken.replace(/[.!?]$/u, ""));
-  return matches.length === 1 ? [optionId(questionId, matches[0]!)] : [];
+  const job = spoken === undefined ? undefined : workNamed(conversationId, spoken);
+  return job === undefined ? [] : [optionId(questionId, job)];
 }
 
 /** A selection is consumed before signalling the process, so competing answers cannot both take effect. */

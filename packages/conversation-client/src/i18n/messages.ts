@@ -25,6 +25,7 @@ import { MESSAGES_DESKTOP_CONTEXT_EN, MESSAGES_DESKTOP_CONTEXT_VI } from "./mess
 import { MESSAGES_INBOX_EN, MESSAGES_INBOX_VI } from "./messages-inbox.ts";
 import { MESSAGES_INTENTS_EN, MESSAGES_INTENTS_VI } from "./messages-intents.ts";
 import { MESSAGES_MACHINES_EN, MESSAGES_MACHINES_VI } from "./messages-machines.ts";
+import { MESSAGES_PROTECTED_SHOT_EN, MESSAGES_PROTECTED_SHOT_VI } from "./messages-protected-shot.ts";
 import { MESSAGES_MEMORY_EN, MESSAGES_MEMORY_VI } from "./messages-memory.ts";
 import { MESSAGES_PHOTO_SERVICE_EN, MESSAGES_PHOTO_SERVICE_VI } from "./messages-photo-service.ts";
 import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-providers.ts";
@@ -34,6 +35,8 @@ import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
 import { MESSAGES_TIMELINE_EN, MESSAGES_TIMELINE_VI } from "./messages-timeline.ts";
+import { MESSAGES_LENS_EN, MESSAGES_LENS_VI } from "./messages-lens.ts";
+import { MESSAGES_TURN_TARGETS_EN, MESSAGES_TURN_TARGETS_VI } from "./messages-turn-targets.ts";
 import { MESSAGES_WEB_ACCESS_EN, MESSAGES_WEB_ACCESS_VI } from "./messages-web-access.ts";
 
 export const MESSAGES_VI = {
@@ -55,8 +58,11 @@ export const MESSAGES_VI = {
   ...MESSAGES_SHELL_VI,
   ...MESSAGES_TIMELINE_VI,
   ...MESSAGES_SURFACE_STATUS_VI,
+  ...MESSAGES_TURN_TARGETS_VI,
+  ...MESSAGES_LENS_VI,
   ...MESSAGES_WEB_ACCESS_VI,
   ...MESSAGES_MACHINES_VI,
+  ...MESSAGES_PROTECTED_SHOT_VI,
   "settings.title": "Cài đặt",
   "settings.description": "Vài tuỳ chọn. Mọi thứ khác nằm trong hội thoại.",
   "settings.done": "Xong",
@@ -113,8 +119,11 @@ export const MESSAGES_EN = {
   ...MESSAGES_SHELL_EN,
   ...MESSAGES_TIMELINE_EN,
   ...MESSAGES_SURFACE_STATUS_EN,
+  ...MESSAGES_TURN_TARGETS_EN,
+  ...MESSAGES_LENS_EN,
   ...MESSAGES_WEB_ACCESS_EN,
   ...MESSAGES_MACHINES_EN,
+  ...MESSAGES_PROTECTED_SHOT_EN,
   "settings.title": "Settings",
   "settings.description": "A few preferences. Everything else lives in the conversation.",
   "settings.done": "Done",

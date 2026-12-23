@@ -10,6 +10,12 @@ Tài liệu này tồn tại vì ba thứ trong dự án **không kiểm đượ
 các trường hợp cô lập lệnh, công cụ làm widget và các hành trình trình duyệt của theme mẫu. Không ai ngồi trước máy đó để trả lời hộp thoại, và smoke của
 desktop shell không nằm trong những gì nó chạy, nên nó không thay thế được phần bên dưới.
 
+[Platform evidence](../.github/workflows/platform-evidence.yml) là một workflow khác, chỉ chạy khi có người bấm, và không
+merge nào phải chờ nó. Nó chạy các trường hợp cô lập lệnh, các spec nối với hệ điều hành của desktop và smoke của desktop
+shell trên máy macOS và Windows được cung cấp sẵn, rồi tải lên một bản ghi cho mỗi hệ, gồm tên các phép kiểm tra và kết
+quả của từng phép. `pnpm evidence platform` làm cùng việc đó trên máy trước mặt bạn. Phần smoke đọc vùng chọn và chụp cửa
+sổ của ứng dụng khác chỉ có cho X11, nên bản ghi viết phần đó là chưa chạy trên cả hai hệ.
+
 ## Ba thứ không kiểm được ở nơi khác
 
 1. **TCC (quyền riêng tư của macOS).** Quyền ghi màn hình và micro do hệ điều hành sở hữu, và hộp thoại xin quyền

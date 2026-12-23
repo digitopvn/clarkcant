@@ -172,6 +172,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
   // rather than passed into bootNodeServices, because the model turn is built above and the services just below it,
   // and this is the first line where both exist.
   if (modelTurn !== undefined) {
+    deps.services.memorySessions.runsOn(() => modelTurn.dropOutdatedSessions());
     deps.services.turnControl = {
       running: () => modelTurn.running(),
       answering: () => modelTurn.answering(),

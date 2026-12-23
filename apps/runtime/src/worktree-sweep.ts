@@ -2,6 +2,7 @@ import { isTerminal, type Instant } from "@clarkcant/contracts";
 import { findManagedWorktrees, pinnedCheckoutLocation, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
 import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 
+import { sweepCopyCaches } from "./coding-agents/copy-caches.ts";
 import { codingAgentOf, isCodingAgentTask, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
 import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
@@ -93,6 +94,7 @@ export async function sweepTaskWorktrees(
     entry.worktrees.push(worktree);
     keptByTask.set(task.taskId, entry);
   }
+  await sweepCopyCaches(input.worktreesDir);
   const say = ownerHostText(services.runtime).tasks;
   for (const { task, worktrees } of keptByTask.values()) {
     // Once per task, however many boots find it: the inbox notice is the record that it was said, so a restart that

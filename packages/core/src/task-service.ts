@@ -30,7 +30,9 @@ import {
   effectsForTask,
   enqueueOutbox,
   getTask,
+  handOverNeverSent,
   nextOutboundSequence,
+  replaceOutbox,
   transaction,
   upsertEffect,
   upsertTask,
@@ -517,6 +519,9 @@ export function approveTaskStatesAreConsistent(): boolean {
  * statement of fact rather than a guess — and leaving the task in `cancel_requested` would tell the
  * user something is still going on when nothing is. A parked task has no run id, which is exactly
  * the task whose card already promised it could be stopped.
+ *
+ * A run handed to another node whose hand-over is known never to have got there is the same case: nothing runs anywhere.
+ * The hand-over is taken back in the write that stops the task, so it cannot go out afterwards and start the work.
  */
 /**
  * The result of asking a task to stop.
@@ -538,7 +543,10 @@ export function cancelTask(
   options: { executingHere?: boolean } = {},
 ): CancelTaskResult {
   const before = getTask(deps.db, taskId);
-  const requested = applyTaskEvent(deps, taskId, "cancel.requested");
+  let takenBack = false;
+  const requested = applyTaskEvent(deps, taskId, "cancel.requested", {}, () => {
+    takenBack = takeBackHandOver(deps, taskId);
+  });
   if (!requested.ok) return { ok: false, code: requested.code, message: requested.message, confirmed: false };
   if (!requested.changed) return { ok: true, task: requested.task, changed: false, confirmed: false };
 
@@ -560,7 +568,7 @@ export function cancelTask(
    * node and nothing executing on it — waiting for a confirmation that can never come would leave
    * the user reading "still stopping" about work that already stopped.
    */
-  const nothingRunning = requested.task.activeRunId === undefined && options.executingHere !== true;
+  const nothingRunning = takenBack || (requested.task.activeRunId === undefined && options.executingHere !== true);
   if (!nothingRunning) {
     notifyExecutingPeer(deps, requested.task);
     return { ok: true, task: requested.task, changed: true, confirmed: false };
@@ -605,10 +613,36 @@ function retirePendingTaskApprovals(deps: TaskServiceDeps, taskId: string): void
 function notifyExecutingPeer(deps: TaskServiceDeps, task: TaskRecord): void {
   const peerNodeId = task.executionNodeId;
   if (peerNodeId === undefined || peerNodeId === deps.nodeId) return;
+  const envelope = stopEnvelope(deps, task, peerNodeId, nextOutboundSequence(deps.db, peerNodeId));
+  enqueueOutbox(deps.db, {
+    messageId: envelope.messageId,
+    peerNodeId,
+    correlationId: envelope.correlationId,
+    document: envelope,
+    createdAt: envelope.sentAt,
+  });
+}
 
-  const at = deps.now();
+/**
+ * Take back a hand-over that never reached its peer, when that is known. Answers whether it was.
+ *
+ * What goes in its place is a stop for a task that peer does not have, which it answers and does nothing about: messages
+ * to a peer are numbered, and it would refuse all that follow a number that never comes. Every build reads this kind.
+ */
+function takeBackHandOver(deps: TaskServiceDeps, taskId: string): boolean {
+  const task = getTask(deps.db, taskId);
+  const peerNodeId = task?.executionNodeId;
+  if (task === undefined || peerNodeId === undefined || peerNodeId === deps.nodeId) return false;
+  const handOver = handOverNeverSent(deps.db, peerNodeId, taskId);
+  if (handOver === undefined) return false;
+  const envelope = stopEnvelope(deps, task, peerNodeId, handOver.sourceSequence);
+  replaceOutbox(deps.db, handOver.messageId, { messageId: envelope.messageId, correlationId: envelope.correlationId, document: envelope });
+  return true;
+}
+
+function stopEnvelope(deps: TaskServiceDeps, task: TaskRecord, peerNodeId: string, sourceSequence: number): PeerEnvelope {
   const messageId = deps.newId("nlmsg");
-  const envelope: PeerEnvelope = peerEnvelopeSchema.parse({
+  return peerEnvelopeSchema.parse({
     protocol: "agent.nodelink",
     version: 1,
     messageId,
@@ -622,16 +656,8 @@ function notifyExecutingPeer(deps: TaskServiceDeps, task: TaskRecord): void {
     ...(task.activeRunId === undefined ? {} : { runId: task.activeRunId }),
     // Fencing: an executor holding a newer revision already knows more than this request does.
     expectedTaskRevision: task.revision,
-    sourceSequence: nextOutboundSequence(deps.db, peerNodeId),
-    sentAt: at,
+    sourceSequence,
+    sentAt: deps.now(),
     payload: { reason: "cancelled by the task's owner" },
-  });
-
-  enqueueOutbox(deps.db, {
-    messageId: envelope.messageId,
-    peerNodeId,
-    correlationId: envelope.correlationId,
-    document: envelope,
-    createdAt: at,
   });
 }

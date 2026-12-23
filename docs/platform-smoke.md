@@ -11,6 +11,12 @@ system's dialogs).** [CI](../.github/workflows/ci.yml) does run on a hosted macO
 command isolation cases, the widget tooling and the reference theme browser journeys. Nobody sits in front of that machine to answer a dialog, and the
 desktop shell's smoke is not part of what it runs, so it does not replace what is below.
 
+[Platform evidence](../.github/workflows/platform-evidence.yml) is a second workflow, started by hand and required by no
+merge. It runs the command isolation cases, the desktop adapter specs and the desktop shell's smoke on hosted macOS and
+Windows machines, and uploads one record per system with the titles of the checks and how each ended. `pnpm evidence
+platform` does the same on the machine in front of you. The part of the smoke that reads a selection and takes a picture
+of another app's window exists only for X11, so the record lists it as not run on both systems.
+
 ## Three things that cannot be checked elsewhere
 
 1. **TCC (macOS privacy permissions).** Screen recording and microphone permissions are owned by the operating system,

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { isMadeAgain } from "./made-again.ts";
 import { gitDirectories, managedGitBytes } from "./managed-git.ts";
 import { checkManagedCheckout } from "./managed-worktree.ts";
 
@@ -19,8 +20,10 @@ export interface KeptWorktree {
   files: number;
   /** Commits that no other branch, tag or remote has. They stay on `branch`, and are lost with the copy when there is none. */
   commits: number;
-  /** Whether it has files that Git ignores, such as build output. They are in no diff and go with the copy. */
+  /** Whether it has files that Git ignores and a tool makes again, such as build output. They go with the copy. */
   ignored: boolean;
+  /** The other files and folders Git ignores, such as a local environment file. They are in no diff, so nobody was shown them. */
+  ignoredWork: string[];
   /** Changes with anything counted above. */
   digest: string;
 }
@@ -49,14 +52,16 @@ export async function readKeptWorktree(path: string, signal?: AbortSignal): Prom
     if (changed.some(({ name }) => name.endsWith("/"))) return undefined;
     const commits = Number(await git(path, "rev-list", "--count", head, "--not", ...(branch === undefined ? [] : [`--exclude=${branch}`]), "--branches", "--tags", "--remotes"));
     if (!Number.isSafeInteger(commits)) return undefined;
+    const ignored = entries.filter(({ code }) => code === "!!");
+    const ignoredWork = ignored.map(({ name }) => name).filter((name) => !isMadeAgain(name)).sort();
     const same = changed.length > MAX_COMPARED ? new Set<string>() : await inProject(git, repoPath, path, changed);
     const seen = createHash("sha256").update(JSON.stringify([resolve(path), head, branch, commits])).update(status);
-    for (const { name } of changed) {
+    for (const name of [...changed.map((entry) => entry.name), ...ignoredWork]) {
       const info = await lstat(join(path, name)).catch(() => undefined);
       seen.update(`\0${name}\0${String(info?.size)}\0${String(info?.mtimeMs)}`);
     }
     return {
-      repoPath, ...(branch === undefined ? {} : { branch }), commits, ignored: changed.length < entries.length,
+      repoPath, ...(branch === undefined ? {} : { branch }), commits, ignored: ignored.length > ignoredWork.length, ignoredWork,
       files: changed.filter(({ name }) => !same.has(name)).length, digest: seen.digest("hex"),
     };
   } catch {

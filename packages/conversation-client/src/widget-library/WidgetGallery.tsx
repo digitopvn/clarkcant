@@ -1,8 +1,8 @@
 import { type ReactElement } from "react";
 
-import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
+import { type WidgetCatalogEntry, catalogName } from "@clarkcant/widget-catalog";
 
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { familyLabel } from "./family-labels.ts";
 import { WidgetPreview } from "./WidgetPreview.tsx";
 
@@ -48,6 +48,7 @@ export interface WidgetGalleryProps {
 
 export function WidgetGallery({ entries, onSelect, showDescription = false }: WidgetGalleryProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
   if (entries.length === 0) {
     return (
       <p className="cc-widget-library-empty" data-widget-library-empty="true" role="status">
@@ -67,7 +68,7 @@ export function WidgetGallery({ entries, onSelect, showDescription = false }: Wi
               className="cc-widget-card-btn"
               onClick={() => onSelect(entry.cardId)}
               aria-label={t("widgets.gallery.cardAria")
-                .replace("{name}", entry.displayName)
+                .replace("{name}", catalogName(entry, locale))
                 .replace("{description}", entry.description)}
               data-widget-card={entry.cardId}
             >
@@ -91,7 +92,7 @@ export function WidgetGallery({ entries, onSelect, showDescription = false }: Wi
                 )}
               </span>
               <span className="cc-widget-card-meta">
-                <span className="cc-widget-card-name">{entry.displayName}</span>
+                <span className="cc-widget-card-name">{catalogName(entry, locale)}</span>
                 <span className="cc-widget-card-family">{familyLabel(entry.family, t)}</span>
                 {showDescription && <span className="cc-widget-card-desc">{entry.description}</span>}
                 {entry.definition.appearanceMode === "fixed" && <span data-widget-appearance="fixed">{t("widgets.appearance.fixed")}</span>}

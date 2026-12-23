@@ -397,7 +397,7 @@ describe("a background run", () => {
       dataClass: "internal",
       items: 1,
       // Ignores the ceiling it is given: the check is what holds.
-      readerFor: () => ({ items: 1, answer: (request) => ({ kind: "done", text: (request as { item?: string }).item === undefined ? listing : item }) }),
+      readerFor: () => ({ items: 1, answer: (request) => ({ kind: "done", text: (request as { item?: string }).item === undefined ? listing : item }), notes: () => [] }),
     });
     const refused = new RecordingAdapter({ script: ["xong"] });
     const blockedRun = await createModelTurn({

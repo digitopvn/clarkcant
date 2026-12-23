@@ -197,28 +197,32 @@ function Question({ copy, removing, onKeep, onDiscard }: { copy: CodingAgentCopy
   );
 }
 
-type Counted = "omitted" | "holds.files" | "holds.commits" | "lose.files" | "lose.commits";
+type Counted = "omitted" | "holds.files" | "holds.commits" | "holds.ignoredWork" | "lose.files" | "lose.commits" | "lose.ignoredWork";
 function counted<Key extends Counted>(key: `settings.control.copies.${Key}`, count: number): MessageKey {
   return `${key}.${count === 1 ? "one" : "many"}` as MessageKey;
 }
 
 function holds({ onlyHere }: CodingAgentCopy, t: Translate): string[] {
   if (onlyHere === undefined) return [t("settings.control.copies.holds.unread")];
-  const { files, commits, ignored } = onlyHere;
+  const { files, commits, ignored, ignoredWork } = onlyHere;
   return [
-    ...(files === 0 && commits === 0 ? [t("settings.control.copies.holds.nothing")] : []),
+    ...(files === 0 && commits === 0 && ignoredWork === undefined ? [t("settings.control.copies.holds.nothing")] : []),
     ...(files === 0 ? [] : [fillMessage(t(counted("settings.control.copies.holds.files", files)), { count: files })]),
     ...(commits === 0 ? [] : [fillMessage(t(counted("settings.control.copies.holds.commits", commits)), { count: commits })]),
+    ...(ignoredWork === undefined ? [] : [fillMessage(t(counted("settings.control.copies.holds.ignoredWork", ignoredWork.count)), { count: ignoredWork.count })]),
     ...(ignored ? [t("settings.control.copies.holds.ignored")] : []),
   ];
 }
 
 function loses({ onlyHere, branch }: CodingAgentCopy, t: Translate): string[] {
-  const { files, commits, ignored } = onlyHere ?? { files: 0, commits: 0, ignored: false };
+  const { files, commits, ignored, ignoredWork } = onlyHere ?? { files: 0, commits: 0, ignored: false };
   return [
     ...(onlyHere === undefined ? [t("settings.control.copies.lose.unread")] : []),
     ...(files === 0 ? [] : [fillMessage(t(counted("settings.control.copies.lose.files", files)), { count: files })]),
     ...(commits === 0 || branch !== undefined ? [] : [fillMessage(t(counted("settings.control.copies.lose.commits", commits)), { count: commits })]),
+    ...(ignoredWork === undefined ? [] : [
+      fillMessage(t(counted("settings.control.copies.lose.ignoredWork", ignoredWork.count)), { count: ignoredWork.count, names: ignoredWork.names.join(", ") }),
+    ]),
     ...(ignored ? [t("settings.control.copies.lose.ignored")] : []),
     ...(commits === 0 || branch === undefined ? [] : [fillMessage(t("settings.control.copies.stay"), { branch })]),
     t("settings.control.copies.noUndo"),

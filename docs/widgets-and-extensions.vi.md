@@ -190,7 +190,8 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
 - `?cc-compact=1` là **đường test-only** để browser suite chạm được thanh voice tối giản, không phải một tính năng. Đường thật vào trạng thái đó là cửa sổ thu nhỏ.
 - **Widget Library và Widget Lab**: catalog widget dựng sẵn nay duyệt được từ Settings → Extensions (library) và Settings → Developer (Lab). Preview gọi chính `resolveRenderer` mà hội thoại dùng, nên nó là renderer đang chạy chứ không phải ảnh chụp, và definition thiếu renderer thì hiện lý do thay vì im lặng. Surface nằm **bên cạnh** hội thoại: mở nó không unmount composer. Package đã cài được liệt kê như **provenance** trên danh sách riêng (version, source tier, digest, trust lane) chứ không thành card trong catalog, vì không route nào expose widget definition của một package. Chi tiết ở [widget-development.md](./widget-development.vi.md) §23.
 - **Công cụ đã lưu** (#791). Người dùng giữ một mini-app đã ghép thành công cụ bằng nút **Lưu thành công cụ** dưới nó, và tìm
-  lại bằng một câu nói, `/tools` hoặc bộ lọc **Công cụ đã lưu** trong Widget Library. Công cụ giữ cách bố trí, đồ thị trạng
+  lại bằng một câu nói, `/tools` hoặc bộ lọc **Công cụ đã lưu** trong Widget Library. "Lưu cái này thành công cụ" nói tới
+  mini-app đang mở hoặc đang chọn, và tới cái mới nhất khi không có cái nào. Công cụ giữ cách bố trí, đồ thị trạng
   thái, các phần được ghim phiên bản và các đầu vào có kiểu. Nó không bao giờ giữ các dòng dữ liệu, kết quả, quyền hay thông
   tin đăng nhập; tối đa năm dòng mẫu ở lại node này khi người dùng tự chọn, và không bao giờ vào tệp hay biến thể.
   - Mở với dữ liệu khác thì thấy cột nào vào chỗ nào, kèm giá trị ví dụ, trước khi có gì được mở. Cột ở tiền tệ hay đơn vị
@@ -199,7 +200,8 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
   - Bảng mà người dùng sửa được thì được giữ cùng các cột, đơn vị, công thức, tổng, thứ tự và phép biến đổi đã lưu đúng như
     người dùng để lại, và mỗi bảng hỏi dữ liệu riêng. Mở với các dòng khác thì vẫn sửa và hoàn tác được. Khi giữ nguyên tiền
     tệ của dữ liệu mới thì công thức theo cùng; công thức nào sẽ trộn hai loại tiền thì chờ tỉ giá. Ảnh và vùng cắt ảnh trong
-    bảng không được mang theo.
+    bảng không được mang theo. Cột ngày vẫn là cột ngày.
+  - Trước khi lưu, người dùng thấy mọi từ đi theo công cụ, kể cả tên cột trong mã khi nó nói nhiều hơn nhãn, và sửa được.
   - Phiên bản là bất biến: sửa, khôi phục và hoàn tác đều thêm một phiên bản. Biến thể nhớ tên cột, đơn vị và chữ của một
     lần khớp, không kèm dữ liệu, và công cụ gốc giữ nguyên.
   - Công cụ có phần bị gỡ, tắt, thu hồi hoặc đã khác thì nói rõ phần nào, nêu các phần vẫn dùng được, và cho người dùng chọn
