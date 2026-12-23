@@ -519,7 +519,7 @@ const VI: HostText = {
   captures: {
     protectedShot: ({ headless, handback, machines }) =>
       `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
-      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` (chẳng hạn ${machines.join(", ")})` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
+      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` có màn hình (chẳng hạn ${machines.join(", ")}, nếu máy đó có)` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
       (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
   },
   miniApp: {
@@ -952,7 +952,7 @@ const EN: HostText = {
   captures: {
     protectedShot: ({ headless, handback, machines }) =>
       `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
-      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")})` : "your computer"} and capture the dashboard for this shot, ` +
+      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")}, if it has one)` : "your computer"} and capture the dashboard for this shot, ` +
       (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
   },
   miniApp: {

@@ -37,12 +37,19 @@ export async function captureForShot(
     if (ref.shotId !== shot.shotId) return { kind: "desktop", refusal: { ok: false, refused: "NO_ANSWER" } };
     const answer = await client.attach(ref.handle);
     if (!answer.ok) return { kind: "desktop", refusal: answer };
-    await take(taskId, {
+    const request = {
       version: DESKTOP_CONTEXT_VERSION, conversationId: shot.conversationId, shotId: shot.shotId, ref, contentBase64: await base64(answer.file),
-    });
+    } as const;
+    try {
+      await take(taskId, request);
+    } catch (cause) {
+      if (cause instanceof GatewayError) throw cause;
+      // The answer was lost, and maybe not the picture: the node answers the very same one with the card it made of it.
+      await take(taskId, request);
+    }
     return { kind: "taken" };
   } catch (cause) {
-    return { kind: "node", code: cause instanceof GatewayError ? cause.code : "other" };
+    return { kind: "node", code: cause instanceof GatewayError ? cause.code : "UNANSWERED" };
   } finally {
     void client.release(ref.handle);
   }
@@ -50,7 +57,7 @@ export async function captureForShot(
 
 const NODE_WORDS = {
   CAPTURE_REFUSED: "shot.refused.CAPTURE_REFUSED", CAPTURE_EXPIRED: "shot.refused.CAPTURE_EXPIRED", SHOT_TAKEN: "shot.refused.SHOT_TAKEN",
-  SHOT_NOT_WAITING: "shot.expired",
+  SHOT_NOT_WAITING: "shot.expired", SHOT_BUSY: "shot.refused.unanswered", UNANSWERED: "shot.refused.unanswered",
 } as const satisfies Record<string, MessageKey>;
 
 /** What came of it, in words. Nothing is said for a frame the person let go of. */
