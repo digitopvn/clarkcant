@@ -69,7 +69,9 @@ export function seatbeltProfile(input: {
     if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
   }
   const within = (paths: readonly string[]): string => paths.map((path) => `(subpath ${text(path)})`).join(" ");
-  const onTheWay = [...new Set([...writable, ...readable].flatMap(ancestors))].sort();
+  // Three links into /private that the system's own paths go through: finding a host by name, time zones, Xcode's tools.
+  const links = ["/etc", "/tmp", "/var"];
+  const onTheWay = [...new Set([...links, ...[...writable, ...readable].flatMap(ancestors)])].sort();
   // The last rule that matches wins, so what is hidden comes after what is allowed, and what was chosen on purpose
   // inside something hidden comes after that.
   const reopened = (paths: readonly string[]): string[] =>

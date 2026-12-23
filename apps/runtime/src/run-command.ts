@@ -225,6 +225,8 @@ interface CommandStart {
   cwd: string;
   shell: boolean;
   env: NodeJS.ProcessEnv;
+  /** The mechanism holds what the command leaves running to its scope, and does not end it. The host ends it then. */
+  outlived?: boolean;
 }
 
 /** How to start one command, or nothing when this machine cannot hold it to the scope it was given. */
@@ -245,8 +247,8 @@ function howToStart(
     strayFileNote,
   });
   if (!answer.ok) return undefined;
-  const { file, args, cwd, env: inside } = answer.launch;
-  return { file, args, cwd, shell: false, env: inside };
+  const { file, args, cwd, env: inside, mechanism } = answer.launch;
+  return { file, args, cwd, shell: false, env: inside, outlived: mechanism === "sandbox-exec" };
 }
 
 /**
@@ -377,6 +379,8 @@ export async function runCommand(
       stderr += `${stderr === "" ? "" : "\n"}${say.didNotStart(cause.message)}`;
       finish(null);
     });
+    // A Linux scope takes what the command left running with it. On a Mac it would stay, and hold the output open.
+    if (start.outlived === true) child.on("exit", () => void stopTree(child));
     child.on("close", (code: number | null) => finish(code));
   });
 }

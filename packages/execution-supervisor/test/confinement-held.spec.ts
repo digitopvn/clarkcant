@@ -1,5 +1,7 @@
 import { execFileSync, spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -116,30 +118,55 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
     const home = join(dir, "home");
     for (const path of [join(home, "another-canary.txt-project"), join(home, ".config", "git")]) mkdirSync(path, { recursive: true });
     const ran = run(launcher, "ls -a ~; echo left > ~/note", { variables: { HOME: home } });
-    expect(ran.stdout).toContain(".config");
+    // macOS cannot show a process another home folder, so there the person's own is refused instead.
+    if (launcher.mechanism === "sandbox-exec") expect(ran.stderr.match(/Operation not permitted/gu)).toHaveLength(2);
+    else expect(ran.stdout).toContain(".config");
     expect(leaks(ran)).toBe(false);
     expect(existsSync(join(home, "note"))).toBe(false);
   });
 
-  it("cannot take its confinement off, and leaves nothing running", () => {
+  it.skipIf(launcher.mechanism === "sandbox-exec")("cannot take its confinement off, and leaves nothing running", () => {
     // A length of its own, to be told apart from anybody else's on this machine.
     const pause = `sleep 30.${String(process.pid)}`;
     const ran = run(
       launcher,
       `grep -E 'CapEff|NoNewPrivs' /proc/self/status; umount /proc 2>&1; mount -t tmpfs none /mnt 2>&1; (${pause}; touch ${project}/late) & echo done`,
     );
-    if (launcher.mechanism !== "sandbox-exec") {
-      expect(ran.stdout).toMatch(/CapEff:\s+0+\n/u);
-      expect(ran.stdout).toMatch(/NoNewPrivs:\s+1\n/u);
-    }
+    expect(ran.stdout).toMatch(/CapEff:\s+0+\n/u);
+    expect(ran.stdout).toMatch(/NoNewPrivs:\s+1\n/u);
     expect(ran.stdout).toContain("done");
     expect(ran.status).toBe(0);
-    if (launcher.mechanism !== "sandbox-exec") {
-      // The background sleep belonged to the command, and went with it.
-      const stillThere = spawnSync("ps", ["-eo", "args="], { encoding: "utf8" });
-      expect(stillThere.stdout.split("\n")).not.toContain(pause);
-    }
+    // The background sleep belonged to the command, and went with it.
+    const stillThere = spawnSync("ps", ["-eo", "args="], { encoding: "utf8" });
+    expect(stillThere.stdout.split("\n")).not.toContain(pause);
   });
+
+  it.runIf(launcher.mechanism === "sandbox-exec")("keeps its profile, and passes it on to a program started with a wider one", () => {
+    const ran = run(launcher, `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/sh -c 'ls ${outside}; cat ${outside}/canary.txt'; echo done`);
+    expect(ran.stdout).toContain("done");
+    expect(leaks(ran)).toBe(false);
+  });
+
+  it("finds another host by its name, because the network is not limited", async () => {
+    const server = createServer((_request, response) => void response.end("answered"));
+    await new Promise<void>((resolve) => void server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const { file, args, cwd, env: variables } = startOf(
+        launcher,
+        `node -e "fetch('http://localhost:${String(port)}/').then((one) => one.text()).then((text) => process.stdout.write(text))"`,
+      );
+      const child = spawn(file, args, { cwd, env: variables, stdio: ["ignore", "pipe", "ignore"] });
+      let output = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString("utf8");
+      });
+      await once(child, "close");
+      expect(output).toBe("answered");
+    } finally {
+      server.close();
+    }
+  }, 20_000);
 
   it("is not led out by what an earlier command left where the next start prepares its folders", () => {
     // Something to be mounted beside the project, under a folder the first command replaces by a link to the canary's.
@@ -187,7 +214,7 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
   });
 
   it("stops when asked, and a stop reaches what the command started", async () => {
-    const { file, args, cwd, env: variables } = startOf(launcher, `trap 'echo asked; exit 7' TERM; echo ready; sleep 30 & wait`);
+    const { file, args, cwd, env: variables } = startOf(launcher, `trap 'echo asked; exit 7' TERM; sleep 30 & sleep 0.3; echo ready; wait`);
     const child = spawn(file, args, { cwd, env: variables, detached: true, stdio: ["ignore", "pipe", "ignore"] });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => {

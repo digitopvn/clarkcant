@@ -304,6 +304,8 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect(lines.some((entry) => entry.includes('(subpath "/")'))).toBe(false);
     // A folder on the way answers what it is, not what it holds.
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain(`(literal "${dir}")`);
+    // So does a link the system's own paths go through.
+    expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain('(literal "/var")');
   });
 
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {
