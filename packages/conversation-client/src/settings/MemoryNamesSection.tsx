@@ -10,7 +10,7 @@ import { changedText, memoryRefusalText, nameSourceText, whenText } from "../mem
 import { useLocalVoice } from "../memory/speak-name.ts";
 import { MemoryEarlier } from "./MemoryEarlier.tsx";
 import { ScopeField } from "./MemoryNotesSection.tsx";
-import { MemoryForm, MemoryNoticeLine, useMemoryAct, type MemoryAct, type MemoryTab } from "./memory-tab.tsx";
+import { MemoryForm, MemoryNoticeLine, useFocusAfter, useMemoryAct, type MemoryAct, type MemoryTab } from "./memory-tab.tsx";
 
 /**
  * The spellings that stand for a project, and the ones waiting for a yes or a no.
@@ -125,9 +125,10 @@ function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit, ea
   const t = useT();
   const locale = useLocale();
   const editButton = useRef<HTMLButtonElement>(null);
-  const backToEdit = (): void => { requestAnimationFrame(() => editButton.current?.focus()); };
+  useFocusAfter(editButton, editing);
   // Kept, the row has an Edit button where the two answers were.
-  const keep = (where: MemoryScope): void => { void onEdit({ scope: where }).then((saved) => { if (saved) backToEdit(); }); };
+  useFocusAfter(editButton, name.state);
+  const keep = (where: MemoryScope): void => { void onEdit({ scope: where }); };
   const { heard } = name;
   const busy = change.busy !== undefined;
   const about = [nameSourceText(name, t), ...(name.at === undefined ? [] : [whenText(name.at, locale)])];
@@ -137,8 +138,8 @@ function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit, ea
         <NameForm
           name={name}
           busy={busy}
-          onSave={(next) => { void onEdit(next).then((saved) => { if (saved) backToEdit(); }); }}
-          onCancel={() => { setEditing(false); backToEdit(); }}
+          onSave={(next) => { void onEdit(next); }}
+          onCancel={() => { setEditing(false); }}
         />
       ) : (
         <>

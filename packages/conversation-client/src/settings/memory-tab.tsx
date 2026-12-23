@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { LearnedName, MemoryLearningView, MemoryRecord } from "@clarkcant/contracts";
 
@@ -109,6 +109,20 @@ export function useMemoryTab(client: GatewayClient): MemoryTab {
   }, [newest, loadNotes]);
 
   return { notes, learning, names, loadNotes, refresh };
+}
+
+/**
+ * When `shown` changes and takes the focused control with it, put the focus on what stands in its place.
+ *
+ * It runs as part of the same drawing: a moment later is too early on a busy machine and too late for the notice, which
+ * takes the focus when nothing else has.
+ */
+export function useFocusAfter(target: RefObject<HTMLElement | null>, shown: unknown): void {
+  const before = useRef(shown);
+  useLayoutEffect(() => {
+    if (before.current !== shown && document.activeElement === document.body) target.current?.focus();
+    before.current = shown;
+  }, [target, shown]);
 }
 
 export interface MemoryNotice {

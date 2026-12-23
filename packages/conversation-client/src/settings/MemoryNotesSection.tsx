@@ -8,7 +8,7 @@ import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { memoryView, type MemoryRowView } from "../memory-groups.ts";
 import { changedText, shortened, whenText } from "../memory/memory-text.ts";
 import { MemoryEarlier } from "./MemoryEarlier.tsx";
-import { MemoryForm, MemoryNoticeLine, useMemoryAct, type MemoryNotice, type MemoryTab } from "./memory-tab.tsx";
+import { MemoryForm, MemoryNoticeLine, useFocusAfter, useMemoryAct, type MemoryNotice, type MemoryTab } from "./memory-tab.tsx";
 
 const KINDS = ["preference", "project-fact", "decision"] as const satisfies readonly MemoryKind[];
 const KIND_LABEL = {
@@ -34,8 +34,7 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
   const change = useMemoryAct();
   const [open, setOpen] = useState<string | undefined>(undefined);
   const writeButton = useRef<HTMLButtonElement>(null);
-  // After the form has gone and the button is back.
-  const backToWrite = (): void => { requestAnimationFrame(() => writeButton.current?.focus()); };
+  useFocusAfter(writeButton, open === "new");
   const { notes, learning, loadNotes, refresh } = tab;
 
   /** Put back a note that was just deleted. The person's own word, so it comes back as theirs. */
@@ -101,9 +100,9 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
         <NoteForm
           busy={change.busy !== undefined}
           onSave={(note) => {
-            void save(() => client.memory.writeNote({ ...note, scope: "node" }).then(() => undefined)).then((saved) => { if (saved) backToWrite(); });
+            void save(() => client.memory.writeNote({ ...note, scope: "node" }).then(() => undefined));
           }}
-          onCancel={() => { setOpen(undefined); backToWrite(); }}
+          onCancel={() => { setOpen(undefined); }}
         />
       ) : (
         <button ref={writeButton} type="button" className="cc-action" data-memory-write="true" onClick={() => { setOpen("new"); }}>
@@ -223,7 +222,7 @@ function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, o
 }): ReactElement {
   const t = useT();
   const editButton = useRef<HTMLButtonElement>(null);
-  const backToEdit = (): void => { requestAnimationFrame(() => editButton.current?.focus()); };
+  useFocusAfter(editButton, editing);
   const removing = busy === row.memoryId;
   return (
     <li className="cc-memory-row" data-memory-id={row.memoryId} data-memory-state={removing ? "deleting" : "ready"}>
@@ -231,8 +230,8 @@ function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, o
         <NoteForm
           record={record}
           busy={busy !== undefined}
-          onSave={(change) => { void onSave(change).then((saved) => { if (saved) backToEdit(); }); }}
-          onCancel={() => { setEditing(false); backToEdit(); }}
+          onSave={(change) => { void onSave(change); }}
+          onCancel={() => { setEditing(false); }}
         />
       ) : (
         <>
