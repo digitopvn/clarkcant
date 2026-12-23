@@ -396,6 +396,23 @@ describe("changing a composed surface", () => {
     await tool().execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 42 } } });
     expect((await documentOf(instanceId)).past.map((step) => step.by)).toEqual(["person", "agent"]);
   });
+
+  it("does not call what an AI client or a program wrote something the person gave", async () => {
+    for (const surface of ["mcp", "relay"] as const) {
+      const instanceId = place(TABLE_EXAMPLE, `msg_from_${surface}`);
+      const shown = await live(instanceId);
+      const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);
+      if (binding === undefined) throw new Error("no binding");
+      const sent = await handleRequest({ services, now: () => AT }, {
+        method: "POST", path: `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, query: {},
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json", "x-clarkcant-surface": surface },
+        body: JSON.stringify({ actionBindingId: binding.actionBindingId, expectedRevision: shown.revision, expectedBindingDigest: binding.bindingDigest, invocationId: `inv_from_${surface}`, input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 41 } } } }),
+      });
+      expect(sent.status).toBe(200);
+      const kept = await documentOf(instanceId);
+      expect([kept.past[0]?.by, kept.tables.scenes?.[0]?.origins?.rate]).toEqual(["agent", "assumed"]);
+    }
+  });
 });
 
 describe("a transformation said in words", () => {

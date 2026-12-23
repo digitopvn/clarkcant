@@ -1708,7 +1708,9 @@ export async function invokeWidgetAction(
     { db: services.runtime.db, now: () => new Date().toISOString() as Instant },
     services.runtime.identity.ownerPrincipalId,
   );
-  const outcome = invokeMiniAppAction(services.conductor, { ...request, policy, actor: source === "agent" ? "agent" : "person" });
+  // An AI client or a program behind the relay presses the same buttons, and what it writes is not what the person said.
+  const actor = source === "agent" || origin === "mcp" || origin === "relay" ? "agent" : "person";
+  const outcome = invokeMiniAppAction(services.conductor, { ...request, policy, actor });
   if (!outcome.ok) {
     return {
       ok: false,
