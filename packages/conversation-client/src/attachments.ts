@@ -15,6 +15,15 @@ import type { SendMessageResult } from "./api.ts";
  * knows. A client that guessed would refuse files the node would have taken.
  */
 
+/** How a thing came to be with the message, which the tray says beside it. Never a path: an application's name at most. */
+export interface ChipSource {
+  way: "desktop" | "drop" | "paste" | "picker";
+  /** The application it was selected in, as the desktop shell named it. */
+  app?: string | undefined;
+  /** The desktop shell's handle for the thing this is a copy of, so the tray does not list the same thing twice. */
+  handle?: string | undefined;
+}
+
 /** What the interface knows about a file that is on its way to the node. */
 export interface AttachmentChip {
   /** Stable for the life of the chip, so removing it does not depend on its name or its index. */
@@ -41,6 +50,9 @@ export interface AttachmentChip {
   attachmentId?: string;
   /** Present when the node or the pre-check refused, phrased for the person reading it. */
   reason?: string | undefined;
+  source?: ChipSource | undefined;
+  /** Stays for the messages after this one too, until the person takes the pin or the file off. */
+  pinned?: boolean | undefined;
 }
 
 export type AttachmentAction =
@@ -53,6 +65,7 @@ export type AttachmentAction =
   | { type: "uploading"; ids: readonly string[] }
   | { type: "stored"; id: string; attachmentId: string }
   | { type: "again"; id: string }
+  | { type: "pin"; ids: readonly string[]; pinned: boolean }
   /** The person picked the file a reopened page asked for: the new chip takes the old one's place in the order. */
   | { type: "replaced"; id: string; chip: AttachmentChip }
   | { type: "failed"; id: string; reason: string }
@@ -95,10 +108,12 @@ export function attachmentReducer(
       return state.map((chip) => (chip.id === action.id ? { ...chip, state: "local" as const, reason: action.reason } : chip));
     case "again":
       return state.map((chip) =>
-        chip.id === action.id ? { id: chip.id, filename: chip.filename, mime: chip.mime, sizeBytes: chip.sizeBytes, state: "again" as const } : chip,
+        chip.id === action.id ? { id: chip.id, filename: chip.filename, mime: chip.mime, sizeBytes: chip.sizeBytes, pinned: chip.pinned, state: "again" as const } : chip,
       );
     case "replaced":
       return state.map((chip) => (chip.id === action.id ? action.chip : chip));
+    case "pin":
+      return state.map((chip) => (action.ids.includes(chip.id) ? { ...chip, pinned: action.pinned } : chip));
     case "stored":
       return state.map((chip) =>
         chip.id === action.id ? { ...chip, state: "ready" as const, attachmentId: action.attachmentId } : chip,
@@ -112,11 +127,12 @@ export function attachmentReducer(
       // than its attachment id: the same stored file attached again while the reply was written shares the id but is a
       // separate chip, and it belongs to the next message. Everything else stays too, and a failed chip was never sent,
       // so its explanation is the only place the person can read what went wrong.
+      // A pinned one stays because the person said so: the next message carries it too.
       const carried = new Set(action.chipIds);
       // A spoken turn can carry a subset of the original tray. Intersect the receipt with those original chips,
       // including all copies of a picked file, never another copy added after the microphone opened.
       const used = action.attachmentIds;
-      return state.filter((chip) => !carried.has(chip.id) ||
+      return state.filter((chip) => !carried.has(chip.id) || chip.pinned === true ||
         (used !== undefined && (chip.attachmentId === undefined || !used.includes(chip.attachmentId))));
     }
     case "cleared":

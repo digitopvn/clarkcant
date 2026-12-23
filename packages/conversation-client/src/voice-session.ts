@@ -11,6 +11,7 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   VOICE_PROGRESS_VERSION,
+  VOICE_TRAY_VERSION,
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   conversationIdSchema,
@@ -23,6 +24,7 @@ import {
   voiceProjectCheckSchema,
   voiceProjectCurrentSchema,
   voiceProjectSelectionSchema,
+  voiceTraySchema,
   websiteEditBindingSchema,
   websiteEditRequestSchema,
   websiteReviewSchema,
@@ -72,6 +74,19 @@ export interface VoiceTranscriptUpdate {
   role: "user" | "assistant" | "system";
   text: string;
   final: boolean;
+}
+
+/**
+ * What stopped a session that the person can do something about, apart from its sentence: a microphone the browser or the
+ * computer refused, one that is not there, and a session that ended on its own because it expired or lost its connection.
+ */
+export type VoiceTrouble = "microphone-denied" | "microphone-missing" | "ended";
+
+/** The browser's own names for the two ways it gives no microphone. */
+function microphoneTrouble(cause: unknown): VoiceTrouble | undefined {
+  const name = cause instanceof Error || (typeof cause === "object" && cause !== null && "name" in cause) ? String((cause as { name: unknown }).name) : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "microphone-denied";
+  return name === "NotFoundError" || name === "NotReadableError" || name === "OverconstrainedError" ? "microphone-missing" : undefined;
 }
 
 export interface VoiceSessionEvents {
@@ -143,6 +158,8 @@ export interface VoiceSessionEvents {
    * counts, which only say that audio is moving.
    */
   onLevel?(update: { source: "microphone" | "agent"; level: number }): void;
+  /** Why the session stopped, when that is one of the things a person can put right. Comes before `onError`, if that does. */
+  onTrouble?(trouble: VoiceTrouble): void;
   /** A refusal or transport failure, already worded for a person. */
   onError(message: string): void;
   /**
@@ -215,6 +232,11 @@ export interface VoiceSession {
   focus(instanceId: string | undefined): void;
   /** Say which mini-app the person has open or selected, which is what "save this as a tool" means, or that none is. */
   miniApp?(instanceId: string | undefined): void;
+  /**
+   * Say how much the context tray holds and, in a session opened to speak about files, which of them the next sentence
+   * is about. Answers whether the node keeps up with it: an older one goes on with the files the session was opened with.
+   */
+  tray?(tray: { items: number; attachmentIds: readonly string[] }): boolean;
   end(): Promise<void>;
 }
 
@@ -279,7 +301,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     lastAt: 0,
   } : undefined;
   // In pick mode even an exact echo of all candidates is meaningless until the freeze is acknowledged.
-  let expectedReceipt = picks === undefined ? pendingFiles?.attachmentIds : undefined;
+  let receipts: (readonly string[])[] = picks === undefined && pendingFiles !== undefined ? [pendingFiles.attachmentIds] : [];
+  /** Opened to speak about files that are all meant, so what is taken out of the tray meanwhile is taken off the next sentence. */
+  const followsTray = picks === undefined && pendingFiles !== undefined;
+  let trayUnderstood = false;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
   const createAudioContext =
@@ -546,6 +571,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             socket.send(JSON.stringify({ type: "photo-removal", ...photoEdit }));
           }
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
+          trayUnderstood = control["trayVersion"] === VOICE_TRAY_VERSION && !photoEdit;
           receiveProgress = control["progressVersion"] === VOICE_PROGRESS_VERSION && !!events.onProgress;
           willRecord = control["willRecord"] === true;
           if (control["turnSceneVersion"] === turnScene?.offer.version) turnScene?.begin();
@@ -606,16 +632,19 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             return;
           }
           socket.send(JSON.stringify({ ...request.data, type: "attachment-picks-frozen" }));
-          expectedReceipt = request.data.attachmentIds;
+          receipts = [request.data.attachmentIds];
           picks = undefined;
           events.onPicksFrozen?.();
           return;
         }
         case "attachments-used": {
           // End stops input immediately. A stored turn can still be acknowledged before the socket ends.
-          if (pendingFiles && captureStarted && expectedReceipt && sameAttachmentIds(expectedReceipt, control["attachmentIds"])) {
+          // The tray can have changed since the sentence was said, so any selection the node was given may come back.
+          const used = pendingFiles && captureStarted ? receipts.find((ids) => sameAttachmentIds(ids, control["attachmentIds"])) : undefined;
+          if (used) {
             pendingFiles = undefined;
-            events.onAttachmentsUsed?.(expectedReceipt);
+            receipts = [];
+            events.onAttachmentsUsed?.(used);
           }
           return;
         }
@@ -638,7 +667,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         case "state": {
           const reported = control["state"];
           // A provider may report listening before the node accepts files or the browser grants microphone access.
-          if (capturing && typeof reported === "string") setState(reported as VoiceState);
+          if (!capturing || typeof reported !== "string") return;
+          // Ended by the provider, not by the person: its time was up or its connection went.
+          if (reported === "failed") events.onTrouble?.("ended");
+          setState(reported as VoiceState);
           return;
         }
         case "playback-interrupted": {
@@ -721,6 +753,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       if (photoEdit) return fail();
       if (!closed) {
         if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
+        else events.onTrouble?.("ended");
         setState("failed");
         void finish(0);
       }
@@ -735,16 +768,22 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let willRecord = false;
 
   async function beginCapture(onDeviceLost: () => void): Promise<void> {
-    stream = await mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        // Speech, not music: the browser's own filters are better than anything written here, and
-        // echo cancellation is what stops the model's voice being captured as the user's.
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    try {
+      stream = await mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          // Speech, not music: the browser's own filters are better than anything written here, and
+          // echo cancellation is what stops the model's voice being captured as the user's.
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch (cause) {
+      const trouble = microphoneTrouble(cause);
+      if (trouble !== undefined && !closed) events.onTrouble?.(trouble);
+      throw cause;
+    }
 
     // Permission can arrive after cancellation. Release the newly granted tracks without connecting them.
     if (closed) {
@@ -888,6 +927,20 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     miniApp(instanceId: string | undefined): void {
       if (photoEdit || socket.readyState !== WebSocket.OPEN) return;
       socket.send(JSON.stringify(instanceId === undefined ? { type: "mini-app" } : { type: "mini-app", instanceId }));
+    },
+    tray({ items, attachmentIds }: { items: number; attachmentIds: readonly string[] }): boolean {
+      if (!trayUnderstood || closed || socket.readyState !== WebSocket.OPEN) return false;
+      const frame = voiceTraySchema.safeParse({
+        type: "tray", version: VOICE_TRAY_VERSION, items, ...(followsTray ? { attachmentIds: [...attachmentIds] } : {}),
+      });
+      if (!frame.success) return false;
+      const { attachmentIds: named } = frame.data;
+      if (named !== undefined) {
+        pendingFiles = named.length === 0 ? pendingFiles : { version: VOICE_ATTACHMENT_SELECTION_VERSION, attachmentIds: named };
+        if (named.length > 0) receipts = [...receipts.slice(-7), named];
+      }
+      socket.send(JSON.stringify(frame.data));
+      return true;
     },
     async end(): Promise<void> {
       if (closed) return closing;

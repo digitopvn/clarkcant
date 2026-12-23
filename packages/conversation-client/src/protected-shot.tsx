@@ -5,6 +5,7 @@ import { DESKTOP_CONTEXT_VERSION, type ProtectedShot } from "@clarkcant/contract
 import { GatewayError } from "./api.ts";
 import type { ContextRefusal, DesktopContextClient } from "./desktop-context.ts";
 import { refusalText } from "./DesktopContextTray.tsx";
+import { useLocale } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
 import { useDesktopContext } from "./use-desktop-context.ts";
@@ -65,7 +66,7 @@ export function shotOutcomeText(t: (key: MessageKey) => string, outcome: ShotOut
 export function ProtectedShotCapture({ taskId, shot, take, t }: {
   taskId: string; shot: ProtectedShot; take: TakeShot; t: (key: MessageKey) => string;
 }): ReactElement | null {
-  const { client, status } = useDesktopContext();
+  const { client, status } = useDesktopContext(useLocale());
   const [state, setState] = useState<"idle" | "working" | ShotOutcome>("idle");
   const [expired, setExpired] = useState(() => Date.parse(shot.expiresAt) <= Date.now());
   const live = useRef(true);

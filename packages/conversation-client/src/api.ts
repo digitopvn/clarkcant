@@ -1087,6 +1087,8 @@ export interface MessageOptions {
   turnScene?: TurnSceneSent;
   /** The mini-app the person has open or selected, so "save this as a tool" is about that one. */
   openMiniApp?: string | undefined;
+  /** How many things the page's context tray holds. Never what they are. */
+  trayItems?: number | undefined;
 }
 
 /**
@@ -1110,6 +1112,8 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
       : { references: { version: 1, items: [...options.references] } }),
     ...(options.turnScene && { turnScene: options.turnScene }),
     ...(options.openMiniApp === undefined ? {} : { openMiniApp: options.openMiniApp }),
+    // Left out when there is nothing in it, which reads the same and is a message an older node accepts.
+    ...(options.trayItems === undefined || options.trayItems === 0 ? {} : { trayItems: options.trayItems }),
   };
 }
 
@@ -3246,6 +3250,8 @@ export class GatewayClient {
     inboxTarget?: string;
     /** Only with `tools.save`: the mini-app the press was made under. */
     savedToolSource?: string;
+    /** Only with `text`: how many things the page's context tray holds. */
+    trayItems?: number | undefined;
   }): Promise<AppIntentResolution> {
     const body = {
       ...(input.kind === undefined ? {} : { kind: input.kind }),
@@ -3255,6 +3261,7 @@ export class GatewayClient {
       ...(input.inboxTarget === undefined ? {} : { inboxTarget: input.inboxTarget }),
       ...(input.savedToolSource === undefined ? {} : { savedToolSource: input.savedToolSource }),
       ...(input.text === undefined ? {} : { text: input.text }),
+      ...(input.trayItems === undefined || input.trayItems === 0 ? {} : { trayItems: input.trayItems }),
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       source: input.source,
     };

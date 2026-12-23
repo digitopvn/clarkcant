@@ -14,6 +14,7 @@ import {
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import type { LensIntent } from "./lens/lens-controller.ts";
+import type { TrayCommand } from "./orb-tray/use-context-tray.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -181,6 +182,8 @@ export interface AppIntentSurfacesDeps {
   canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
   /** The numbers on what is shown (`useTurnScreen`). */
   lens?: { run: (intent: LensIntent) => string } | undefined;
+  /** The context tray's commands, for one that was typed or said (`useContextTray`). */
+  tray?: ((command: TrayCommand) => Promise<string>) | undefined;
   /** The mini-app the person has open or selected, which "save this as a tool" is about; with none, the newest one is. */
   openMiniApp?: () => string | undefined;
   /** The newest mini-app in the conversation. */
@@ -221,6 +224,7 @@ export function useAppIntentSurfaces({
   resetAppearance,
   canvas,
   lens,
+  tray,
   openMiniApp,
   latestComposed,
   t,
@@ -491,6 +495,8 @@ export function useAppIntentSurfaces({
               return lens.run(intent);
             },
           }),
+      // Nothing moves for it: the tray is where the person already sees it, on the Orb or above the composer.
+      ...(tray === undefined ? {} : { tray }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
       openThemeGallery: async () => {
         await openSettings("experience");
@@ -547,6 +553,7 @@ export function useAppIntentSurfaces({
     setColorScheme,
     resetAppearance,
     canvas,
+    tray,
     t,
   ]);
 

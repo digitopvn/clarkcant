@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, t
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
+import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
@@ -32,7 +32,7 @@ export interface ConversationComposerBarProps {
   dragging: boolean;
   setDragging: (dragging: boolean) => void;
   /** `replacing` is the chip whose file a reopened page asked for again. */
-  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string) => Promise<unknown>;
+  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string, source?: ChipSource) => Promise<unknown>;
   /**
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.
@@ -42,6 +42,8 @@ export interface ConversationComposerBarProps {
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
   onMoveChip?: ((id: string, by: -1 | 1) => void) | undefined;
+  /** Keep a file for the messages after this one too, or stop keeping it. */
+  onPinChip?: ((id: string, pinned: boolean) => void) | undefined;
   onRemoveChip: (id: string) => void;
   /** The `/` and `@` picker, and the references chosen with it. */
   references?: ComposerReferencesState;
@@ -81,7 +83,7 @@ function LineIcon({ name, children }: { name: string; children: ReactNode }): Re
 }
 
 /** A still first frame even for animated PNG, WebP or GIF. Only the preview is resized, to twice its display size. */
-async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
+export async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
   const frame = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   try {
@@ -101,8 +103,8 @@ async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
 }
 
 function AttachmentList({
-  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
-}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
+  chips, onMoveChip, onPinChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
+}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onPinChip" | "onRemoveChip" | "composerInput"> & {
   preview: (id: string) => string | undefined;
   onEdit: (chip: AttachmentChip) => void;
   onPickAgain: (chip: AttachmentChip) => void;
@@ -136,6 +138,8 @@ function AttachmentList({
                 <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
                 {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
                 {chip.state === "local" && <span className="cc-chip-size">{t("webAccess.files.local")}</span>}
+                {chip.source?.app !== undefined && <span className="cc-chip-size" data-attachment-source>{fillMessage(t("desk.from"), { app: chip.source.app })}</span>}
+                {chip.pinned === true && <span className="cc-chip-size" data-attachment-pinned>{t("tray.pinnedState")}</span>}
               </span>
               {chip.state === "again" && (
                 <button
@@ -188,6 +192,20 @@ function AttachmentList({
                   </button>
                 );
               })}
+              {onPinChip !== undefined && (chip.state === "ready" || chip.state === "checking") && (
+                <button
+                  type="button"
+                  className="cc-chip-move"
+                  data-attachment-pin={chip.pinned === true ? "on" : "off"}
+                  aria-label={fillMessage(t("desk.itemAction"), { action: t(chip.pinned === true ? "tray.unpin" : "tray.pin"), name: chip.filename })}
+                  title={t(chip.pinned === true ? "tray.unpin" : "tray.pin")}
+                  onClick={() => onPinChip(chip.id, chip.pinned !== true)}
+                >
+                  <LineIcon name="pin">
+                    <path d="M12 16v6M8 3h8l-1 7 3 3v3H6v-3l3-3z" fill={chip.pinned === true ? "currentColor" : "none"} />
+                  </LineIcon>
+                </button>
+              )}
               <button
                 type="button"
                 className="cc-chip-remove"
@@ -272,6 +290,7 @@ export function ConversationComposerBar({
   chips,
   chipsKept = false,
   onMoveChip,
+  onPinChip,
   onRemoveChip,
   references,
   draft,
@@ -378,7 +397,7 @@ export function ConversationComposerBar({
       onDrop={(event) => {
         event.preventDefault();
         setDragging(false);
-        void addFiles([...event.dataTransfer.files]);
+        void addFiles([...event.dataTransfer.files], undefined, undefined, { way: "drop" });
       }}
       onKeyDown={(event) => {
         // Escape stops a reply from anywhere in the composer, the button included. Only while one is being written,
@@ -393,7 +412,7 @@ export function ConversationComposerBar({
         // Text paste stays the browser's business; only a file is intercepted.
         if (pasted.length === 0) return;
         event.preventDefault();
-        void addFiles(pasted);
+        void addFiles(pasted, undefined, undefined, { way: "paste" });
       }}
     >
       {references === undefined || references.live.length === 0 ? null : (
@@ -451,7 +470,7 @@ export function ConversationComposerBar({
           {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
             {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
           </p>}
-          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
               attachmentInput.current?.click();
@@ -522,7 +541,7 @@ export function ConversationComposerBar({
               // Cleared so choosing the same file twice in a row still fires a change event, which is what
               // a person does after removing a chip by mistake.
               event.target.value = "";
-              void addFiles(chosen, undefined, pickingFor.current);
+              void addFiles(chosen, undefined, pickingFor.current, { way: "picker" });
               pickingFor.current = undefined;
             }}
           />

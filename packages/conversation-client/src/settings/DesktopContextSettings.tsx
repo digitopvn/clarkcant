@@ -6,7 +6,7 @@ import { SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import { capabilitiesWithoutBridge, type ContextAnswer, type ContextRefusal } from "../desktop-context.ts";
 import { refusalText } from "../DesktopContextTray.tsx";
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { useDesktopContext } from "../use-desktop-context.ts";
 
 /** What this computer can do, one line for each power, each with the reason it is so. */
@@ -32,7 +32,7 @@ export function DesktopCapabilityList({ capabilities }: { capabilities: readonly
  */
 export function DesktopContextSettings(): ReactElement {
   const t = useT();
-  const { client, status, problem, accept } = useDesktopContext();
+  const { client, status, problem, accept } = useDesktopContext(useLocale());
   const [asking, setAsking] = useState<string | undefined>(undefined);
   const [refused, setRefused] = useState<{ on: string; refusal: ContextRefusal } | undefined>(undefined);
 

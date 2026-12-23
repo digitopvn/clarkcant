@@ -1,4 +1,4 @@
-import { type ReactElement, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceProgress, type VoiceState } from "@clarkcant/contracts";
@@ -13,7 +13,7 @@ import { applyVoiceProgress, type LiveVoiceReply } from "./live-reply.ts";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
-import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate, VoiceTrouble } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
 
@@ -68,6 +68,12 @@ const STATE_WORD_KEYS: Record<VoiceState, MessageKey> = {
   reconnecting: "voice.state.reconnecting",
   ended: "voice.state.ended",
   failed: "voice.state.failed",
+};
+
+const TROUBLE_WORDS: Record<VoiceTrouble, MessageKey> = {
+  "microphone-denied": "tray.trouble.micDenied",
+  "microphone-missing": "tray.trouble.micMissing",
+  ended: "tray.trouble.ended",
 };
 
 /**
@@ -214,6 +220,16 @@ export interface VoiceOverlayProps {
   /** What is on the page behind this, for a sentence that points at something there. */
   turnScreen?: TurnScreen;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
+  /** What the context tray holds now: how many things, and the files among them that are ready to go with a sentence. */
+  trayNow?: { items: number; attachmentIds: readonly string[]; filenames: readonly string[] } | undefined;
+  /** The context tray itself, drawn under the Orb. */
+  tray?: ReactNode;
+  /** What Clark last asked or made that needs a look or a press, so nobody has to open the chat for it. */
+  answer?: ReactNode;
+  /** Files dropped or pasted anywhere on this screen. A paste is only ever the person's own: nothing reads the clipboard. */
+  onFiles?: ((files: readonly File[], way: "drop" | "paste") => void) | undefined;
+  /** Whether the microphone is on, for something outside that would start a session in this one's place. */
+  onMicrophone?: ((on: boolean) => void) | undefined;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -300,6 +316,11 @@ export function VoiceOverlay({
   websiteEdit,
   turnScreen,
   onAttachmentsUsed,
+  trayNow,
+  tray,
+  answer,
+  onFiles,
+  onMicrophone,
   onClose,
   onAnswered,
   onProgress,
@@ -360,6 +381,12 @@ export function VoiceOverlay({
     wasInSettings.current = !!settingsHost;
   }, [settingsHost]);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  /** Why there is no session, when that is something the person can put right from here. */
+  const [trouble, setTrouble] = useState<VoiceTrouble | undefined>(undefined);
+  /** Raised by the person's own press on "try again". Nothing else opens the microphone a second time. */
+  const [attempt, setAttempt] = useState(0);
+  /** The microphone was turned off because the window was hidden, and says so until it is turned on again. */
+  const [mutedWhileHidden, setMutedWhileHidden] = useState(false);
   /**
    * The credential the node refused the session for, when it refused for one.
    *
@@ -368,6 +395,7 @@ export function VoiceOverlay({
    */
   const [needsKey, setNeedsKey] = useState<string | undefined>(undefined);
   const [keyDraft, setKeyDraft] = useState("");
+  const [keySaved, setKeySaved] = useState(false);
   const [editUnavailable, setEditUnavailable] = useState(false);
   const [keyStatus, setKeyStatus] = useState<string | undefined>(undefined);
   /**
@@ -411,6 +439,22 @@ export function VoiceOverlay({
   useEffect(() => {
     sessionRef.current?.miniApp?.(openMiniApp);
   }, [openMiniApp]);
+  const trayRef = useRef(trayNow);
+  trayRef.current = trayNow;
+  const trayKey = trayNow === undefined ? "" : [trayNow.items, ...trayNow.attachmentIds].join(" ");
+  /** Files that were taken out of the tray never go with the next sentence, also where the node cannot be told so. */
+  const tellTray = (session: VoiceSession | undefined): void => {
+    const now = trayRef.current;
+    if (session === undefined || now === undefined) return;
+    if (session.tray?.(now) === true || selectedFiles === undefined || selectedFiles.pickWhileSpeaking === true || filesUsed !== undefined) return;
+    if (selectedFiles.attachmentIds.every((id) => now.attachmentIds.includes(id))) return;
+    endSession();
+    onClose({ focusComposer: true });
+  };
+  useEffect(() => {
+    tellTray(sessionRef.current);
+    // The key is everything the node is told. What tells it is the same whichever render made it.
+  }, [trayKey, filesUsed]);
   /** Rolling levels, newest last. A ref because it is read per frame and only summarised into bars. */
   const levels = useRef<number[]>(new Array(WAVEFORM_BARS).fill(0));
 
@@ -439,6 +483,11 @@ export function VoiceOverlay({
       return;
     }
     setProblem(undefined);
+    setTrouble(undefined);
+    setNeedsKey(undefined);
+    setKeyStatus(undefined);
+    setKeySaved(false);
+    setMutedWhileHidden(false);
     setAnswerProblem(undefined);
     setRecordedMessages(undefined);
     setUtterances([]);
@@ -526,6 +575,12 @@ export function VoiceOverlay({
             void answerWidgetPerform(event, (performId, report) => client.reportWidgetPerform(performId, report));
           },
           onAudioFrame: (received) => setFrames((current) => ({ ...current, heard: received })),
+          onTrouble: (kind) => {
+            if (signal.aborted) return;
+            setTrouble(kind);
+            // The provider is gone but this side would go on listening: let the microphone go before saying it is off.
+            if (kind === "ended") void sessionRef.current?.end().catch(() => undefined);
+          },
           onError: (message) => {
             clearReply();
             setProblem(message);
@@ -561,6 +616,7 @@ export function VoiceOverlay({
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
         session.miniApp?.(openMiniAppRef.current);
+        tellTray(session);
         setState(session.state);
       })
       .catch((cause: unknown) => {
@@ -580,7 +636,7 @@ export function VoiceOverlay({
     opening.current = controller;
     queueMicrotask(() => start(controller.signal));
     return endSession;
-  }, [client, endSession]);
+  }, [client, endSession, attempt]);
 
   const toggleReplies = (): void => {
     const session = sessionRef.current;
@@ -600,11 +656,42 @@ export function VoiceOverlay({
   const toggleMute = useCallback((): void => {
     const next = !muted;
     setMuted(next);
+    setMutedWhileHidden(false);
     sessionRef.current?.setMuted(next);
   }, [muted]);
 
   const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
-  const fileState = filesUsed ? "used" : live ? "pending" : "kept";
+  const micOn = live && !muted;
+  useEffect(() => {
+    onMicrophone?.(micOn);
+    return () => onMicrophone?.(false);
+  }, [micOn, onMicrophone]);
+  /*
+   * A hidden window neither listens nor speaks. What was being read stops, the microphone goes off, and coming back
+   * turns neither on: the person does, when they are looking again. What is answered meanwhile is there to read.
+   */
+  const quietRef = useRef(repliesMuted);
+  quietRef.current = repliesMuted;
+  useEffect(() => {
+    const onVisibility = (): void => {
+      const session = sessionRef.current;
+      if (session === undefined) return;
+      if (!document.hidden) {
+        session.setRepliesMuted(quietRef.current);
+        return;
+      }
+      session.setRepliesMuted(true);
+      if (!micOn) return;
+      session.setMuted(true);
+      setMuted(true);
+      setMutedWhileHidden(true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [micOn]);
+  // A pinned file, or one attached since, goes with the next sentence as the first ones did.
+  const again = filesUsed !== undefined && selectedFiles?.pickWhileSpeaking !== true && (trayNow?.attachmentIds.length ?? 0) > 0;
+  const fileState = filesUsed && !again ? "used" : live ? "pending" : "kept";
   const picking = selectedFiles?.pickWhileSpeaking && fileState === "pending";
   useEffect(() => {
     // The focused choice disappears on a receipt or a failed selection. Keep Escape and Tab in the voice surface.
@@ -612,7 +699,9 @@ export function VoiceOverlay({
       endButton.current?.focus();
     }
   }, [picking, selectedFiles]);
-  const filenames = selectedFiles === undefined ? [] : filesUsed === undefined ? selectedFiles.filenames
+  // What is in the tray now, once it is known: one taken out since is not going with the sentence any more.
+  const filenames = selectedFiles === undefined ? [] : filesUsed === undefined || again
+    ? (selectedFiles.pickWhileSpeaking === true ? undefined : trayNow?.filenames) ?? selectedFiles.filenames
     : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
@@ -640,6 +729,13 @@ export function VoiceOverlay({
     <div className="cc-voice-status">
       <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
       <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
+      {/* Said apart from the microphone: one is what Clark hears, the other what is played here. */}
+      {repliesMuted && live && <span className="cc-voice-speaker" data-voice-speaker="off">{t("tray.speakerOff")}</span>}
+      {collapsed && trayNow !== undefined && trayNow.items > 0 && (
+        <span className="cc-voice-tray-count" data-voice-tray-count={trayNow.items}>
+          {fillMessage(t(trayNow.items === 1 ? "tray.countOne" : "tray.count"), { count: trayNow.items })}
+        </span>
+      )}
     </div>
   );
   const controls = (
@@ -757,6 +853,19 @@ export function VoiceOverlay({
             onClose({ focusComposer: true });
           }
         }}
+        onDragOver={(event) => {
+          if (onFiles !== undefined && event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (onFiles === undefined || event.dataTransfer.files.length === 0) return;
+          event.preventDefault();
+          onFiles([...event.dataTransfer.files], "drop");
+        }}
+        onPaste={(event) => {
+          if (onFiles === undefined || event.clipboardData.files.length === 0) return;
+          event.preventDefault();
+          onFiles([...event.clipboardData.files], "paste");
+        }}
         data-voice-state={state}
         data-voice-level={level.toFixed(2)}
         data-voice-capture-frames={frames.captured}
@@ -798,7 +907,7 @@ export function VoiceOverlay({
           {selectedProject && live && !muted && !latestUser && (
             <p className="cc-voice-sub" role="status">{t("voice.projectHint")}</p>
           )}
-          {live && state !== "connecting" && ((!picking && !selectedProject) || muted) && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
+          {live && state !== "connecting" && ((!picking && !selectedProject) || muted) && <p className="cc-voice-sub">{muted ? t(mutedWhileHidden ? "tray.hiddenMic" : "voice.sub.muted") : t("voice.sub.active")}</p>}
           {picking ? (
             <VoiceFilePicker
               files={selectedFiles}
@@ -808,14 +917,17 @@ export function VoiceOverlay({
               presses={pickPresses}
               onPick={(id, eventTime) => sessionRef.current?.pickAttachment?.(id, eventTime) === true}
             />
-          ) : selectedFiles !== undefined && (
-            <p className="cc-voice-sub" role="status" id={fileNoteId} data-voice-attachments={fileState}>
+          ) : filenames.length > 0 && (
+            // The tray under the Orb lists the same files, so while it does this is only for a screen reader.
+            <p className={fileState === "pending" && trayNow !== undefined && trayNow.items > 0 ? "cc-sr-only" : "cc-voice-sub"} role="status" id={fileNoteId} data-voice-attachments={fileState}>
               {t(filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
                 .replace("{count}", String(filenames.length))}
               {" · "}<bdi>{filenames.join(", ")}</bdi>{" · "}
               {t(fileState === "used" ? "voice.filesUsed" : fileState === "pending" ? "voice.filesPending" : "voice.filesKept")}
             </p>
           )}
+
+          {tray}
 
           <div className="cc-voice-wave" data-voice-wave="true" aria-hidden="true">
             {bars.map((height, index) => (
@@ -825,7 +937,19 @@ export function VoiceOverlay({
             ))}
           </div>
 
-          {problem !== undefined && (
+          {(trouble !== undefined || needsKey !== undefined) ? (
+            <div className="cc-voice-trouble" data-voice-trouble={trouble ?? "no-provider"}>
+              <p className="cc-voice-problem" role="alert" data-voice-problem="true">
+                {t(trouble === undefined ? "tray.trouble.provider" : TROUBLE_WORDS[trouble])} {t("tray.trouble.stillType")}
+              </p>
+              {/* The one next step. With no key it is the key, below, and this only once there is one. */}
+              {(trouble !== undefined || keySaved) && (
+                <button type="button" className="cc-action" data-emphasis="primary" data-voice-try-again="true" onClick={() => setAttempt((count) => count + 1)}>
+                  {t(trouble === "microphone-denied" || trouble === "microphone-missing" ? "tray.tryAgain" : "tray.startAgain")}
+                </button>
+              )}
+            </div>
+          ) : problem !== undefined && (
             <p className="cc-voice-problem" role="alert" data-voice-problem="true">
               {problem}{!selectedFiles && !selectedProject ? ` — ${effectiveUnblockedBy}` : null}
             </p>
@@ -845,6 +969,7 @@ export function VoiceOverlay({
                     // The draft is cleared the moment it is sent, and only the name comes back: the node never hands a
                     // secret back, so there is nothing here to show a second time.
                     setKeyDraft("");
+                    setKeySaved(result.names.includes(name));
                     setKeyStatus(
                       result.names.includes(name)
                         ? t("voice.keySaved")
@@ -897,6 +1022,10 @@ export function VoiceOverlay({
             <p className="cc-voice-transcript-agent" data-voice-transcript-agent="true">
               {latestAgent.text}
             </p>
+          )}
+
+          {answer !== undefined && answer !== null && (
+            <section className="cc-voice-answer" data-voice-answer="true" aria-label={t("tray.result")}>{answer}</section>
           )}
 
           {state === "ended" && (

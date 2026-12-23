@@ -260,7 +260,8 @@ export function Orb({
     };
 
     const start = (): void => {
-      if (frames.pending || reduceMotion) return;
+      // A hidden window is drawn for nobody. A frame timer goes on there, so the loop is stopped rather than left to slow.
+      if (frames.pending || reduceMotion || document.hidden) return;
       frames.request(loop, false);
     };
     const stop = (): void => {
@@ -294,10 +295,16 @@ export function Orb({
       { threshold: 0.01 },
     );
     observer.observe(canvas);
+    const onVisibility = (): void => {
+      if (document.hidden) stop();
+      else if (visible) start();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       stop();
       observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       resizeRef.current = null;
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", invalidateRect, true);
