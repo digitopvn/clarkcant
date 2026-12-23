@@ -383,8 +383,8 @@ async function main() {
       updates.CLARKCANT_DATA_DIR = dataDir;
       // Where the node finds the widget runtime it serves to widget frames; Docker sets its own.
       updates.CC_WEB_DIST = join(ROOT, "apps", "web", "dist");
-      // The interface runs on the web dev server (`pnpm dev:web`), not on the node, so widget frames need that
-      // origin named to be allowed to embed them. A value already chosen is kept.
+      // The page the node serves may always embed widget frames. This names the web dev server (`pnpm dev:web`) as
+      // well, for somebody changing the interface. A value already chosen is kept.
       updates.CC_APP_ORIGIN = current.CC_APP_ORIGIN ?? "http://127.0.0.1:5173";
     }
     if (mode === "docker-public") {
@@ -434,16 +434,9 @@ async function main() {
     }
 
     stdout.write(`\n${green(bold("Ready."))} Start the node with:\n\n  ${bold(start)}\n\n`);
-    // The node is a gateway, not a web server for the app: the conversation client runs separately and is told
-    // which gateway to talk to.
     const gateway = mode === "docker-public" ? `https://${updates.CLARKCANT_DOMAIN}` : `http://127.0.0.1:${port}`;
     stdout.write(`Check it: ${bold(`curl ${gateway}/health`)}\n`);
-    stdout.write(
-      mode === "local"
-        ? `The bearer token is in ${dataDir}/identity.json (localToken).\n`
-        : "Read the bearer token with: docker compose exec clarkcant cat /data/identity.json\n",
-    );
-    stdout.write(`Then open the conversation client from this checkout: ${bold("pnpm dev:web")} and visit ${bold(`http://127.0.0.1:5173/?gateway=${gateway}`)}\n`);
+    stdout.write(`Then sign a browser in, with a link that works once: ${bold(signInCommand(mode, { dataDir, port }))}\n`);
     if (mode === "docker-public") stdout.write(dim("Caddy issues the certificate on first start; ports 80 and 443 must be open.\n"));
     stdout.write(dim("Guide: docs/installation.md\n"));
   } finally {
@@ -468,9 +461,22 @@ function composeFiles(mode) {
   return mode === "docker-public" ? ["-f", "docker-compose.yml", "-f", "docker/compose.public.yml"] : [];
 }
 
+const quote = (value) => (/[\s"']/.test(value) ? `"${value}"` : value);
+
+/** What prints the link a browser is opened with. The node serves the page itself, so nothing else has to run. */
+export function signInCommand(mode, { dataDir, port }) {
+  const elsewhere = port !== "8765";
+  if (mode !== "local") {
+    // Inside the container the node is on its usual port; the link has to name the one the host publishes.
+    const origin = mode === "docker" && elsewhere ? [`--origin http://127.0.0.1:${port}`] : [];
+    return ["docker compose", ...composeFiles(mode), "exec clarkcant clarkcant web code", ...origin].join(" ");
+  }
+  const url = elsewhere ? ` --url http://127.0.0.1:${port}` : "";
+  return `pnpm clarkcant web code --data-dir ${quote(dataDir)}${url}`;
+}
+
 function startCommand(mode, { dataDir, label, port }) {
   if (mode !== "local") return ["docker compose", ...composeFiles(mode), "up -d"].join(" ");
-  const quote = (value) => (/[\s"']/.test(value) ? `"${value}"` : value);
   return `node apps/runtime/src/main.ts --data-dir ${quote(dataDir)} --label ${quote(label)} --port ${port}`;
 }
 

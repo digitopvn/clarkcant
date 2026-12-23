@@ -5,8 +5,14 @@
 #
 # The node's own port is withdrawn from the host: the only way in is through Caddy, over TLS, which is the
 # acknowledgement --allow-public-bind stands for.
+#
+# Then let a browser in, with a link that works once:
+#   docker compose -f docker-compose.yml -f docker/compose.public.yml exec clarkcant clarkcant web code
 services:
   clarkcant:
+    environment:
+      # The one address browsers sign in at. Their session cookie is tied to it, and to https.
+      CC_PUBLIC_ORIGIN: https://${CLARKCANT_DOMAIN}
     ports: !reset []
     expose:
       - "8765"

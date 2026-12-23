@@ -1,5 +1,7 @@
 # TLS termination for a public ClarkCant node. Caddy obtains and renews the certificate itself.
-# The node still requires its bearer token on every route but /health; TLS protects that token in transit.
+# The node still asks who is there on every route but the page itself, /health and signing in; TLS protects a browser's
+# session and a program's token in transit. Caddy names the client in X-Forwarded-For, which is what a node with a
+# declared public address counts failed sign-ins by.
 {$CLARKCANT_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy clarkcant:8765
