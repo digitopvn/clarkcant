@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AppIntent, SavedToolFieldPreview, SavedToolInputPreview, SavedToolPreview, SavedToolSummary } from "@clarkcant/contracts";
 
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
+import { standInName } from "../src/saved-tools/saved-tool-text.ts";
 import { fitOf } from "../src/saved-tools/tool-data-request.ts";
 import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
 
@@ -15,6 +16,7 @@ const survey = tool("t1", "Khảo sát hiện trường");
 const store = tool("t2", "Khảo sát kho", { description: "Đếm hàng theo kệ" });
 const trip = tool("t3", "Chuyến đi", { variantOf: { toolId: "t9", name: "Khảo sát mẫu" } });
 const tools = [survey, store, trip];
+type Offer = { id: string; version: string; name: string };
 
 describe("which saved tools the list shows", () => {
   it("finds a tool by any words of its name, its description or the tool it came from, with or without accents", () => {
@@ -32,6 +34,15 @@ describe("which saved tools the list shows", () => {
     expect(toolsToShow(tools, "chuyến", choice)).toEqual([trip]);
     // One of them was deleted after the question was asked.
     expect(toolsToShow([store, trip], "", choice)).toEqual([store]);
+  });
+});
+
+describe("the name of a part offered in place of one that is gone", () => {
+  it("is the widget library's, with the version only where two offers share it, and the id of a part the library does not know", () => {
+    const [bar, line, newerLine, other] = ["canvas.bar@1", "canvas.line@1", "canvas.line@1", "acme.gauge@1"]
+      .map((id, index) => ({ id, version: index === 2 ? "2.0.0" : "1.0.0", name: id })) as [Offer, Offer, Offer, Offer];
+    const offered = [bar, line, newerLine, other];
+    expect(offered.map((part) => standInName(part, offered))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
   });
 });
 

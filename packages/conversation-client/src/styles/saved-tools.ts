@@ -11,8 +11,13 @@ export const SAVED_TOOLS_CSS = `
 .cc-saved-tool ul, .cc-saved-tool ol { margin: 0; padding-inline-start: 1.25em; }
 .cc-saved-tool-part { display: flex; flex-direction: column; gap: var(--cc-space-sm); padding-top: var(--cc-space-md); border-top: var(--cc-line, 1px solid) var(--cc-border); }
 .cc-saved-tool-part h4 { font-size: var(--cc-text-body-md); }
+.cc-saved-tool-part > .cc-action { align-self: flex-start; }
+.cc-saved-tool-part + .cc-saved-tool-actions { padding-top: var(--cc-space-md); border-top: var(--cc-line, 1px solid) var(--cc-border); }
+.cc-saved-tool-found { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cc-space-sm); padding: var(--cc-space-md); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-button); }
+.cc-saved-tool-found:focus-visible { border-radius: var(--cc-radius-button); }
 .cc-saved-tool-input { display: flex; flex-direction: column; gap: var(--cc-space-xs); }
 .cc-saved-tool-input + .cc-saved-tool-input { margin-top: var(--cc-space-md); }
+.cc-saved-tool-parts { gap: 0; }
 .cc-saved-tool-input h5 { font-size: var(--cc-text-body-md); }
 .cc-saved-tool-input li > strong { display: inline-block; margin-inline-end: var(--cc-space-xs); font-weight: 600; }
 .cc-saved-tool-input li > span { color: var(--cc-text-muted); font-size: var(--cc-text-body-sm); }
@@ -23,6 +28,7 @@ export const SAVED_TOOLS_CSS = `
 .cc-saved-tool-more > summary::before { content: "▸"; content: "▸" / ""; margin-inline-end: var(--cc-space-xs); }
 .cc-saved-tool-more[open] > summary::before { content: "▾"; content: "▾" / ""; }
 .cc-saved-tool-more > summary:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
+.cc-saved-tool-more > .cc-action { margin-top: var(--cc-space-sm); }
 .cc-saved-tool-text { white-space: pre-wrap; }
 .cc-saved-tool-versions { display: flex; flex-direction: column; gap: var(--cc-space-md); list-style: none; }
 .cc-saved-tool ol.cc-saved-tool-versions { padding: 0; margin-top: var(--cc-space-sm); }
@@ -53,7 +59,8 @@ export const SAVED_TOOLS_CSS = `
 .cc-saved-tool-fit { display: flex; flex-direction: column; gap: var(--cc-space-xs); padding: var(--cc-space-sm) var(--cc-space-md); border-radius: var(--cc-radius-button); background: var(--cc-elevated); }
 .cc-saved-tool-examples { font-size: var(--cc-text-body-sm); font-variant-numeric: tabular-nums; }
 .cc-saved-tool-issues { color: var(--cc-danger); font-size: var(--cc-text-body-sm); }
-.cc-saved-tool-issues, .cc-saved-tool-fix, .cc-saved-tool-map td > .cc-field { margin-top: var(--cc-space-xs); }
+.cc-saved-tool-issues, .cc-saved-tool-fix { margin-top: var(--cc-space-xs); }
+.cc-saved-tool-map td > .cc-field { margin-top: var(--cc-space-sm); }
 .cc-saved-tool-fix { display: flex; flex-direction: column; gap: var(--cc-space-sm); }
 .cc-saved-tool-variant { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cc-space-sm); }
 .cc-saved-tool-variant .cc-field { width: 100%; }

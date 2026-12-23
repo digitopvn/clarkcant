@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import { libraryEntries } from "@clarkcant/widget-catalog";
@@ -144,10 +144,16 @@ export function WidgetLibrarySurface({
     setShowInspector(false);
   }, [selectedId, selected]);
 
-  useEffect(() => {
+  // Before the effects of what is inside, so a step that puts the focus on its own heading keeps it, and what is
+  // remembered as the opener is the control that was pressed rather than that heading.
+  useLayoutEffect(() => {
     if (!open || typeof document === "undefined") return;
     opener.current = document.activeElement;
     dialog.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {

@@ -8,7 +8,7 @@ import { saveForPerson } from "../download.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { SavedToolNote, SavedToolsView } from "../widget-library/widget-library-state.ts";
-import { blockerText } from "./saved-tool-text.ts";
+import { blockerText, partName, standInName } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import { type OpenTool, SavedToolData } from "./SavedToolData.tsx";
 import { ToolAsWords } from "./SavedToolsList.tsx";
@@ -292,7 +292,7 @@ function MissingParts({ recipe, parts, editable, busy, onSettle }: {
       {parts.map((part) => (
         <div key={part.sectionId} className="cc-saved-tool-input" data-saved-tool-missing-part={part.sectionId}>
           <p>{fillMessage(t(`savedTools.missing.${part.reason}`), { title: part.title })}</p>
-          <p className="cc-panel-note">{fillMessage(t("savedTools.missing.part"), { part: `${part.id}@${part.version}` })}</p>
+          <p className="cc-panel-note">{fillMessage(t("savedTools.missing.part"), { part: `${partName(part.id)} ${part.version}` })}</p>
           {part.candidates.length === 0 && <p className="cc-panel-note">{t("savedTools.missing.none")}</p>}
           {editable && (part.candidates.length > 0 || works.length > 0) && (
             <div className="cc-field">
@@ -307,7 +307,7 @@ function MissingParts({ recipe, parts, editable, busy, onSettle }: {
                 <option value={LEAVE_OUT}>{t("savedTools.missing.leaveOut")}</option>
                 {part.candidates.map((option) => {
                   const ref = `${option.id}@${option.version}`;
-                  return <option key={ref} value={ref}>{fillMessage(t("savedTools.missing.standIn"), { part: ref })}</option>;
+                  return <option key={ref} value={ref}>{fillMessage(t("savedTools.missing.standIn"), { part: standInName(option, part.candidates) })}</option>;
                 })}
               </select>
             </div>

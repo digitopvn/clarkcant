@@ -4,9 +4,11 @@ import type {
   SavedToolField,
   SavedToolImportAnswer,
   SavedToolIssue,
+  SavedToolMissingPart,
   SavedToolUnit,
   SavedToolVersionView,
 } from "@clarkcant/contracts";
+import { catalogEntry } from "@clarkcant/widget-catalog";
 
 import { GatewayError } from "../api.ts";
 import { artifactReason, DesktopFileError } from "../artifact-messages.ts";
@@ -106,4 +108,13 @@ export function savedToolRefusal(t: Translate, cause: unknown): string {
   const { where } = cause.details;
   const names = Array.isArray(where) ? where.filter((name): name is string => typeof name === "string") : [];
   return fillMessage(t(known(key) ? key : "savedTools.error.generic"), { where: names.join(", ") });
+}
+
+/** A part by the name the widget library gives it, or its own id when the library has none for it. */
+export const partName = (id: string): string => catalogEntry(id)?.displayName ?? id;
+
+/** A part offered in place of another. Its version is said only where two of the offered parts share a name. */
+export function standInName(part: SavedToolMissingPart["candidates"][number], offered: SavedToolMissingPart["candidates"]): string {
+  const name = partName(part.id);
+  return offered.filter((other) => partName(other.id) === name).length > 1 ? `${name} ${part.version}` : name;
 }

@@ -80,7 +80,7 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
         <input id={`${id}-description`} className="cc-field-input" maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} />
       </div>
       {sections.length > 1 && (
-        <fieldset className="cc-field cc-saved-tool-input" data-saved-tool-edit-parts="true">
+        <fieldset className="cc-field cc-saved-tool-input cc-saved-tool-parts" data-saved-tool-edit-parts="true">
           <legend className="cc-field-label">{t("savedTools.edit.parts")}</legend>
           {sections.map((section) => (
             <label key={section.sectionId} className="cc-field-check">

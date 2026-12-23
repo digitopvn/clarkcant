@@ -62,6 +62,7 @@ async function saveSurvey(page: Page): Promise<void> {
   await say(page, `bố cục JSON ${JSON.stringify(surveyMiniApp)}`);
   await page.locator("[data-save-as-tool]").last().click({ timeout: 40_000 });
   await expect(page.locator("[data-saved-tool-save]")).toBeVisible();
+  await expect(page.locator("[data-saved-tool-heading]")).toBeFocused();
   await button(page, "save").click();
   await expect(note(page)).toBeVisible();
 }
@@ -90,6 +91,18 @@ function kept(node: OwnNode): string {
   visit(node.dataDir);
   return text.join("\n");
 }
+/** How many rows every table of the node holds, but for the saved tools themselves: messages, runs, effects, widgets, all of it. */
+function rowsOutsideTools(node: OwnNode): Record<string, number> {
+  const rows: Record<string, number> = {};
+  for (const file of readdirSync(node.dataDir, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".sqlite"))) {
+    const db = new DatabaseSync(join(node.dataDir, file), { readOnly: true });
+    for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'saved_tool%' AND name NOT LIKE '%fts%'").all() as { name: string }[]) {
+      rows[`${file}:${name}`] = (db.prepare(`SELECT count(*) AS n FROM "${name}"`).get() as { n: number }).n;
+    }
+    db.close();
+  }
+  return rows;
+}
 const tracesIn = (text: string, traces: readonly string[]): string[] => traces.filter((trace) => text.includes(trace));
 
 /** Reaches a control with Tab alone, as somebody without a pointer does. */
@@ -116,6 +129,9 @@ test("a survey made for one client is opened for another by keyboard, with its c
   await expect(note(page)).toContainText(file.name);
   expect(tracesIn(file.text, FIRST_PROJECT_TRACES)).toEqual([]);
   expect(tracesIn(file.text, [first.localToken, first.dataDir, "conv_", "principal", "/tmp/"])).toEqual([]);
+  // Closing goes back to the button the tool was saved with.
+  await page.locator("[data-widget-library-close]").click();
+  await expect(page.locator("[data-save-as-tool]").last()).toBeFocused();
 
   const second = await start("second client", "en");
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
@@ -130,6 +146,8 @@ test("a survey made for one client is opened for another by keyboard, with its c
   const chooseFile = async (name: string, content: { name: string; text: string }): Promise<void> => {
     const [chooser] = await Promise.all([other.waitForEvent("filechooser"), pressKey(other, button(other, name))]);
     await chooser.setFiles({ name: content.name, mimeType: "application/octet-stream", buffer: Buffer.from(content.text) });
+    // Reading the file takes a moment, and until its text is here there is nothing to press "match" for.
+    if (name === "data") await expect(library.locator("[data-saved-tool-data] textarea")).toHaveValue(content.text);
   };
   await chooseFile("import", file);
   await expect(other.locator('[data-saved-tool-import="ok"]')).toContainText("In this file: “Khảo sát hiện trường”");
@@ -229,6 +247,7 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await saveSurvey(page);
   await button(page, "edit").click();
   await page.locator("[data-saved-tool-edit]").getByLabel("Tên", { exact: true }).fill("Khảo sát kho");
+  await page.screenshot({ path: testInfo.outputPath("edit.png") });
   await button(page, "save-edit").click();
   await expect(note(page)).toHaveText("Đã lưu thành phiên bản 2.");
   await expect(page.locator("[data-saved-tools] h3")).toHaveText("Khảo sát kho");
@@ -236,7 +255,6 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await node.restart();
   await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
-  const before = kept(node).split("\n").filter((table) => !table.includes("saved")).length;
   // By way of the widget library, whose first filter it is.
   await page.locator("[data-composer='true']").waitFor();
   await say(page, "mở thư viện widget");
@@ -245,12 +263,16 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await page.locator("[data-saved-tool-history] > summary").click();
   await page.locator('[data-saved-tool-history-version="1"] [data-saved-tool-button="compare"]').click();
   await expect(page.locator('[data-saved-tool-change="name"]')).toHaveText("Tên: “Khảo sát hiện trường” thành “Khảo sát kho”");
-  await page.screenshot({ path: testInfo.outputPath("history.png"), fullPage: true });
+  await page.locator("[data-saved-tool-diff]").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("history.png") });
+  const before = rowsOutsideTools(node);
+  expect(before[Object.keys(before).find((name) => name.endsWith(":messages")) ?? ""]).toBeGreaterThan(0);
   await page.locator('[data-saved-tool-history-version="1"] [data-saved-tool-button="restore"]').click();
   await expect(note(page)).toHaveText("Đã đưa nội dung phiên bản 1 trở lại thành phiên bản 3.");
   await button(page, "undo").click();
   await expect(page.locator("[data-saved-tools] h3")).toHaveText("Khảo sát kho");
-  expect(kept(node).split("\n").filter((table) => !table.includes("saved")).length).toBe(before);
+  // Going back and forth between versions changes the tool alone: nothing is said, run or sent again.
+  expect(rowsOutsideTools(node)).toEqual(before);
 
   // Deleting is taken back where it was done, and the keyboard is on the button that takes it back.
   await button(page, "delete").click();
@@ -364,8 +386,8 @@ test("files that were changed, are too large or come from a newer version import
   await page.locator("[data-saved-tool-history] > summary").click();
   await button(page, "undo").click();
   await expect(page.locator('[data-saved-tool-status="needs-replacement"]')).toBeVisible();
-  const bar = await choices.locator("option", { hasText: "canvas.bar@1" }).getAttribute("value");
-  await choices.selectOption(bar);
+  // A stand-in goes by the name the widget library gives it, not by its id.
+  await choices.selectOption({ label: "Use Biểu đồ cột instead" });
   await button(page, "replace").click();
   await expect(note(page)).toHaveText("Saved as version 4.");
   await button(page, "use").click();
