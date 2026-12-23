@@ -378,6 +378,18 @@ export const skippedVersionSchema = z.strictObject({
 export type SkippedVersion = z.infer<typeof skippedVersionSchema>;
 
 /**
+ * What a decision covers that its waiting item does not carry whole.
+ *
+ * - `command`: the command line is longer than the inbox keeps, or its card holds none this node can read.
+ * - `description`: the sentence was cut where it was written down.
+ * - `changes`: a coding agent asks to write files it names; what it would write in them is not in the question.
+ *
+ * A small screen shows the item and nothing beside it, so there it is a reason not to offer Approve.
+ */
+export const leftOutSchema = z.enum(["command", "description", "changes"]);
+export type LeftOut = z.infer<typeof leftOutSchema>;
+
+/**
  * Something that is waiting for the person to decide or answer.
  *
  * The approval members carry the digest because deciding needs it: the node compares it against the operation it
@@ -392,6 +404,8 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     description: z.string(),
     /** The command line the card will run, so the decision is made on the words and not on a summary. */
     command: z.string().optional(),
+    /** Absent when everything the decision covers is in this item, and on a node from before it said so. */
+    leftOut: leftOutSchema.optional(),
     operationDigest: z.string().min(1),
     requestedAt: instantSchema,
     expiresAt: instantSchema,
@@ -462,6 +476,8 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     /** Absent when the task itself is gone by the time the inbox is read; the approval can still be decided. */
     conversationId: z.string().min(1).optional(),
     description: z.string(),
+    /** As for a command approval. */
+    leftOut: leftOutSchema.optional(),
     operationDigest: z.string().min(1),
     effectCategory: effectCategorySchema,
     requestedAt: instantSchema,

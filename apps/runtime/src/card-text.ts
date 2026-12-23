@@ -11,14 +11,17 @@
  * ever split.
  */
 
+/** Stands where the rest of a value was left out. */
+export const CUT_MARK = "…";
+
 /** `value` as it is when it fits `max`, otherwise its start and an ellipsis, `max` units in all. */
 export function fitHead(value: string, max: number): string {
-  return value.length <= max ? value : `${headWithin(value, max - 1)}…`;
+  return value.length <= max ? value : `${headWithin(value, max - 1)}${CUT_MARK}`;
 }
 
 /** `value` as it is when it fits `max`, otherwise an ellipsis and its end, `max` units in all. For a path, whose end names it. */
 export function fitTail(value: string, max: number): string {
-  return value.length <= max ? value : `…${tailWithin(value, max - 1)}`;
+  return value.length <= max ? value : `${CUT_MARK}${tailWithin(value, max - 1)}`;
 }
 
 /**

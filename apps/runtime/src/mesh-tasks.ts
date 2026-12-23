@@ -65,6 +65,7 @@ import {
 } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
+import { fitHead } from "./card-text.ts";
 import { INPUTS_LIFETIME_MS, approvedInputs } from "./delegated-inputs.ts";
 import { type DelegationDeps, queueBrief, taskGrant, writeGrant } from "./delegation.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
@@ -635,7 +636,7 @@ function askTerms(services: MeshServices, now: () => Instant, route: HomeTaskRou
     approvalId = requestApproval(deps, {
       taskId: route.taskId,
       operationDigest: `${MESH_TERMS_PREFIX}${route.taskId}:${termsDigest}`,
-      operationDescription: say.terms({ label, goal: route.document.request.goal.slice(0, 400), cost: terms.cost, costRises: terms.costRises, files }),
+      operationDescription: say.terms({ label, goal: fitHead(route.document.request.goal, 400), cost: terms.cost, costRises: terms.costRises, files }),
       effectCategory: terms.costRises ? "financial" : "external-write",
       targetNodeId: route.nodeId,
       ttlMs: TERMS_TTL_MS,
