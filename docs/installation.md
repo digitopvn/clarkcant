@@ -41,8 +41,9 @@ that is the machine owner's decision):
 machine ([how](system-architecture.md#74-autonomy-execution-policy-host-preflight-guardrail-and-secret-broker)). On
 Linux it uses `bubblewrap` when your distribution's package of that name is installed, and otherwise the kernel's user
 namespaces, which some distributions and most containers refuse. macOS has what it needs. Windows has no equivalent.
-Where it does not work, Clark asks before each command; Settings → Control says so, says why, and lets you decide once
-for that machine. To switch it off for a node, start it with `CLARKCANT_COMMAND_ISOLATION=off`.
+Where it does not work, Clark asks before running a command, and the card it asks with lets you decide once for that
+machine; Settings → Control shows the choice, says why isolation does not work, and is where you change it. Background
+work that needs the answer waits for it in the inbox. To switch it off for a node, start it with `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Quick install with one command
 

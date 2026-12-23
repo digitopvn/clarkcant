@@ -715,6 +715,13 @@ same access and undo. It is what the owner says about a command on a machine tha
 isolated command. It changes nothing where isolation works, and never covers a command that asked to read other
 folders or to run on the whole machine.
 
+The owner can give the same answer together with a yes. An approval that exists only for this reason has an
+`operationDigest` that begins with `sha256:isolation-question:`, and both decide routes (`POST
+/conversations/{id}/approvals/{approvalId}/decide` and `POST /tasks/{taskId}/approvals/{approvalId}/decide`) take
+`"standing": "unisolated-commands"` beside `"decision": "granted"` for it. Any other approval, or a denial, answers `409
+STANDING_NOT_OFFERED` and decides nothing; a request marked by a machine surface answers `403 PERSON_ONLY`. The task route
+answers `waitsItsTurn: true` when the task was allowed and starts once the task that uses the same executor has ended.
+
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
 sender's account maps to, never from a display name or anything the message says:

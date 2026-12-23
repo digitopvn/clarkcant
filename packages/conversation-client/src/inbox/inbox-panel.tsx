@@ -1,6 +1,7 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import type {
+  ApprovalStanding,
   EffectReconcileResponse,
   InboxResponse,
   Notice,
@@ -347,14 +348,14 @@ export function InboxPanel({
     [settle, onChanged, read, t],
   );
 
-  const decideCommand = (item: Extract<WaitingItem, { kind: "command-approval" }>, decision: "granted" | "denied") => {
+  const decideCommand = (item: Extract<WaitingItem, { kind: "command-approval" }>, decision: "granted" | "denied", standing?: ApprovalStanding) => {
     const key = waitingKey(item);
     if (inFlight.current !== undefined) return;
     inFlight.current = key;
     setBusy({ key, decision });
     setStatus(undefined);
     void client
-      .decideApproval(item.conversationId, item.approvalId, { decision, digest: item.operationDigest })
+      .decideApproval(item.conversationId, item.approvalId, { decision, digest: item.operationDigest, ...(standing === undefined ? {} : { standing }) })
       .then((result) => {
         if (item.conversationId === currentConversationId.current) onTimeline(result.timeline);
         settle({ tone: "done", text: t(decision === "granted" ? "inbox.decided.granted" : "inbox.decided.denied") });
@@ -419,14 +420,14 @@ export function InboxPanel({
       });
   };
 
-  const decideTask = (item: Extract<WaitingItem, { kind: "task-approval" }>, decision: "granted" | "denied") => {
+  const decideTask = (item: Extract<WaitingItem, { kind: "task-approval" }>, decision: "granted" | "denied", standing?: ApprovalStanding) => {
     const key = waitingKey(item);
     if (inFlight.current !== undefined) return;
     inFlight.current = key;
     setBusy({ key, decision });
     setStatus(undefined);
     void client
-      .decideTaskApproval(item.taskId, item.approvalId, { decision, digest: item.operationDigest })
+      .decideTaskApproval(item.taskId, item.approvalId, { decision, digest: item.operationDigest, ...(standing === undefined ? {} : { standing }) })
       .then((result) => {
         if (item.conversationId !== undefined && item.conversationId === currentConversationId.current) onTimeline(result.timeline);
         settle({
@@ -436,7 +437,9 @@ export function InboxPanel({
               ? "inbox.task.decided.denied"
               : result.redispatched
                 ? "inbox.task.decided.redispatched"
-                : "inbox.task.decided.grantedNotRun",
+                : result.waitsItsTurn === true
+                  ? "inbox.task.decided.waitsItsTurn"
+                  : "inbox.task.decided.grantedNotRun",
           ),
         });
       })
@@ -1232,6 +1235,7 @@ export function InboxPanel({
                                 {t("inbox.command.note")}
                                 {left === undefined ? "" : ` · ${left}`}
                               </p>
+                              <StandingAnswerNote digest={item.operationDigest} />
                               <div className="cc-card-actions">
                                 <button
                                   type="button"
@@ -1243,6 +1247,11 @@ export function InboxPanel({
                                 >
                                   {running ? t("inbox.command.running") : t("inbox.command.approve")}
                                 </button>
+                                <StandingAnswerButton
+                                  digest={item.operationDigest}
+                                  disabled={busy !== undefined}
+                                  onAnswer={(standing) => decideCommand(item, "granted", standing)}
+                                />
                                 <button
                                   type="button"
                                   className="cc-action"
@@ -1375,6 +1384,7 @@ export function InboxPanel({
                                 {t("inbox.task.note")}
                                 {left === undefined ? "" : ` · ${left}`}
                               </p>
+                              <StandingAnswerNote digest={item.operationDigest} />
                               <div className="cc-card-actions">
                                 <button
                                   type="button"
@@ -1386,6 +1396,11 @@ export function InboxPanel({
                                 >
                                   {running ? t("inbox.task.running") : t("inbox.task.approve")}
                                 </button>
+                                <StandingAnswerButton
+                                  digest={item.operationDigest}
+                                  disabled={busy !== undefined}
+                                  onAnswer={(standing) => decideTask(item, "granted", standing)}
+                                />
                                 <button
                                   type="button"
                                   className="cc-action"

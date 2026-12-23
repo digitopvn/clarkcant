@@ -736,6 +736,13 @@ của nó ([một tiến trình đi được bao xa](system-architecture.vi.md#7
 Nó không đổi gì ở nơi việc cô lập hoạt động, và không bao giờ áp dụng cho lệnh đã xin đọc thư mục khác hoặc chạy trên cả
 máy.
 
+Chủ sở hữu có thể đưa ra cùng câu trả lời đó kèm theo lời đồng ý. Một lần duyệt chỉ tồn tại vì lý do này có
+`operationDigest` bắt đầu bằng `sha256:isolation-question:`, và cả hai route quyết định (`POST
+/conversations/{id}/approvals/{approvalId}/decide` và `POST /tasks/{taskId}/approvals/{approvalId}/decide`) nhận
+`"standing": "unisolated-commands"` bên cạnh `"decision": "granted"` cho nó. Mọi lần duyệt khác, hoặc lời từ chối, trả về
+`409 STANDING_NOT_OFFERED` và không quyết định gì; yêu cầu được một bề mặt máy đánh dấu trả về `403 PERSON_ONLY`. Route
+của task trả về `waitsItsTurn: true` khi task đã được cho phép và sẽ chạy khi task đang dùng cùng executor kết thúc.
+
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node
 này, và việc lượt đó được làm gì tùy vào người đó là ai. Node quyết định điều này từ principal mà tài khoản của người gửi
 được ánh xạ tới, không bao giờ từ tên hiển thị hay nội dung tin nhắn:

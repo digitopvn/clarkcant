@@ -5,6 +5,7 @@ import {
   type AppIntent,
   type AppIntentDecision,
   type AppIntentResolution,
+  type ApprovalStanding,
   type AttachmentRef,
   type DirectoryEntry,
   type Instant,
@@ -145,6 +146,7 @@ import { markProjectUsed, projectContext, resolveProject, verifiedProjectAnswer 
 import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
+import { releaseIsolationCards, releaseIsolationWaiters, rememberUnisolatedAnswer } from "../isolation-release.ts";
 import { receiptForModel, runApprovedCommand } from "../run-command.ts";
 import { isMachineSearchPayload, runApprovedMachineSearch } from "../search-files-tool.ts";
 import {
@@ -170,6 +172,7 @@ import { type NodeServices, buildTimeline } from "../services.ts";
 import { answerSlashCommand, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
 import { exportTableCsv } from "./table-export.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
 
@@ -203,6 +206,7 @@ export type ConversationServices = Pick<
   | "exposure"
   | "browser"
   | "conductor"
+  | "machineRoots"
   | "search"
   | "jev"
   | "projects"
@@ -215,6 +219,7 @@ export type ConversationServices = Pick<
   | "feedbackGithub"
   | "model"
   | "modelCatalogue"
+  | "peerDelivery"
 >;
 
 /** What the conversation routes need. */
@@ -1702,6 +1707,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (approvalId === undefined || decision === undefined || digest === "") {
       return fail(400, "INVALID_SCHEMA", "a decision must carry decision: granted|denied and the digest it was shown");
     }
+    const given = readStanding(request, parsed.value.standing);
+    if (!given.ok) return given.response;
+    const { standing } = given;
 
     /*
      * An approved widget action is performed by the frame on the deciding page, which is waiting for this answer and
@@ -1726,6 +1734,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       decision,
       digest,
       principal,
+      ...(standing === undefined ? {} : { standing }),
       at: at() as never,
       ...(perform === undefined ? {} : { perform }),
     });
@@ -2260,6 +2269,39 @@ function checkApprovedJobOrigin(
   return { ok: true, bindingGeneration: binding.packageGeneration };
 }
 
+/** What deciding an approval reads: the operation may be a command, a service call, a widget's action or a search. */
+type ApprovalServices = Pick<
+  NodeServices,
+  "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots" | "taskDispatch" | "peerDelivery"
+>;
+
+/**
+ * Keep the person's standing answer about commands this computer cannot isolate, say so where they gave it, and let go
+ * everything else that waited for it. Their yes to the one command in front of them stands whether or not this could be
+ * written, and the line is only left when it was.
+ */
+export function answerIsolationForGood(
+  services: ApprovalServices,
+  input: { conversationId: string; approvalId: string; at: Instant },
+): void {
+  if (!rememberUnisolatedAnswer(services, input)) return;
+  appendHostReply(services, {
+    conversationId: input.conversationId, text: ownerHostText(services.runtime).approvals.isolationRemembered, at: input.at,
+  });
+  letIsolationWaitersGo(services, input.at);
+}
+
+/** Carry on the tasks and the cards that waited for the standing answer. Does nothing while the person is still asked. */
+export function letIsolationWaitersGo(services: ApprovalServices, now: Instant): void {
+  const { identity } = services.runtime;
+  releaseIsolationWaiters(services, now, (conversationId, text) => { appendHostReply(services, { conversationId, text, at: now }); });
+  void releaseIsolationCards(services, now, (card) =>
+    decideApprovalForNode(services, {
+      ...card, decision: "granted", principal: { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId }, at: now,
+    }),
+  );
+}
+
 /**
  * Carry out a decision on an operation the agent asked for.
  *
@@ -2270,7 +2312,7 @@ function checkApprovedJobOrigin(
  * something that did not happen is how a transcript starts lying.
  */
 export async function decideApprovalForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots">,
+  services: ApprovalServices,
   input: {
     conversationId: string;
     approvalId: string;
@@ -2278,6 +2320,8 @@ export async function decideApprovalForNode(
     digest: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
     at: Instant;
+    /** The person's answer for every later question of this kind, given with their yes on a card that offers it. */
+    standing?: ApprovalStanding;
     /**
      * The page that decided, when it can hand an approved widget action to the frame it shows (`WidgetPerformer`).
      * Without it an approved perform is answered "approved, nothing sent": only a live screen reaches a frame.
@@ -2328,6 +2372,7 @@ export async function decideApprovalForNode(
   const askedBy = card?.type === "approval-card" ? turnOriginSchema.safeParse(card.origin).data : undefined;
   const askedByRecord = askedBy === undefined ? {} : { origin: askedBy };
 
+  if (input.standing !== undefined && !mayAnswerForGood(services, input)) return STANDING_NOT_OFFERED;
   const decided = decideApproval(coordination, {
     approvalId: input.approvalId as never,
     decision: input.decision,
@@ -2335,6 +2380,7 @@ export async function decideApprovalForNode(
     seenOperationDigest: input.digest,
   });
   if (!decided.ok) return { ok: false, code: decided.code, message: decided.message };
+  if (input.standing !== undefined) answerIsolationForGood(services, input);
 
   const capabilityCall = isCapabilityPayload(payload);
   const tilePolicyChange = isMapTilePolicyPayload(payload);

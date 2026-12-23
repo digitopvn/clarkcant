@@ -41,8 +41,9 @@ người sở hữu máy):
 ([cách làm](system-architecture.vi.md#74-autonomy-execution-policy-host-preflight-guardrail-và-secret-broker)). Trên Linux,
 Clark dùng `bubblewrap` nếu gói cùng tên của bản phân phối đã được cài, nếu không thì dùng user namespace của kernel, thứ
 mà một số bản phân phối và phần lớn container từ chối. macOS có sẵn thứ cần dùng. Windows không có cơ chế tương đương.
-Ở nơi không cô lập được, Clark hỏi trước mỗi lệnh; Cài đặt → Kiểm soát nói rõ điều đó, nêu lý do và cho bạn quyết định
-một lần cho máy ấy. Để tắt cô lập cho một node, hãy khởi động node với `CLARKCANT_COMMAND_ISOLATION=off`.
+Ở nơi không cô lập được, Clark hỏi trước khi chạy lệnh, và ngay trên thẻ hỏi bạn có thể quyết định một lần cho máy ấy;
+Cài đặt → Kiểm soát cho thấy lựa chọn đó, nêu lý do không cô lập được và là nơi để đổi lại. Việc chạy nền cần câu trả lời
+thì chờ trong hộp thư. Để tắt cô lập cho một node, hãy khởi động node với `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Cài nhanh bằng một lệnh
 

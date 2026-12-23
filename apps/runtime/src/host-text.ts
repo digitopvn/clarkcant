@@ -95,6 +95,8 @@ export interface HostText {
     approvalExpired: string;
     approvalDenied: string;
     approvalRerunning: string;
+    /** Approved, and started once the task that uses the same executor has ended. */
+    approvalWaitsItsTurn: string;
     approvalNotRerun: string;
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
     waitingApproval: (taskId: string, message: string) => string;
@@ -256,6 +258,14 @@ export interface HostText {
     };
     /** Why this machine cannot isolate a command, as a clause. */
     isolationGap: Record<ConfinementGap, string>;
+    /** What a background task asks before its first command on a machine that cannot isolate one. `why` as above. */
+    isolationTask: (input: { goal: string; command: string; cwd: string; why: string }) => string;
+    /** Why that task is parked, in its own conversation. */
+    isolationTaskParked: string;
+    /** The model's answer when the person is already being asked about it in this conversation. */
+    isolationAlreadyAsked: string;
+    /** The line left where the person answered it for good. */
+    isolationRemembered: string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -570,6 +580,7 @@ const VI: HostText = {
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
+    approvalWaitsItsTurn: "Đã duyệt. Việc này sẽ tự chạy khi việc đang làm kết thúc.",
     approvalNotRerun:
       "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
     settled: (outcome, taskId, message) => {
@@ -736,6 +747,17 @@ const VI: HostText = {
       refused: "hệ thống từ chối việc cô lập khi Clark thử",
       "turned-off": "việc cô lập đã bị tắt cho node này",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `Một việc nền muốn chạy lệnh trong ${cwd}, bắt đầu bằng: ${command}\n` +
+      `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên các lệnh của việc này có thể chạm tới mọi thứ bạn chạm tới được. ` +
+      `Duyệt là cho phép cả việc này.\nViệc cần làm: ${goal}`,
+    isolationTaskParked:
+      "Máy này không giữ được lệnh trong thư mục dự án, nên việc dừng lại chờ bạn cho phép chạy lệnh. Hãy trả lời trong hộp thư, việc sẽ tự chạy tiếp.",
+    isolationAlreadyAsked:
+      "Chưa chạy lệnh này. Cuộc trò chuyện này đã có một thẻ hỏi người dùng có cho chạy lệnh khi máy không cô lập được hay không, " +
+      "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
+    isolationRemembered:
+      "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -970,6 +992,7 @@ const EN: HostText = {
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
+    approvalWaitsItsTurn: "Approved. This starts by itself when the task running now has ended.",
     approvalNotRerun:
       "Approved, but the node did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
     settled: (outcome, taskId, message) => {
@@ -1136,6 +1159,17 @@ const EN: HostText = {
       refused: "the system refused isolation when Clark tried it",
       "turned-off": "isolation is turned off for this node",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `A background task wants to run commands in ${cwd}, starting with: ${command}\n` +
+      `This machine cannot keep a command inside its project folder (${why}), so this task's commands could reach everything you can. ` +
+      `Approving allows this whole task.\nThe task: ${goal}`,
+    isolationTaskParked:
+      "This machine cannot keep a command inside its project folder, so the task stopped to wait for your permission to run commands. Answer in the inbox and it goes on by itself.",
+    isolationAlreadyAsked:
+      "This command was not run. A card in this conversation already asks the user whether commands may run although this machine cannot isolate them, " +
+      "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
+    isolationRemembered:
+      "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,

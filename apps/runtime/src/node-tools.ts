@@ -34,6 +34,7 @@ import {
   requestApproval,
   type CoordinationDeps,
   type ExecutionAuditDeps,
+  type ExecutionQuestion,
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
@@ -57,6 +58,9 @@ import {
   type SearchPlaces,
   type Widening,
 } from "./execution-scope.ts";
+import {
+  asksOnlyForIsolation, isolationCardDigest, isolationCardSaved, openIsolationQuestions, withdrawIsolationQuestion,
+} from "./isolation-question.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
@@ -160,7 +164,7 @@ export function createNodeTools(input: {
    * Two different records on purpose: this one follows how far an external effect got, which is a question about
    * recovery, and the trail above answers who asked for what and how it ended.
    */
-  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string };
+  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string; messageId?: string | undefined };
   /** Resolve a command folder from an exact name or a checked project location. */
   resolveFolder?: (intent: string) => Promise<
     | { status: "resolved"; cwd: string; relPath: string }
@@ -873,6 +877,8 @@ export interface CommandToolDeps {
     deps: Parameters<typeof recordEffectExecution>[0];
     principalId: string;
     conversationId?: string;
+    /** The answer being written now, which a card raised by it is saved with. */
+    messageId?: string | undefined;
   };
   /**
    * The interaction manager, when this node may ask the person something.
@@ -1103,6 +1109,8 @@ export function createRunCommandTool(
     >;
   },
 ): ToolDefinition {
+  /** The answer each question about isolation was raised by, until that answer is saved with its card. */
+  const isolationAskedIn = new Map<string, string | undefined>();
   return {
     name: "run_command",
     label: "Chạy một lệnh",
@@ -1244,7 +1252,7 @@ export function createRunCommandTool(
        * budget — and no policy runs before it, which is what keeps a folder this node does not own out of the
        * conversation entirely rather than a question to put to a model.
        */
-      const decision = decideExecution({
+      const question: ExecutionQuestion = {
         policy,
         action: { kind: "effect", category: envelope.effectCategory, operationDigest: digest },
         /*
@@ -1256,7 +1264,8 @@ export function createRunCommandTool(
          */
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
         reach: reached.reach.kind,
-      });
+      };
+      const decision = decideExecution(question);
 
       if (decision.kind === "deny") {
         return {
@@ -1314,11 +1323,23 @@ export function createRunCommandTool(
               "Đổi mức tự chủ trong Settings → Control.",
           };
         }
+        // A question about the computer rather than the command, so one card in this conversation carries it.
+        const asker = asksOnlyForIsolation(question) ? input.effectAudit?.() : undefined;
+        const asking = asker?.conversationId;
+        const { db, now } = input.approvals();
+        const open = asking === undefined ? undefined : openIsolationQuestions(db, now()).find(({ scope }) => scope === asking);
+        if (asking !== undefined && open !== undefined) {
+          if (isolationAskedIn.get(open.approvalId) === asker?.messageId || isolationCardSaved(db, asking, open.approvalId)) {
+            return { text: hostText(input.language?.()).approvals.isolationAlreadyAsked };
+          }
+          withdrawIsolationQuestion(db, open.approvalId);
+        }
         /*
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const approvedDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
          * narrowed envelope whole — the directory and the budget — because a guardrail's narrowing is policy: a card that
@@ -1361,6 +1382,7 @@ export function createRunCommandTool(
           // on screen overnight cannot be approved the next morning for a stale reason.
           ttlMs: 15 * 60_000,
         });
+        if (asking !== undefined) isolationAskedIn.set(approval.approvalId, asker?.messageId);
         return {
           text:
             `Đã gửi yêu cầu duyệt để chạy \`${guarded.command}\` trong ${guarded.cwd}. Chưa có gì chạy cả — người dùng ` +

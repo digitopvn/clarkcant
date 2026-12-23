@@ -8,6 +8,7 @@ import {
   modelNoteSchema,
   referenceBlockSchema,
   referenceToken,
+  type ApprovalStanding,
   type AttachmentRef,
   type CommandCardAction,
   type DiagnosticLine,
@@ -29,6 +30,7 @@ import {
   taskIdSchema,
   taskSummaryCardSchema,
   taskSummaryPhase,
+  standingOffer,
 } from "@clarkcant/contracts";
 
 import { CodeBlock, Markdown, linkedText } from "./markdown.tsx";
@@ -46,6 +48,7 @@ import { CommandCardBlock } from "./command-card.tsx";
 import type { ModelPickerPort } from "./model-picker.tsx";
 import { ChangelogCardBlock } from "./changelog-card.tsx";
 import { FeedbackCardBlock } from "./feedback-card.tsx";
+import { StandingAnswerButton, StandingAnswerNote } from "./approval-standing.tsx";
 import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
@@ -565,7 +568,7 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
  */
 export interface BlockActions extends ModelPickerPort {
   websitePreview?: WebsitePreviewActions;
-  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied" }) => void;
+  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
    *
@@ -1125,13 +1128,14 @@ export function ApprovalCardBlock({
           ))}
         {/* The digest is shown so an approved plan cannot be swapped for another one. */}
         <p className="cc-freshness" style={{ margin: 0 }}>
-          {t("blocks.approval.digest")} <code>{digest.slice(0, 20)}…</code>
+          {t("blocks.approval.digest")} <code>{digest.slice(standingOffer(digest) === undefined ? 0 : digest.lastIndexOf(":") + 1).slice(0, 20)}…</code>
         </p>
         {decision === "pending" && !decided ? (
           <p className="cc-freshness" style={{ margin: 0 }}>
             {t("blocks.approval.onlyYouCanConfirm")}
           </p>
         ) : null}
+        {decision === "pending" && !decided ? <StandingAnswerNote digest={digest} /> : null}
         {decision === "pending" && !decided ? (
           <div className="cc-card-actions">
             {/*
@@ -1148,6 +1152,11 @@ export function ApprovalCardBlock({
             >
               {deciding ? t("blocks.approval.running") : t("blocks.approval.approveAndRun")}
             </button>
+            <StandingAnswerButton
+              digest={digest}
+              disabled={!canDecide || deciding}
+              onAnswer={(standing) => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted", standing })}
+            />
             <button
               type="button"
               className="cc-action"

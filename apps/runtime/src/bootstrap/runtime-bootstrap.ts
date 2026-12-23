@@ -26,6 +26,8 @@ import { startChannelService } from "../channels/channel-service.ts";
 import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { startArtifactSweep } from "../artifact-broker.ts";
 import { startExpiryNoticeSweep } from "../expiry-notices.ts";
+import { releaseIsolationWaiters } from "../isolation-release.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { createGithubPolling } from "../github-polling.ts";
 import { tellNoticeTurnedDown } from "../peer-notices.ts";
 import { tellSkipped, tellStuck } from "../peer-skip.ts";
@@ -364,6 +366,13 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
       browser: () => ({ services: deps.services, profilesDir: join(deps.services.runtime.dataDir, "browser-profiles") }),
       ...taskDispatchReports(deps.services),
+      // A task the person allowed while another held its executor starts now that one has ended.
+      onRunEnded: () => {
+        const now = new Date().toISOString() as Instant;
+        releaseIsolationWaiters(deps.services, now, (conversationId, text) => {
+          appendHostReply(deps.services, { conversationId, text, at: now });
+        });
+      },
       ...(deps.work === undefined ? {} : { journal: deps.work.journal }),
     });
     deps.services.taskDispatch = dispatcher;
