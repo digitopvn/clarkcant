@@ -73,7 +73,7 @@ import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts"
 import { hostText, type HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
-import { peerAnswerText } from "./peer-answers.ts";
+import { NO_FILES_ALLOWED, keptFiles, peerAnswerText } from "./peer-answers.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
 
@@ -615,8 +615,8 @@ export function reportDelegatedOutcome(
       ? prepareDelegatedArtifacts(input.files.dataDir, input.files.outputs, returnable.bytes)
       : undefined;
   // The peer asked for files and this node's owner has not let any go back: said, so no one waits for them there.
-  const kept = returnable?.asked === true && returnable.bytes === 0 ? " Tệp việc này ghi vẫn ở lại máy này: chủ máy này chưa cho phép gửi tệp về." : "";
-  const left = offering === undefined || offering.left.length === 0 ? kept : ` Không gửi về: ${offering.left.join("; ")}.`;
+  const kept = returnable?.asked === true && returnable.bytes === 0 ? NO_FILES_ALLOWED : "";
+  const left = offering === undefined || offering.left.length === 0 ? kept : keptFiles(offering.left);
   const message = (input.message.slice(0, 1000 - left.length) || input.outcome) + left;
   const answer = (): void => {
     const artifacts =

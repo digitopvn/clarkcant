@@ -3,7 +3,7 @@ import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
-import type { PeerAnswer } from "./peer-answers.ts";
+import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
 
 /** What kept a channel reply from being sent, so the sentence names the cause and the fix that matches it. */
 export type ChannelNotSentCause =
@@ -183,6 +183,10 @@ export interface HostText {
     notRunThere: (peer: string, message: string) => string;
     /** The reasons a peer gives in a fixed sentence (`PEER_ANSWERS`), said after which machine it was. */
     peerAnswers: Record<PeerAnswer, string>;
+    /** Which files a run there wrote and did not send back, each with why, and that its owner lets none be sent. */
+    keptThere: (files: string) => string;
+    keptBecause: KeptBecause;
+    filesStayThere: string;
     refusedByPeer: (peer: string) => string;
     neverSent: (peer: string) => string;
     undeliveredHandOver: (peer: string) => string;
@@ -716,6 +720,16 @@ const VI: HostText = {
       undecided: "chủ máy chưa quyết định kịp, nên không có gì được chạy",
       restarted: "ClarkCant trên máy đó đã khởi động lại giữa chừng, nên kết quả chưa rõ; việc không tự chạy lại",
     },
+    keptThere: (files) => `Không gửi về: ${files}`,
+    keptBecause: {
+      tooMany: (most) => `quá ${most} tệp`,
+      type: (type) => `loại ${type} không được gửi về`,
+      tooLarge: (bytes) => `lớn hơn ${bytes} byte`,
+      unreadable: () => "không còn đọc được",
+      changed: () => "đã đổi sau khi việc ghi nó",
+      overTotal: (bytes) => `vượt ${bytes} byte cho cả việc`,
+    },
+    filesStayThere: "Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.",
     refusedByPeer: (peer) => `${peer} từ chối nhận việc này nên nó không chạy ở đó`,
     neverSent: (peer) => `không gửi được việc này tới ${peer} vì không liên lạc được; việc chưa từng rời máy này nên nó không chạy ở đó`,
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
@@ -1155,6 +1169,9 @@ const EN: HostText = {
       undecided: "its owner did not decide in time, so nothing was run",
       restarted: "ClarkCant there restarted before it ended, so its result is not known; it does not run again by itself",
     },
+    keptThere: (files) => `Not sent back: ${files}`,
+    keptBecause: KEPT_BECAUSE,
+    filesStayThere: "The files it wrote stay on that machine: its owner has not let any be sent back.",
     refusedByPeer: (peer) => `${peer} refused to take this, so it did not run there`,
     neverSent: (peer) => `this could not be sent to ${peer} because it could not be reached; it never left this machine, so it did not run there`,
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,
