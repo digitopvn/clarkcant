@@ -185,7 +185,8 @@ Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và kh
 
 **Hai màn hình cùng lúc.** Chỉnh sửa ở những phần khác nhau của một mục, chẳng hạn tiêu đề và ghi chú, không bao giờ đụng
 nhau. Chỉnh sửa một phần đã thay đổi sau `baseRevision` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
-xung đột giữ cả hai cho tới khi có người chọn. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
+xung đột giữ cả hai cho tới khi có người chọn. Nó giữ một bản nháp cho mỗi `clientId`, là bản mới nhất, nên các trang hay
+trình soạn thảo mở cùng lúc cần mỗi nơi một `clientId` riêng. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
 người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
 người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
 

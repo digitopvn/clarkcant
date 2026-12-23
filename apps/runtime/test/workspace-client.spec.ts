@@ -249,7 +249,7 @@ describe("a tablet edits offline while a desktop goes on", () => {
     for (const each of [desktop, tablet]) {
       expect(each.item(itemId)).toMatchObject({ note: "Book the night train", pinned: true, title: "Trip to Hội An" });
       expect(each.scene().conflicts).toMatchObject([
-        { field: "title", current: "Trip to Hội An", drafts: [{ clientId: "client_tablet", value: "Trip to Huế" }] },
+        { field: "title", current: "Trip to Hội An", drafts: [{ clientId: expect.stringMatching(/^client_tablet-[0-9a-f]{16}$/), value: "Trip to Huế" }] },
       ]);
     }
 
@@ -453,6 +453,78 @@ describe("a screen that reloads", () => {
     tablet.store.setView({ zoom: 3 });
     tablet.store.close();
     await vi.waitFor(() => expect(allRows(services.runtime.db, "SELECT document FROM scene_view_states")).toHaveLength(1));
+  });
+});
+
+/** A duplicated browser tab starts with the id of the first, and so do two tabs of a host that keeps its id for the device. */
+describe("two pages open with one id", () => {
+  const note = (text: string, itemId = newSceneItemId()) => ({ type: "item.add", itemId, ...place, note: text }) as const;
+
+  it("both keep what they wrote against a newer note", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const copy = screen("tablet");
+    await copy.store.refresh();
+    desktop.store.dispatch({ type: "note.edit", itemId, note: "Book the bus" });
+    await desktop.store.flush();
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Book the night train" });
+    await tablet.store.flush();
+    copy.store.dispatch({ type: "note.edit", itemId, note: "Book a sleeper" });
+    await copy.store.flush();
+    const held = () => copy.scene().conflicts.flatMap((conflict) => conflict.drafts.map((draft) => draft.value));
+    expect(held()).toEqual(["Book the night train", "Book a sleeper"]);
+    // Going on from the newer note settles this page's own draft and leaves the other page's.
+    copy.store.dispatch({ type: "note.edit", itemId, note: "Book the bus or a sleeper" });
+    await copy.store.flush();
+    expect(held()).toEqual(["Book the night train"]);
+  });
+
+  it("both keep what they wrote offline, in one place", async () => {
+    const { desktop, itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const pages = ["One", "Two"].map(() => screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") }));
+    for (const page of pages) await page.store.refresh();
+    for (const [index, page] of pages.entries()) {
+      page.wire.online = false;
+      page.store.dispatch({ type: "note.edit", itemId, note: `Page ${index}` });
+      page.store.dispatch(note(`Added on page ${index}`));
+      await page.store.flush();
+    }
+    for (const page of pages) page.store.close();
+
+    const after = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await after.store.refresh();
+    expect(after.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [] });
+    expect(after.scene().items.map((item) => item.note)).toEqual(["Page 0", "Added on page 0", "Added on page 1"]);
+    // Neither page had seen the other's note, so it is a question and not the later one's to overwrite.
+    expect(after.scene().conflicts).toMatchObject([{ field: "note", current: "Page 0", drafts: [{ value: "Page 1" }] }]);
+    expect(storage.kept.size).toBe(0);
+    await desktop.store.refresh();
+    expect(desktop.scene()).toEqual(after.scene());
+  });
+
+  it("one goes on without forgetting what the other has waiting, or bringing back what it has sent", async () => {
+    const { itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const first = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await first.store.refresh();
+    first.wire.online = false;
+    first.store.dispatch(note("Waiting on the first page"));
+    await first.store.flush();
+    // Opened while the first still waits: it takes the edit over, and the same edit from both is one edit.
+    const second = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await second.store.refresh();
+    expect(second.scene().items.map((item) => item.note)).toEqual(["Book the train", "Waiting on the first page"]);
+    first.store.dispatch({ type: "item.rename", itemId, title: "Also waiting" });
+    second.store.dispatch({ type: "item.pin", itemId, pinned: true });
+    await second.store.flush();
+    first.store.close();
+
+    const after = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await after.store.refresh();
+    expect(after.item(itemId)).toMatchObject({ title: "Also waiting", pinned: true });
+    expect(after.scene().items).toHaveLength(2);
+    expect(after.store.getState()).toMatchObject({ unsent: 0, refused: [] });
+    expect(storage.kept.size).toBe(0);
   });
 });
 
