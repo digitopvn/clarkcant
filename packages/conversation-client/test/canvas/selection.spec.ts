@@ -99,7 +99,7 @@ describe("what a message has to put on the canvas", () => {
   });
 
   it("does not count a reply that was still being written when the canvas opened as one that was read", () => {
-    const said = (messageId: string, role: "user" | "assistant") => ({ ...message(), messageId, role }) as ReturnType<typeof message>;
+    const said = (messageId: string, role: "user" | "assistant") => ({ messageId, role, blocks: [] }) as never;
     const talk = [said("m1", "user"), said("m2", "assistant"), said("m3", "user"), said("m4", "assistant")];
     expect(readReply(talk, false)).toBe("m4");
     expect(readReply(talk, true)).toBe("m2");

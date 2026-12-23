@@ -233,9 +233,10 @@ button.cc-canvas-line { cursor: pointer; }
 .cc-canvas-blank .cc-canvas-side-actions { justify-content: center; }
 
 /* ---- the list ---- */
-.cc-canvas-list { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding: 68px var(--cc-space-md) 72px; }
+/* Below the tools, so no row and no focus is ever under them. */
+.cc-canvas-list { position: absolute; inset: 60px 0 0; overflow: auto; overscroll-behavior: contain; padding: 8px var(--cc-space-md) 72px; scroll-padding-block: 8px 72px; }
 .cc-canvas-list > * { max-width: 760px; margin: 0 auto var(--cc-space-sm); }
-.cc-canvas-rows { margin: 0; padding: 0; list-style: none; }
+.cc-canvas-rows { margin-block: 0; padding: 0; list-style: none; }
 .cc-canvas-run { padding: var(--cc-space-xs); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card); background: color-mix(in srgb, var(--cc-text) 3%, transparent); }
 .cc-canvas-run > header { display: flex; align-items: center; gap: var(--cc-space-xs); min-height: 36px; }
 .cc-canvas-run h3 { min-width: 0; margin: 0; font-size: var(--cc-text-body-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -330,103 +330,106 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
   const map = state.space === "map";
   const empty = scene !== null && all.length === 0;
   return (
-    <section
-      ref={root}
-      className="cc-canvas"
-      aria-label={t("canvas.region")}
-      tabIndex={-1}
-      data-canvas="true"
-      data-space={state.space}
-      data-place={beside ? "beside" : "instead"}
-      data-canvas-status={store?.status ?? "loading"}
-      data-live-count={state.live.size}
-    >
-      {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onClose={onClose} />}
-      <CanvasHomeProvider value={home}>
-        <div
-          ref={stage}
-          className="cc-canvas-stage"
-          role="group"
-          aria-label={t("canvas.map")}
-          data-canvas-stage="true"
-          data-tool={state.tool}
-          data-focused={focused === undefined ? undefined : "true"}
-          style={{ "--cc-canvas-grid-x": `${String(-view.camera.x * zoom)}px`, "--cc-canvas-grid-y": `${String(-view.camera.y * zoom)}px` } as CSSProperties}
-        >
+    <>
+      <section
+        ref={root}
+        className="cc-canvas"
+        aria-label={t("canvas.region")}
+        tabIndex={-1}
+        data-canvas="true"
+        data-space={state.space}
+        data-place={beside ? "beside" : "instead"}
+        data-canvas-status={store?.status ?? "loading"}
+        data-live-count={state.live.size}
+      >
+        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onClose={onClose} />}
+        <CanvasHomeProvider value={home}>
           <div
-            ref={world}
-            className="cc-canvas-world"
-            style={
-              {
-                transform: worldTransform({ ...view.camera, zoom }),
-                "--cc-canvas-inverse": 1 / zoom,
-                "--cc-canvas-text": Math.max(1, TEXT_ZOOM / zoom),
-              } as CSSProperties
-            }
+            ref={stage}
+            className="cc-canvas-stage"
+            role="group"
+            aria-label={t("canvas.map")}
+            data-canvas-stage="true"
+            data-tool={state.tool}
+            data-focused={focused === undefined ? undefined : "true"}
+            style={{ "--cc-canvas-grid-x": `${String(-view.camera.x * zoom)}px`, "--cc-canvas-grid-y": `${String(-view.camera.y * zoom)}px` } as CSSProperties}
           >
-            {boxes.map((box) => (
-              <CanvasGroup
-                key={box.group.groupId}
-                box={box}
-                zoom={zoom}
-                renaming={state.renaming?.kind === "group" && state.renaming.id === box.group.groupId}
-                names={box.folded ? box.members.filter((item) => !item.pinned).slice(0, 4).map(controller.named) : []}
-                controller={controller}
-                onMenu={groupMenu}
-              />
-            ))}
-            {drawn.map((item) => (
-              <CanvasItem
-                key={item.itemId}
-                item={item}
-                title={controller.named(item)}
-                look={lookOf(item, contents.get(item.itemId))}
-                spoken={spoken(item)}
-                contents={contents.get(item.itemId)}
-                running={state.live.has(item.itemId)}
-                inChat={item.target.kind === "widget" && state.inChat.has(item.target.instanceId)}
-                note={state.notes.get(item.itemId)}
-                detail={detailOf(item)}
-                layer={layers.get(item.itemId) ?? 1}
-                chosen={view.selection.includes(item.itemId as SceneItemId)}
-                cursor={cursor === item.itemId}
-                presented={item === focused ? presented : undefined}
-                number={state.numbered ? order.indexOf(item.itemId) + 1 : undefined}
-                disputed={disputed.has(item.itemId)}
-                renaming={state.renaming?.kind === "item" && state.renaming.id === item.itemId && (map || item === focused)}
-                controller={controller}
-                openInChat={openInChat}
-                onMenu={itemMenu}
-              />
-            ))}
+            <div
+              ref={world}
+              className="cc-canvas-world"
+              style={
+                {
+                  transform: worldTransform({ ...view.camera, zoom }),
+                  "--cc-canvas-inverse": 1 / zoom,
+                  "--cc-canvas-text": Math.max(1, TEXT_ZOOM / zoom),
+                } as CSSProperties
+              }
+            >
+              {boxes.map((box) => (
+                <CanvasGroup
+                  key={box.group.groupId}
+                  box={box}
+                  zoom={zoom}
+                  renaming={state.renaming?.kind === "group" && state.renaming.id === box.group.groupId}
+                  names={box.folded ? box.members.filter((item) => !item.pinned).slice(0, 4).map(controller.named) : []}
+                  controller={controller}
+                  onMenu={groupMenu}
+                />
+              ))}
+              {drawn.map((item) => (
+                <CanvasItem
+                  key={item.itemId}
+                  item={item}
+                  title={controller.named(item)}
+                  look={lookOf(item, contents.get(item.itemId))}
+                  spoken={spoken(item)}
+                  contents={contents.get(item.itemId)}
+                  running={state.live.has(item.itemId)}
+                  inChat={item.target.kind === "widget" && state.inChat.has(item.target.instanceId)}
+                  note={state.notes.get(item.itemId)}
+                  detail={detailOf(item)}
+                  layer={layers.get(item.itemId) ?? 1}
+                  chosen={view.selection.includes(item.itemId as SceneItemId)}
+                  cursor={cursor === item.itemId}
+                  presented={item === focused ? presented : undefined}
+                  number={state.numbered ? order.indexOf(item.itemId) + 1 : undefined}
+                  disputed={disputed.has(item.itemId)}
+                  renaming={state.renaming?.kind === "item" && state.renaming.id === item.itemId && (map || item === focused)}
+                  controller={controller}
+                  openInChat={openInChat}
+                  onMenu={itemMenu}
+                />
+              ))}
+            </div>
+            <div ref={lasso} className="cc-canvas-lasso" data-canvas-chrome="lasso" aria-hidden="true" />
           </div>
-          <div ref={lasso} className="cc-canvas-lasso" data-canvas-chrome="lasso" aria-hidden="true" />
+        </CanvasHomeProvider>
+
+        {!map && focused === undefined && (
+          <CanvasList items={all} boxes={boxes} contents={contents} state={{ ...state, cursor }} controller={controller} named={controller.named} onMenu={itemMenu} onGroupMenu={groupMenu} />
+        )}
+        {scene === null && (
+          <p className="cc-canvas-blank" role="status">
+            {store?.status === "offline" ? t("canvas.problem.away") : store?.status === "refused" ? t("canvas.problem.refused") : t("canvas.blank.loading")}
+          </p>
+        )}
+        {empty && <EmptyCanvas controller={controller} canAdd={conversationId !== undefined && home.messages.some((message) => resultIn(message, conversationId) !== undefined)} />}
+
+        <div className="cc-canvas-foot">
+          <div className="cc-canvas-foot-start">
+            <CanvasStatus state={state} controller={controller} />
+            {!beside && <CanvasReply messages={home.messages} conversationId={conversationId} replying={replying} onOpenChat={onClose} onAdd={controller.addResult} />}
+          </div>
+          {focused === undefined && <CanvasSelection state={state} controller={controller} />}
+          {map && focused === undefined && !empty && scene !== null && <CanvasZoom zoom={zoom} controller={controller} />}
         </div>
-      </CanvasHomeProvider>
 
-      {!map && focused === undefined && (
-        <CanvasList items={all} boxes={boxes} contents={contents} state={{ ...state, cursor }} controller={controller} named={controller.named} onMenu={itemMenu} onGroupMenu={groupMenu} />
-      )}
-      {scene === null && (
-        <p className="cc-canvas-blank" role="status">
-          {store?.status === "offline" ? t("canvas.problem.away") : store?.status === "refused" ? t("canvas.problem.refused") : t("canvas.blank.loading")}
-        </p>
-      )}
-      {empty && <EmptyCanvas controller={controller} canAdd={conversationId !== undefined && home.messages.some((message) => resultIn(message, conversationId) !== undefined)} />}
-
-      <div className="cc-canvas-foot">
-        <div className="cc-canvas-foot-start">
-          <CanvasStatus state={state} controller={controller} />
-          {!beside && <CanvasReply messages={home.messages} conversationId={conversationId} replying={replying} onOpenChat={onClose} onAdd={controller.addResult} />}
-        </div>
-        {focused === undefined && <CanvasSelection state={state} controller={controller} />}
-        {map && focused === undefined && !empty && scene !== null && <CanvasZoom zoom={zoom} controller={controller} />}
-      </div>
-
-      {state.sheet === "search" && <CanvasFinder state={state} controller={controller} contents={contents} onClose={closeSheet} />}
-      {menu !== undefined && <CanvasMenu request={menu} onClose={closeMenu} />}
+        {state.sheet === "search" && <CanvasFinder state={state} controller={controller} contents={contents} onClose={closeSheet} />}
+        {menu !== undefined && <CanvasMenu request={menu} onClose={closeMenu} />}
+      </section>
+      {/* Beside the canvas, whose own layer is under the composer: while it asks, it is over everything. */}
       <CanvasReview state={state} controller={controller} ownClientId={clientId} named={controller.named} onClose={closeReview} />
-    </section>
+    </>
   );
 }
 

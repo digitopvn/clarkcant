@@ -231,6 +231,7 @@ export function Conversation({
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
+    canvas.open && canvas.place === "instead",
   );
 
   /**

@@ -92,7 +92,8 @@ export interface HeroOrbLayout {
  * @param messageCount How many stored messages the timeline already has. A conversation that
  *   arrived with messages was never the start screen, so this hook skips the hero entirely for it.
  */
-export function useHeroOrbLayout(messageCount: number): HeroOrbLayout {
+/** `covered` is while something stands over the start screen: the orb then waits at the composer, not behind what covers it. */
+export function useHeroOrbLayout(messageCount: number, covered = false): HeroOrbLayout {
   const [heroPhase, setHeroPhase] = useState<HeroPhase>("shown");
   const [orbPlacement, setOrbPlacement] = useState<OrbPlacement | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
@@ -165,7 +166,7 @@ export function useHeroOrbLayout(messageCount: number): HeroOrbLayout {
   const measureOrb = useCallback((): void => {
     const shellBox = shell.current?.getBoundingClientRect();
     if (shellBox === undefined) return;
-    const docked = heroPhase !== "shown";
+    const docked = heroPhase !== "shown" || covered;
     const frame = (docked ? composerWrap.current : heroOrb.current)?.getBoundingClientRect();
     if (frame === undefined) return;
     const next: OrbPlacement = docked
@@ -194,7 +195,7 @@ export function useHeroOrbLayout(messageCount: number): HeroOrbLayout {
         ? current
         : next,
     );
-  }, [heroPhase]);
+  }, [covered, heroPhase]);
 
   useLayoutEffect(() => {
     /*

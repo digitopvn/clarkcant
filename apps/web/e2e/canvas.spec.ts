@@ -293,7 +293,7 @@ test("twenty frames, six of which cannot run, come back with no more than eight 
     index % 7 === 3 ? ["com.example.gone.main@1", { title: `Đang tắt ${String(index)}` }] : index % 7 === 5 ? ["canvas.hologram@9", { title: `Bản mới ${String(index)}` }] : ["com.example.frame-widget.main@1", { title: `Khung ${String(index)}` }];
   await seed(bench, Array.from({ length: 20 }, (_, index) => {
     const [definition, props] = kind(index);
-    return { id: `f${String(index)}`, target: widget(bench, conversationId, `f${String(index)}`, definition, props), x: (index % 5) * 344, y: Math.floor(index / 5) * 264, width: 320, height: 240 };
+    return { id: `f${String(index)}`, target: widget(bench, conversationId, `f${String(index)}`, definition, props), x: (index % 5) * 424, y: Math.floor(index / 5) * 304, width: 400, height: 280 };
   }));
   await openApp(bench);
   const cdp = await page.context().newCDPSession(page);
@@ -310,8 +310,8 @@ test("twenty frames, six of which cannot run, come back with no more than eight 
   await expect(page.locator("[data-canvas-item]")).toHaveCount(20);
   const placed = Date.now() - from;
   // All of it is in view and too small to use, so nothing runs until the person goes closer.
-  expect(await running()).toBe(0);
   await shoot(page, "twenty-overview");
+  expect(await running()).toBe(0);
   const closer = Date.now();
   await page.locator("[data-canvas-tool='zoom-in']").click();
   await page.locator("[data-canvas-tool='zoom-in']").click();
@@ -332,13 +332,25 @@ test("twenty frames, six of which cannot run, come back with no more than eight 
     await page.waitForTimeout(250);
     await count();
   }
+  const after = await heap();
+
+  // The page loaded again, with the canvas where it was: the whole way from nothing to widgets that can be used.
+  await page.locator("[data-canvas-tool='overview']").click();
+  for (let step = 0; step < 2; step += 1) await page.locator("[data-canvas-tool='zoom-in']").click();
+  await page.waitForTimeout(700);
+  const again = Date.now();
+  await page.reload();
+  await expect(page.locator("[data-canvas-item]")).toHaveCount(20, { timeout: 20_000 });
+  const restored = Date.now() - again;
+  await expect.poll(async () => { await count(); return page.locator("[data-canvas] [data-frame-status='ready']").count(); }, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
+  const usable = Date.now() - again;
+
   await page.locator("[data-canvas-tool='overview']").click();
   // The six that cannot run, and not one that failed on the way.
   await expect(page.locator("[data-canvas-fallback]")).toHaveCount(6);
   expect(most).toBeGreaterThan(0);
   expect(most).toBeLessThanOrEqual(8);
-  const after = await heap();
-  const measured = `20 frames: placed in ${String(placed)} ms; first screen of widgets ready ${String(ready)} ms after going closer; at most ${String(most)} running; page heap ${empty.toFixed(1)} MB before, ${loaded.toFixed(1)} MB with them running, ${after.toFixed(1)} MB after looking around`;
+  const measured = `20 frames: placed ${String(placed)} ms after opening; widgets ready ${String(ready)} ms after going closer; page loaded again, all 20 back in ${String(restored)} ms and widgets ready in ${String(usable)} ms; at most ${String(most)} running; page heap ${empty.toFixed(1)} MB before, ${loaded.toFixed(1)} MB with them running, ${after.toFixed(1)} MB after looking around`;
   info.annotations.push({ type: "measured", description: measured });
   console.log(measured);
 
@@ -445,7 +457,7 @@ test("everything is done from the keyboard, without movement and without a micro
   await page.keyboard.press("g");
   await page.keyboard.type("Mở quán");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("group", { name: /Nhóm Mở quán/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Nhóm Mở quán. 2 mục." })).toBeVisible();
 
   // Removed by mistake and brought back, words and all; the keyboard is never left nowhere.
   await page.locator("[data-canvas-item]").first().focus();
@@ -487,6 +499,11 @@ test("two edits that met are both kept in words, and the keyboard comes back whe
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("sữa, bánh mì");
   await expect(dialog).toContainText("sữa, trứng");
+  const over = await composer(page).evaluate((field) => {
+    const { left, top, width, height } = field.getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2) === field;
+  });
+  expect(over, "the composer is under the question").toBe(false);
   await shoot(page, "review");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -604,7 +621,7 @@ test("turned off in Settings there is only the chat, which does everything; turn
     await page.locator('[data-settings="true"]').click();
     await setting.scrollIntoViewIfNeeded();
     await expect(setting).toBeChecked({ checked: !on });
-    await setting.click();
+    await page.locator("[data-canvas-settings] .cc-toggle-track").click();
     await expect(setting).toBeChecked({ checked: on });
     if (!on) await shoot(page, "settings");
     await page.keyboard.press("Escape");
