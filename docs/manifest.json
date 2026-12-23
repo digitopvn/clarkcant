@@ -30,23 +30,23 @@
     },
     {
       "path": "browser-computer-use.md",
-      "bytes": 56409,
-      "sha256": "018ce13f1b3849a927651824946cb5388340e2834d9fdfb8a76fef9407aea10c"
+      "bytes": 56723,
+      "sha256": "8308aaca241e4f32cf27a9727c653d55d387c2e0b5f0d429aceede7a00339f6f"
     },
     {
       "path": "browser-computer-use.vi.md",
-      "bytes": 71332,
-      "sha256": "6281bd7f27a836f93deaccfb240d8419cb07ee5d8ddf4e91d1baedd95688dac7"
+      "bytes": 71780,
+      "sha256": "842ae701d1d9016784a8ec0a03576a032fdb092cf39008810cc4746b165352e8"
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 48539,
-      "sha256": "2b4230a145499c59bf2c184d34c5e587ff45ff2ae6174254af7638322e4a44bf"
+      "bytes": 48779,
+      "sha256": "42d8bfed916854623bf8e38830ff516fb35be665b87ddf6cb44c8398f0f61b50"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 58404,
-      "sha256": "9d8e80e147721021517bf8e93010e52059d629233f6d2cd10a2ebb9936bc3738"
+      "bytes": 58691,
+      "sha256": "369e9c25f62a994f3b150eb73237b88a7ad72dfed243f7e1ac5e84f4b6f98f00"
     },
     {
       "path": "examples/README.md",
