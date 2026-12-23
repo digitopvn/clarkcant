@@ -242,6 +242,32 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     vietnamese: ["lưu cái này thành công cụ", "lưu widget này thành công cụ"],
     english: "save this as a tool",
   },
+  // These name the tray, so they are commands on any page. Shorter ones depend on what is in it (`tray-intents.spec.ts`).
+  {
+    kind: "tray.attach",
+    vietnamese: ["đính kèm hết trong khay", "đính kèm ảnh đầu tiên trong khay"],
+    english: "attach everything in the tray",
+  },
+  {
+    kind: "tray.remove",
+    vietnamese: ["bỏ ảnh thứ hai khỏi khay", "Xoá mục 3 ra khỏi khay nhé."],
+    english: "take the second picture out of the tray",
+  },
+  {
+    kind: "tray.clear",
+    vietnamese: ["dọn khay", "xoá hết khỏi khay", "Làm trống khay giúp tôi"],
+    english: "clear the tray",
+  },
+  {
+    kind: "tray.pin",
+    vietnamese: ["ghim ảnh cuối trong khay", "ghim tất cả trong khay"],
+    english: "pin the first item in the tray",
+  },
+  {
+    kind: "tray.unpin",
+    vietnamese: ["bỏ ghim ảnh thứ hai trong khay", "bỏ ghim hết trong khay"],
+    english: "unpin everything in the tray",
+  },
 ];
 
 describe("every documented way of asking maps to one intent", () => {

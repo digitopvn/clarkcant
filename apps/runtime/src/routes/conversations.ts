@@ -36,6 +36,7 @@ import {
   parseTimelinePageQuery,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
+  trayItemsSchema,
 } from "@clarkcant/contracts";
 import {
   activeGenerations,
@@ -1148,6 +1149,8 @@ export function typedAppIntent(
   conversationId: string,
   text: string,
   at: () => string,
+  /** How many things the page's context tray holds, as it said with the message. */
+  trayItems?: number,
 ): AppIntentResolution {
   const intentDeps: AppIntentDeps = {
     db: services.runtime.db,
@@ -1162,7 +1165,7 @@ export function typedAppIntent(
   const principalId = services.runtime.identity.ownerPrincipalId;
   return decideAppIntent(
     intentDeps,
-    { principalId, request: { text, source: "chat" }, conversationId: conversationId as never },
+    { principalId, request: { text, source: "chat", ...(trayItems === undefined ? {} : { trayItems }) }, conversationId: conversationId as never },
     (intent: AppIntent) => mintConfirmation(intentDeps, { principalId, intent, source: "chat" }),
   );
 }
@@ -1225,7 +1228,7 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; trayItems: unknown; references: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
@@ -1240,6 +1243,7 @@ async function readSentMessage(
     }
 > {
   const { conversationId, text, at } = input;
+  const trayItems = trayItemsSchema.safeParse(input.trayItems).data;
   const attachments = resolveAttachmentRefs({
     db: services.runtime.db,
     principalId: services.runtime.identity.ownerPrincipalId,
@@ -1256,7 +1260,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, trayItems });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -1270,7 +1274,7 @@ async function readSentMessage(
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
-  const asked = typedAppIntent(services, conversationId, text, at);
+  const asked = typedAppIntent(services, conversationId, text, at, trayItems);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
     const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
@@ -1425,6 +1429,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      trayItems: parsed.value.trayItems,
       references: parsed.value.references,
       origin: composerSurface(request).origin,
       at,
@@ -1633,6 +1638,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      trayItems: parsed.value.trayItems,
       references: parsed.value.references,
       origin: composerSurface(request).origin,
       at,

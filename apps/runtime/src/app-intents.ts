@@ -283,6 +283,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
+    ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -323,7 +324,7 @@ export function decideAppIntent(
   // written: one reading, one decision, one audit record. Any other command is a message, not an app intent.
   const slash = input.intent === undefined && input.request.text !== undefined ? parseSlashCommand(input.request.text) : undefined;
   const savedToolTargets = () => savedToolTargetsOf(deps.db, input.principalId);
-  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets });
+  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets, trayItems: input.request.trayItems });
   if (slash !== undefined && slashIntent === undefined) return { kind: "none" };
   if (slashIntent?.kind === "refused") return { kind: "refused", say: slashIntent.say };
   const named = slashIntent?.intent ?? input.intent;
@@ -342,6 +343,7 @@ export function decideAppIntent(
     // Turned off, nothing on it is anyone's answer: "quay lại ảnh hồi nãy" is then said to Clark, like any sentence.
     ...(canvasOn ? { canvasRecall: canvasRecall(canvas) } : {}),
     savedToolTargets,
+    trayItems: input.request.trayItems,
     locale,
   });
 
@@ -352,6 +354,11 @@ export function decideAppIntent(
   if (!canvasOn && isCanvasIntent(resolution.intent.kind)) {
     // "Quay lại mục trước" is only about the canvas while there is one. A sentence that names it gets the reason.
     return text !== undefined && !/canvas/i.test(text) ? { kind: "none" } : { kind: "refused", say: canvasOffRefusal(locale) };
+  }
+
+  if (resolution.intent.kind.startsWith("tray.") && (input.request.source === "agent" || input.request.source === "voice-agent")) {
+    // What is in the tray is what a model gets to see, so only the person changes it.
+    return { kind: "refused", say: locale === "vi" ? "Chỉ người dùng đổi được những gì trong khay." : "Only the person can change what is in the tray." };
   }
 
   let themed = checkedTheme(resolution, themes, locale);

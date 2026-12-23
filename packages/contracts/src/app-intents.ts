@@ -25,6 +25,7 @@
 
 import { z } from "zod";
 
+import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
 import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
@@ -85,20 +86,27 @@ export const APP_INTENT_KINDS = [
   "canvas.back",
   "tools.open",
   "tools.save",
+  ...TRAY_INTENT_KINDS,
 ] as const;
 
 export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation or resolving an unobserved effect.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, or changing what is in
+ * their context tray. Attaching is what lets a model see a thing, so a model never decides it.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
  */
-export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete"];
+export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
+  "effect.confirmed",
+  "effect.failed",
+  "conversation.delete",
+  ...TRAY_INTENT_KINDS,
+];
 
 export function isPersonOnlyAppIntent(kind: AppIntentKind): boolean {
   return PERSON_ONLY_APP_INTENT_KINDS.includes(kind);
@@ -257,6 +265,24 @@ export const appIntentSchema = z
     savedToolChoice: savedToolChoiceSchema.optional(),
     /** Carried only by `tools.save`: the mini-app a press was made under. Without it, the newest one is meant. */
     savedToolSource: z.string().min(1).max(128).optional(),
+    /**
+     * Carried only by a `tray.` kind: which thing in the tray, by its place there. Required to take one out; left out,
+     * attaching and pinning are about everything they can be about.
+     */
+    trayPosition: trayPositionSchema.optional(),
+    trayThing: trayThingSchema.optional(),
+  })
+  .refine((intent) => (intent.kind.startsWith("tray.") && intent.kind !== "tray.clear") || intent.trayPosition === undefined, {
+    message: "only a tray command about one thing may say which one",
+    path: ["trayPosition"],
+  })
+  .refine((intent) => intent.kind !== "tray.remove" || intent.trayPosition !== undefined, {
+    message: "tray.remove must say which thing to take out",
+    path: ["trayPosition"],
+  })
+  .refine((intent) => intent.trayPosition !== undefined || intent.trayThing === undefined, {
+    message: "what a thing in the tray is called goes with its place",
+    path: ["trayThing"],
   })
   .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined && intent.savedToolChoice === undefined), {
     message: "only tools.open may name a saved tool",
@@ -630,6 +656,18 @@ function describeAppIntentVi(intent: AppIntent): string {
     }
     case "tools.save":
       return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+    case "tray.attach":
+      return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
+    case "tray.remove":
+      return `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`;
+    case "tray.clear":
+      return "Tôi dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
+    case "tray.pin":
+      return intent.trayPosition === undefined
+        ? "Tôi ghim những gì đã đính kèm để chúng đi cùng cả các tin nhắn sau nhé."
+        : `Tôi ghim ${trayPlace(intent, "vi")} để đi cùng cả các tin nhắn sau nhé.`;
+    case "tray.unpin":
+      return intent.trayPosition === undefined ? "Tôi bỏ ghim mọi thứ trong khay nhé." : `Tôi bỏ ghim ${trayPlace(intent, "vi")} nhé.`;
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -637,6 +675,15 @@ function describeAppIntentVi(intent: AppIntent): string {
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
     }
   }
+}
+
+/** "ảnh thứ 2", "the last item": a place in the tray, in the words the tray's own numbers are read in. */
+function trayPlace({ trayPosition = 1, trayThing = "item" }: { trayPosition?: TrayPosition | undefined; trayThing?: TrayThing | undefined }, locale: AppIntentLocale): string {
+  if (locale === "vi") {
+    const thing = trayThing === "picture" ? "ảnh" : "mục";
+    return trayPosition === -1 ? `${thing} cuối` : `${thing} thứ ${String(trayPosition)}`;
+  }
+  return trayPosition === -1 ? `the last ${trayThing}` : `${trayThing} ${String(trayPosition)}`;
 }
 
 /** The English translation of `describeAppIntentVi`, kind for kind, same structure. */
@@ -733,6 +780,18 @@ function describeAppIntentEn(intent: AppIntent): string {
     }
     case "tools.save":
       return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
+    case "tray.attach":
+      return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
+    case "tray.remove":
+      return `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`;
+    case "tray.clear":
+      return "Emptying the tray. The original files are untouched.";
+    case "tray.pin":
+      return intent.trayPosition === undefined
+        ? "Pinning what is attached, so it goes with your next messages too."
+        : `Pinning ${trayPlace(intent, "en")}, so it goes with your next messages too.`;
+    case "tray.unpin":
+      return intent.trayPosition === undefined ? "Unpinning everything in the tray." : `Unpinning ${trayPlace(intent, "en")}.`;
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
@@ -842,6 +901,10 @@ export const appIntentRequestSchema = z
     savedToolId: savedToolIdSchema.optional(),
     /** Carried so the press under a mini-app can name it for `tools.save`. */
     savedToolSource: z.string().min(1).max(128).optional(),
+    /** Carried with a sentence: how many things the page's tray holds, so short words about it are read as about it. */
+    trayItems: trayItemsSchema.optional(),
+    /** Carried so a press in the tray can say which thing it is about. */
+    trayPosition: trayPositionSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })

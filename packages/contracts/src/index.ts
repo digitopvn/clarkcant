@@ -70,6 +70,7 @@ export * from "./voice.ts";
 export * from "./photo-edit-intent.ts";
 export * from "./image-edits.ts";
 export * from "./attachments.ts";
+export * from "./context-tray.ts";
 export * from "./artifacts.ts";
 export * from "./jobs.ts";
 export * from "./resource-profiles.ts";
