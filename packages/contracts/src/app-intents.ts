@@ -28,6 +28,7 @@ import { z } from "zod";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
 import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
+import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
 
@@ -73,6 +74,17 @@ export const APP_INTENT_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "canvas.open",
+  "canvas.add",
+  "canvas.focus",
+  "canvas.select",
+  "canvas.overview",
+  "canvas.arrange",
+  "canvas.group",
+  "canvas.undo-layout",
+  "canvas.back",
+  "tools.open",
+  "tools.save",
 ] as const;
 
 export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
@@ -133,6 +145,25 @@ export const widgetFamilySchema = z
   .max(40)
   .regex(/^[a-z][a-z0-9-]*$/, { error: "must be a catalog family name" });
 export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
+
+/** Where the canvas opens: beside the chat, or in its place. A window too narrow for two uses the second. */
+export const CANVAS_PLACES = ["beside", "instead"] as const;
+export const canvasPlaceSchema = z.enum(CANVAS_PLACES);
+export type CanvasPlace = z.infer<typeof canvasPlaceSchema>;
+
+/** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
+export const canvasQuerySchema = z.string().trim().min(1).max(200);
+
+/** A saved tool, as `tools.open` names one: its id, and the name a read-back says. */
+export const savedToolIdSchema = z.string().min(1).max(160);
+export const appIntentSavedToolNameSchema = z.string().trim().min(1).max(200);
+
+/** Saved tools that fit the same words. The person picks one; none is opened for them. */
+export const savedToolChoiceSchema = z.strictObject({
+  asked: z.string().trim().min(1).max(200),
+  tools: z.array(z.strictObject({ savedToolId: savedToolIdSchema, name: appIntentSavedToolNameSchema })).min(2).max(50),
+});
+export type SavedToolChoice = z.infer<typeof savedToolChoiceSchema>;
 
 /** A theme's display name as a read-back carries it: the same bound a theme document's `displayName` has. */
 export const appIntentThemeNameSchema = z.string().trim().min(1).max(80);
@@ -197,7 +228,58 @@ export const appIntentSchema = z
     themeName: appIntentThemeNameSchema.optional(),
     /** Carried only by `appearance.set-color-scheme`: System, Light or Dark. */
     colorScheme: colorSchemeSchema.optional(),
+    /**
+     * The words the person used for what is on the canvas.
+     *
+     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that something on the canvas answers them. When only
+     * one thing can be meant it says which in `canvasItemId`, with its name for the read-back; otherwise the screen
+     * picks, because it alone knows what the person had open before. Without either, the item already selected is meant.
+     *
+     * With `canvas.select`, and required there, any number of items: "tất cả ảnh", or the numbers the screen shows beside
+     * them, "2 đến 5 trừ 3". The screen reads them, because the numbers are its own.
+     */
+    canvasQuery: canvasQuerySchema.optional(),
+    canvasItemId: sceneItemIdSchema.optional(),
+    canvasTitle: z.string().trim().min(1).max(200).optional(),
+    /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
+    canvasPlace: canvasPlaceSchema.optional(),
+    /**
+     * Carried only by `tools.open`, and only optionally: the saved tool to open the list on. The node checks it is one the
+     * person has, and fills in the name beside it, so a read-back never names a tool that is not there. Opening one shows
+     * it; it reads no data and allows nothing.
+     */
+    savedToolId: savedToolIdSchema.optional(),
+    savedToolName: appIntentSavedToolNameSchema.optional(),
+    /**
+     * Carried only by `tools.open`, in place of one tool: the words fit several, so the list opens on those and the
+     * read-back asks which one. Filled in by the node from the tools the person has.
+     */
+    savedToolChoice: savedToolChoiceSchema.optional(),
+    /** Carried only by `tools.save`: the mini-app a press was made under. Without it, the newest one is meant. */
+    savedToolSource: z.string().min(1).max(128).optional(),
   })
+  .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined && intent.savedToolChoice === undefined), {
+    message: "only tools.open may name a saved tool",
+    path: ["savedToolId"],
+  })
+  .refine((intent) => intent.savedToolId === undefined || intent.savedToolChoice === undefined, {
+    message: "tools.open names one saved tool or asks which of several, not both",
+    path: ["savedToolChoice"],
+  })
+  .refine((intent) => intent.kind === "tools.save" || intent.savedToolSource === undefined, {
+    message: "only tools.save may name the mini-app to save",
+    path: ["savedToolSource"],
+  })
+  .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
+    message: "only canvas.open may say where the canvas opens",
+    path: ["canvasPlace"],
+  })
+  .refine(
+    (intent) =>
+      intent.kind === "canvas.focus" ||
+      (intent.canvasItemId === undefined && intent.canvasTitle === undefined && (intent.canvasQuery !== undefined) === (intent.kind === "canvas.select")),
+    { message: "canvas.focus may name something on the canvas, canvas.select has to, and nothing else can", path: ["canvasQuery"] },
+  )
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
     path: ["conversationId"],
@@ -438,6 +520,13 @@ const COLOR_SCHEME_READ_BACK_EN: Record<ColorScheme, string> = {
   system: "Letting the system decide between light and dark.",
 };
 
+/** Up to three names, because the sentence is also read aloud, and how many more there are. The list on screen has them all. */
+function namedTools(tools: SavedToolChoice["tools"], and: string, more: string): string {
+  const names = tools.slice(0, 3).map(({ name }) => `“${name}”`);
+  if (tools.length > 3) names.push(`${String(tools.length - 3)} ${more}`);
+  return `${names.slice(0, -1).join(", ")} ${and} ${String(names.at(-1))}`;
+}
+
 /**
  * The sentence read back before the application acts, in Vietnamese.
  *
@@ -513,6 +602,34 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
     case "appearance.open-theme-gallery":
       return "Tôi mở danh sách chủ đề giao diện nhé.";
+    case "canvas.open":
+      if (intent.canvasPlace === "beside") return "Tôi mở canvas cạnh cuộc trò chuyện nhé.";
+      return intent.canvasPlace === "instead" ? "Tôi mở canvas toàn cửa sổ nhé." : "Tôi mở canvas nhé.";
+    case "canvas.add":
+      return "Tôi đưa kết quả này lên canvas nhé.";
+    case "canvas.focus":
+      return intent.canvasTitle === undefined ? "Tôi đưa bạn tới mục đó trên canvas nhé." : `Tôi đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
+    case "canvas.select":
+      return `Tôi chọn ${intent.canvasQuery ?? "các mục đó"} trên canvas nhé.`;
+    case "canvas.overview":
+      return "Tôi thu canvas lại để bạn thấy toàn bộ nhé.";
+    case "canvas.arrange":
+      return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
+    case "canvas.group":
+      return "Tôi gom các mục đang chọn thành một nhóm nhé.";
+    case "canvas.undo-layout":
+      return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
+    case "canvas.back":
+      return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
+    case "tools.open": {
+      if (intent.savedToolChoice !== undefined) {
+        const { asked, tools } = intent.savedToolChoice;
+        return `Có ${String(tools.length)} công cụ đã lưu hợp với “${asked}”: ${namedTools(tools, "và", "công cụ khác")}. Bạn muốn mở cái nào?`;
+      }
+      return intent.savedToolName === undefined ? "Tôi mở các công cụ bạn đã lưu nhé." : `Tôi mở công cụ đã lưu “${intent.savedToolName}” nhé.`;
+    }
+    case "tools.save":
+      return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -588,6 +705,34 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Resetting the appearance: Clark Default, with light or dark following the system.";
     case "appearance.open-theme-gallery":
       return "Opening the list of themes.";
+    case "canvas.open":
+      if (intent.canvasPlace === "beside") return "Opening the canvas beside the chat.";
+      return intent.canvasPlace === "instead" ? "Opening the canvas in the whole window." : "Opening the canvas.";
+    case "canvas.add":
+      return "Putting this result on the canvas.";
+    case "canvas.focus":
+      return intent.canvasTitle === undefined ? "Going to that item on the canvas." : `Going to “${intent.canvasTitle}” on the canvas.`;
+    case "canvas.select":
+      return `Selecting ${intent.canvasQuery ?? "those items"} on the canvas.`;
+    case "canvas.overview":
+      return "Zooming the canvas out so you can see everything.";
+    case "canvas.arrange":
+      return "Tidying the canvas. Pinned items stay where they are, and you can undo this.";
+    case "canvas.group":
+      return "Putting the selected items in one group.";
+    case "canvas.undo-layout":
+      return "Undoing the last canvas layout.";
+    case "canvas.back":
+      return "Going back to the item you had open before on the canvas.";
+    case "tools.open": {
+      if (intent.savedToolChoice !== undefined) {
+        const { asked, tools } = intent.savedToolChoice;
+        return `${String(tools.length)} of your saved tools fit “${asked}”: ${namedTools(tools, "and", "more")}. Which one should I open?`;
+      }
+      return intent.savedToolName === undefined ? "Opening your saved tools." : `Opening your saved tool “${intent.savedToolName}”.`;
+    }
+    case "tools.save":
+      return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
@@ -688,6 +833,15 @@ export const appIntentRequestSchema = z
     themeRef: themeRefSchema.optional(),
     /** Carried so a click can name the scheme an `appearance.set-color-scheme` switches to. */
     colorScheme: colorSchemeSchema.optional(),
+    /** Carried so a click can name what a `canvas.focus` goes to, by its id or in words. */
+    canvasQuery: canvasQuerySchema.optional(),
+    canvasItemId: sceneItemIdSchema.optional(),
+    /** Carried so a click can say where a `canvas.open` opens. */
+    canvasPlace: canvasPlaceSchema.optional(),
+    /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
+    savedToolId: savedToolIdSchema.optional(),
+    /** Carried so the press under a mini-app can name it for `tools.save`. */
+    savedToolSource: z.string().min(1).max(128).optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
@@ -737,6 +891,13 @@ export const appIntentEventDocumentSchema = z.strictObject({
   themeRef: themeRefSchema.optional(),
   /** Recorded so the audit can answer which scheme an `appearance.set-color-scheme` chose. */
   colorScheme: colorSchemeSchema.optional(),
+  /** Recorded so the audit can answer which item a `canvas.focus` went to. The words used for it are not kept. */
+  canvasItemId: sceneItemIdSchema.optional(),
+  /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
+  savedToolId: savedToolIdSchema.optional(),
+  savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),
+  /** Recorded so the audit can answer which mini-app a `tools.save` was about. */
+  savedToolSource: z.string().min(1).max(128).optional(),
   source: appIntentSourceSchema,
   confirmed: z.boolean(),
 });

@@ -17,7 +17,7 @@ import { usePlatformReducedMotion } from "../typewriter.ts";
 import { THEME_CHOICES, type ThemeChoice } from "../theme.ts";
 import type { AppearanceState } from "../use-appearance.ts";
 import type { ResolvedColorScheme } from "@clarkcant/contracts";
-import { InlineStatus, RangeField, SegmentedControl, SettingsRow } from "./controls/primitives.tsx";
+import { InlineStatus, RangeField, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { ThemeSettings } from "./ThemeSettings.tsx";
 import { ThemeCustomization } from "./theme-customization.tsx";
@@ -90,6 +90,8 @@ export interface ExperienceSettingsProps {
   onThemeChoice: (choice: ThemeChoice) => void;
   /** Called after a write that changes the orb, so the orb on screen follows the control that changed it. */
   onOrbChange: () => void;
+  /** Called after the canvas is turned on or off. */
+  onCanvasChange?: (() => void) | undefined;
   /** Counts requests to open the list of themes; see `ThemeSettings`. */
   themeGalleryRequest?: number | undefined;
 }
@@ -102,6 +104,7 @@ export function ExperienceSettings({
   resolvedTheme,
   onThemeChoice,
   onOrbChange,
+  onCanvasChange,
   themeGalleryRequest,
 }: ExperienceSettingsProps): ReactElement {
   const t = useT();
@@ -247,6 +250,20 @@ export function ExperienceSettings({
           />
         </SettingsRow>
         <InlineStatus status={prefs.status} forKey="experience.motion" />
+      </section>
+
+      <section className="cc-panel-section" data-canvas-settings="true">
+        <h3>{t("canvas.region")}</h3>
+        <SettingsRow label={t("canvas.settings.label")} description={t("canvas.settings.description")}>
+          <ToggleSwitch
+            name="canvas"
+            label={t("canvas.settings.label")}
+            checked={prefs.flag("experience.canvas", true)}
+            pending={prefs.pending === "experience.canvas"}
+            onChange={(on) => prefs.write("experience.canvas", on, onCanvasChange)}
+          />
+        </SettingsRow>
+        <InlineStatus status={prefs.status} forKey="experience.canvas" />
       </section>
 
       <section className="cc-panel-section" data-orb-settings="true">

@@ -2,6 +2,7 @@ import { CODING_AGENT_POSTURE_PREFERENCE } from "./coding-agents.ts";
 import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
 import { IMAGE_EDIT_ALLOWANCE_PREFERENCE } from "./image-edits.ts";
 import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
+import { MEMORY_LEARNING_PREFERENCE } from "./memory-learning.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
 
@@ -29,9 +30,15 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
  * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
  * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
- * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf.
+ * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf. So is
+ * removing a copy an agent worked in, which can hold the only version of its work.
+ * Settling an edit that met another on a workspace scene is the person's too: it lets go of words somebody wrote, and
+ * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting; the commands
+ * route refuses it any edit that would let one go.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
- * code could hand the node to anyone.
+ * code could hand the node to anyone. Inviting another machine to pair, using its code and writing it down are the
+ * person's like confirming it is, and so is starting a task that may run on another of their machines and take files
+ * with it: a machine surface that wants work done there asks Clark. Seeing where a task runs stays reachable.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -49,11 +56,12 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
   // PUT /preferences/execution.codingAgentPosture and its undo: whether a coding agent keeps to its own working copy.
   // PUT /preferences/images.editProvider and its undo: which company may receive the person's photos and charge for it.
+  // PUT /preferences/memory.learning and its undo: whether what the person says is read in the background and kept.
   if (
     first === "preferences" &&
     (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE ||
       second === DECISION_PROVIDER_PREFERENCE || second === CODING_AGENT_POSTURE_PREFERENCE ||
-      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE)
+      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE || second === MEMORY_LEARNING_PREFERENCE)
   ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
@@ -67,6 +75,14 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // POST /image-edits and every write under it: sending a photo to an image service, repeating a request that may charge
   // twice, deciding what becomes of the result, and the service's key. Reading what became of an edit stays reachable.
   if (first === "image-edits") return verb !== "GET";
+  // Every write under /memory but removing one note, GET /memory/export and the earlier versions of a note or a name:
+  // what Clark takes as the person's own words in every later conversation. An AI client that could write, restore or
+  // import a note would be speaking for them, a whole file of what they said is theirs to take away, and what they
+  // corrected is no longer what they say. Reading the notes and removing one stay reachable.
+  if (first === "memory") {
+    if (verb === "GET") return second === "export" || segments.length > 2;
+    return !(verb === "DELETE" && segments.length === 2);
+  }
   // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and
   // entering or removing its key. Reading the effective provider, its model and where its key comes from stays reachable.
   if (first === "decision-provider") return verb !== "GET";
@@ -74,6 +90,13 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // account the node acts on (the TypeSafe key sends decisions to that account), so an AI client must not plant its own
   // or take the person's away. Whether a key is set stays readable through `GET /readiness`.
   if (first === "credentials") return verb !== "GET";
+  // POST /coding-agents/copies/:id/remove and /open: a copy can hold the only version of what an agent wrote, and throwing
+  // that away is the person's choice. Which copies there are, and what is only in them, stays readable.
+  if (first === "coding-agents") return verb !== "GET";
+  // Every write under /saved-tools, and the file one is exported to: what a tool keeps of the data it was made with, which
+  // new data goes into it and what of this node it may read are the person's to decide, one opening at a time. A machine
+  // surface can list the tools and read one; Clark opens the panel through an app intent and the person does the rest.
+  if (first === "saved-tools") return verb !== "GET" || third === "export";
   // Signing in to and out of AI providers, and following a sign-in: whose account the node's models run on is the
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.
@@ -91,7 +114,11 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       return (
         (first === "app-intents" && second === "confirm") ||
         (first === "packages" && second === "install") ||
-        (first === "widget-dev" && second === "sessions")
+        (first === "widget-dev" && second === "sessions") ||
+        // POST /peers/invites, /peers/join and /peers/record: who this machine may be paired with.
+        (first === "peers" && (second === "invites" || second === "join" || second === "record")) ||
+        // POST /mesh/tasks: work, and the files named with it, on another of the person's machines.
+        (first === "mesh" && second === "tasks")
       );
     case 3:
       if (first === "tasks" && third === "website-preview") return true;
@@ -144,6 +171,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // POST /inbox/notices/:id/actions/update: installing the version an update notice names.
       return first === "inbox" && second === "notices" && fourth === "actions" && fifth === "update";
     case 6:
+      // POST /workspace/scenes/:sceneId/conflicts/:conflictId/resolve: which of two people's words stay on the scene.
+      if (first === "workspace" && second === "scenes" && fourth === "conflicts" && sixth === "resolve") return true;
       // POST /conversations/:id/widgets/:instanceId/artifacts/pick: a file the person chose in host chrome, granted to
       // a widget. The grant is the person's choice; a machine surface cannot make it for them.
       return first === "conversations" && third === "widgets" && fifth === "artifacts" && sixth === "pick";
@@ -156,7 +185,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

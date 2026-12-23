@@ -11,8 +11,12 @@ import type {
   AutonomySettings,
   ChangelogView,
   CommandIsolation,
+  CodingAgentCopiesResponse,
+  CodingAgentCopy,
   CodingAgentsResponse,
+  CompositionDataSpec,
   CompositionGraph,
+  CompositionSourceRows,
   ConnectionStatus,
   DecisionProviderId,
   DecisionProviderSelection,
@@ -27,6 +31,7 @@ import type {
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
+  PartRows,
   ProviderAuthEntryView,
   ProviderSignInView,
   ReadmeReviewBinding,
@@ -47,6 +52,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
   IMAGE_EDIT_ALLOWANCE_PREFERENCE,
@@ -65,6 +71,7 @@ import {
   artifactRefSchema,
   attachmentRefSchema,
   type ArtifactRef,
+  type ApprovalStanding,
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
@@ -130,16 +137,23 @@ import {
   WEB_SESSION_ERRORS,
   environmentVersionFit,
   nodeEnvironmentSchema,
+  pairingInviteAnswerSchema,
+  pairingJoinAnswerSchema,
+  pairingListSchema,
   webSessionListSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
   type NodeEnvironment,
+  type PairedMachine,
+  type PairingList,
   type WebSessionView,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { playVoicePreview } from "./voice-preview.ts";
+import { createMemoryApi, type MemoryApi } from "./memory/memory-api.ts";
+import { createSavedToolsApi, type SavedToolsApi } from "./saved-tools/saved-tools-api.ts";
 import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
@@ -337,6 +351,8 @@ export interface LiveWidgetResponse {
   state: Record<string, unknown>;
   /** The graph's values as the node holds them, with a one-line summary; null when the surface has no graph. */
   semanticState: GraphSemanticState | null;
+  /** The surface's own tables as the node holds them, or why they cannot be read. Absent when it has none. */
+  data?: { document: unknown } | { problem: string };
   ownerSurface: "inline" | "pin" | "detached" | null;
   capturedAt: null;
   tombstone: null;
@@ -354,6 +370,8 @@ export interface SnapshotPresentationResponse {
   /** Present when the message was captured with a bundle; absent for a legacy snapshot. */
   spec?: CompositionResponse["spec"];
   sections: CompositionResponse["sections"];
+  /** The rows of the surface's own tables as they were captured, by table. */
+  tableRows?: CompositionSourceRows;
   tombstone: { reason: string; at: string } | null;
   catalogDigest?: string;
 }
@@ -556,6 +574,8 @@ export interface CompositionResponse {
       definitionRef: { id: string; version: string; digest: string };
       props: Record<string, unknown>;
       dataRefs: string[];
+      /** The rows of the surface's own tables this part shows. */
+      rowsFrom?: PartRows;
       textAlternative: string;
     }[];
     initialState: { period: "week" | "month"; selectedDate?: string; timezone: string };
@@ -565,6 +585,8 @@ export interface CompositionResponse {
     layout?: LayoutNode;
     /** Present when its leaves write and read state; the values themselves live in the instance state under `graph`. */
     graph?: CompositionGraph;
+    /** Present when the surface has tables of its own; the rows as they are now travel beside it. */
+    data?: CompositionDataSpec;
   };
   bundleRef: string | null;
   tombstone: { reason: string; at: string } | null;
@@ -1124,6 +1146,14 @@ export class GatewayClient {
     this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
+  /** What the owner does with what Clark remembers. Reading the notes is `listMemories`. */
+  readonly memory: MemoryApi = createMemoryApi((method, path, body) => this.#call(method, path, body));
+
+  /** The tools the person saved (`saved-tools/`). */
+  readonly savedTools: SavedToolsApi = createSavedToolsApi((method, path, body) =>
+    this.#call(method, path, body, { signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
+
   readonly #appVersion: string | undefined;
   readonly #session: BrowserSession | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
@@ -1447,16 +1477,6 @@ export class GatewayClient {
     }
   }
 
-  /** Remove one, and say whether it went. */
-  async deleteMemory(memoryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    try {
-      await this.#call<unknown>("DELETE", `/memory/${encodeURIComponent(memoryId)}`);
-      return { ok: true };
-    } catch (cause) {
-      return { ok: false, reason: cause instanceof Error ? cause.message : "the node did not answer" };
-    }
-  }
-
   sendMessage(
     conversationId: string,
     text: string,
@@ -1647,9 +1667,9 @@ export class GatewayClient {
    * One page of a conversation by message sequence: the newest, the one before a sequence, or the one after it.
    *
    * What the page stands for comes back as its `window`, so the caller merges it into what it holds
-   * (`mergeTimeline`) rather than replacing that with it.
+   * (`mergeTimeline`) rather than replacing that with it. `instanceIds` come with it whichever message shows them.
    */
-  timelinePage(conversationId: string, page: TimelinePageQuery, limit?: number): Promise<Timeline> {
+  timelinePage(conversationId: string, page: TimelinePageQuery, limit?: number, instanceIds: readonly string[] = []): Promise<Timeline> {
     const query =
       page.kind === "latest"
         ? "window=latest"
@@ -1657,7 +1677,8 @@ export class GatewayClient {
           ? `before=${String(page.beforeSequence)}`
           : `after=${String(page.afterSequence)}`;
     const sized = limit === undefined ? query : `${query}&limit=${String(limit)}`;
-    return this.#call("GET", `/conversations/${conversationId}/timeline?${sized}`);
+    const named = instanceIds.length === 0 ? "" : `&instances=${instanceIds.map(encodeURIComponent).join(",")}`;
+    return this.#call("GET", `/conversations/${conversationId}/timeline?${sized}${named}`);
   }
 
   dataset(datasetId: string): Promise<ResolvedDataset> {
@@ -1918,6 +1939,23 @@ export class GatewayClient {
     return codingAgentsResponseSchema.parse(await this.#call("GET", "/coding-agents", undefined, { cache: "no-store", signal }));
   }
 
+  /** The copies of projects that coding agents worked in and that are still on the node's machine, read there now. */
+  async codingAgentCopies(signal?: AbortSignal): Promise<CodingAgentCopiesResponse> {
+    return codingAgentCopiesResponseSchema.parse(
+      await this.#call("GET", "/coding-agents/copies", undefined, { cache: "no-store", ...(signal === undefined ? {} : { signal }) }),
+    );
+  }
+
+  /** Show one in the file manager of the machine the node runs on. */
+  async openCodingAgentCopy(copyId: string): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/open`, {});
+  }
+
+  /** Remove one, as it was listed. `discard`: the person was told what is only there and chose to lose it. */
+  async removeCodingAgentCopy({ copyId, digest }: Pick<CodingAgentCopy, "copyId" | "digest">, discard: boolean): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/remove`, { digest, discard });
+  }
+
   /** The person's choice of decision provider, or `null` to follow the node's environment. Applies from the next decision. */
   async chooseDecisionProvider(selection: DecisionProviderSelection | null): Promise<{ decisionProvider: DecisionProviderView }> {
     return this.#call("PUT", "/decision-provider", { selection });
@@ -2067,7 +2105,7 @@ export class GatewayClient {
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",
@@ -2372,12 +2410,13 @@ export class GatewayClient {
    * command: an approval is bound to the exact operation it named, and a digest that no longer matches is refused
    * rather than acted on. `redispatched` says whether the grant actually turned into a run just now — a task that
    * no longer exists is left `false` rather than the call failing, since the decision itself still succeeded.
+   * `waitsItsTurn` says it starts by itself once the task that uses the same executor has ended.
    */
   decideTaskApproval(
     taskId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
-  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; timeline: Timeline }> {
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
+  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; waitsItsTurn?: true; timeline: Timeline }> {
     return this.#call(
       "POST",
       `/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(approvalId)}/decide`,
@@ -2761,6 +2800,32 @@ export class GatewayClient {
     const answer = await this.#call<{ version?: unknown }>("GET", "/environment");
     if (typeof answer.version === "number" && environmentVersionFit(answer.version) !== "ok") return { kind: "node-newer" };
     return { kind: "known", environment: nodeEnvironmentSchema.parse(answer) };
+  }
+
+  /** The computers this one is paired with or was introduced to, and this one as they see it. */
+  async pairedMachines(): Promise<PairingList | undefined> {
+    const answer = pairingListSchema.safeParse(await this.#call("GET", "/peers"));
+    // A Clark from before this answers with less, and cannot be paired from here.
+    return answer.success ? answer.data : undefined;
+  }
+
+  /** A single-use code that introduces another computer to this one. `address` when this one cannot tell how it is reached. */
+  async createPairingCode(address: string): Promise<string> {
+    return pairingInviteAnswerSchema.parse(await this.#call("POST", "/peers/invites", address.trim() === "" ? {} : { endpoint: address.trim() })).code;
+  }
+
+  /** Use another computer's code here. Neither trusts the other until a person confirmed it on both. */
+  async joinWithPairingCode(code: string, address: string): Promise<PairedMachine> {
+    return pairingJoinAnswerSchema.parse(await this.#call("POST", "/peers/join", { code, ...(address.trim() === "" ? {} : { endpoint: address.trim() }) })).peer;
+  }
+
+  /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  }
+
+  async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/revoke`, {});
   }
 
   /**
@@ -3154,6 +3219,8 @@ export class GatewayClient {
     noticeAction?: NoticeOperationId;
     /** Only with `inbox.open`: the notice or waiting item a notification pointed at. */
     inboxTarget?: string;
+    /** Only with `tools.save`: the mini-app the press was made under. */
+    savedToolSource?: string;
   }): Promise<AppIntentResolution> {
     const body = {
       ...(input.kind === undefined ? {} : { kind: input.kind }),
@@ -3161,6 +3228,7 @@ export class GatewayClient {
       ...(input.noticeId === undefined ? {} : { noticeId: input.noticeId }),
       ...(input.noticeAction === undefined ? {} : { noticeAction: input.noticeAction }),
       ...(input.inboxTarget === undefined ? {} : { inboxTarget: input.inboxTarget }),
+      ...(input.savedToolSource === undefined ? {} : { savedToolSource: input.savedToolSource }),
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       source: input.source,

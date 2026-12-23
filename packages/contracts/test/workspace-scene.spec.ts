@@ -9,11 +9,12 @@ import {
   resolveSceneConflict,
   revisionMadeBy,
   sceneCommandSchema,
+  sceneCursor,
   sceneSnapshotOf,
   sceneSnapshotSchema,
   sceneStateOf,
   type SceneCommand,
-  type SceneCommandOutcome,
+  type SceneCommandVerdict,
   type SceneEdit,
   type SceneState,
 } from "../src/index.ts";
@@ -22,9 +23,12 @@ const AT = "2026-12-20T09:00:00.000Z" as never;
 const desktop = "client_desktop" as never;
 const tablet = "client_tablet" as never;
 
+/** These rules read only the number in a cursor. Which history it is of, the node has settled before it asks them. */
+const at = (revision: number, stamp = "0") => sceneCursor(revision, stamp.repeat(32));
+
 let counter = 0;
 function command(edit: SceneEdit, baseRevision: number, commandId = `cmd_${(counter += 1)}`): SceneCommand {
-  return sceneCommandSchema.parse({ v: 1, commandId, baseRevision, ...edit });
+  return sceneCommandSchema.parse({ v: 1, commandId, base: at(baseRevision), ...edit });
 }
 
 /** Run edits in order, each against the newest revision unless it names another. */
@@ -38,7 +42,7 @@ function apply(
   state: SceneState,
   edit: SceneEdit,
   options: { base?: number; clientId?: never; commandId?: string } = {},
-): { state: SceneState; outcome: SceneCommandOutcome } {
+): { state: SceneState; outcome: SceneCommandVerdict } {
   return applySceneCommand(state, command(edit, options.base ?? state.revision, options.commandId), {
     clientId: options.clientId ?? desktop,
     at: AT,
@@ -155,11 +159,18 @@ describe("edits made without seeing each other", () => {
     expect(held.outcome).toMatchObject({ status: "conflict", conflictIds: ["sconf_x", "sconf_x-2"] });
   });
 
-  it("refuses an edit made against a revision the scene never had", () => {
-    const state = scene(add("a"));
-    const ahead = apply(state, rename("a", "x"), { base: state.revision + 5 });
-    expect(ahead.outcome).toMatchObject({ status: "rejected", code: "REVISION_AHEAD" });
-    expect(ahead.state).toBe(state);
+  it("takes an edit made on a scene this one never was as made knowing nothing: it asks where it differs", () => {
+    const state = scene(add("a", { title: "Here" }));
+    const ahead = apply(state, rename("a", "There"), { base: state.revision + 5, commandId: "cmd_ahead" });
+    expect(ahead.outcome).toMatchObject({ status: "conflict", conflictIds: ["sconf_ahead"] });
+    expect(ahead.state.items.get("sitem_a")?.title).toBe("Here");
+    expect(ahead.state.conflicts.get("sconf_ahead")).toMatchObject({ drafts: [{ value: "There", baseRevision: 0 }] });
+    expect(apply(state, rename("a", "Here"), { base: state.revision + 5 }).outcome).toMatchObject({ status: "applied", changed: false });
+
+    // A number the scene does have is no better when the node says it is of another history.
+    const later = command(rename("a", "There"), state.revision);
+    expect(applySceneCommand(state, later, { clientId: tablet, at: AT }).outcome).toMatchObject({ status: "applied" });
+    expect(applySceneCommand(state, later, { clientId: tablet, at: AT, base: 0 }).outcome).toMatchObject({ status: "conflict" });
   });
 });
 
@@ -389,7 +400,7 @@ describe("bounds", () => {
   });
 
   it("refuses control characters and line breaks where they do not belong", () => {
-    const parse = (edit: unknown) => sceneCommandSchema.safeParse({ v: 1, commandId: "cmd_x", baseRevision: 0, ...(edit as object) }).success;
+    const parse = (edit: unknown) => sceneCommandSchema.safeParse({ v: 1, commandId: "cmd_x", base: at(0), ...(edit as object) }).success;
     expect(parse({ type: "item.rename", itemId: "sitem_a", title: "two\nlines" })).toBe(false);
     expect(parse({ type: "note.edit", itemId: "sitem_a", note: "two\nlines" })).toBe(true);
     expect(parse({ type: "note.edit", itemId: "sitem_a", note: "bell\u0007" })).toBe(false);
@@ -403,16 +414,18 @@ describe("reading a scene", () => {
     const ahead = apply(start, rename("a", "y")).state;
     const held = apply(ahead, rename("a", "z"), { base: start.revision, clientId: tablet }).state;
     const laid = apply(held, { type: "layout.apply", placements: [{ itemId: id("b"), position: { x: 3, y: 3 } }] }).state;
-    const snapshot = sceneSnapshotOf(laid, { sceneId: "scene_1" as never, workspaceId: "ws_1" as never });
+    const snapshot = sceneSnapshotOf(laid, { sceneId: "scene_1" as never, workspaceId: "ws_1" as never, cursor: at(laid.revision) });
     const read = sceneSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
     expect(sceneSnapshotOf(sceneStateOf(read), snapshot)).toEqual(snapshot);
   });
 
-  it("ignores a delta it already has and refuses one that leaves a gap", () => {
-    const state = scene(add("a"));
+  it("takes a delta from exactly where it is, ignores one it already has, and refuses any other", () => {
+    const state = { ...scene(add("a")), cursor: at(1) };
     const delta = { v: 1, sceneId: "scene_1", retainedFrom: 0, items: [], removedItemIds: ["sitem_a"], groups: [], removedGroupIds: [], conflicts: [], closedConflictIds: [] };
-    expect(applySceneDelta(state, { ...delta, from: 0, revision: 1 } as never)).toBe(state);
-    expect(applySceneDelta(state, { ...delta, from: 2, revision: 3 } as never)).toBeUndefined();
-    expect(applySceneDelta(state, { ...delta, from: 1, revision: 2 } as never)?.items.size).toBe(0);
+    expect(applySceneDelta(state, { ...delta, from: at(0), revision: 1, cursor: at(1) } as never)).toBe(state);
+    expect(applySceneDelta(state, { ...delta, from: at(2), revision: 3, cursor: at(3) } as never)).toBeUndefined();
+    // The same number in another history.
+    expect(applySceneDelta(state, { ...delta, from: at(1, "e"), revision: 2, cursor: at(2, "e") } as never)).toBeUndefined();
+    expect(applySceneDelta(state, { ...delta, from: at(1), revision: 2, cursor: at(2) } as never)).toMatchObject({ revision: 2, cursor: at(2), items: new Map() });
   });
 });

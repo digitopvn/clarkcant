@@ -12,6 +12,7 @@ import {
   type WindowModeAnswer,
 } from "./desktop-compact.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -22,7 +23,7 @@ import {
   type OrbProfileName,
   type SettingsTab,
 } from "@clarkcant/contracts";
-import { CLOSED_LIBRARY, applyLibraryAction, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
+import { CLOSED_LIBRARY, applyLibraryAction, type SavedToolsView, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { nodeViewRefusalText } from "./node-view-refusal.ts";
 
@@ -92,9 +93,9 @@ export interface AppIntentSurfacesState {
   runIntent: (decision: AppIntentDecision) => void;
   /**
    * Ask the node what a click means, then do it; the logo goes home at once and tells the node at the same time
-   * (`clickAppIntent`). `inboxTarget` goes only with `inbox.open`.
+   * (`clickAppIntent`). `inboxTarget` goes only with `inbox.open`, `savedToolSource` only with `tools.save`.
    */
-  clickIntent: (kind: AppIntentKind, extra?: { inboxTarget?: string }) => void;
+  clickIntent: (kind: AppIntentKind, extra?: { inboxTarget?: string; savedToolSource?: string }) => void;
   /** A command a typed message resolved to, to be carried out once the send that produced it settles. */
   pendingIntent: AppIntentDecision | undefined;
   setPendingIntent: (decision: AppIntentDecision | undefined) => void;
@@ -175,6 +176,10 @@ export interface AppIntentSurfacesDeps {
   setTheme?: (themeRef: string, themeName: string | undefined) => Promise<string>;
   setColorScheme?: (scheme: ColorScheme) => void;
   resetAppearance?: () => Promise<void>;
+  /** The canvas's own actions (`useCanvasSurface`), and how it is left. Absent where there is no canvas to open. */
+  canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
+  /** The newest composed widget in the conversation, which "save this as a tool" is about. */
+  latestComposed?: () => string | undefined;
 }
 
 /**
@@ -209,6 +214,8 @@ export function useAppIntentSurfaces({
   setTheme,
   setColorScheme,
   resetAppearance,
+  canvas,
+  latestComposed,
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
@@ -318,6 +325,14 @@ export function useAppIntentSurfaces({
     setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }));
   }, [cancelPendingSettings]);
 
+  const openSavedTools = useCallback((tools: SavedToolsView): void => {
+    cancelPendingSettings();
+    setInboxOpen(false);
+    // Said while Settings is open, it leaves that dialog rather than opening a second one over it.
+    setUiCheckOpen(false);
+    setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode: "browse", tools }));
+  }, [cancelPendingSettings]);
+
   /**
    * Everything an intent can reach.
    *
@@ -388,6 +403,7 @@ export function useAppIntentSurfaces({
       },
       goHome: () => {
         cancelPendingSettings();
+        canvas?.close();
         restartSession();
       },
       openFilePicker: () => attachmentInput.current?.click(),
@@ -401,6 +417,7 @@ export function useAppIntentSurfaces({
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
+        canvas?.close();
       },
       // Awaited, so "switched" is reported only once the pool has switched; a refusal becomes the run's reason.
       cycleModel: async () => {
@@ -418,6 +435,14 @@ export function useAppIntentSurfaces({
         }
       },
       openWidgetLibrary,
+      openSavedTools: (target) => openSavedTools(target !== undefined && "toolId" in target ? { view: "tool", toolId: target.toolId } : { view: "list", ...target }),
+      ...(latestComposed === undefined ? {} : {
+        saveAsTool: (named?: string) => {
+          const instanceId = named ?? latestComposed();
+          if (instanceId === undefined) throw new Error(t("savedTools.intent.nothingToSave"));
+          openSavedTools({ view: "save", instanceId });
+        },
+      }),
       ...(openVoice === undefined ? {} : { openVoice }),
       ...(stopTurn === undefined ? {} : { stopTurn }),
       ...(askAboutLatestNotice === undefined ? {} : { askAboutLatestNotice }),
@@ -427,6 +452,20 @@ export function useAppIntentSurfaces({
       ...(setTheme === undefined ? {} : { setTheme }),
       ...(setColorScheme === undefined ? {} : { setColorScheme }),
       ...(resetAppearance === undefined ? {} : { resetAppearance }),
+      // The canvas lies under every panel, so whatever was asked of it is only seen once they are out of the way.
+      ...(canvas === undefined
+        ? {}
+        : {
+            canvas: async (intent: CanvasIntent) => {
+              // The Orb and the voice bar have no room for it, so the window grows first or the canvas is not opened.
+              if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
+              cancelPendingSettings();
+              setUiCheckOpen(false);
+              setWidgetLibrary(CLOSED_LIBRARY);
+              setInboxOpen(false);
+              return canvas.run(intent);
+            },
+          }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
       openThemeGallery: async () => {
         await openSettings("experience");
@@ -461,7 +500,10 @@ export function useAppIntentSurfaces({
     };
   }, [
     cancelPendingSettings,
+    currentMode,
     openWidgetLibrary,
+    openSavedTools,
+    latestComposed,
     openSettings,
     requestMode,
     attachmentInput,
@@ -478,6 +520,7 @@ export function useAppIntentSurfaces({
     setTheme,
     setColorScheme,
     resetAppearance,
+    canvas,
     t,
   ]);
 
@@ -589,7 +632,7 @@ export function useAppIntentSurfaces({
   }, [conversationId]);
 
   const clickIntent = useCallback(
-    (kind: AppIntentKind, extra?: { inboxTarget?: string }): void => {
+    (kind: AppIntentKind, extra?: { inboxTarget?: string; savedToolSource?: string }): void => {
       if (client === undefined) return;
       // The conversation the click was made in, read now: the logo leaves it before the node has answered.
       const request = {
@@ -597,6 +640,7 @@ export function useAppIntentSurfaces({
         source: "click" as const,
         ...(conversationId === undefined ? {} : { conversationId }),
         ...(extra?.inboxTarget === undefined ? {} : { inboxTarget: extra.inboxTarget }),
+        ...(extra?.savedToolSource === undefined ? {} : { savedToolSource: extra.savedToolSource }),
       };
       // Only the logo is carried out before the node answers. Leaving the start screen for itself leaves nothing behind,
       // so there is nothing to say when the node could not be told.

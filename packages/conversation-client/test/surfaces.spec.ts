@@ -2,17 +2,12 @@ import { type ReactElement } from "react";
 
 import { describe, expect, it } from "vitest";
 
-import { DevicePairingPanel } from "../src/DevicePairingPanel.tsx";
 import { MenuBarPopover } from "../src/DesktopSurfaces.tsx";
 import { VoiceUnavailable } from "../src/voice-unavailable.tsx";
-import { MESSAGES_VI } from "../src/i18n/messages.ts";
-import type { MessageKey } from "../src/i18n/messages.ts";
 import { findAll, textOf } from "./block-helpers.ts";
 
-const t = (key: MessageKey): string => MESSAGES_VI[key];
-
 /**
- * The two gated surfaces and the menu bar popover.
+ * The gated voice surface and the menu bar popover.
  *
  * These are called as plain functions, because they hold no state — the renderers that do hold
  * state (`Modal`, `DesktopNotification`) cannot be called this way at all: a hook outside a React
@@ -38,38 +33,6 @@ describe("a surface behind an external gate", () => {
     // No microphone button: it would be a control that cannot work.
     expect(findAll(element, "data-voice-blocked")).toHaveLength(1);
     expect((element as ReactElement<Record<string, unknown>>).props["data-state"]).toBe("blocked");
-  });
-
-  it("says why pairing is not possible instead of showing a code nobody can accept", () => {
-    const element = DevicePairingPanel({
-      nodeId: "node_a",
-      nodeLabel: "dev",
-      unblockedBy: "chạy node thứ hai rồi ghép",
-      t,
-    });
-    const text = textOf(element);
-    expect(text).toContain("hai máy chạy node độc lập");
-    expect(text).toContain("chạy node thứ hai rồi ghép");
-    expect((element as ReactElement<Record<string, unknown>>).props["data-paired-count"]).toBe(0);
-    // The machine's id is kept for a bug report, folded under the technical details rather than read beside its name.
-    const references = findAll(element, "data-pairing-references");
-    expect(references).toHaveLength(1);
-    expect(textOf(references[0]!)).toContain("node_a");
-  });
-
-  it("lists already-paired nodes when there are any, instead of claiming it cannot pair", () => {
-    const element = DevicePairingPanel({
-      nodeId: "node_a",
-      nodeLabel: "dev",
-      unblockedBy: "—",
-      pairedNodes: [{ nodeId: "node_b", label: "laptop", lastSeenAt: "2026-09-16T10:00:00.000Z" }],
-      t,
-    });
-    expect((element as ReactElement<Record<string, unknown>>).props["data-paired-count"]).toBe(1);
-    expect(findAll(element, "data-paired-node")[0]!.props["data-paired-node"]).toBe("node_b");
-    expect(findAll(element, "data-pairing-blocked")).toHaveLength(0);
-    // When it was last seen reads as a time, not as the stored instant.
-    expect(textOf(element)).not.toContain("2026-09-16T10:00:00.000Z");
   });
 });
 

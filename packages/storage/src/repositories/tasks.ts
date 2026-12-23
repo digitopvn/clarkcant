@@ -131,6 +131,18 @@ export function countDelegatedTasks(db: Database, delegationId: string): number 
   return Number(row?.count ?? 0);
 }
 
+/** The tasks a peer handed over here that run or still would, oldest first. */
+export function listOpenTasksFrom(db: Database, peerNodeId: string): TaskRecord[] {
+  return allRows<{ task_id: string }>(
+    db,
+    `SELECT task_id FROM tasks
+      WHERE json_extract(origin, '$.kind') = 'delegated' AND json_extract(origin, '$.peerNodeId') = ?
+        AND state NOT IN ('succeeded','failed','cancelled','uncertain','reconciling')
+      ORDER BY created_at, rowid`,
+    peerNodeId,
+  ).map((row) => getTask(db, row.task_id)).filter((task): task is TaskRecord => task !== undefined);
+}
+
 export function listActiveTasks(db: Database, conversationId: string): TaskRecord[] {
   const rows = allRows<{ task_id: string }>(
     db,

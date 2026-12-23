@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { Instant, MessageBlock, MessageRecord } from "@clarkcant/contracts";
+import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@clarkcant/contracts";
 
 import { getTask, messageById } from "@clarkcant/storage";
 
@@ -9,6 +9,7 @@ import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
+import { aboutTask } from "./machine-names.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -22,6 +23,12 @@ import { taskSettledText } from "./task-settled-text.ts";
  * what came back with the peer's answer.
  */
 type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { blocks?: readonly MessageBlock[] };
+
+/** Why a task another machine handed over did not start here, as that machine can say it in its own owner's words. */
+function notRunCode(reason: TaskSettledReport["reason"]): { code?: RouteRejectionCode } {
+  if (reason?.code === "capability-busy" || reason?.code === "queue-full") return { code: "AT_CAPACITY" };
+  return reason?.code === "no-model" || reason?.code === "shutting-down" ? { code: "CAPABILITY_NOT_READY" } : {};
+}
 
 /** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */
 export function hasDraftLocation(message: MessageRecord | undefined, location: { taskId: string; path: string; branch: string }) {
@@ -79,7 +86,7 @@ export function taskDispatchReports(
       // Read once, so the line in the conversation and the notice are in the same language, all the way through: the
       // host's own words are worded from their reason, never passed through under a title in another language.
       const language = ownerLocale(services.runtime);
-      const text = hostText(language).tasks.settled(outcome, taskId, taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      const text = hostText(language).tasks.settled(outcome, aboutTask(services.runtime, taskId), taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
@@ -121,7 +128,7 @@ export function taskDispatchReports(
       const { runtime, conductor } = services;
       // The files its worker wrote go back with the answer, read now, before the task's worktree is taken away.
       const files = outputs === undefined || outputs.length === 0 ? {} : { files: { dataDir: runtime.dataDir, outputs } };
-      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message, ...(ran === undefined ? {} : { ran }), ...files })) {
+      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message, ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
         services.peerDelivery?.kick();
       }
     },
@@ -134,7 +141,7 @@ export function taskDispatchReports(
       const at = new Date().toISOString() as Instant;
       appendHostReply(services, {
         conversationId,
-        text: ownerHostText(services.runtime).tasks.waitingApproval(taskId, message),
+        text: ownerHostText(services.runtime).tasks.waitingApproval(aboutTask(services.runtime, taskId), message),
         at,
       });
       // A task a peer handed over: its owner hears it waits here, and that only this node's owner decides.

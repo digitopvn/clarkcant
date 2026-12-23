@@ -13,6 +13,8 @@ import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteCo
 import { releaseConversationAttachments } from "../attachments.ts";
 import { releaseConversationArtifacts } from "../artifact-broker.ts";
 import { sweepConversationFileCleanup } from "../conversation-file-cleanup.ts";
+import { copiesOfConversation } from "../coding-agents/kept-copies.ts";
+import { agentTexts } from "../coding-agents/texts.ts";
 import { conversationActionRunning } from "./action-runs.ts";
 
 export interface ConversationDeletionDeps {
@@ -21,6 +23,8 @@ export interface ConversationDeletionDeps {
   principalId: string;
   now: () => Instant;
   runningConversations?: () => readonly string[];
+  /** Where the node keeps its data, for saying which copies of a project outlive the conversation. */
+  dataDir?: string;
 }
 
 export function deletionRefusal(locale: AppIntentLocale, reason: "missing" | "busy" | "denied" | "permit" | "failed"): string {
@@ -32,6 +36,12 @@ export function deletionRefusal(locale: AppIntentLocale, reason: "missing" | "bu
     failed: ["Không xoá được hội thoại. Transaction đã giữ nguyên dữ liệu và tệp; hãy thử lại.", "The conversation could not be deleted. The transaction preserved its data and files; try again."],
   } as const;
   return messages[reason][locale === "vi" ? 0 : 1];
+}
+
+/** What a deletion does, and what it leaves on this machine that nothing in the conversation will name any more. */
+export function describeConversationDeletion({db, dataDir}: Pick<ConversationDeletionDeps, "db" | "dataDir">, intent: AppIntent, locale: AppIntentLocale): string {
+  const copies = dataDir === undefined || intent.conversationId === undefined ? 0 : copiesOfConversation(db, dataDir, intent.conversationId);
+  return [describeAppIntent(intent, locale), ...(copies === 0 ? [] : [agentTexts(locale).copiesStay(copies)])].join(" ");
 }
 
 /** Shared by typed/voice intent resolution and REST; current policy is also checked at execution. */
@@ -57,7 +67,7 @@ export function grantConversationDeletion(deps: ConversationDeletionDeps, intent
   const permitId = randomUUID();
   deps.db.prepare("INSERT INTO conversation_delete_permissions(permit_id,principal_id,conversation_id,expires_at) VALUES (?,?,?,?)")
     .run(permitId, deps.principalId, id, new Date(Date.parse(deps.now()) + 120_000).toISOString());
-  return {kind: "intent", intent: {...intent, deletionPermit: permitId}, requiresConfirmation: false, readBack: describeAppIntent(intent, locale)};
+  return {kind: "intent", intent: {...intent, deletionPermit: permitId}, requiresConfirmation: false, readBack: describeConversationDeletion(deps, intent, locale)};
 }
 
 /** No awaits: activity/policy check, permit spend and all database deletion are one synchronous writer operation. */
@@ -67,10 +77,12 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
   if (current.kind === "refused") return {deleted: false, decision: current};
   const intent: AppIntent = {kind: "conversation.delete", conversationId: id};
   if (current.kind === "ask" && input.deletionPermit === undefined) {
-    return {deleted: false, decision: {kind: "needs-confirmation", intent, confirmationToken: input.mint(intent), readBack: describeAppIntent(intent, locale)}};
+    return {deleted: false, decision: {kind: "needs-confirmation", intent, confirmationToken: input.mint(intent), readBack: describeConversationDeletion(deps, intent, locale)}};
   }
   let attachments = 0;
   let artifacts = 0;
+  // Counted first: the rows that say whose copies they were go with the conversation.
+  const copies = copiesOfConversation(deps.db, deps.dataDir, id);
   try {
     transaction(deps.db, () => {
       if (input.deletionPermit !== undefined && !spendConversationDeletePermit(deps.db, {permitId: input.deletionPermit, principalId: deps.principalId, conversationId: id, now: deps.now()})) throw new Error("DELETE_PERMISSION_INVALID");
@@ -92,9 +104,12 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
   // A file lock must never turn a committed deletion into a claim that all rows were restored.
   try { sweepConversationFileCleanup(deps); } catch { /* Durable rows are retried by the artifact sweep. */ }
   const pendingFiles = Number((deps.db.prepare("SELECT count(*) AS n FROM conversation_file_cleanup WHERE conversation_id = ?").get(id) as {n: number}).n);
-  const kept = locale === "vi"
-    ? "Bộ nhớ đã lưu, tài nguyên dùng chung, nhật ký phiên và lịch sử kiểm toán được giữ lại. Bạn có thể bắt đầu hội thoại mới."
-    : "Saved memory, shared resources, session logs and audit history are kept. You can start a new conversation.";
+  const kept = [
+    ...(copies === 0 ? [] : [agentTexts(locale).copiesStay(copies)]),
+    locale === "vi"
+      ? "Bộ nhớ đã lưu, tài nguyên dùng chung, nhật ký phiên và lịch sử kiểm toán được giữ lại. Bạn có thể bắt đầu hội thoại mới."
+      : "Saved memory, shared resources, session logs and audit history are kept. You can start a new conversation.",
+  ].join(" ");
   const pendingNotice = pendingFiles > 0
     ? locale === "vi"
       ? `${pendingFiles} tệp đang chờ dọn lại khi hết khoá. `

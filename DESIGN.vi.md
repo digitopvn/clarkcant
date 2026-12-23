@@ -212,6 +212,22 @@ thoại không tự làm mới lease của mình. Một lần làm mới bị t�
 Cửa sổ không bao giờ sống lâu hơn hội thoại đã mở nó: đóng phần hiển thị đó (mở hội thoại khác, đóng pin), đóng cửa sổ
 hội thoại hoặc thoát ứng dụng đều đóng cửa sổ detached, và lease của nó được trả lại trên đường đóng.
 
+**Đã ship: canvas.** Canvas nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ đủ chỗ cho cả hai, và không phải một
+nơi riêng: ô nhập, nút Dừng và Orb vẫn ở nguyên chỗ, và rời canvas là thấy lại cuộc trò chuyện như cũ. Mọi thứ thêm vào
+canvas đều phải giữ các quy tắc sau:
+
+- Một cảnh là trạng thái duy nhất. Mỗi màn hình chỉ giữ riêng góc nhìn, độ phóng to và lựa chọn của mình.
+- Việc gì kéo thả làm được thì cũng có phím, có chỗ trong dạng danh sách và có câu để nói. Danh sách là chính canvas đó,
+  không phải bản rút gọn.
+- Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
+  chiếm bàn phím hay tự mở thứ gì.
+- Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
+  thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
+- Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
+  ảnh chụp, bản in hay bản xuất.
+- Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
+
 ### 2.3 Wake phrase
 
 Target UX: local wake phrase **“Hey Clark”** mở voice mode.
@@ -1454,10 +1470,20 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 
 **Coding agent**
 
-- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy;
-- segmented control cho mức agent được chạm tới, chỉ bản sao riêng của nó (mặc định) hoặc mọi thứ người dùng chạm tới
-  được, kèm một câu nói rõ lựa chọn nghĩa là gì. Chưa hiện lựa chọn nào là đã chọn cho tới khi node cho biết giá trị
-  đang lưu.
+- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy, và máy này có giữ nó
+  trong bản sao của nó hay không;
+- segmented control cho mức agent được chạm tới: giới hạn (mặc định), tự do trong bản sao của nó, hoặc toàn quyền trên máy
+  này. Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
+  cho biết giá trị đang lưu. Không chọn được mức tự do trong bản sao ở nơi máy không giữ được agent trong đó, và lý do
+  nằm ngay bên cạnh.
+
+**Bản sao agent đã làm việc**
+
+- từng bản sao kèm dự án và agent, việc người dùng đã yêu cầu, những gì chỉ có ở đó, dung lượng, lần đổi cuối và đường dẫn;
+- mở thư mục của nó, trên máy Clark đang chạy, hoặc xoá nó. Bản sao không có gì riêng được xoá ngay. Bản sao còn việc bên
+  trong thì trước hết hiện, ngay trong hàng của nó, những gì sẽ mất và những gì ở lại, với tiêu điểm đặt ở nút giữ lại. Bản
+  sao đang dùng thì nói rõ điều đó và không xoá được;
+- khi từ chối, Clark nói đã giữ lại gì và vì sao, và đọc lại danh sách sau mỗi lần xoá.
 
 **Safety controls**
 

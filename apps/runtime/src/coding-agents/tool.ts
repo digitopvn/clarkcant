@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   conversationIdSchema, isTerminal, nodeIdSchema, principalIdSchema, runIdSchema, taskIdSchema,
-  type TaskRecord, type TurnOrigin,
+  type CodingAgentPosture, type TaskRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
@@ -137,6 +137,12 @@ interface Call {
   run: string;
 }
 
+const REACH: Record<CodingAgentPosture, string> = {
+  restricted: "Each writes only inside its own copy, and asks or is refused when it needs more, as the owner set.",
+  "own-copy": "Each runs commands freely, and this machine keeps it inside its own copy, as the owner set.",
+  "full-access": "They run with full access to this machine, as the owner set.",
+};
+
 async function listing(services: Call["services"], host: CodingAgentHost, conversationId: string): Promise<string> {
   await Promise.all(host.agents.map((agent) => agent.probe()));
   const live = new Set((services.taskDispatch?.runningAgents?.(conversationId) ?? []).map(({ taskId }) => taskId));
@@ -144,9 +150,8 @@ async function listing(services: Call["services"], host: CodingAgentHost, conver
   return [
     "Agents on this machine:",
     ...host.agents.map(({ adapter, state }) => `- ${adapter.displayName}: ${STATE[state]}`),
-    host.posture() === "full-access"
-      ? "They run with full access to this machine, as the owner set."
-      : "Each writes only inside its own copy. The owner can change that in Settings; nobody else can.",
+    REACH[host.posture()],
+    "The owner can change that in Settings; nobody else can.",
     ...(past.length === 0 ? ["No runs in this conversation yet."] : ["This conversation's runs, newest first:"]),
     ...past.map(({ run, task }) =>
       `- ${task.taskId} · ${run.runtimeName} · ${live.has(task.taskId) ? "running" : run.endedAt === undefined ? "starting or stopping" : run.state} · ` +

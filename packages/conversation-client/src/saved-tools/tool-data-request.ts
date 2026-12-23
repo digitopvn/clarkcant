@@ -1,0 +1,135 @@
+import {
+  MAX_SAVED_TOOL_SOURCE_CHARS,
+  type PartLocale,
+  type SavedToolBinding,
+  type SavedToolFieldChoice,
+  type SavedToolInputPreview,
+  type SavedToolPreview,
+  type SavedToolPreviewRequest,
+  type SavedToolSource,
+  type SavedToolUnit,
+  readAmount,
+} from "@clarkcant/contracts";
+
+import type { WordEdits } from "./ToolWords.tsx";
+
+/**
+ * What a person has decided about new data for a tool, and the request it makes.
+ *
+ * Only their own decisions are kept and sent. A proposal the node made is never sent back as if the person had chosen it,
+ * so a line says "your choice" only where somebody chose.
+ */
+export interface InputChoice {
+  /** Absent takes the table the node offers; null leaves the parts that need it out. */
+  sourceId?: string | null;
+  fields: Readonly<Record<string, SavedToolFieldChoice>>;
+  skipBlank: boolean;
+}
+
+export interface ToolDataChoices {
+  inputs: Readonly<Record<string, InputChoice>>;
+  words: WordEdits;
+  allow: readonly string[];
+}
+
+export const NO_CHOICES: ToolDataChoices = { inputs: {}, words: {}, allow: [] };
+
+const untouched: InputChoice = { fields: {}, skipBlank: false };
+export const choiceFor = (choices: ToolDataChoices, inputId: string): InputChoice => choices.inputs[inputId] ?? untouched;
+
+export function withInput(choices: ToolDataChoices, inputId: string, change: Partial<InputChoice>): ToolDataChoices {
+  return { ...choices, inputs: { ...choices.inputs, [inputId]: { ...choiceFor(choices, inputId), ...change } } };
+}
+
+/** A field's choice changed. Another column starts afresh: what was said about the old one does not hold for it. */
+export function withField(choices: ToolDataChoices, inputId: string, key: string, choice: SavedToolFieldChoice): ToolDataChoices {
+  return withInput(choices, inputId, { fields: { ...choiceFor(choices, inputId).fields, [key]: choice } });
+}
+
+/** The choices with the table the node read for an input, so that what is chosen in it is sent as being about that table. */
+export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices {
+  return sourceId === null || choiceFor(choices, inputId).sourceId !== undefined ? choices : withInput(choices, inputId, { sourceId });
+}
+
+export function toolDataRequest(version: number, sources: readonly SavedToolSource[], choices: ToolDataChoices): SavedToolPreviewRequest {
+  const [only, ...more] = sources;
+  const bindings = Object.entries(choices.inputs).flatMap(([inputId, choice]): SavedToolBinding[] => {
+    // A table that was taken away since is no choice any more.
+    const chosen = choice.sourceId === null || sources.some((source) => source.sourceId === choice.sourceId) ? choice.sourceId : undefined;
+    const sourceId = chosen === undefined && more.length === 0 ? only?.sourceId : chosen;
+    if (sourceId === undefined) return [];
+    return [{
+      inputId, sourceId,
+      ...(Object.keys(choice.fields).length === 0 ? {} : { fields: { ...choice.fields } }),
+      ...(choice.skipBlank ? { skipBlank: true } : {}),
+    }];
+  });
+  return {
+    version,
+    sources: [...sources],
+    ...(bindings.length === 0 ? {} : { bindings }),
+    ...(Object.keys(choices.words).length === 0 ? {} : { words: Object.entries(choices.words).map(([path, text]) => ({ path, text })) }),
+    ...(choices.allow.length === 0 ? {} : { allow: [...choices.allow] }),
+  };
+}
+
+/** A rate as it was typed, read the way numbers are shown to that person: "27.500" is over twenty-seven thousand in Vietnamese. */
+export function readRate(text: string, locale: PartLocale): number | undefined {
+  // The rate between a milligram and a tonne is written with an exponent.
+  const rate = readAmount(text, locale) ?? (/^\d+(?:[.,]\d+)?e-?\d+$/iu.test(text.trim()) ? Number(text.trim().replace(",", ".")) : undefined);
+  return rate !== undefined && rate > 0 && rate <= 1e12 ? rate : undefined;
+}
+
+export const sameUnit = (a: SavedToolUnit | undefined, b: SavedToolUnit | undefined): boolean =>
+  a === undefined || b === undefined ? a === b
+    : a.kind === "currency" ? b.kind === "currency" && a.code === b.code : b.kind === "measure" && a.symbol === b.symbol;
+
+/** How many things still stop the tool from opening: every open issue, and every input with no data chosen. */
+export function openQuestions(preview: SavedToolPreview): number {
+  return preview.inputs.reduce((count, input) => count + questionsOf(input), 0);
+}
+
+function questionsOf(input: SavedToolInputPreview): number {
+  if (input.ready) return 0;
+  const issues = input.fields.reduce((count, field) => count + field.issues.length, 0);
+  return Math.max(1, issues);
+}
+
+/** What the mapping comes to: how many of the tool's columns have data that fits, and the ones that wait for an answer. */
+export function fitOf(preview: SavedToolPreview): { fits: number; total: number; open: { inputId: string; key: string; label: string }[] } {
+  const used = preview.inputs.filter((input) => !input.leftOut);
+  const fields = used.flatMap((input) => input.fields.map((field) => ({ inputId: input.inputId, field })));
+  return {
+    fits: fields.filter(({ field }) => field.column !== null && field.issues.length === 0).length,
+    total: fields.length,
+    open: fields.filter(({ field }) => field.issues.length > 0).map(({ inputId, field }) => ({ inputId, key: field.key, label: field.label })),
+  };
+}
+
+export type ReadFile = { ok: true; text: string } | { ok: false; why: "tooLarge" | "notText" };
+
+/** A picked file as text, refused before it is read when it is larger than a tool takes at once. */
+export async function readDataFile(file: Blob, limit = MAX_SAVED_TOOL_SOURCE_CHARS): Promise<ReadFile> {
+  // A character is one to four bytes, so a file over four times the limit cannot be under it once read.
+  if (file.size > limit * 4) return { ok: false, why: "tooLarge" };
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  } catch {
+    return { ok: false, why: "notText" };
+  }
+  return text.length > limit ? { ok: false, why: "tooLarge" } : text.includes("\0") ? { ok: false, why: "notText" } : { ok: true, text };
+}
+
+/** The choices without those about a column the data no longer has, or the same object when there are none. */
+export function withoutLostColumns(choices: ToolDataChoices, preview: SavedToolPreview): ToolDataChoices {
+  const columns = new Map(preview.sources.map((source) => [source.sourceId, new Set(source.columns.map((column) => column.name))]));
+  let next = choices;
+  for (const input of preview.inputs) {
+    const has = columns.get(input.sourceId ?? "");
+    const { fields } = choiceFor(choices, input.inputId);
+    const held = Object.entries(fields).filter(([, choice]) => choice.column === null || has === undefined || has.has(choice.column));
+    if (held.length < Object.keys(fields).length) next = withInput(next, input.inputId, { fields: Object.fromEntries(held) });
+  }
+  return next;
+}

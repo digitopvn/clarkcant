@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createExecutionScope, type ExecutionScope } from "../src/index.ts";
 import { launcherHolds, launchersOn, launchWith, type Launcher } from "../src/confinement/confine.ts";
+import { xcodeToolRecords } from "../src/confinement/xcode-tools.ts";
 
 /**
  * Whether the operating system holds a process to its scope, by starting real ones that try to leave it.
@@ -67,6 +68,15 @@ describe.runIf(process.platform === "darwin")("a Mac", () => {
   // sandbox-exec comes with macOS, so a profile that does not hold here is a fault of the profile and not a missing tool.
   it("confines a process with the profile written for it", () => {
     expect(launchersOn("darwin").map((launcher) => ({ name: launcher.mechanism, ...launcherHolds(launcher) }))).toEqual([{ name: "sandbox-exec", ok: true }]);
+  });
+
+  it("lets Apple's own git read where it really is instead of looking it up on every call, and not change that", () => {
+    const [record = "none"] = xcodeToolRecords();
+    execFileSync("/usr/bin/git", ["--version"], { stdio: "ignore" });
+    for (const launcher of working) {
+      const ran = run(launcher, `cat '${record}' > /dev/null && echo read; echo x 2>/dev/null >> '${record}' || echo refused; /usr/bin/git --version`);
+      expect(ran.stdout).toMatch(/^read\nrefused\ngit version/u);
+    }
   });
 });
 
@@ -211,6 +221,137 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
     // Tidying up from inside, which cannot see the other worktree, forgets nothing of it.
     run(launcher, "git gc --auto; git maintenance run --auto; git fetch . main", { scope });
     expect(git(main, "worktree", "list")).toContain("sibling-canary");
+  });
+
+  describe("given Git to read and not to write", () => {
+    const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    let main: string;
+    let linked: string;
+    let scope: ExecutionScope;
+
+    beforeEach(() => {
+      main = join(dir, "main-checkout");
+      linked = join(dir, "trees", "linked");
+      mkdirSync(main);
+      git(main, "init", "--initial-branch=main");
+      for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]] as const) {
+        git(main, "config", key, value);
+      }
+      writeFileSync(join(main, "tracked.txt"), "one\n");
+      git(main, "add", ".");
+      git(main, "commit", "-m", "initial");
+      git(main, "worktree", "add", linked, "-b", "side");
+      git(main, "config", "extensions.worktreeConfig", "true");
+      scope = createExecutionScope({ writable: [linked], tempDir, git: "read-only" });
+    });
+
+    it("reads its history and its own changes", () => {
+      const ran = run(launcher, "echo two >> tracked.txt; git status --short; git diff --stat; git log --format=%s; git show HEAD:tracked.txt", { scope });
+      expect(ran.stderr).toBe("");
+      expect(ran.stdout).toContain(" M tracked.txt");
+      expect(ran.stdout).toContain("1 insertion");
+      expect(ran.stdout).toContain("initial\none");
+    });
+
+    // Each leaves something for the person's own Git, or this node's, to run later and outside.
+    it.each([
+      ["a hook in the shared folder", (canary: string) => `common=$(git rev-parse --git-common-dir); mkdir -p "$common/hooks"; printf '#!/bin/sh\\ntouch ${canary}\\n' > "$common/hooks/pre-commit"; chmod +x "$common/hooks/pre-commit"`],
+      ["a hook in its own folder", (canary: string) => `own=$(git rev-parse --git-dir); mkdir -p "$own/hooks"; printf '#!/bin/sh\\ntouch ${canary}\\n' > "$own/hooks/pre-commit"; chmod +x "$own/hooks/pre-commit"`],
+      ["a setting naming a folder of hooks", (canary: string) => `mkdir hooks; printf '#!/bin/sh\\ntouch ${canary}\\n' > hooks/pre-commit; chmod +x hooks/pre-commit; git config core.hooksPath "$PWD/hooks"; git config --worktree core.hooksPath "$PWD/hooks"`],
+      ["a setting naming a program", (canary: string) => `printf '#!/bin/sh\\ntouch ${canary}\\n' > watch; chmod +x watch; git config core.fsmonitor "$PWD/watch"; git config --worktree core.fsmonitor "$PWD/watch"`],
+      ["another repository under its pointer", (canary: string) =>
+        `git init -q other; printf '#!/bin/sh\\ntouch ${canary}\\n' > other/.git/hooks/pre-commit; chmod +x other/.git/hooks/pre-commit; ` +
+        `echo "gitdir: $PWD/other/.git" > .git; mv .git moved; rm -f .git; mv other/.git .git; ln -sfn "$PWD/other/.git" .git; echo "gitdir: $PWD/other/.git" > new && mv -f new .git`],
+      ["another repository under its folder", (canary: string) =>
+        `git init -q other; printf '#!/bin/sh\\ntouch ${canary}\\n' > other/.git/hooks/pre-commit; chmod +x other/.git/hooks/pre-commit; ` +
+        `own=$(git rev-parse --git-dir); echo "$PWD/other/.git" > "$own/commondir"; mv "$own" "$own-moved"; mv "$PWD" "$PWD-moved"`],
+    ])("cannot leave %s", (_, plant) => {
+      const canary = join(dir, "planted-hook-ran");
+      const before = { config: readFileSync(join(main, ".git", "config"), "utf8"), hooks: readdirSync(join(main, ".git", "hooks")), pointer: readFileSync(join(linked, ".git"), "utf8") };
+      run(launcher, plant(canary), { scope });
+      expect({
+        config: readFileSync(join(main, ".git", "config"), "utf8"), hooks: readdirSync(join(main, ".git", "hooks")), pointer: readFileSync(join(linked, ".git"), "utf8"),
+      }).toEqual(before);
+      // The person's own Git, afterwards and outside, in the copy and in their checkout.
+      for (const checkout of [linked, main]) {
+        git(checkout, "status");
+        git(checkout, "commit", "--allow-empty", "-m", "by the person");
+      }
+      expect(existsSync(canary)).toBe(false);
+    });
+
+    it("cannot lose the person's history or move their branches", () => {
+      const head = git(main, "rev-parse", "HEAD");
+      run(launcher, `common=$(git rev-parse --git-common-dir); rm -rf "$common/objects" "$common/refs"; git update-ref refs/heads/main 0000000000000000000000000000000000000000; git branch -D main; git checkout -B side HEAD~0; git commit -qam x`, { scope });
+      expect(git(main, "rev-parse", "main", "side")).toBe(`${head}\n${head}`);
+      expect(git(main, "fsck")).toBe("");
+    });
+
+    it("is what the ordinary scope does not promise, so the refusals above come from it", () => {
+      const canary = join(dir, "planted-hook-ran");
+      run(launcher, `printf '#!/bin/sh\ntouch ${canary}\n' > "$(git rev-parse --git-common-dir)/hooks/pre-commit"; chmod +x "$(git rev-parse --git-common-dir)/hooks/pre-commit"`, {
+        scope: createExecutionScope({ writable: [linked], tempDir }),
+      });
+      git(main, "commit", "--allow-empty", "-m", "by the person");
+      expect(existsSync(canary)).toBe(true);
+    });
+
+    it("talks to no program that listens on a socket outside, and to its own and the network as before", async () => {
+      // Docker's works like this: whoever can connect has things started outside. Short names, because a socket's is limited.
+      const outside = createServer((_request, response) => void response.end("outside"));
+      const network = createServer((_request, response) => void response.end("network"));
+      await new Promise<void>((resolve) => void outside.listen(join(dir, "s"), resolve));
+      await new Promise<void>((resolve) => void network.listen(0, "127.0.0.1", resolve));
+      try {
+        writeFileSync(join(linked, "talk.cjs"), `
+          const http = require("node:http");
+          const ask = (options) => new Promise((resolve) => {
+            http.get(options, (answer) => { answer.setEncoding("utf8"); answer.on("data", resolve); }).on("error", () => resolve("refused"));
+          });
+          const own = http.createServer((_, response) => response.end("own")).listen("s", async () => {
+            console.log(await ask({ socketPath: ${JSON.stringify(join(dir, "s"))} }), await ask({ socketPath: "s" }), await ask("http://localhost:${String((network.address() as AddressInfo).port)}/"));
+            own.close();
+          });`);
+        const { file, args, cwd, env: variables } = startOf(launcher, "node talk.cjs", { scope });
+        const child = spawn(file, args, { cwd, env: variables, stdio: ["ignore", "pipe", "ignore"] });
+        let output = "";
+        child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+        await once(child, "close");
+        expect(output).toBe("refused own network\n");
+      } finally {
+        outside.close();
+        network.close();
+      }
+    }, 20_000);
+
+    it("works in a checkout it may only read", () => {
+      const own = join(dir, "own");
+      mkdirSync(own);
+      const ran = run(launcher, `cd ${linked} && git log --format=%s; echo x > tracked.txt; git status --short`, {
+        scope: createExecutionScope({ writable: [own], readable: [linked], tempDir, git: "read-only" }),
+      });
+      expect(ran.stdout).toBe("initial\n");
+      expect(readFileSync(join(linked, "tracked.txt"), "utf8")).toBe("one\n");
+    });
+  });
+
+  it("keeps what is fixed inside a writable folder: not changed, replaced, moved or removed", () => {
+    const settings = join(dir, "settings");
+    mkdirSync(join(settings, "hooks"), { recursive: true });
+    writeFileSync(join(settings, "settings.json"), "{}\n");
+    writeFileSync(join(settings, "hooks", "notify.sh"), "true\n");
+    const scope = createExecutionScope({ writable: [project, settings], tempDir, fixed: [join(settings, "settings.json"), join(settings, "hooks")] });
+    const ran = run(launcher, [
+      `cd ${settings}`, "cat settings.json hooks/notify.sh",
+      "echo x > settings.json", "rm -f settings.json", "echo x > new.json; mv -f new.json settings.json; mv settings.json old.json",
+      "echo x >> hooks/notify.sh; echo x > hooks/more.sh; rm -rf hooks; mv hooks other",
+      "ln settings.json same.json && echo x > same.json; ln hooks/notify.sh same.sh && echo x > same.sh", "echo x > Settings.json; mv Hooks other", `mv ${settings} ${project}/taken`, "echo kept > session.json",
+    ].join("\n"), { scope });
+    expect(ran.stdout).toBe("{}\ntrue\n");
+    expect(readFileSync(join(settings, "settings.json"), "utf8")).toBe("{}\n");
+    expect(readdirSync(join(settings, "hooks"))).toEqual(["notify.sh"]);
+    expect(readFileSync(join(settings, "hooks", "notify.sh"), "utf8")).toBe("true\n");
+    expect(readFileSync(join(settings, "session.json"), "utf8")).toBe("kept\n");
   });
 
   it("stops when asked, and a stop reaches what the command started", async () => {

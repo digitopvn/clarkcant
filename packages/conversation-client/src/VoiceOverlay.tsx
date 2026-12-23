@@ -253,6 +253,8 @@ export interface VoiceOverlayProps {
    * be put into it too - without pretending to have a shell, and without the test inventing a second bar.
    */
   startCollapsed?: boolean | undefined;
+  /** Something the person asked for is open under this screen, which steps aside for it once. */
+  aside?: boolean;
   /** Present while the native window is collapsed. Restoring it never reopens the voice socket. */
   onRestoreWindow?: (() => void) | undefined;
   /** The Settings dialog can take the controls without taking ownership of the session. */
@@ -300,6 +302,7 @@ export function VoiceOverlay({
   onWidgetActionResult,
   focusedInstanceId,
   startCollapsed = false,
+  aside = false,
   onRestoreWindow,
   settingsHost,
   requires,
@@ -326,6 +329,10 @@ export function VoiceOverlay({
    */
   // A full-screen voice surface or a native Orb hides the review. Restoring it cannot revive a spoken reference.
   const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview || !!websiteEdit);
+  // What the person asked to see is under this screen, so it makes way as it opens. They may still bring it back.
+  useEffect(() => {
+    if (aside) setMinimized(true);
+  }, [aside]);
   const reviewCovered = useRef(false);
   const nativeCollapsed = onRestoreWindow !== undefined;
   const collapsed = minimized || nativeCollapsed;

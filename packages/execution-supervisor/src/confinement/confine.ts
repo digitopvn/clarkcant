@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
-import { GIT_KEEP_UNSEEN_WORK, type GitMetadata, gitMetadataFor } from "./git-metadata.ts";
+import { GIT_KEEP_UNSEEN_WORK, type GitMetadata, gitMetadataFor, readOnly } from "./git-metadata.ts";
 import { type HostPaths, hostPaths } from "./host-paths.ts";
 import { linuxMountPlan, planShows } from "./mount-plan.ts";
 import { bubblewrapLaunch, namespaceLaunch, type NamespaceTools, type PlannedProcess } from "./namespace-launch.ts";
@@ -102,10 +102,11 @@ let remembered: { key: string; at: number; paths: HostPaths } | undefined;
 
 function rememberedHostPaths(scope: ExecutionScope, variables: Record<string, string>, home: string): HostPaths {
   const work = [...scope.writable, ...scope.readable, ...scope.hidden];
-  const key = JSON.stringify([home, variables, scope.writable, work]);
+  const gitOnlyReads = scope.git === "read-only";
+  const key = JSON.stringify([home, variables, scope.writable, work, gitOnlyReads]);
   const now = Date.now();
   if (remembered?.key !== key || now - remembered.at > HOST_PATHS_MS) {
-    remembered = { key, at: now, paths: hostPaths({ home, variables, execPath: process.execPath, projects: scope.writable, work }) };
+    remembered = { key, at: now, paths: hostPaths({ home, variables, execPath: process.execPath, projects: scope.writable, work, gitOnlyReads }) };
   }
   return remembered.paths;
 }
@@ -160,7 +161,9 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
   const home = variables["HOME"] ?? homedir();
   const known = rememberedHostPaths(scope, variables, home);
   const host: HostPaths = { ...known, readable: [...known.readable, ...(request.alsoReadable ?? []).filter((path) => existsSync(path))] };
-  const git: GitMetadata[] = scope.writable.map(gitMetadataFor);
+  const git: GitMetadata[] = scope.git === "read-only"
+    ? [...scope.writable, ...scope.readable].map(gitMetadataFor).map(readOnly)
+    : scope.writable.map(gitMetadataFor);
   // Named only to a project that uses pnpm: npm warns about a setting it does not know.
   const usesPnpm = scope.writable.some((project) => existsSync(join(project, "pnpm-lock.yaml")));
   const pnpmStore = usesPnpm ? host.pnpmStore : undefined;

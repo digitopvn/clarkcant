@@ -1,0 +1,78 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { PairedMachine } from "@clarkcant/contracts";
+
+import { GatewayError } from "../src/api.ts";
+import { LocaleProvider } from "../src/i18n/locale-context.tsx";
+import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
+import { PairedMachinesView, type PairedMachinesViewProps, machineName, refusalKey } from "../src/settings/PairedMachines.tsx";
+
+/** The person's other computers: which are paired, which wait to be compared, and how two are introduced. */
+
+const machine = (more: Partial<PairedMachine>): PairedMachine => ({
+  nodeId: "node_01hidden", label: "Studio", endpoint: "http://10.0.0.7:8765", fingerprint: "ABCD EFGH IJKL MNOP",
+  pairedAt: "2026-09-16T10:00:00.000Z", trustedAt: "2026-09-16T10:05:00.000Z", revokedAt: null, ...more,
+});
+
+function draw(more: Partial<PairedMachinesViewProps> & { peers?: PairedMachine[]; endpoint?: string } = {}, locale: "vi" | "en" = "en"): string {
+  const { peers = [], endpoint, ...props } = more;
+  const t = (key: MessageKey) => CATALOGS[locale][key];
+  const nothing = () => undefined;
+  const element = createElement(PairedMachinesView, {
+    reading: { kind: "known", list: { self: { nodeId: "node_01self", label: "Desk", fingerprint: "WXYZ 1234 5678 9012", ...(endpoint === undefined ? {} : { endpoint }) }, peers } },
+    code: undefined, busy: false, outcome: undefined, onMake: nothing, onCopy: nothing, onJoin: nothing, onConfirm: nothing, onEnd: nothing, ...props,
+  });
+  return renderToStaticMarkup(createElement(LocaleProvider, { value: { locale, setLocale: nothing, t }, children: element }));
+}
+
+describe("the person's other computers", () => {
+  it.each(["vi", "en"] as const)("are called by name or address and never by the software's id, in %s", (locale) => {
+    const html = draw({ peers: [machine({}), machine({ nodeId: "node_02hidden", label: null })] }, locale);
+    expect(html).toContain("Studio");
+    expect(html).toContain("10.0.0.7:8765");
+    expect(html).not.toMatch(/node_0|2026-09-16T/u);
+    // Nothing the person reads speaks of nodes or peers.
+    expect(html.replace(/<[^>]*>/gu, " ")).not.toMatch(/\b(node|peer|endpoint)s?\b/iu);
+  });
+
+  it("ask for the two fingerprints to be compared before one is trusted, and only then", () => {
+    const waiting = draw({ peers: [machine({ trustedAt: null })] });
+    expect(waiting).toContain('data-machine-state="waiting"');
+    expect(waiting).toContain("ABCD EFGH IJKL MNOP");
+    expect(waiting).toContain("WXYZ 1234 5678 9012");
+    expect(waiting).toContain('data-machine-confirm="true"');
+
+    const trusted = draw({ peers: [machine({})] });
+    expect(trusted).not.toContain('data-machine-confirm="true"');
+    expect(trusted).toContain("Stop pairing with Studio");
+  });
+
+  it("leave the list once the pairing ended", () => {
+    const html = draw({ peers: [machine({ revokedAt: "2026-09-17T10:00:00.000Z" })] });
+    expect(html).not.toContain("Studio");
+    expect(html).toContain("No computer is paired yet.");
+  });
+
+  it("are asked for an address only when this computer cannot tell how it is reached", () => {
+    expect(draw()).toContain("data-machine-address");
+    expect(draw({ endpoint: "https://desk.example.test" })).not.toContain("data-machine-address");
+  });
+
+  it("show a code only after one was made", () => {
+    expect(draw()).not.toContain("data-machine-code");
+    expect(draw({ code: "clark-pair-abc" })).toContain("clark-pair-abc");
+  });
+
+  it("say why an introduction was refused in the person's words, whatever the refusal is", () => {
+    expect(CATALOGS.vi[refusalKey(new GatewayError(409, "INVITE_EXPIRED", "that code has run out"))]).toContain("hết hạn");
+    for (const cause of [new GatewayError(500, "SOMETHING_NEW", "x"), new TypeError("Failed to fetch")]) {
+      expect(refusalKey(cause)).toBe("machines.refused.other");
+    }
+  });
+
+  it("have a name even when their address does not read as one", () => {
+    expect(machineName({ label: null, endpoint: "somewhere" })).toBe("somewhere");
+  });
+});

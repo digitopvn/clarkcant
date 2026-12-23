@@ -34,12 +34,15 @@ import {
 } from "./api.ts";
 import { actionRefusalMessage, actionResultMessage, bindingUnavailableMessage, pressMayHaveRun } from "./action-messages.ts";
 import { type SurfaceBlockRef } from "./blocks.tsx";
+import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
+import { widgetResult } from "./canvas/canvas-results.ts";
 import { type ArtifactFileHost, type MapTileHost, resolveRenderer, toRendererDataset } from "./renderers.tsx";
 import { createStateOnlyWriter, type StateOnlyWriter } from "./state-only-writes.ts";
 import { tableExportRequestFrom } from "./table-model.ts";
 import { pageForInstance } from "./timeline-window.ts";
 import { desktopDialogLabels } from "./artifact-messages.ts";
 import { downloadBlob, saveForPerson } from "./download.ts";
+import { capturedCompositionData } from "./composition/composition-view.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
 
@@ -75,6 +78,7 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
   });
 
   const spec = captured.spec;
+  const data = capturedCompositionData(captured);
   return {
     compositionId: spec?.compositionId ?? "",
     instanceId: spec?.instanceId ?? captured.snapshot.instanceId ?? "",
@@ -92,6 +96,7 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
     ...(spec?.layout === undefined ? {} : { layout: spec.layout }),
     // The graph it was captured with, and no stored values: history shows the state the surface started in.
     ...(spec?.graph === undefined ? {} : { graph: spec.graph }),
+    ...(data === undefined ? {} : { data }),
     // A snapshot is history: it never acts, whatever it recorded when it was taken.
     readOnly: true,
   };
@@ -205,6 +210,8 @@ export interface SurfaceRendererDeps {
   liveTrigger: RefObject<HTMLElement | null>;
   /** Told whenever a press starts or stops waiting on the node, so the conversation can offer Stop meanwhile. */
   onActionsRunningChange?: (running: boolean) => void;
+  /** Opens the form that keeps a composed widget as a tool. Absent on a host with nowhere to show it. */
+  onSaveTool?: (instanceId: string) => void;
 }
 
 /**
@@ -231,6 +238,7 @@ export function useSurfaceRenderer({
   liveTrigger,
   t,
   onActionsRunningChange,
+  onSaveTool,
 }: SurfaceRendererDeps): (input: SurfaceBlockRef) => ReactElement {
   /*
    * A standalone widget's view (a table's sort, search, page and selection; a form's draft; a list's page and
@@ -574,7 +582,7 @@ export function useSurfaceRenderer({
                 imageUrl={imageUrl}
               />
             )}
-            {conversationId !== undefined && (
+            {conversationId !== undefined && input.bare !== true && (
               <button
                 className="cc-action"                style={{ marginTop: "var(--cc-space-xs)" }}
                 data-open-live={instance.instanceId}
@@ -589,6 +597,20 @@ export function useSurfaceRenderer({
                 }}
               >
                 {t("widgets.surface.openCurrent")}
+              </button>
+            )}
+            {input.bare !== true && conversationId !== undefined && (
+              <PutOnCanvas result={widgetResult(instance.instanceId, conversationId)} />
+            )}
+            {onSaveTool !== undefined && (
+              <button
+                type="button"
+                className="cc-action"
+                style={{ marginTop: "var(--cc-space-xs)", marginInlineStart: "var(--cc-space-xs)" }}
+                data-save-as-tool={instance.instanceId}
+                onClick={() => onSaveTool(instance.instanceId)}
+              >
+                {t("savedTools.save")}
               </button>
             )}
           </div>
@@ -810,7 +832,7 @@ export function useSurfaceRenderer({
                   })}
             />
           )}
-          {conversationId !== undefined && (
+          {conversationId !== undefined && input.bare !== true && (
             <button
               className="cc-action"              style={{ marginTop: "var(--cc-space-xs)" }}
               {...(Renderer === undefined
@@ -835,6 +857,9 @@ export function useSurfaceRenderer({
               {Renderer === undefined ? t("widgets.surface.openCurrent") : t("widgets.surface.pin")}
             </button>
           )}
+          {input.bare !== true && conversationId !== undefined && (
+            <PutOnCanvas result={widgetResult(instance.instanceId, conversationId)} />
+          )}
         </div>
       );
     },
@@ -850,6 +875,7 @@ export function useSurfaceRenderer({
       instanceById,
       liveTrigger,
       mediaUrls,
+      onSaveTool,
       runAction,
       sendView,
       setError,

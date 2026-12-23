@@ -761,6 +761,8 @@ counts into a number. The graph is data the host owns and checks, built from thr
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
 | `canvas.map@1` | `map.select` | `selectedId` |
+| `canvas.track@1` | `track.select` | `selectedId` |
+| `canvas.picks@1` | `picks.select` | `selectedId` |
 
 ```json
 {
@@ -835,6 +837,78 @@ Tests: [composition-graph.spec.ts](../packages/contracts/test/composition-graph.
 [composition-graph.spec.ts](../apps/runtime/test/composition-graph.spec.ts) for the compiler and the node,
 [surface-graph.spec.ts](../packages/conversation-client/test/surface-graph.spec.ts) for the page, and the browser
 journey [composition-graph.spec.ts](../apps/web/e2e/composition-graph.spec.ts), which also runs at 375 px.
+
+### 8.3.1 Tables a person can change
+
+A composed surface can also hold rows, and calculations over them, that the person goes on changing after Clark has
+drawn it: a shot list on a timeline, places with a cost, pictures to choose from. The model states the rows and the
+rules. The host works out every value, and nothing the model wrote is run. The contracts are
+[composition-tables.ts](../packages/contracts/src/composition-tables.ts) for the tables,
+[composition-expression.ts](../packages/contracts/src/composition-expression.ts) for calculations,
+[composition-parts.ts](../packages/contracts/src/composition-parts.ts) for what each part shows of them, and
+[composition-edits.ts](../packages/contracts/src/composition-edits.ts) for changes.
+
+| Prop of `canvas.overview@1` | What it declares |
+| --- | --- |
+| `tables` | At most 6 tables over the rows in the call's `data`: `columns` (type, unit, bounds, `required`, `origin`, `calculate`), `roles` (which columns are the name, picture, place, time or choice), `follows` (rows that stop matching when another table's row changes), `rank` and `totals`. |
+| `transforms` | Changes to many rows under a name the person knows, such as "Shorten every scene by 10%". |
+| `gaps` | What was asked for and cannot be done here: an extension that could do it, and a step to do by hand. |
+
+A leaf shows rows with `rows` (`"scenes"`, or `{ "table", "fields", "label", "value", "group" }`) in place of the props
+that carry data. Without `fields` a table shows every column but pictures, crops and a row identifier nobody gave a
+label. The table, list, details card, bar, line and donut charts, gallery, carousel and map take rows, and three parts
+exist for them:
+
+| Definition | What it shows |
+| --- | --- |
+| `canvas.track@1` | Rows with a start and a length on up to 4 lanes. A row is moved and resized by pointer, arrow keys or its fields. Emits `track.select`. |
+| `canvas.picks@1` | Up to 60 candidates to choose, leave out, put in order and crop. Emits `picks.select`. |
+| `canvas.sketch@1` | An optional drawing, example and note from the person. |
+
+A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`.
+
+A calculation is data: a value, `{ "field" }`, `{ "input": "<state key>" }`, `{ "op", "args" }` over a closed list of
+operations, a `lookup` of one row in another table, or a `total` over rows. The host refuses one that is deeper than 8
+levels or larger than 64 nodes, that names an unknown field, that goes round in a circle, or that would need more work
+than a page can redo while a person drags.
+
+- **One kind of edit.** A drag, an arrow key, a typed value, a control and a sentence all become the same typed edit,
+  sent through the surface's own view bindings (`data.edit`, `data.propose`, `data.apply`, `data.discard`, `data.undo`,
+  `data.redo`). Clark changes a surface that is already shown with the `edit_view` tool, which presses the same
+  bindings, so nothing is drawn again and the rest of the person's changes stay.
+- **Shown at once, kept by the node.** The page applies an edit with the functions the node uses, then sends it under
+  the surface's revision. The node applies it again to the rows it stored. Moves of one gesture are one step; the last
+  50 steps can be undone, also after a restart.
+- **An edit on older rows is refused, and its words are kept.** When something else changed the surface first, the node
+  answers `REVISION_MISMATCH`. The page then shows the newest rows, says beside them what the person had changed, and
+  makes the change again only when they ask.
+- **A change to many rows can wait.** A proposed one lists each row and total before and after, moves nothing, and is
+  applied or dropped.
+- **Where a value came from is said.** Each value is from the person, from a file, calculated, or assumed by Clark. A
+  part drawn from assumed values says so in words, through its calculations too. A row without coordinates is listed as
+  unmapped and gets no pin, and a missing `required` value is asked for on the surface.
+  The person can confirm an assumed value as it stands. A total added up while a value is empty names that value, and one
+  labelled in another unit than what it adds up is refused.
+- **No part grants anything.** `canvas.action@1`, `canvas.form@1` and the host's own cards are refused inside the
+  surface, both when it is composed and when a part is exchanged. Choosing a gap's extension records the choice; it
+  installs nothing.
+- **Limits.** 300 rows for each table, 24 columns, 12 named transformations and 6 gaps. A surface starts with at most
+  192 KiB of rows and holds at most 768 KiB with its changes. Past that the oldest undo steps go first, and a change
+  that could not be undone is refused.
+
+The rows a person changed live in the surface's own state, so they outlast the dataset they started from. The
+transcript keeps the surface as it was first drawn. `blueprintOf` in
+[composition-blueprint.ts](../packages/contracts/src/composition-blueprint.ts) takes the parts, tables and rules out of
+a surface without its rows, and names the parts that read data of their own. A [saved tool](./open-interfaces.md#saved-tools) is made from it.
+
+**Not yet:** two screens cannot edit the same surface at the same time. One owns it and the other follows.
+
+Tests: [composition-expression.spec.ts](../packages/contracts/test/composition-expression.spec.ts) and
+[composition-edits.spec.ts](../packages/contracts/test/composition-edits.spec.ts) for the rules,
+[composition-tables.spec.ts](../apps/runtime/test/composition-tables.spec.ts) for the node and the tool,
+[composition-unkept.spec.ts](../packages/conversation-client/test/composition-unkept.spec.ts) for what the page says,
+and the browser journeys [composition-tables.spec.ts](../apps/web/e2e/composition-tables.spec.ts), which also run at
+390 px with touch.
 
 ### 8.4 Status, progress and details cards
 

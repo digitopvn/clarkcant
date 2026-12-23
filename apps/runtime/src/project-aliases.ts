@@ -8,11 +8,13 @@ type AliasResult =
   | { ok: true; aliases: string[]; suspended?: true }
   | { ok: false; reason: "stale" | "replaced" | "invalid" | "conflict" | "limit" | "missing" };
 
-function nameKey(name: string) {
+/** One comparable form of a name, for telling whether two people would say the same thing. */
+export function nameKey(name: string) {
   return name.normalize().trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-function spokenName(raw: string) {
+/** The spelling as a name somebody can say, or nothing when it could be a path, a secret, a choice or a sentence. */
+export function spokenName(raw: string) {
   if (/[^\p{L}\p{M}\p{N} _-]/u.test(raw)) return;
   const alias = vocabularyTerm(raw);
   if (!alias || alias.length < 3 || !/^[\p{L}\p{N}]/u.test(alias)) return;

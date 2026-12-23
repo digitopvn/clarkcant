@@ -1,4 +1,4 @@
-import { type AppIntentConfirmationFailure, type AppIntentLocale, type EffectCategory, nowInstant } from "@clarkcant/contracts";
+import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
@@ -42,7 +42,7 @@ export interface HostText {
     templateSummary: (title: string, completed: number, pending: number) => string;
     agendaSummary: (events: number) => string;
     layoutTitle: string;
-    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string };
+    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; data: Record<CompositionOperation, string> };
   };
   /** Background work: what the conversation and the inbox are told as one runs, ends or is refused. */
   background: {
@@ -87,17 +87,20 @@ export interface HostText {
     refusedCommand: string;
     /** `markers` is the project's markers already joined, or empty. */
     projectSessionOpened: (project: string, relPath: string, kind: string, markers: string) => string;
-    stopped: (taskId: string) => string;
-    stopRequested: (taskId: string) => string;
+    /** `about` is the task as it is said: its id, or the work's own words for work on another machine. */
+    stopped: (about: string) => string;
+    stopRequested: (about: string) => string;
     workNotFound: string;
     workAmbiguous: string;
     workStopFailed: string;
     approvalExpired: string;
     approvalDenied: string;
     approvalRerunning: string;
+    /** Approved, and started once the task that uses the same executor has ended. */
+    approvalWaitsItsTurn: string;
     approvalNotRerun: string;
-    settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
-    waitingApproval: (taskId: string, message: string) => string;
+    settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", about: string, message: string) => string;
+    waitingApproval: (about: string, message: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
@@ -152,14 +155,19 @@ export interface HostText {
     expired: string;
     expiredResult: string;
   };
-  /** Work handed to a peer or by one, as this node's owner is told about it. A peer's own words arrive already quoted. */
+  /**
+   * Work handed to a peer or by one, as this node's owner is told about it. `peer` is that machine's name and `work` the
+   * work's own words, quoted: no id of either is said. A peer's own words arrive already quoted.
+   */
   delegation: {
-    waitingApproval: (taskId: string, peer: string, why: string) => string;
+    /** What a paired machine is called that never gave itself a name, when not even where it answers is known. */
+    unnamedMachine: string;
+    waitingApproval: (work: string, peer: string, why: string) => string;
     waitingApprovalTitle: string;
-    waitingCapability: (taskId: string, peer: string, capability: string) => string;
+    waitingCapability: (work: string, peer: string) => string;
     waitingCapabilityTitle: string;
-    approvedThere: (taskId: string, peer: string) => string;
-    capabilityReadyThere: (taskId: string, peer: string, capability: string) => string;
+    approvedThere: (work: string, peer: string) => string;
+    capabilityReadyThere: (work: string, peer: string) => string;
     ranThere: (peer: string, message: string) => string;
     notRunThere: (peer: string, message: string) => string;
     refusedByPeer: (peer: string) => string;
@@ -170,8 +178,8 @@ export interface HostText {
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
-    handedOverWaiting: (peer: string, summary: string, taskId: string, capabilityRef: string) => string;
-    handedOverRunning: (peer: string, summary: string, taskId: string) => string;
+    handedOverWaiting: (peer: string, summary: string) => string;
+    handedOverRunning: (peer: string, summary: string) => string;
   };
   /** The files a peer brings back for a task handed to it. */
   files: {
@@ -181,10 +189,37 @@ export interface HostText {
     received: (name: string) => string;
     downloading: (name: string) => string;
     notTaken: (name: string, reason: string | undefined) => string;
-    receivedLater: (name: string, peer: string, taskId: string) => string;
-    failedLater: (name: string, peer: string, taskId: string, message: string) => string;
-    /** The evidence a received file leaves on its task: its size, the node it came from, and that its digest matched. */
+    receivedLater: (name: string, peer: string, work: string) => string;
+    failedLater: (name: string, peer: string, work: string, message: string) => string;
+    /** The evidence a received file leaves on its task: its size, the machine it came from, and that it is the one offered. */
     receivedEvidence: (name: string, bytes: number, peer: string) => string;
+  };
+  /**
+   * What a file search answers and what its approval card asks. A search stays inside the folders this node may work in;
+   * the card is for one search of the whole computer.
+   */
+  fileSearch: {
+    needsQuery: string;
+    found: (count: number, query: string) => string;
+    nothing: (query: string, scanned: string) => string;
+    scanned: (files: number, folders: number) => string;
+    stoppedBy: Record<"results" | "files" | "budget" | "limit", string>;
+    /** Stopped with nothing found, and stopped with more to find; `why` is one of `stoppedBy`. */
+    stoppedEarly: (why: string) => string;
+    stoppedWithMore: (why: string) => string;
+    line: (number: number) => string;
+    /** In place of a line that holds a secret. */
+    lineWithheld: string;
+    /** Said when an ordinary search finds nothing, so a thin answer is not read as an empty computer. */
+    stayedInside: string;
+    noFolders: string;
+    machineCard: (query: string, namesOnly: boolean) => string;
+    machineRan: (count: number, query: string) => string;
+    machineDenied: string;
+    machineRefusedByPolicy: string;
+    /** The sentence the conversation carries on from once the search has run. */
+    machineContinues: string;
+    queryTooLong: (most: number) => string;
   };
   /**
    * What an approval asks about and the row it leaves once it ran: the card's description of the operation, the reason
@@ -215,8 +250,28 @@ export interface HostText {
       /** This machine cannot keep the command inside its project; `why` is one of `isolationGap`. */
       unisolated: (why: string) => string;
     };
+    /** A site opened in the browser of the computer Clark runs on. `computer` is that computer's name. */
+    homepage: {
+      card: (address: string, computer: string) => string;
+      /** Only the hand-off is claimed: nothing here can see whether the page loaded. */
+      handed: (address: string, computer: string) => string;
+      noBrowser: (address: string, computer: string) => string;
+      /** The person is at a browser on another machine. */
+      elsewhere: (address: string, computer: string) => string;
+      failed: (address: string, computer: string) => string;
+      refusedByPolicy: (address: string) => string;
+      denied: string;
+    };
     /** Why this machine cannot isolate a command, as a clause. */
     isolationGap: Record<ConfinementGap, string>;
+    /** What a background task asks before its first command on a machine that cannot isolate one. `why` as above. */
+    isolationTask: (input: { goal: string; command: string; cwd: string; why: string }) => string;
+    /** Why that task is parked, in its own conversation. */
+    isolationTaskParked: string;
+    /** The model's answer when the person is already being asked about it in this conversation. */
+    isolationAlreadyAsked: string;
+    /** The line left where the person answered it for good. */
+    isolationRemembered: string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -297,6 +352,11 @@ export interface HostText {
     failed: Record<AppIntentConfirmationFailure, string>;
     declined: string;
   };
+  /** What the node says on its way out when it cannot start. */
+  startup: {
+    /** The data was written by a newer version, named by the database versions each side knows. */
+    dataIsNewer: (input: { dataDir: string; found: number; supported: number }) => string;
+  };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
     /** A reply that stayed here and did not reach the channel, worded by what actually stopped it. */
@@ -376,12 +436,13 @@ const EN_MAP_KEY_PLACE = "Settings → Extensions → Map tiles";
  */
 export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   act_on_notice: "Act on a notice",
-  allow_peer_tasks: "Let another node run work here",
+  allow_peer_tasks: "Let another machine run work here",
   ask_user: "Ask the user a question",
   ask_user_question: "Ask the user a question",
   control_app: "Control the app",
   create_automation: "Create an automation",
   develop_widget: "Develop a widget from a folder",
+  edit_view: "Change a view",
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
   inspect_ui: "Look at the interface",
@@ -390,6 +451,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   list_peers: "View paired nodes",
   list_work: "View running work",
   manage_package: "Manage widget packages",
+  open_homepage: "Open a site in the browser",
   perform_widget_action: "Do something a widget allows",
   place_widget: "Place a package widget in the conversation",
   read_attachment: "Read an attachment",
@@ -399,8 +461,9 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   report_feedback: "Report a bug or request a feature",
   request_secret: "Ask the host for a secret",
   run_command: "Run a command",
+  run_on_machine: "Run work on one of your machines",
   search_directory: "Search the package directory",
-  search_files: "Search files on this machine",
+  search_files: "Search files",
   search_history: "Search this machine's history",
   set_map_tiles: "Map tiles",
   show_changelog: "See what's new in Clark",
@@ -414,6 +477,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   terminal_run: "Run a command in the terminal",
   update_automation: "Change an automation",
   use_coding_agent: "Hand work to a coding agent",
+  where_is_work: "See which machine is doing the work",
 };
 
 const VI_EFFECT_CATEGORY: Record<EffectCategory, string> = {
@@ -470,6 +534,14 @@ const VI: HostText = {
       dateSelect: "Chọn ngày",
       viewSave: "Lưu bản xem",
       stateEvent: "Cập nhật trạng thái bề mặt",
+      data: {
+        "data.edit": "Ghi một chỉnh sửa vào các dòng của bề mặt",
+        "data.propose": "Ghi một đề xuất chờ duyệt vào bề mặt",
+        "data.apply": "Áp dụng thay đổi đang chờ",
+        "data.discard": "Bỏ thay đổi đang chờ",
+        "data.undo": "Hoàn tác chỉnh sửa",
+        "data.redo": "Làm lại chỉnh sửa",
+      },
     },
   },
   background: {
@@ -521,22 +593,23 @@ const VI: HostText = {
       `Đã mở phiên làm việc trong ${project} (${relPath}). ` +
       `Thư mục đã chọn: ${project} (${kind}${markers === "" ? "" : `, dấu hiệu: ${markers}`}). ` +
       "Nếu không phải, nói \"không phải, dùng dự án X\".",
-    stopped: (taskId) => `Đã dừng task ${taskId}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
-    stopRequested: (taskId) =>
-      `Đã ghi nhận yêu cầu dừng task ${taskId}. Việc đang chạy vẫn có thể đang hoàn tất, nên task chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
+    stopped: (about) => `Đã dừng ${about}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
+    stopRequested: (about) =>
+      `Đã ghi nhận yêu cầu dừng ${about}. Việc đang chạy vẫn có thể đang hoàn tất, nên chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
     workNotFound: "Không tìm thấy việc có mã này trên máy này.",
     workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
     workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
+    approvalWaitsItsTurn: "Đã duyệt. Việc này sẽ tự chạy khi việc đang làm kết thúc.",
     approvalNotRerun:
       "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
-    settled: (outcome, taskId, message) => {
+    settled: (outcome, about, message) => {
       const label = { succeeded: "Xong", failed: "Không xong", cancelled: "Đã hủy", uncertain: "Chưa rõ kết quả" }[outcome];
-      return `${label} (task ${taskId}): ${message}`;
+      return `${label} (${about}): ${message}`;
     },
-    waitingApproval: (taskId, message) => `Đang chờ bạn duyệt (task ${taskId}): ${message}`,
+    waitingApproval: (about, message) => `Đang chờ bạn duyệt (${about}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -604,16 +677,17 @@ const VI: HostText = {
     expiredResult: "Câu hỏi hết hạn mà không có câu trả lời.",
   },
   delegation: {
-    waitingApproval: (taskId, peer, why) =>
-      `Task ${taskId} trên ${peer} đang chờ chủ của ${peer} duyệt${why === "" ? "" : `: ${why}`}. ` +
+    unnamedMachine: "máy chưa đặt tên",
+    waitingApproval: (work, peer, why) =>
+      `Việc ${work} trên ${peer} đang chờ chủ của ${peer} duyệt${why === "" ? "" : `: ${why}`}. ` +
       `Chỉ họ quyết định được; nếu họ duyệt, việc tiếp tục ở đó. Bạn vẫn có thể dừng nó từ đây.`,
     waitingApprovalTitle: "Việc đang chờ chủ máy kia duyệt",
-    waitingCapability: (taskId, peer, capability) =>
-      `Task ${taskId} đã tới ${peer} nhưng chưa chạy: ${peer} chưa chạy được ${capability} lúc này. ` +
-      `Việc được giữ ở đó và tự chạy khi ${capability} dùng được trên ${peer}; bạn vẫn có thể dừng nó từ đây.`,
+    waitingCapability: (work, peer) =>
+      `Việc ${work} đã tới ${peer} nhưng chưa chạy: ${peer} lúc này chưa sẵn sàng cho loại việc này. ` +
+      `Việc được giữ ở đó và tự chạy khi ${peer} sẵn sàng; bạn vẫn có thể dừng nó từ đây.`,
     waitingCapabilityTitle: "Việc đang chờ máy kia sẵn sàng",
-    approvedThere: (taskId, peer) => `Chủ của ${peer} đã duyệt; task ${taskId} tiếp tục chạy trên ${peer}.`,
-    capabilityReadyThere: (taskId, peer, capability) => `${capability} đã dùng được trên ${peer}; task ${taskId} bắt đầu chạy ở đó.`,
+    approvedThere: (work, peer) => `Chủ của ${peer} đã duyệt; việc ${work} tiếp tục chạy trên ${peer}.`,
+    capabilityReadyThere: (work, peer) => `${peer} đã sẵn sàng; việc ${work} bắt đầu chạy ở đó.`,
     ranThere: (peer, message) => `trên ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} không chạy việc này: ${message}`,
     refusedByPeer: (peer) => `${peer} từ chối nhận việc này nên nó không chạy ở đó`,
@@ -621,15 +695,15 @@ const VI: HostText = {
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
     undeliveredStop: (peer) => `không gửi được yêu cầu dừng tới ${peer} sau nhiều lần thử; không rõ việc ở đó đã dừng hay chưa`,
     resultLost: (peer) => `kết quả của việc này từ ${peer} bị mất trên đường gửi về sau nhiều lần thử; không rõ việc ở đó đã xong hay chưa`,
-    handOverNoticeTitle: "Việc một node khác giao",
+    handOverNoticeTitle: "Việc một máy khác giao",
     notAllowed: (peer, summary) =>
-      `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép node đó chạy việc ở đây nên việc không chạy. ` +
-      "Nếu muốn, hãy nói với Clark những thư mục và quyền node đó được dùng.",
-    outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho node đó, nên việc không chạy.`,
-    handedOverWaiting: (peer, summary, taskId, capabilityRef) =>
-      `${peer} giao việc ${summary} (task ${taskId}), nhưng máy này chưa chạy được ${capabilityRef} lúc này. ` +
-      "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi nó dùng được.",
-    handedOverRunning: (peer, summary, taskId) => `${peer} giao việc ${summary} (task ${taskId}); nó đang chạy trên máy này trong phạm vi bạn đã cho phép.`,
+      `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
+      "Nếu muốn, hãy nói với Clark những thư mục và quyền máy đó được dùng.",
+    outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho máy đó, nên việc không chạy.`,
+    handedOverWaiting: (peer, summary) =>
+      `${peer} giao việc ${summary}, nhưng máy này lúc này chưa sẵn sàng cho loại việc đó. ` +
+      "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi máy sẵn sàng.",
+    handedOverRunning: (peer, summary) => `${peer} giao việc ${summary}; nó đang chạy trên máy này trong phạm vi bạn đã cho phép.`,
   },
   files: {
     summary: (parts) => `Tệp: ${parts}.`,
@@ -637,9 +711,32 @@ const VI: HostText = {
     received: (name) => `đã nhận ${name}`,
     downloading: (name) => `đang tải ${name} về`,
     notTaken: (name, reason) => `không nhận ${name}: ${reason ?? "không rõ lý do"}`,
-    receivedLater: (name, peer, taskId) => `Đã nhận tệp ${name} từ ${peer} cho task ${taskId}.`,
-    failedLater: (name, peer, taskId, message) => `Không nhận được tệp ${name} từ ${peer} cho task ${taskId}: ${message}.`,
-    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, khớp digest đã đề nghị`,
+    receivedLater: (name, peer, work) => `Đã nhận tệp ${name} từ ${peer} cho việc ${work}.`,
+    failedLater: (name, peer, work, message) => `Không nhận được tệp ${name} từ ${peer} cho việc ${work}: ${message}.`,
+    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, đúng bản máy đó đã báo`,
+  },
+  fileSearch: {
+    needsQuery: "Cần một chuỗi để tìm.",
+    found: (count, query) => `${String(count)} kết quả cho "${query}":`,
+    nothing: (query, scanned) => `Không tìm thấy "${query}". ${scanned}`,
+    scanned: (files, folders) => `Đã quét ${String(files)} tệp trong ${String(folders)} thư mục.`,
+    stoppedBy: { results: "đã đủ số kết quả", files: "đã chạm trần số tệp", budget: "hết thời gian cho phép", limit: "chạm một giới hạn" },
+    stoppedEarly: (why) => `Đã dừng vì ${why} trước khi quét hết.`,
+    stoppedWithMore: (why) => `Đã dừng vì ${why}; còn nữa.`,
+    line: (number) => `dòng ${String(number)}`,
+    lineWithheld: "không hiện vì dòng này có khóa hoặc mật khẩu",
+    stayedInside:
+      "Chỉ tìm trong các thư mục được phép và các dự án đã biết; phần còn lại của máy chưa được xem. Nếu người dùng đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    noFolders:
+      "Chưa có thư mục hay dự án nào được phép tìm, nên chưa tìm ở đâu cả. Nếu họ đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    machineCard: (query, namesOnly) =>
+      `Tìm “${query}” trong ${namesOnly ? "tên" : "tên và nội dung"} tệp trên cả máy này, kể cả ngoài các thư mục Clark được phép dùng. ` +
+      `Đường dẫn${namesOnly ? "" : " và dòng khớp"} sẽ được gửi cho mô hình đang trả lời. Quyền này chỉ dùng cho lần tìm này; tệp chứa khóa hoặc mật khẩu không bao giờ được mở.`,
+    machineRan: (count, query) => `Đã tìm “${query}” trên cả máy: ${String(count)} kết quả`,
+    machineDenied: "Đã từ chối: không tìm trên cả máy.",
+    machineRefusedByPolicy: "Quyền hiện tại không cho Clark tìm trên cả máy, nên chưa tìm gì cả. Bạn đổi lại trong Cài đặt → Kiểm soát nếu muốn.",
+    machineContinues: "Lần tìm trên cả máy đã được duyệt và đã xong.",
+    queryTooLong: (most) => `Chuỗi tìm trên cả máy dài tối đa ${String(most)} ký tự. Chưa tìm gì cả; hãy rút ngắn rồi thử lại.`,
   },
   approvals: {
     effectCategory: VI_EFFECT_CATEGORY,
@@ -658,12 +755,32 @@ const VI: HostText = {
       unisolated: (why) =>
         `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên lệnh có thể chạm tới mọi thứ bạn chạm tới được. Bạn có thể quyết định một lần trong Cài đặt → Kiểm soát.`,
     },
+    homepage: {
+      card: (address, computer) => `Mở ${address} trong trình duyệt trên máy “${computer}”`,
+      handed: (address, computer) => `Đã chuyển ${address} cho trình duyệt trên máy “${computer}”. Clark không nhìn thấy trang đã tải xong hay chưa.`,
+      noBrowser: (address, computer) => `Máy “${computer}” không có trình duyệt nào để mở trang, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      elsewhere: (address, computer) => `Clark đang chạy trên máy “${computer}”, còn bạn đang dùng trình duyệt ở máy khác, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      failed: (address, computer) => `Máy “${computer}” không chuyển được địa chỉ cho trình duyệt, nên chưa chắc có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      refusedByPolicy: (address) => `Quyền hiện tại không cho Clark mở trang, nên chưa có gì được mở. Bạn có thể tự mở liên kết này: ${address}`,
+      denied: "Đã từ chối: không mở trang nào.",
+    },
     isolationGap: {
       platform: "hệ điều hành này không có cơ chế cô lập mà Clark dùng được",
       "not-installed": "chưa cài công cụ cô lập, chẳng hạn bubblewrap",
       refused: "hệ thống từ chối việc cô lập khi Clark thử",
       "turned-off": "việc cô lập đã bị tắt cho node này",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `Một việc nền muốn chạy lệnh trong ${cwd}, bắt đầu bằng: ${command}\n` +
+      `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên các lệnh của việc này có thể chạm tới mọi thứ bạn chạm tới được. ` +
+      `Duyệt là cho phép cả việc này.\nViệc cần làm: ${goal}`,
+    isolationTaskParked:
+      "Máy này không giữ được lệnh trong thư mục dự án, nên việc dừng lại chờ bạn cho phép chạy lệnh. Hãy trả lời trong hộp thư, việc sẽ tự chạy tiếp.",
+    isolationAlreadyAsked:
+      "Chưa chạy lệnh này. Cuộc trò chuyện này đã có một thẻ hỏi người dùng có cho chạy lệnh khi máy không cô lập được hay không, " +
+      "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
+    isolationRemembered:
+      "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -751,6 +868,11 @@ const VI: HostText = {
     },
     declined: "Tôi đã bỏ qua câu lệnh đó.",
   },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
+      "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
+  },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "Câu trả lời vẫn ở đây.";
@@ -830,6 +952,14 @@ const EN: HostText = {
       dateSelect: "Pick a day",
       viewSave: "Save this view",
       stateEvent: "Update the surface's state",
+      data: {
+        "data.edit": "Write an edit into the surface's rows",
+        "data.propose": "Write a proposal that waits on the surface",
+        "data.apply": "Apply the waiting change",
+        "data.discard": "Drop the waiting change",
+        "data.undo": "Undo the edit",
+        "data.redo": "Redo the edit",
+      },
     },
   },
   background: {
@@ -889,22 +1019,23 @@ const EN: HostText = {
       `Opened a work session in ${project} (${relPath}). ` +
       `Folder chosen: ${project} (${kind}${markers === "" ? "" : `, markers: ${markers}`}). ` +
       "If that's the wrong one, say \"not that one, use project X\".",
-    stopped: (taskId) => `Stopped task ${taskId}. Nothing was running, so nothing is left waiting.`,
-    stopRequested: (taskId) =>
-      `Noted the request to stop task ${taskId}. The running work may still be finishing, so the task is not counted as stopped until where it runs confirms it.`,
+    stopped: (about) => `Stopped ${about}. Nothing was running, so nothing is left waiting.`,
+    stopRequested: (about) =>
+      `Noted the request to stop ${about}. The running work may still be finishing, so it is not counted as stopped until where it runs confirms it.`,
     workNotFound: "No work with this ID was found on this node.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
+    approvalWaitsItsTurn: "Approved. This starts by itself when the task running now has ended.",
     approvalNotRerun:
       "Approved, but the node did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
-    settled: (outcome, taskId, message) => {
+    settled: (outcome, about, message) => {
       const label = { succeeded: "Done", failed: "Did not finish", cancelled: "Cancelled", uncertain: "Outcome unknown" }[outcome];
-      return `${label} (task ${taskId}): ${message}`;
+      return `${label} (${about}): ${message}`;
     },
-    waitingApproval: (taskId, message) => `Waiting for your approval (task ${taskId}): ${message}`,
+    waitingApproval: (about, message) => `Waiting for your approval (${about}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -972,16 +1103,17 @@ const EN: HostText = {
     expiredResult: "The question expired without an answer.",
   },
   delegation: {
-    waitingApproval: (taskId, peer, why) =>
-      `Task ${taskId} on ${peer} is waiting for the owner of ${peer} to approve it${why === "" ? "" : `: ${why}`}. ` +
+    unnamedMachine: "a machine with no name",
+    waitingApproval: (work, peer, why) =>
+      `${work} on ${peer} is waiting for the owner of ${peer} to approve it${why === "" ? "" : `: ${why}`}. ` +
       "Only they can decide; if they approve, the work carries on there. You can still stop it from here.",
     waitingApprovalTitle: "Work is waiting for the other machine's owner to approve it",
-    waitingCapability: (taskId, peer, capability) =>
-      `Task ${taskId} reached ${peer} but has not run: ${peer} cannot run ${capability} right now. ` +
-      `It is kept there and runs by itself once ${capability} is available on ${peer}; you can still stop it from here.`,
+    waitingCapability: (work, peer) =>
+      `${work} reached ${peer} but has not run: ${peer} is not ready for this kind of work right now. ` +
+      `It is kept there and runs by itself once ${peer} is ready; you can still stop it from here.`,
     waitingCapabilityTitle: "Work is waiting for the other machine to be ready",
-    approvedThere: (taskId, peer) => `The owner of ${peer} approved it; task ${taskId} is running on ${peer} again.`,
-    capabilityReadyThere: (taskId, peer, capability) => `${capability} is available on ${peer} now; task ${taskId} has started running there.`,
+    approvedThere: (work, peer) => `The owner of ${peer} approved it; ${work} is running on ${peer} again.`,
+    capabilityReadyThere: (work, peer) => `${peer} is ready now; ${work} has started running there.`,
     ranThere: (peer, message) => `on ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} did not run this: ${message}`,
     refusedByPeer: (peer) => `${peer} refused to take this, so it did not run there`,
@@ -989,15 +1121,15 @@ const EN: HostText = {
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,
     undeliveredStop: (peer) => `the request to stop could not be sent to ${peer} after several tries; whether the work there stopped is unknown`,
     resultLost: (peer) => `the result of this from ${peer} was lost on its way back after several tries; whether the work there finished is unknown`,
-    handOverNoticeTitle: "Work another node handed over",
+    handOverNoticeTitle: "Work another machine handed over",
     notAllowed: (peer, summary) =>
-      `${peer} wants to run ${summary} on this machine, but you have not allowed that node to run work here, so it did not run. ` +
-      "If you want it to, tell Clark which folders and permissions that node may use.",
-    outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that node, so it did not run.`,
-    handedOverWaiting: (peer, summary, taskId, capabilityRef) =>
-      `${peer} handed over ${summary} (task ${taskId}), but this machine cannot run ${capabilityRef} right now. ` +
-      "It is kept and runs by itself, within what you allowed, once it is available.",
-    handedOverRunning: (peer, summary, taskId) => `${peer} handed over ${summary} (task ${taskId}); it is running on this machine within what you allowed.`,
+      `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
+      "If you want it to, tell Clark which folders and permissions that machine may use.",
+    outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that machine, so it did not run.`,
+    handedOverWaiting: (peer, summary) =>
+      `${peer} handed over ${summary}, but this machine is not ready for that kind of work right now. ` +
+      "It is kept and runs by itself, within what you allowed, once this machine is ready.",
+    handedOverRunning: (peer, summary) => `${peer} handed over ${summary}; it is running on this machine within what you allowed.`,
   },
   files: {
     summary: (parts) => `Files: ${parts}.`,
@@ -1005,9 +1137,32 @@ const EN: HostText = {
     received: (name) => `received ${name}`,
     downloading: (name) => `downloading ${name}`,
     notTaken: (name, reason) => `did not take ${name}: ${reason ?? "no reason given"}`,
-    receivedLater: (name, peer, taskId) => `Received the file ${name} from ${peer} for task ${taskId}.`,
-    failedLater: (name, peer, taskId, message) => `Did not receive the file ${name} from ${peer} for task ${taskId}: ${message}.`,
-    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, matching the offered digest`,
+    receivedLater: (name, peer, work) => `Received the file ${name} from ${peer} for ${work}.`,
+    failedLater: (name, peer, work, message) => `Did not receive the file ${name} from ${peer} for ${work}: ${message}.`,
+    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, exactly the file it said it made`,
+  },
+  fileSearch: {
+    needsQuery: "A search needs some text to look for.",
+    found: (count, query) => `${String(count)} ${count === 1 ? "result" : "results"} for "${query}":`,
+    nothing: (query, scanned) => `Nothing matches "${query}". ${scanned}`,
+    scanned: (files, folders) => `Looked at ${String(files)} ${files === 1 ? "file" : "files"} in ${String(folders)} ${folders === 1 ? "folder" : "folders"}.`,
+    stoppedBy: { results: "there are enough results", files: "it reached the most files one search opens", budget: "time ran out", limit: "it reached a limit" },
+    stoppedEarly: (why) => `Stopped before everything was looked at, because ${why}.`,
+    stoppedWithMore: (why) => `Stopped because ${why}; there may be more.`,
+    line: (number) => `line ${String(number)}`,
+    lineWithheld: "not shown, because this line holds a key or a password",
+    stayedInside:
+      "Only the authorised folders and known projects were searched; the rest of the computer was not looked at. If the user asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    noFolders:
+      "No folder or project may be searched yet, so nothing was looked at. If they asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    machineCard: (query, namesOnly) =>
+      `Search ${namesOnly ? "file names" : "file names and contents"} on this whole computer for “${query}”, also outside the folders Clark may use. ` +
+      `The paths${namesOnly ? "" : " and matching lines"} go to the model that is answering. This covers this one search; files that hold keys or passwords are never opened.`,
+    machineRan: (count, query) => `Searched the whole computer for “${query}”: ${String(count)} ${count === 1 ? "result" : "results"}`,
+    machineDenied: "Refused: the whole computer was not searched.",
+    machineRefusedByPolicy: "Your current permissions do not let Clark search the whole computer, so nothing was searched. You can change that in Settings → Control.",
+    machineContinues: "The search of the whole computer was approved and has finished.",
+    queryTooLong: (most) => `A search of the whole computer takes at most ${String(most)} characters. Nothing was searched; shorten the text and try again.`,
   },
   approvals: {
     effectCategory: EN_EFFECT_CATEGORY,
@@ -1026,12 +1181,32 @@ const EN: HostText = {
       unisolated: (why) =>
         `This machine cannot keep the command inside its project folder (${why}), so it could reach everything you can. You can decide this once in Settings → Control.`,
     },
+    homepage: {
+      card: (address, computer) => `Open ${address} in the browser on “${computer}”`,
+      handed: (address, computer) => `Handed ${address} to the browser on “${computer}”. Clark cannot see whether the page loaded.`,
+      noBrowser: (address, computer) => `“${computer}” has no browser to hand the page to, so nothing was opened. Here is the link: ${address}`,
+      elsewhere: (address, computer) => `Clark runs on “${computer}” and you are at a browser on another machine, so nothing was opened. Here is the link: ${address}`,
+      failed: (address, computer) => `“${computer}” could not hand the address to a browser, so the page may not have opened. Here is the link: ${address}`,
+      refusedByPolicy: (address) => `Your current permissions do not let Clark open pages, so nothing was opened. You can open the link yourself: ${address}`,
+      denied: "Refused: no page was opened.",
+    },
     isolationGap: {
       platform: "this operating system has no isolation Clark can use",
       "not-installed": "no isolation tool such as bubblewrap is installed",
       refused: "the system refused isolation when Clark tried it",
       "turned-off": "isolation is turned off for this node",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `A background task wants to run commands in ${cwd}, starting with: ${command}\n` +
+      `This machine cannot keep a command inside its project folder (${why}), so this task's commands could reach everything you can. ` +
+      `Approving allows this whole task.\nThe task: ${goal}`,
+    isolationTaskParked:
+      "This machine cannot keep a command inside its project folder, so the task stopped to wait for your permission to run commands. Answer in the inbox and it goes on by itself.",
+    isolationAlreadyAsked:
+      "This command was not run. A card in this conversation already asks the user whether commands may run although this machine cannot isolate them, " +
+      "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
+    isolationRemembered:
+      "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
@@ -1117,6 +1292,11 @@ const EN: HostText = {
       CONFIRMATION_ALREADY_USED: "This confirmation has already been used.",
     },
     declined: "I skipped that command.",
+  },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
+      "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
   },
   channels: {
     replyNotSent: (provider, cause) => {

@@ -37,8 +37,23 @@ export function enqueueOutbox(
   ).run(input.messageId, input.peerNodeId, input.correlationId, toJson(input.document), input.createdAt);
 }
 
+/**
+ * Count an attempt before it is made. Until something definite comes back the peer may have taken the message, also when
+ * this node stops while it is on its way, so that is written down first.
+ */
 export function markOutboxAttempt(db: Database, messageId: string, at: Instant): void {
+  db.prepare("INSERT OR IGNORE INTO outbox_unanswered (message_id, since) VALUES (?, ?)").run(messageId, at);
   db.prepare("UPDATE outbox SET attempts = attempts + 1, last_attempt_at = ? WHERE message_id = ?").run(at, messageId);
+}
+
+/** Whether a peer may have taken a message without this node hearing so, on any attempt so far. */
+export function outboxMayHaveArrived(db: Database, messageId: string): boolean {
+  return oneRow<{ one: number }>(db, "SELECT 1 AS one FROM outbox_unanswered WHERE message_id = ?", messageId) !== undefined;
+}
+
+/** What became of a message is known: it was taken, or the only attempts so far are known not to have been. */
+export function markOutboxAnswered(db: Database, messageId: string): void {
+  db.prepare("DELETE FROM outbox_unanswered WHERE message_id = ?").run(messageId);
 }
 
 /**
@@ -67,6 +82,7 @@ export function outboxRetryState(
 
 export function markOutboxAcknowledged(db: Database, messageId: string, at: Instant): void {
   db.prepare("UPDATE outbox SET acknowledged_at = ? WHERE message_id = ?").run(at, messageId);
+  markOutboxAnswered(db, messageId);
 }
 
 /**
@@ -333,4 +349,37 @@ export function nextOutboundSequence(db: Database, peerNodeId: string): number {
     if (sequence > max) max = sequence;
   }
   return max + 1;
+}
+
+/**
+ * The payload of the last answer queued for a peer about a task it handed over, delivered or not. What this node said
+ * is what it says again when that peer asks, so an answer lost on the way is not a different one the second time.
+ */
+export function storedOutboundResult(db: Database, peerNodeId: string, taskId: string): unknown {
+  const row = oneRow<{ payload: string | null }>(
+    db,
+    `SELECT json_extract(document, '$.payload') AS payload FROM outbox
+      WHERE peer_node_id = ? AND correlation_id = ? AND json_extract(document, '$.kind') = 'result'
+      ORDER BY rowid DESC LIMIT 1`,
+    peerNodeId,
+    taskId,
+  );
+  return row?.payload === null || row === undefined ? undefined : parseJson<unknown>(row.payload, "outbox.document");
+}
+
+/** Whether a hand-over got to its peer: still on its way, taken, or given up on without an acknowledgement. */
+export type DelegateDelivery = "pending" | "acknowledged" | "given-up";
+
+/** How delivery of the hand-over of one task to a peer stands; `undefined` when none was ever queued. */
+export function delegateDelivery(db: Database, peerNodeId: string, taskId: string): DelegateDelivery | undefined {
+  const row = oneRow<{ acknowledged_at: string | null; dead_lettered_at: string | null }>(
+    db,
+    `SELECT acknowledged_at, dead_lettered_at FROM outbox
+      WHERE peer_node_id = ? AND correlation_id = ? AND json_extract(document, '$.kind') = 'delegate'
+      ORDER BY rowid DESC LIMIT 1`,
+    peerNodeId,
+    taskId,
+  );
+  if (row === undefined) return undefined;
+  return row.acknowledged_at !== null ? "acknowledged" : row.dead_lettered_at !== null ? "given-up" : "pending";
 }

@@ -57,6 +57,8 @@ import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
+import { learnedNameDeps, nameOfferTurn, noteHeardName } from "../heard-name-offer.ts";
+import { correctHeardName } from "../learned-names.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -129,6 +131,7 @@ function appIntentDepsFor(services: NodeServices): AppIntentDeps {
     nodeId: services.runtime.identity.nodeId,
     now: () => new Date().toISOString() as never,
     newId: services.conductor.newId,
+    dataDir: services.runtime.dataDir,
     widgetTargets: widgetTargetsFromCatalog(),
     runningConversations: () => services.turnControl?.running() ?? [],
     themes: () => readThemeRegistry(themeRegistryDeps(services)),
@@ -213,6 +216,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
     answer: (input) => answerSpokenSentence(deps.services, input),
+    correctName: ({ conversationId, text }) => correctHeardName(learnedNameDeps(deps.services), conversationId, text),
     /** Carry out what the user just said yes or no to, and only while the card still waits (`spokenApprovalWiring`). */
     ...spokenApprovalWiring(deps.services),
     /**
@@ -411,12 +415,13 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, heard, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   // Bind the live row to the stored user message. Local voice replies can overlap
   // this work, so a final transcript cannot stand in for the end of the turn.
   let turnId: VoiceProgress["turnId"] | undefined;
+  let acceptedId: string | undefined;
   const progress = (event: VoiceProgress["event"]) => {
     if (turnId) onProgress?.({ type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId, event });
   };
@@ -443,6 +448,7 @@ export async function answerSpokenSentence(
     text,
     at: spokenAt as never,
     ...(voiceRevision && { voiceRevision }),
+    ...(elsewhere && { elsewhere }),
     ...(commandLimit ? { commandLimit } : {}),
     ...(!clarification && !voiceProject && !attachmentRefs?.length && !websiteReview
       ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),
@@ -453,8 +459,10 @@ export async function answerSpokenSentence(
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
     ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? nameOfferTurn(services, conversationId, text) : {}),
     ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
     onAccepted: (message) => {
+      acceptedId = message.messageId;
       if (onProgress) turnId = messageIdSchema.safeParse(message.messageId).data;
       progress({ type: "begin" });
       if (attachmentRefs) onAttachmentsUsed?.(message.blocks.flatMap((block) =>
@@ -507,6 +515,8 @@ export async function answerSpokenSentence(
   // a sentence that was spoken is a message like any other, and search must not disagree with the
   // conversation about what was said.
   indexMessages(services.search, { conversationId, messages: outcome.messages, at: spokenAt });
+  // A project nobody has may be one that was heard wrong. Its spelling waits for the correction that may follow.
+  if (heard && acceptedId !== undefined) noteHeardName(learnedNameDeps(services), { conversationId, messageId: acceptedId, heard: heard.text, revision: heard.revision });
 
   if (outcome.stopped) return { reply: "", recordedMessages: outcome.messages.length };
   const blocks = assistant.flatMap((message) => message.blocks);

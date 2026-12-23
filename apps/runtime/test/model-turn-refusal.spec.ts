@@ -11,7 +11,8 @@ import { createConversation, getWorkRun, latestMessages } from "@clarkcant/stora
 
 import { readInbox } from "../src/inbox.ts";
 import { createModelTurn } from "../src/model-turn.ts";
-import { createAskUserTool, createSearchFilesTool } from "../src/node-tools.ts";
+import { createAskUserTool } from "../src/node-tools.ts";
+import { createSearchFilesTool } from "../src/search-files-tool.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { startBackgroundWork } from "../src/routes/conversations.ts";
 import { bootNodeServices } from "../src/services.ts";
@@ -303,7 +304,7 @@ describe("a named local project request that reaches the model", () => {
         env: BOOT, cwd: approved, model: () => CHOSEN, adapter,
         extraTools: ({ beginProjectLookup }) => [
           createFindProjectTool(projects, beginProjectLookup),
-          createSearchFilesTool(() => { scans++; return [approved, other]; }),
+          createSearchFilesTool({ places: () => { scans++; return { folders: [approved, other], hidden: [] }; } }),
           ...[...otherTools, ...recovery].map(tool),
         ],
       });

@@ -139,6 +139,16 @@ export function listAcceptedTaskArtifacts(db: Database): TaskArtifact[] {
   ).map(fromRow);
 }
 
+/** The task file that became an artifact this node holds, by that artifact's id. */
+export function receivedTaskArtifactById(db: Database, artifactId: string): TaskArtifact | undefined {
+  const row = oneRow<TaskArtifactRow>(
+    db,
+    "SELECT * FROM task_artifacts WHERE artifact_id = ? AND direction = 'received' AND state = 'received' ORDER BY created_at LIMIT 1",
+    artifactId,
+  );
+  return row === undefined ? undefined : fromRow(row);
+}
+
 /**
  * Move a received file on from `accepted`: to `received` with the artifact its bytes became, or to `failed` with why.
  * Only from `accepted`, so a file is settled once however many fetches of it finish. Answers whether it moved.
@@ -166,14 +176,12 @@ export function settleReceivedTaskArtifact(
   return Number(result.changes) > 0;
 }
 
-/** Whether this node offered a file with this digest to that peer: the only files that peer may fetch from here. */
-export function offeredToPeer(db: Database, peerNodeId: string, digest: string): boolean {
-  return (
-    oneRow<{ one: number }>(
-      db,
-      "SELECT 1 AS one FROM task_artifacts WHERE peer_node_id = ? AND digest = ? AND direction = 'offered' LIMIT 1",
-      peerNodeId,
-      digest,
-    ) !== undefined
-  );
+/** The tasks this node offered that peer a file with this digest for: the only files that peer may fetch from here. */
+export function tasksOfferingToPeer(db: Database, peerNodeId: string, digest: string): string[] {
+  return allRows<{ task_id: string }>(
+    db,
+    "SELECT DISTINCT task_id FROM task_artifacts WHERE peer_node_id = ? AND digest = ? AND direction = 'offered' ORDER BY task_id LIMIT 64",
+    peerNodeId,
+    digest,
+  ).map((row) => row.task_id);
 }

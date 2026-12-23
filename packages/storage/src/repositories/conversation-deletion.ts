@@ -41,6 +41,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     `DELETE FROM approvals WHERE task_id IN (${tasks})`,
     `DELETE FROM evidence WHERE run_id IN (${runs})`,
     `DELETE FROM task_artifacts WHERE task_id IN (${tasks})`,
+    `DELETE FROM task_routes WHERE task_id IN (${tasks})`,
     `DELETE FROM leases WHERE holder_task_id IN (${tasks})`,
     `DELETE FROM effects WHERE task_id IN (${tasks})`,
     `DELETE FROM runs WHERE task_id IN (${tasks})`,
@@ -53,8 +54,17 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     "DELETE FROM channel_inputs WHERE binding_id IN (SELECT binding_id FROM external_channel_bindings WHERE conversation_id = ?)",
   ]) db.prepare(sql).run(id);
   // Saved memories are independent user resources; remove only conversation-scoped memory.
+  // One that was narrowed to this conversation goes with every wider form it had, or going back would return it.
+  const notes = "SELECT memory_id FROM memory_records WHERE conversation_id = ? AND scope = 'conversation'";
+  const names = "SELECT name_id FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'";
+  db.prepare(`DELETE FROM memory_revisions WHERE item_id IN (${notes} UNION ALL ${names})`).run(id, id);
+  db.prepare(`DELETE FROM memory_version_notes WHERE memory_id IN (${notes})`).run(id);
   db.prepare("DELETE FROM memory_records WHERE conversation_id = ? AND scope = 'conversation'").run(id);
-  for (const table of ["tasks", "pins", "messages", "conversation_authority", "surface_compositions", "widget_semantic_state", "session_files", "history_fts", "work_runs", "coding_agent_runs", "jobs", "notifications", "peer_allowances", "commands", "external_message_links", "channel_delivery_receipts", "external_channel_bindings", "feedback_reports", "kept_resource_references"]) {
+  db.prepare("DELETE FROM memory_version_notes WHERE conversation_id = ? AND scope = 'conversation'").run(id);
+  db.prepare("DELETE FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'").run(id);
+  db.prepare("DELETE FROM memory_revisions WHERE conversation_id = ? AND scope = 'conversation'").run(id);
+  db.prepare("UPDATE memory_left_out SET text = NULL WHERE conversation_id = ?").run(id);
+  for (const table of ["tasks", "pins", "messages", "conversation_authority", "surface_compositions", "widget_semantic_state", "session_files", "history_fts", "work_runs", "coding_agent_runs", "jobs", "notifications", "peer_allowances", "commands", "external_message_links", "channel_delivery_receipts", "external_channel_bindings", "feedback_reports", "kept_resource_references", "heard_names"]) {
     db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(id);
   }
   // Events are the append-only audit/replication sequence, not the conversation's mutable storage.

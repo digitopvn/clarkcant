@@ -3,6 +3,7 @@ import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 
 import { namedByGitSettings } from "./git-settings.ts";
 import { isInside, realPath } from "./scope.ts";
+import { xcodeToolRecords } from "./xcode-tools.ts";
 
 /**
  * The parts of a machine a command needs besides its project: the system, the tools on `PATH`, and what those tools
@@ -208,6 +209,8 @@ export interface HostPathsInput {
   platform?: NodeJS.Platform;
   /** The checkouts being worked in, asked which pnpm store they are linked from. */
   projects?: readonly string[];
+  /** The checkouts' Git data is only read, so nothing in there signs or pushes with a key of the person's. */
+  gitOnlyReads?: boolean;
   /**
    * Every folder known to hold somebody's work, this process's own included. A program found in one is part of that
    * work and not a tool of the machine, and a link in one is not followed: a command could have put it there to reach
@@ -399,6 +402,7 @@ export function hostPaths(input: HostPathsInput): HostPaths {
       ...certificates,
       ...gitNamed,
       ...(agent !== undefined && existsSync(agent) ? [agent] : []),
+      ...xcodeToolRecords(platform),
     ],
     caches: [...caches, ...(pnpmStore === undefined ? [] : [pnpmStore])],
     hidden: versions.map((name) => join(pnpmStore ?? "", name, "projects")).filter((path) => existsSync(path)),

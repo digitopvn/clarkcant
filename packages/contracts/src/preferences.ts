@@ -24,6 +24,7 @@ import { CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAg
 import { DECISION_PROVIDER_PREFERENCE, decisionProviderPreferenceSchema } from "./decision-provider.ts";
 import { GUARD_CLASSES, guardClassSchema, jevUnavailablePolicySchema } from "./execution.ts";
 import { IMAGE_EDIT_ALLOWANCE_PREFERENCE, imageEditAllowanceSchema } from "./image-edits.ts";
+import { DEFAULT_MEMORY_LEARNING, MEMORY_LEARNING_PREFERENCE, memoryLearningPreferenceSchema } from "./memory-learning.ts";
 import { MAP_TILE_POLICY_PREFERENCE, mapTilePolicySchema } from "./map-view.ts";
 import { orbPalettePreferenceSchema } from "./orb-palette.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE, packageInstructionsPreferenceSchema } from "./package-instructions.ts";
@@ -672,6 +673,17 @@ export const PREFERENCE_REGISTRY = {
     default: "vi",
     schema: z.enum(["vi", "en"]),
   },
+  /**
+   * Whether the app offers the canvas. Off, nothing of it is shown or answered and every result stays in the chat; what
+   * was put on it is kept, so turning it on again shows it as it was.
+   */
+  "experience.canvas": {
+    key: "experience.canvas",
+    scope: "global",
+    applies: "immediate",
+    default: true,
+    schema: z.boolean(),
+  },
   "experience.density": {
     key: "experience.density",
     scope: "global",
@@ -885,6 +897,17 @@ export const PREFERENCE_REGISTRY = {
     applies: "immediate",
     default: null,
     schema: imageEditAllowanceSchema,
+  },
+  /*
+   * Whether Clark may keep useful things the owner says, and how much a day of doing so may cost. Written only by the
+   * person (`isPersonOnlyRoute`): turning it on sends their sentences to a model in the background.
+   */
+  [MEMORY_LEARNING_PREFERENCE]: {
+    key: MEMORY_LEARNING_PREFERENCE,
+    scope: "node",
+    applies: "immediate",
+    default: DEFAULT_MEMORY_LEARNING,
+    schema: memoryLearningPreferenceSchema,
   },
   /*
    * The projects where an installed package's conditional instructions apply (`package-instructions.ts`). Per node,

@@ -12,7 +12,8 @@ import { attachmentRefsForLastUserMessage, attachmentRefsForMessage } from "../s
 import { referenceBrief, referencesForMessage } from "../src/composer-references.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { createModelTurn } from "../src/model-turn.ts";
-import { createReadAttachmentTool, createSearchFilesTool } from "../src/node-tools.ts";
+import { createReadAttachmentTool } from "../src/node-tools.ts";
+import { createSearchFilesTool } from "../src/search-files-tool.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { installTaskRunner } from "./fixtures/project-task-runner.ts";
@@ -165,7 +166,7 @@ describe("named local project lookups sent through the API", () => {
     ], undefined, {
       extraTools: ({ beginProjectLookup }) => [
         createFindProjectTool(services.projects, beginProjectLookup),
-        createSearchFilesTool(roots),
+        createSearchFilesTool({ places: () => ({ folders: roots(), hidden: [] }) }),
       ],
       references: {
         briefFor: (conversationId, skillBody, messageId) => referenceBrief({

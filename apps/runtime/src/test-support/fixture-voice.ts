@@ -13,7 +13,7 @@ import { FixtureLiveAdapter } from "./voice-fixture.ts";
  */
 export interface VoiceFixture {
   /** The seam the node publishes, so a test can script what the next session will be understood to have heard. */
-  service: { setWords(words: string): void };
+  service: { setWords(words: string, once?: boolean): void };
   /** One adapter per session, carrying the words scripted for it and for no session after it. */
   createAdapter: () => FixtureLiveAdapter;
 }
@@ -24,12 +24,12 @@ export function createVoiceFixture(): VoiceFixture {
    *
    * Read when a session opens rather than captured once, so a test can set them and then open one.
    */
-  let words: string | undefined;
+  let words: { said: string; once: boolean } | undefined;
 
   return {
     service: {
-      setWords: (next: string) => {
-        words = next;
+      setWords: (said: string, once = false) => {
+        words = { said, once };
       },
     },
     /*
@@ -43,7 +43,7 @@ export function createVoiceFixture(): VoiceFixture {
     createAdapter: () => {
       const scripted = words;
       words = undefined;
-      return new FixtureLiveAdapter({ ...(scripted === undefined ? {} : { words: scripted }) });
+      return new FixtureLiveAdapter({ ...(scripted === undefined ? {} : { words: scripted.said, once: scripted.once }) });
     },
   };
 }

@@ -16,10 +16,12 @@ import {
   type PeerRecord,
   appendAuditEvent,
   deadLetterOutbox,
+  markOutboxAnswered,
   markOutboxFailed,
   markOutboxHeldBack,
   markOutboxTurnedDown,
   outboxLedger,
+  outboxMayHaveArrived,
   outboxRetryState,
   pendingOutbox,
   recordPeerAdvertisement,
@@ -134,8 +136,9 @@ export interface SkipReport {
 /**
  * A message given up on, with what it was about: the task it concerned is waiting for it, and has to be told.
  *
- * `refusedByPeer` says the peer answered and turned it down (or the pairing was revoked), so it never acted on it; a
- * message that only never got an answer may have been acted on. `neverSent` says no attempt ever dialled it, since it
+ * `refusedByPeer` says the peer answered and turned it down (or the pairing was revoked), so it never acted on it. A
+ * message that went out once without an answer may have been acted on, whatever a later try was told, and is never called
+ * refused. `neverSent` says no attempt ever dialled it, since it
  * only waited behind one that could not reach the peer: the peer cannot have acted on it either.
  */
 export interface DeadLetter {
@@ -192,6 +195,26 @@ export function peerArtifactUrl(endpoint: string, digest: string): string {
 /** Where a peer says what it can run for this node. */
 export function peerCapabilitiesUrl(endpoint: string): string {
   return new URL("/peers/capabilities", peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer says whether it could run one task for this node now. */
+export function peerReadinessUrl(endpoint: string): string {
+  return new URL("/peers/readiness", peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer says what became of a task this node handed it. */
+export function peerTaskUrl(endpoint: string, taskId: string): string {
+  return new URL(`/peers/tasks/${encodeURIComponent(taskId)}`, peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer says how the work this node runs for one item of its workspace stands. */
+export function peerSceneItemUrl(endpoint: string, itemId: string): string {
+  return new URL(`/peers/scene-items/${encodeURIComponent(itemId)}`, peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer takes a claim to an invitation it issued. */
+export function peerClaimUrl(endpoint: string): string {
+  return new URL("/peers/claim", peerOrigin(endpoint)).toString();
 }
 
 /**
@@ -330,6 +353,15 @@ function takesSkip(peer: PeerRecord): boolean {
  */
 function failedForEveryMessage(status: number | undefined): boolean {
   return status === undefined || status >= 500 || status === 401 || status === 408 || status === 429;
+}
+
+/** What the system says when a connection was never made, so nothing of the message left this node. */
+const NEVER_CONNECTED: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** Whether an attempt failed before there was a connection to send the message over. Unsure is no. */
+function neverConnected(cause: unknown): boolean {
+  const code = objectOf(cause instanceof Error ? cause.cause : undefined)?.["code"];
+  return typeof code === "string" && NEVER_CONNECTED.has(code);
 }
 
 /**
@@ -600,9 +632,11 @@ export async function deliverPending(
 
   const attempt = async (peer: PeerRecord, envelope: PeerEnvelope): Promise<Attempt> => {
     outcome.attempted += 1;
+    // Read before the attempt is counted: an answer to this one says nothing about an earlier one that got none.
+    const openBefore = outboxMayHaveArrived(deps.db, envelope.messageId);
     recordTransmissionAttempt(deps, envelope.messageId);
     const deadline = AbortSignal.timeout(deps.timeoutMs ?? PEER_DELIVERY_TIMEOUT_MS);
-    let failure: { reason: string; status?: number; gap: boolean; skipsRefused?: boolean };
+    let failure: { reason: string; status?: number; gap: boolean; skipsRefused?: boolean; neverConnected?: boolean };
     try {
       const response = await send(peerMessagesUrl(peer.endpoint), {
         method: "POST",
@@ -651,7 +685,7 @@ export async function deliverPending(
         failure = { reason: `${PEER_ANSWERED} ${response.status}`, status: response.status, gap: false };
       }
     } catch (cause) {
-      failure = { reason: cause instanceof Error ? cause.message : "delivery failed", gap: false };
+      failure = { reason: cause instanceof Error ? cause.message : "delivery failed", gap: false, neverConnected: neverConnected(cause) };
     }
     outcome.refused.push({ messageId: envelope.messageId, reason: failure.reason });
     const reason = sanitizeDeliveryError(failure.reason);
@@ -662,8 +696,11 @@ export async function deliverPending(
       return { acknowledged: false, gaveUp: false, gap: false, forEveryMessage: false, skipAccepted: false, skipsRefused: true, reason };
     }
     const marked = markOutboxFailed(deps.db, envelope.messageId, deps.now(), reason);
-    // A 4xx is the peer refusing the message itself; anything else is a peer that could not answer.
-    const refusedByPeer = failure.status !== undefined && failure.status >= 400 && failure.status < 500;
+    // A 4xx is the peer refusing the message itself; anything else is a peer that could not answer. A time-out is said
+    // by whatever stands in front of it, which may have passed the message on.
+    const turnedAway = failure.status !== undefined && failure.status >= 400 && failure.status < 500 && failure.status !== 408;
+    if (!openBefore && (turnedAway || failure.neverConnected === true)) markOutboxAnswered(deps.db, envelope.messageId);
+    const refusedByPeer = turnedAway && !openBefore;
     if (marked.status === "dead-lettered") gaveUp(envelope, refusedByPeer);
     else if (failure.gap) gapRefused.add(envelope.messageId);
     return {
@@ -761,7 +798,8 @@ export async function deliverPending(
         // Never deliverable: the pairing is over, so the message is given up on now rather than held for ever.
         outcome.refused.push({ messageId: envelope.messageId, reason: "the pairing with the recipient was revoked" });
         deadLetterOutbox(deps.db, envelope.messageId, deps.now(), "the pairing with the recipient was revoked");
-        gaveUp(envelope, true);
+        // One that went out before and was never answered may have been taken while the pairing still held.
+        gaveUp(envelope, !outboxMayHaveArrived(deps.db, envelope.messageId));
       }
       continue;
     }

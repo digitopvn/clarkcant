@@ -1,12 +1,30 @@
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+
+const left = [];
+/** The node was started with nothing but the stand-ins on its path, and a command needs the machine's own tools. */
+const shell = { ...process.env, PATH: `${process.env.PATH}:/usr/bin:/bin` };
+
+/** End what `leave` started, each with everything in its session. */
+export function endLeft() {
+  for (const { pid } of left.splice(0)) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // It had ended.
+    }
+  }
+}
 
 /**
  * What a stand-in agent does, read out of the words it is given, so a test says it in the request itself:
  *
  *   [[write path|content]]  change a file, relative to its folder; nothing happens when it may only read
  *   [[scribble path]]       change a file although it may only read, as a reviewer that breaks its limits would
+ *   [[run command]]         run a shell command where the agent runs, and note what it printed and how it ended
+ *   [[leave command]]       start one in a session of its own, as Codex does with its commands, and go on
  *   [[wait name]]           work until the test creates `go-<name>` in the agent's own folder
  *   [[stubborn]]            ignore the polite signal, as a process that is slow to stop does
  *   [[crash]]               exit with an error and no word about the work
@@ -21,9 +39,14 @@ export async function follow(words, home, { readOnly = false, ask } = {}) {
       const file = resolve(process.cwd(), path);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, `${content}\n`);
+    } else if (name === "run") {
+      const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", rest], { encoding: "utf8", env: shell });
+      note(home, "ran", { command: rest, status, said: `${stdout}${stderr}`.trim() });
+    } else if (name === "leave") {
+      left.push(spawn("/bin/sh", ["-c", rest], { detached: true, stdio: "ignore", env: shell }));
     } else if (name === "wait") {
-      writeFileSync(join(home, `at-${rest}`), "");
-      while (!existsSync(join(home, `go-${rest}`))) await sleep(20);
+      writeFileSync(state(home, `at-${rest}`), "");
+      while (!existsSync(state(home, `go-${rest}`))) await sleep(20);
     } else if (name === "stubborn") {
       process.on("SIGTERM", () => undefined);
     } else if (name === "crash") {
@@ -40,9 +63,12 @@ export async function follow(words, home, { readOnly = false, ask } = {}) {
   return {};
 }
 
-/** Kept in the agent's own folder, where a test reads back what it was started with and told. */
+/** Where a stand-in keeps what a test reads back, and what a test sets: a part of its folder that it writes itself. */
+export const state = (home, name) => join(home, "cache", name);
+
+/** What it was started with, told and answered. */
 export function note(home, name, entry) {
-  appendFileSync(join(home, `${name}.jsonl`), `${JSON.stringify(entry)}\n`);
+  appendFileSync(state(home, `${name}.jsonl`), `${JSON.stringify(entry)}\n`);
 }
 
 /** One JSON object per line, cut where a real pipe would cut it: in the middle of a word, and of a character. */

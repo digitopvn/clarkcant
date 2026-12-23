@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { confineLaunch, confinement, createExecutionScope, ISOLATION_VARIABLE, scopeCovers, setConfinementForTests } from "../src/index.ts";
+import { confineLaunch, confinement, createExecutionScope, type ExecutionScope, ISOLATION_VARIABLE, scopeCovers, setConfinementForTests } from "../src/index.ts";
 import { launchersOn, launchWith } from "../src/confinement/confine.ts";
 import { gitMetadataFor } from "../src/confinement/git-metadata.ts";
 import { pathsInGitSettings } from "../src/confinement/git-settings.ts";
@@ -89,6 +89,15 @@ describe("an execution scope", () => {
     // Hidden before it exists: a data folder made a moment later was never open.
     const later = createExecutionScope({ writable: [project], hidden: [at("project", "later")], tempDir });
     expect(scopeCovers(later, folder("project", "later"))).toBe(false);
+  });
+
+  it("keeps only what is directly inside a writable folder as it is, because a folder in between could be moved", () => {
+    const settings = folder("settings");
+    const tempDir = folder("temp");
+    folder("settings", "nested");
+    expect(createExecutionScope({ writable: [settings], tempDir, fixed: [join(settings, "hooks")] }).fixed).toEqual([join(settings, "hooks")]);
+    expect(() => createExecutionScope({ writable: [settings], tempDir, fixed: [join(settings, "nested", "hooks")] })).toThrow(/directly inside/u);
+    expect(() => createExecutionScope({ writable: [settings], tempDir, fixed: [join(folder("elsewhere"), "hooks")] })).toThrow(/directly inside/u);
   });
 });
 
@@ -229,6 +238,21 @@ describe.skipIf(onWindows)("the file system planned for a Linux process", () => 
     expect(plan.mounts.some((mount) => mount.path === elsewhere)).toBe(false);
   });
 
+  it("puts what stays as it is over the writable folder it is in, and refuses a link, which could be replaced", () => {
+    const settings = folder("settings");
+    const hooks = folder("settings", "hooks");
+    const tempDir = folder("temp");
+    const planOf = (fixed: string[]) =>
+      linuxMountPlan({ scope: createExecutionScope({ writable: [settings], tempDir, fixed }), host: NOTHING, git: [], home: undefined, mounts: [] });
+    expect(planOf([hooks, at("settings", "missing")]).mounts.filter((mount) => mount.path.startsWith(settings))).toMatchObject([
+      { path: settings, writable: true },
+      { path: hooks, kind: "bind", source: hooks },
+    ]);
+    expect(planOf([hooks]).mounts.find((mount) => mount.path === hooks)?.writable).toBeUndefined();
+    symlinkSync(folder("dotfiles"), join(settings, "skills"));
+    expect(() => planOf([join(settings, "skills")])).toThrow(/link/u);
+  });
+
   it("keeps the temp folder between commands only when nothing has to be mounted below it", () => {
     const tempDir = folder("temp");
     const temp = (writable: string, readable: string[] = []) =>
@@ -306,6 +330,71 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain(`(literal "${dir}")`);
     // So does a link the system's own paths go through.
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain('(literal "/var")');
+  });
+
+  it("denies writing what stays as it is after everything allowed, moving the folder it is in included", () => {
+    const settings = folder("settings");
+    const hooks = join(settings, "hooks");
+    const scope = createExecutionScope({ writable: [settings], tempDir: folder("temp"), fixed: [hooks] });
+    const lines = seatbeltProfile({ scope, host: NOTHING, git: [] }).trim().split("\n");
+    // Named although it is not there, which keeps it from being made under that spelling.
+    expect(lines.slice(-2)).toEqual([`(deny file-write* (subpath "${hooks}"))`, `(deny file-write-unlink (literal "${settings}"))`]);
+  });
+
+  it("keeps a link by its name, and refuses one that leads through a place the process writes, because writes there are judged by where they land", () => {
+    const settings = folder("settings");
+    const project = folder("project");
+    const cache = folder("npm-cache");
+    for (const path of [at("settings", "cache"), at("elsewhere"), at("settings", "skills")]) mkdirSync(path);
+    symlinkSync(at("elsewhere"), join(project, "step"));
+    const name = join(settings, "hooks");
+    const profileOf = (target: string, others: string[] = []): string[] => {
+      rmSync(name, { force: true });
+      symlinkSync(target, name);
+      const scope = createExecutionScope({ writable: [project, settings], tempDir: folder("temp"), fixed: [name, ...others] });
+      return seatbeltProfile({ scope, host: { ...NOTHING, caches: [cache] }, git: [] }).split("\n");
+    };
+    expect(profileOf(at("elsewhere")).some((line) => line.startsWith("(deny file-write*") && line.includes(`"${name}"`))).toBe(true);
+    // To something that is kept as well, as when one file of instructions stands in for another.
+    expect(() => profileOf("skills", [join(settings, "skills")])).not.toThrow();
+    for (const target of ["cache", "cache/not-there-yet", "skills", project, join(project, "step"), join(cache, "hooks"), at("temp")]) {
+      expect(() => profileOf(target), target).toThrow(/cannot be kept/u);
+    }
+  });
+
+  it("opens a worktree's Git data for reading only when the scope says so, though the node's data around it is hidden", () => {
+    const main = repository("main");
+    git(main, "worktree", "add", at("linked"), "-b", "side");
+    const linked = at("linked");
+    const common = join(main, ".git");
+    const profileOf = (scope: ExecutionScope): string[] => {
+      const answer = launchWith({ mechanism: "sandbox-exec", program: "/usr/bin/sandbox-exec" }, { scope, file: "/bin/sh", args: [], cwd: linked, env: { PATH: "/usr/bin", HOME: at("home") } });
+      if (!answer.ok) throw new Error(answer.gap);
+      return (answer.launch.args[1] ?? "").split("\n");
+    };
+    folder("home");
+    const writes = (lines: string[]): boolean => lines.some((entry) => entry.startsWith("(allow file-read* file-write*") && entry.includes(`"${common}"`));
+    const base = { writable: [linked], tempDir: folder("temp") };
+    expect(writes(profileOf(createExecutionScope(base)))).toBe(true);
+    const held = profileOf(createExecutionScope({ ...base, git: "read-only" }));
+    expect(writes(held)).toBe(false);
+    expect(held.some((entry) => entry.startsWith("(allow file-read*") && entry.includes(`"${common}"`))).toBe(true);
+    // Its own folder there sits inside the one that names the other worktrees, and is opened again for reading.
+    const own = join(common, "worktrees", "linked");
+    const hidden = held.findIndex((entry) => entry.startsWith("(deny file-read* file-write*") && entry.includes(`"${join(common, "worktrees")}"`));
+    expect(held.findLastIndex((entry) => entry.startsWith("(allow file-read* (subpath") && entry.includes(`"${own}"`))).toBeGreaterThan(hidden);
+    expect(held.some((entry) => entry.startsWith("(deny file-write*") && entry.includes(`"${join(linked, ".git")}"`))).toBe(true);
+  });
+
+  it("leaves a process that may only read Git no socket of a program outside, and an ordinary command those it had", () => {
+    const project = folder("project");
+    const profileOf = (more: { git?: "read-only" }): string[] =>
+      seatbeltProfile({ scope: createExecutionScope({ writable: [project], tempDir: folder("temp"), ...more }), host: NOTHING, git: [] }).split("\n");
+    const held = profileOf({ git: "read-only" });
+    const denied = held.findIndex((line) => line.startsWith("(deny network-outbound (remote unix-socket"));
+    expect(denied).toBeGreaterThan(held.indexOf("(allow network* system-socket)"));
+    expect(held.findIndex((line) => line.startsWith("(allow network-outbound") && line.includes(`(subpath "${project}")`))).toBeGreaterThan(denied);
+    expect(profileOf({}).some((line) => line.includes("unix-socket"))).toBe(false);
   });
 
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {

@@ -18,6 +18,7 @@ import { SYSTEM_IGNORES, verifyProject } from "./project-finder.ts";
 import { textOfMessage } from "./session-search.ts";
 import { nodeWork } from "./work-supervisor.ts";
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { canvasOffered } from "./application/canvas-intents.ts";
 import { slashCommandNote } from "./application/slash-commands.ts";
 
 /**
@@ -164,7 +165,8 @@ async function skillSuggestions(services: ReferenceServices, query: string): Pro
   // The node's own commands first, then pi's skills: a command is answered here, a skill is something the turn uses.
   // Two kinds, so a bare slash gives each its share of the rows: the person's own skills stay as findable as the
   // built-in commands however many commands there are, and a share one kind cannot fill goes to the other.
-  const commands: Candidate[] = SLASH_COMMANDS.map((command, index) => ({
+  const canvasOn = canvasOffered({ db: services.runtime.db, principalId: services.runtime.identity.ownerPrincipalId, now: () => nowInstant() });
+  const commands: Candidate[] = SLASH_COMMANDS.filter((command) => command !== "canvas" || canvasOn).map((command, index) => ({
     match: command,
     group: 0,
     recency: index,

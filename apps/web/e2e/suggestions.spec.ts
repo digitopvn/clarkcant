@@ -61,10 +61,11 @@ test("a chip drawn from the node's own records says where it came from", async (
   await expect(chip.locator(".cc-chip-detail")).not.toBeEmpty();
 });
 
-async function seedMessage(request: APIRequestContext, text: string, demo = false): Promise<string> {
+/** Send a message as a program would, or as the person's own composer does: only their words are remembered. */
+async function seedMessage(request: APIRequestContext, text: string, demo = false, composer = false): Promise<string> {
   const id = await seedConversation(request);
   const response = await request.post(`${GATEWAY}/conversations/${id}/messages`, {
-    headers: { authorization: `Bearer ${token()}` },
+    headers: { authorization: `Bearer ${token()}`, ...(composer ? { "x-clarkcant-surface": "composer" } : {}) },
     data: { text, demo },
   });
   expect(response.ok()).toBe(true);
@@ -72,13 +73,15 @@ async function seedMessage(request: APIRequestContext, text: string, demo = fals
 }
 
 test("pressing a memory suggestion sends the sentence it showed", async ({ page, request }) => {
-  await seedMessage(request, "nhớ rằng: người dùng thích câu trả lời ngắn, không lan man");
+  await seedMessage(request, "nhớ rằng: người dùng thích câu trả lời ngắn, không lan man", false, true);
+  // A program with the token asks later. Were it kept, the newest note would be the one offered.
+  await seedMessage(request, "nhớ rằng: một chương trình muốn được nhớ điều này");
   await openApp(page);
 
   const chip = page.locator('[data-suggestion-source="memory"]');
   await expect(chip).toBeVisible({ timeout: 20_000 });
   const sentence = await chip.getAttribute("data-suggestion");
-  expect(sentence).toBeTruthy();
+  expect(sentence).toContain("câu trả lời ngắn");
 
   await chip.click();
   // It went through the same turn a typed message takes, so the timeline shows it as a message from the person.

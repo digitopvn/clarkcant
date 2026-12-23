@@ -1,16 +1,24 @@
-import { existsSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { type FileHandle, lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { extname, join, sep } from "node:path";
 
+import { type AppIntentLocale, redactSecrets } from "@clarkcant/contracts";
+
+import { hostText } from "./host-text.ts";
+import { isSecretFileName } from "./secret-files.ts";
+
 /**
- * Searching the machine, read-only.
+ * Searching files, read-only.
  *
  * The node's own history search answers "what did we say about this". This answers "where is this on
  * the machine", which is a different question and the one an agent without it cannot answer at all:
  * before this, a request to find a file was answered by searching a database of conversations, and the
  * honest result was nothing.
  *
- * Three properties are load-bearing, and all three are about not becoming a liability:
+ * Where it starts is the caller's decision: the folders this node may work in, or the whole machine for one search the
+ * person approved (`search-files-tool.ts`). It never leaves the folders it was given, not even through a link.
+ *
+ * Four properties are load-bearing, and all of them are about not becoming a liability:
  *
  *   - **Nothing is indexed.** A walk happens when it is asked for and its results are not kept, so
  *     there is no growing copy of somebody's disk to protect, and nothing to keep up to date. The cost
@@ -21,6 +29,8 @@ import { extname, join, sep } from "node:path";
  *   - **It reads, never writes.** No path here opens a file for writing, and the approval that governs
  *     a write is a separate decision made elsewhere. Searching the whole machine does not imply
  *     permission to change any of it.
+ *   - **It shows no secrets.** A file that holds keys by convention is found by its name and never opened, and a
+ *     matching line that holds a secret anywhere else is left out of the answer.
  */
 
 /** Directories never descended into. Names, because that is what the walk sees. */
@@ -106,7 +116,7 @@ export interface FileSearchHit {
   modifiedAt: string;
   /** Whether the query matched the file's name or a line inside it. */
   match: "name" | "content";
-  /** The matching line, trimmed, when the match was inside the file. */
+  /** The matching line, trimmed, when the match was inside the file. Absent when that line holds a secret. */
   snippet?: string;
   lineNumber?: number;
 }
@@ -115,8 +125,6 @@ export interface FileSearchOutcome {
   hits: FileSearchHit[];
   /** What was actually looked at, so a thin result is not read as an empty machine. */
   scanned: { files: number; directories: number };
-  /** Where the walk started. */
-  roots: string[];
   /** Directory names not descended into, reported so the limits of the answer are visible. */
   skipped: string[];
   /** True when a ceiling stopped the walk before the disk was exhausted. */
@@ -125,11 +133,22 @@ export interface FileSearchOutcome {
   stoppedBecause?: "results" | "files" | "budget";
 }
 
+interface FoundEntry {
+  name: string;
+  directory: boolean;
+  opaque?: boolean;
+}
+
 export interface FileSearchOptions {
-  /** Where to start. Injected so a test can search a tree it made. */
+  /** Where to start. */
   roots: readonly string[];
-  /** How the tree is read, so the walk can be exercised without touching a real disk. */
-  list?: (directory: string) => Promise<{ name: string; directory: boolean }[]>;
+  /** Folders never entered, by their real path. */
+  hidden?: readonly string[];
+  /**
+   * How the tree is read, so the walk can be exercised without touching a real disk. `opaque` marks what is neither a
+   * folder nor an ordinary file: a link, a pipe, a device. It is found by its name and never opened.
+   */
+  list?: (directory: string) => Promise<FoundEntry[]>;
   readText?: (path: string) => Promise<string>;
   stat?: (path: string) => Promise<{ size: number; modifiedAt: string }>;
   now?: () => number;
@@ -165,16 +184,77 @@ function isTextual(name: string, sizeBytes: number): boolean {
   return !BINARY_EXTENSIONS.has(extname(name).toLowerCase());
 }
 
-/** The line a match is on, for a reader who wants to see it rather than open the file. */
-function lineFor(content: string, index: number): { snippet: string; lineNumber: number } {
+/**
+ * Open what is at a real path itself, and nothing that a link put in its place, or in place of a folder above it, leads
+ * to: whoever can write in a folder being searched can put one there meanwhile.
+ *
+ * Linux says where an open file is, so nothing can change between the question and the answer. Elsewhere the path is
+ * followed again once the file is open and has to lead to that same file, which leaves a far smaller window.
+ */
+async function openInPlace(path: string): Promise<FileHandle> {
+  // Neither flag exists on Windows, where they are left out. Without the second, opening a pipe waits for a writer.
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if ((await placeOf(file, path)) !== path) throw new Error("the path leads somewhere else now");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+async function placeOf(file: FileHandle, path: string): Promise<string | undefined> {
+  if (process.platform === "linux") return readlink(`/proc/self/fd/${String(file.fd)}`);
+  const opened = await file.stat({ bigint: true });
+  const found = await lstat(path, { bigint: true });
+  return opened.ino === found.ino ? realpath(path) : undefined;
+}
+
+async function readPlainFile(path: string): Promise<string> {
+  const file = await openInPlace(path);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > MAX_CONTENT_BYTES) throw new Error("this is not a file to read as text");
+    return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+async function readFolder(directory: string): Promise<FoundEntry[]> {
+  const found = async (path: string) => (await readdir(path, { withFileTypes: true })).map((entry) => ({
+    name: entry.name,
+    // A link is never followed: a linked folder turns a bounded walk into one that can loop for ever, and either
+    // kind can lead out of the folders this search was given.
+    directory: entry.isDirectory(),
+    opaque: !entry.isDirectory() && !entry.isFile(),
+  }));
+  if (process.platform === "linux") {
+    const folder = await openInPlace(directory);
+    try {
+      return await found(`/proc/self/fd/${String(folder.fd)}`);
+    } finally {
+      await folder.close();
+    }
+  }
+  const entries = await found(directory);
+  if ((await realpath(directory)) !== directory) throw new Error("the path leads somewhere else now");
+  return entries;
+}
+
+/**
+ * The line a match is on, for a reader who wants to see it rather than open the file.
+ *
+ * The secret detector reads the whole file and not the line: a line out of the middle of a key looks like nothing in
+ * particular. A line it would have changed is not shown at all, since what is left of it can still say too much.
+ */
+function lineFor(content: string, index: number): { snippet?: string; lineNumber: number } {
   const before = content.slice(0, index);
   const lineNumber = before.split("\n").length;
   const start = before.lastIndexOf("\n") + 1;
   const end = content.indexOf("\n", index);
-  return {
-    snippet: content.slice(start, end === -1 ? Math.min(content.length, index + 200) : end).trim().slice(0, 300),
-    lineNumber,
-  };
+  const snippet = content.slice(start, end === -1 ? Math.min(content.length, index + 200) : end).trim().slice(0, 300);
+  return redactSecrets(content).includes(snippet) ? { snippet, lineNumber } : { lineNumber };
 }
 
 export async function searchFileSystem(
@@ -194,7 +274,6 @@ export async function searchFileSystem(
   const outcome: FileSearchOutcome = {
     hits: [],
     scanned: { files: 0, directories: 0 },
-    roots: [...options.roots],
     // Sorted with an explicit comparator so the list is stable across locales: it is reported to the
     // caller, and a list that reorders itself by machine is a list nobody can diff.
     skipped: [...SKIPPED_DIRECTORIES].sort((left, right) => left.localeCompare(right)),
@@ -202,18 +281,8 @@ export async function searchFileSystem(
   };
   if (query === "") return outcome;
 
-  const list =
-    options.list ??
-    (async (directory: string) => {
-      const entries = await readdir(directory, { withFileTypes: true });
-      return entries.map((entry) => ({
-        name: entry.name,
-        // A symlinked directory is reported as a file: following links turns a bounded walk into one
-        // that can loop for ever through a link that points at its own parent.
-        directory: entry.isDirectory() && !entry.isSymbolicLink(),
-      }));
-    });
-  const readText = options.readText ?? ((path: string) => readFile(path, "utf8"));
+  const list = options.list ?? readFolder;
+  const readText = options.readText ?? readPlainFile;
   const stat =
     options.stat ??
     (async (path: string) => {
@@ -222,7 +291,10 @@ export async function searchFileSystem(
     });
 
   const needle = query.toLowerCase();
-  const queue: string[] = [...options.roots];
+  // A folder may be named through a link. What is found is named the same way; what is opened is the real place.
+  const queue: { path: string; real: string }[] = [];
+  for (const path of options.roots) queue.push({ path, real: options.list === undefined ? await realpath(path).catch(() => path) : path });
+  const hidden = new Set(options.hidden ?? []);
 
   /**
    * Which ceiling has been reached, if any.
@@ -246,13 +318,13 @@ export async function searchFileSystem(
       break;
     }
 
-    const directory = queue.shift();
-    if (directory === undefined) break;
+    const folder = queue.shift();
+    if (folder === undefined) break;
     outcome.scanned.directories += 1;
 
-    let entries: { name: string; directory: boolean }[];
+    let entries: FoundEntry[];
     try {
-      entries = await list(directory);
+      entries = await list(folder.real);
     } catch {
       // An unreadable directory is ordinary on a real machine — permissions, a disconnected drive, a
       // file that vanished between listing and reading. It is not a reason to fail the search.
@@ -267,9 +339,10 @@ export async function searchFileSystem(
         break;
       }
 
-      const path = join(directory, entry.name);
+      const path = join(folder.path, entry.name);
+      const real = join(folder.real, entry.name);
       if (entry.directory) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".")) queue.push(path);
+        if (!SKIPPED_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".") && !hidden.has(real)) queue.push({ path, real });
         continue;
       }
       if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
@@ -277,7 +350,7 @@ export async function searchFileSystem(
       outcome.scanned.files += 1;
       let info: { size: number; modifiedAt: string };
       try {
-        info = await stat(path);
+        info = await stat(real);
       } catch {
         continue;
       }
@@ -293,20 +366,18 @@ export async function searchFileSystem(
         continue;
       }
 
-      if (request.namesOnly === true || !isTextual(entry.name, info.size)) continue;
+      if (request.namesOnly === true || entry.opaque === true || isSecretFileName(entry.name) || !isTextual(entry.name, info.size)) continue;
       try {
-        const content = await readText(path);
+        const content = await readText(real);
         const index = content.toLowerCase().indexOf(needle);
         if (index === -1) continue;
-        const { snippet, lineNumber } = lineFor(content, index);
         outcome.hits.push({
           path,
           name: entry.name,
           sizeBytes: info.size,
           modifiedAt: info.modifiedAt,
           match: "content",
-          snippet,
-          lineNumber,
+          ...lineFor(content, index),
         });
       } catch {
         // A file that cannot be read as text is not a match, and not a failure.
@@ -321,35 +392,18 @@ export async function searchFileSystem(
  * What a search says, in words a reader can act on.
  *
  * Written for two audiences at once: the model, which needs the paths, and the person reading the
- * transcript afterwards, who needs to know what was and was not looked at.
+ * transcript afterwards, who needs to know what was and was not looked at. The only paths in it are those of the files
+ * it found: where else it looked is counted and never named.
  */
-export function describeSearch(outcome: FileSearchOutcome, query: string): string {
-  if (outcome.hits.length === 0) {
-    const why = outcome.truncated
-      ? `Đã dừng vì ${describeStop(outcome.stoppedBecause)} trước khi quét hết máy`
-      : `Đã quét ${outcome.scanned.files} tệp trong ${outcome.scanned.directories} thư mục trên ${outcome.roots.join(", ")}`;
-    return `Không tìm thấy "${query}". ${why}.`;
-  }
-
+export function describeSearch(outcome: FileSearchOutcome, query: string, language?: AppIntentLocale): string {
+  const say = hostText(language).fileSearch;
+  const { files, directories } = outcome.scanned;
+  const stopped = outcome.truncated ? say.stoppedBy[outcome.stoppedBecause ?? "limit"] : undefined;
+  if (outcome.hits.length === 0) return say.nothing(query, stopped === undefined ? say.scanned(files, directories) : say.stoppedEarly(stopped));
   const lines = outcome.hits.map((hit) => {
-    const where = hit.match === "content" ? ` [dòng ${hit.lineNumber ?? 1}: ${hit.snippet ?? ""}]` : "";
-    return `- ${hit.path}${where}`;
+    if (hit.match === "name") return `- ${hit.path}`;
+    return `- ${hit.path} [${say.line(hit.lineNumber ?? 1)}: ${hit.snippet ?? say.lineWithheld}]`;
   });
-  const tail = outcome.truncated
-    ? `Đã dừng vì ${describeStop(outcome.stoppedBecause)}; còn nữa.`
-    : `Đã quét ${outcome.scanned.files} tệp trong ${outcome.scanned.directories} thư mục.`;
-  return `${outcome.hits.length} kết quả cho "${query}":\n${lines.join("\n")}\n${tail}`;
-}
-
-function describeStop(reason: FileSearchOutcome["stoppedBecause"]): string {
-  switch (reason) {
-    case "results":
-      return "đã đủ số kết quả";
-    case "files":
-      return "đã chạm trần số tệp";
-    case "budget":
-      return "hết thời gian cho phép";
-    default:
-      return "một giới hạn";
-  }
+  const tail = stopped === undefined ? say.scanned(files, directories) : say.stoppedWithMore(stopped);
+  return `${say.found(outcome.hits.length, query)}\n${lines.join("\n")}\n${tail}`;
 }

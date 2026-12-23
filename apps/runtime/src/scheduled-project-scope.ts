@@ -8,9 +8,10 @@ import {
 } from "@clarkcant/contracts";
 import { automationCapabilityFor, matchIntent, nextTimerSlot, timerProvenance, TIMER_TOPIC, type TaskServiceDeps } from "@clarkcant/core";
 import { managedRepositoryId } from "@clarkcant/project-work";
-import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery, getTask, listProjects, messageById, oneRow } from "@clarkcant/storage";
+import { getIntentRunByTask, getPersistentIntent, getProject, getSignalDelivery, getTask, messageById, oneRow } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
+import { projectsNamedHere } from "./learned-names.ts";
 import { matchesProjectName, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import { projectTarget } from "./project-name.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
@@ -55,10 +56,13 @@ export function namedTimerProject(
   const normalize = (text: string) => text.normalize().toLowerCase();
   const text = normalize(personTextOf([message], projects.nodeId));
   if (recurring && !/(?:\bevery (?:[\da-z]+ )?(?:minutes?|hours?)\b|(?:mỗi|cứ) (?:[\p{L}\d]+ )?(?:phút|giờ))/u.test(text)) return;
-  const target = projectTarget(text, listProjects(projects.db, projects.nodeId, -1));
+  const here = projectsNamedHere({ projects, principalId: owner }, conversationId);
+  const target = projectTarget(text, here.projects);
   if (!target || (name !== undefined && normalize(name.trim()) !== normalize(target.name))) return;
   const project = verifiedLocalCheckout(projects, target.project.projectId);
-  if (!project || !matchesProjectName(project, target.name)) return;
+  // A spelling corrected in this conversation was checked against the live checkout a moment ago.
+  const learned = here.learned.some((row) => row.projectId === target.project.projectId && row.heard === target.name);
+  if (!project || !(learned || matchesProjectName(project, target.name))) return;
   return { name: target.name, projectId: project.projectId, path: project.path, repositoryId: managedRepositoryId(project.projectId, project.path) };
 }
 

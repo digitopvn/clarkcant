@@ -39,6 +39,8 @@ export interface EmergencyStopDeps {
    * was doing stops while its capabilities come back; a shutdown only stops them.
    */
   services?: { stopAll(options?: { restart?: boolean }): Promise<number> } | undefined;
+  /** The background check of what the owner said. Stopping it leaves the notes as they are; the setting stays as it was. */
+  memoryLearning?: { stop(): boolean } | undefined;
   /** The background lane. Defaults to the node's supervisor; a test passes its own. */
   work?: { cancelBackground(reason?: "stopped" | "shutdown"): number; cancelKind?(kind: "job"): number };
   /**
@@ -64,6 +66,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   const commands = stopRunningCommands();
   // The supervisor first: it owns the queue, and a queued request left behind would start the moment a place freed.
   let background = (deps.work ?? nodeWork()).cancelBackground(shutdown ? "shutdown" : "stopped");
+  if (deps.memoryLearning?.stop()) background += 1;
   const jobs = (deps.work ?? nodeWork()).cancelKind?.("job") ?? 0;
   const control = deps.turnControl;
   let turns = 0;

@@ -54,8 +54,17 @@ function holdsPicture(section, ref) {
     (section.rows === undefined || (Array.isArray(section.rows) && section.rows.some((row) => row?.imageId === ref)));
 }
 
+/** A picture named by a row of the surface's own tables, which the parts show as thumbnails. Only picture columns count. */
+function rowHoldsPicture(live, ref) {
+  const tables = Array.isArray(live.spec.data?.tables) ? live.spec.data.tables : [];
+  const rows = live.data?.document?.tables;
+  if (!record(rows)) return false;
+  return tables.some((table) => Array.isArray(table?.columns) && Array.isArray(rows[table.key]) &&
+    table.columns.some((column) => column?.type === "picture" && rows[table.key].some((row) => row?.cells?.[column.key] === ref)));
+}
+
 function hasPicture(live, ref) {
-  return live.sections.some((section) =>
+  return rowHoldsPicture(live, ref) || live.sections.some((section) =>
     live.availability[section.sectionId] === "live" && holdsPicture(section, ref) &&
     live.spec.sections.some((leaf) => leaf?.sectionId === section.sectionId &&
       leaf.definitionRef?.id === section.definitionRef.id && holdsPicture(leaf, ref)));

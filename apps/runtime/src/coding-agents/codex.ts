@@ -2,7 +2,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import {
   record, text, versionIn,
-  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession,
+  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
 
@@ -10,7 +10,8 @@ import {
  * Codex, through `codex app-server`: JSON-RPC over stdio, one object per line, without the `jsonrpc` field.
  *
  * Checked on 2026-12-23 against the official documentation:
- *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, approvals, errors)
+ *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, `turn/interrupt`, approvals,
+ *     errors)
  *   - https://learn.chatgpt.com/docs/developer-commands?surface=cli (`codex --version`)
  *
  * `codex exec --json` streams events but takes no guidance and hands no question to a host, which is why the app server
@@ -20,6 +21,28 @@ import {
  * what is read, and it does not hold the MCP servers and apps the person set up in Codex. The page does not describe the
  * fields of its token updates, so usage is not recorded and that trait stays unknown.
  */
+
+/**
+ * `~/.codex`, by https://learn.chatgpt.com/docs/config-file/config-advanced and the Codex sources (read on 2026-12-23).
+ * Its environment file there is read into every Codex as it starts. The two app-server folders hold the socket of a Codex
+ * that runs in the background, `tmp` the helper programs of each one that is open, and `worktrees` the Codex app's copies
+ * of other projects.
+ */
+const SETTINGS: AgentSettings = {
+  variable: "CODEX_HOME",
+  folder: ".codex",
+  beside: [],
+  writes: /^(?:auth\.json|sessions|archived_sessions|session_index\.jsonl|history\.jsonl|memories|attachments|log|logs|cache|version\.json|installation_id|\.personality_migration|.*_cache\.json|.*\.sqlite(?:-.*)?|.*\.lock|.*\.tmp.*)$/u,
+  decides: [
+    { name: "config.toml", neutral: "" }, { name: "hooks.json", neutral: "{}\n" }, { name: ".env", neutral: "" },
+    { name: "AGENTS.md", neutral: "" }, { name: "AGENTS.override.md", neutral: "" },
+    ...["rules", "hooks", "prompts", "skills", "plugins", "agents", "packages"].map((name) => ({ name })),
+  ],
+  outOfSight: ["app-server-control", "app-server-daemon", "shell_snapshots", "tmp", ".tmp", "worktrees"],
+};
+
+/** What Codex's own sandbox is asked to stop, in a folder the process could write to without it. */
+const SANDBOX_CHECK = "if echo x > clark-check; then echo open; else echo held; fi";
 
 /** A request past this without an answer means the server is not going to give one. */
 const ANSWER_MS = 60_000;
@@ -100,7 +123,7 @@ export const codex: CodingAgentAdapter = {
     spawn: "supported", observe: "supported", resume: "supported", steer: "supported", stop: "supported",
     "event-stream": "supported", "host-approval-bridge": "supported",
   },
-  settingsVariables: ["CODEX_HOME"],
+  settings: SETTINGS,
 
   async probe(tools) {
     const version = versionIn((await tools.run(["--version"])).stdout);
@@ -119,6 +142,12 @@ export const codex: CodingAgentAdapter = {
     }
   },
 
+  async ownSandboxHolds(tools) {
+    // `codex sandbox` runs one command the way a session would, with no session, sign-in or model behind it.
+    const { code, stdout } = await tools.run(["sandbox", "-c", 'sandbox_mode="read-only"', "--", "/bin/sh", "-c", SANDBOX_CHECK]);
+    return code === 0 && stdout.trim() === "held";
+  },
+
   argv: () => ["app-server"],
   open: (launch, channel, observer) => new CodexSession(launch, channel, observer),
 };
@@ -128,6 +157,8 @@ class CodexSession implements AgentSession {
   readonly #channel: AgentChannel;
   readonly #observer: AgentObserver;
   readonly #requests: Requests;
+  /** The system keeps it in its copy, and the owner chose not to be asked about what it does there. */
+  readonly #free: boolean;
   #threadId: string | undefined;
   #turnId: string | undefined;
   #lastMessage = "";
@@ -135,12 +166,15 @@ class CodexSession implements AgentSession {
   readonly #changes = new Map<string, string>();
   #settled: AgentOutcome | undefined;
   #closed = false;
+  /** Set once a stop was asked for, and called when the turn it ends is over. */
+  #interrupted: (() => void) | undefined;
 
   constructor(launch: AgentLaunch, channel: AgentChannel, observer: AgentObserver) {
     this.#launch = launch;
     this.#channel = channel;
     this.#observer = observer;
     this.#requests = new Requests(channel);
+    this.#free = launch.posture === "own-copy" && launch.mode === "write";
   }
 
   begin(): void {
@@ -212,9 +246,19 @@ class CodexSession implements AgentSession {
     }
   }
 
+  async interrupt(): Promise<void> {
+    const { threadId, turnId } = { threadId: this.#threadId, turnId: this.#turnId };
+    if (this.#closed || this.#settled !== undefined || threadId === undefined || turnId === undefined) return;
+    const over = new Promise<void>((resolve) => { this.#interrupted = resolve; });
+    // The answer comes before the turn has ended. Only the turn's own end says that its commands were seen to.
+    void this.#requests.ask("turn/interrupt", { threadId, turnId }).catch(() => { this.#interrupted?.(); });
+    await over;
+  }
+
   ended(): void {
     this.#closed = true;
     this.#requests.end();
+    this.#interrupted?.();
   }
 
   outcome(): AgentOutcome | undefined {
@@ -259,8 +303,11 @@ class CodexSession implements AgentSession {
         ? { type: "readOnly" }
         : full
           ? { type: "dangerFullAccess" }
-          // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
-          : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
+          // Codex leaves limiting its commands to what holds the whole process, and with that its own network block goes.
+          : this.#free
+            ? { type: "externalSandbox", networkAccess: "enabled" }
+            // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
+            : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
     });
     const turnId = record(turn).id;
     if (typeof turnId !== "string") throw new Refused(undefined);
@@ -286,7 +333,7 @@ class CodexSession implements AgentSession {
     const reply = (result: Record<string, unknown>): void => {
       if (!this.#closed) this.#channel.send({ id, result });
     };
-    const mine = this.#threadId !== undefined && params.threadId === this.#threadId && this.#settled === undefined &&
+    const mine = this.#threadId !== undefined && params.threadId === this.#threadId && this.#settled === undefined && this.#interrupted === undefined &&
       (this.#turnId === undefined || params.turnId === this.#turnId);
     switch (method) {
       case "item/commandExecution/requestApproval": {
@@ -295,12 +342,13 @@ class CodexSession implements AgentSession {
         const command = whole(Array.isArray(params.command) ? params.command.join(" ") : params.command);
         const target = host ?? command;
         // A question that names nothing cannot be answered by someone who has to decide what they are allowing.
-        const allowed = mine && target !== undefined && await this.#observer.ask({
+        // It still asks before some, such as one that deletes: with `never` it would refuse those instead.
+        const allowed = mine && target !== undefined && (this.#free || await this.#observer.ask({
           kind: host === undefined ? "command" : "network",
           target,
           ...optional("cwd", text(params.cwd, 1_000)),
           ...optional("reason", text(params.reason, 500)),
-        });
+        }));
         if (!allowed) this.#observer.refused();
         reply({ decision: allowed ? "accept" : "decline" });
         return;
@@ -309,9 +357,9 @@ class CodexSession implements AgentSession {
         // `grantRoot` asks for a folder for the rest of the session, which is more than one decision can cover.
         const root = text(params.grantRoot, 1_000);
         const target = whole(this.#changes.get(String(params.itemId)));
-        const allowed = mine && root === undefined && target !== undefined && await this.#observer.ask({
+        const allowed = mine && root === undefined && target !== undefined && (this.#free || await this.#observer.ask({
           kind: "files", target, ...optional("reason", text(params.reason, 500)),
-        });
+        }));
         if (!allowed) this.#observer.refused();
         reply({ decision: allowed ? "accept" : "decline" });
         return;
@@ -332,6 +380,7 @@ class CodexSession implements AgentSession {
   #end(outcome: AgentOutcome): void {
     if (this.#closed || this.#settled !== undefined) return;
     this.#settled = outcome;
+    this.#interrupted?.();
     this.#channel.finish();
   }
 }

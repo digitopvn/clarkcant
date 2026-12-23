@@ -5,19 +5,24 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  MACHINE_SURFACES,
+  SCENE_ORIGIN,
   WORKSPACE_LIMITS,
+  isPersonOnlyRoute,
   sceneCommandResponseSchema,
   sceneDeltaSchema,
   sceneResolutionResponseSchema,
   sceneViewResponseSchema,
   workspaceViewSchema,
   type SceneCommandResponse,
+  type SceneCursor,
   type WorkspaceView,
 } from "@clarkcant/contracts";
 import { allRows, createConversation, upsertPeer, upsertTask } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
+import { routeAccess } from "../src/routes/access.ts";
 import { bodyLimitForPath, createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
@@ -34,6 +39,13 @@ let deps: GatewayDeps;
 let clock: string;
 let modelTurns: number;
 let previousWork: WorkSupervisor;
+/** The cursor the node gave with each revision, as a client keeps them. */
+let cursors: Map<number, SceneCursor>;
+const cursor = (revision: number): SceneCursor => {
+  const known = revision === 0 ? SCENE_ORIGIN : cursors.get(revision);
+  if (known === undefined) throw new Error(`the node gave no cursor for revision ${revision}`);
+  return known;
+};
 
 function boot(): void {
   services = bootNodeServices({
@@ -51,6 +63,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-workspace-"));
   clock = "2026-12-01T09:00:00.000Z";
   modelTurns = 0;
+  cursors = new Map();
   previousWork = nodeWork();
   boot();
 });
@@ -61,13 +74,16 @@ afterEach(async () => {
   await removeTestDirectory(dir);
 });
 
-async function call(method: string, path: string, body?: unknown, options: { authed?: boolean } = {}): Promise<GatewayResponse> {
+async function call(method: string, path: string, body?: unknown, options: { authed?: boolean; surface?: string } = {}): Promise<GatewayResponse> {
   const [pathname = "", search = ""] = path.split("?");
   return handleRequest(deps, {
     method,
     path: pathname,
     query: Object.fromEntries(new URLSearchParams(search)),
-    headers: options.authed === false ? {} : { authorization: `Bearer ${services.runtime.identity.localToken}` },
+    headers: {
+      ...(options.authed === false ? {} : { authorization: `Bearer ${services.runtime.identity.localToken}` }),
+      ...(options.surface === undefined ? {} : { "x-clarkcant-surface": options.surface }),
+    },
     body: body === undefined ? "" : JSON.stringify(body),
   });
 }
@@ -79,17 +95,19 @@ async function openWorkspace(): Promise<WorkspaceView> {
 }
 
 let counter = 0;
-const command = (edit: object, baseRevision = 0, commandId = `cmd_${(counter += 1)}`) => ({ v: 1, commandId, baseRevision, ...edit });
+const command = (edit: object, base = 0, commandId = `cmd_${(counter += 1)}`) => ({ v: 1, commandId, base: cursor(base), ...edit });
 const add = (name: string, target: object = { kind: "note" }) => ({
   type: "item.add", itemId: `sitem_${name}`, target, position: { x: 0, y: 0 }, size: { width: 200, height: 100 },
 });
 
 async function send(sceneId: string, commands: object[], options: { after?: number; clientId?: string } = {}): Promise<SceneCommandResponse> {
   const response = await call("POST", `/workspace/scenes/${sceneId}/commands`, {
-    v: 1, clientId: options.clientId ?? "client_desktop", after: options.after ?? 0, commands,
+    v: 1, clientId: options.clientId ?? "client_desktop", after: cursor(options.after ?? 0), commands,
   });
   expect(response.status, JSON.stringify(response.body)).toBe(200);
-  return sceneCommandResponseSchema.parse(response.body);
+  const answer = sceneCommandResponseSchema.parse(response.body);
+  for (const outcome of answer.outcomes) cursors.set(outcome.revision, outcome.cursor);
+  return answer;
 }
 
 const nodeId = () => services.runtime.identity.nodeId;
@@ -102,7 +120,7 @@ describe("opening the workspace", () => {
     expect(allRows(services.runtime.db, "SELECT * FROM workspaces")).toEqual([]);
     const first = await openWorkspace();
     expect(first.workspace.homeNodeId).toBe(nodeId());
-    expect(first.scene).toMatchObject({ sceneId: first.workspace.defaultSceneId, revision: 0, items: [], conflicts: [] });
+    expect(first.scene).toMatchObject({ sceneId: first.workspace.defaultSceneId, revision: 0, cursor: SCENE_ORIGIN, items: [], conflicts: [] });
     services.runtime.close();
     boot();
     expect(await openWorkspace()).toEqual(first);
@@ -125,10 +143,10 @@ describe("opening the workspace", () => {
   });
 
   it("answers 404 for a scene that is not there, whatever is asked of it", async () => {
-    const commands = { v: 1, clientId: "client_1", after: 0, commands: [command(add("a"))] };
+    const commands = { v: 1, clientId: "client_1", after: SCENE_ORIGIN, commands: [command(add("a"))] };
     for (const [method, path, body] of [
       ["GET", "/workspace/scenes/scene_none", undefined], ["GET", "/workspace/scenes/nonsense", undefined],
-      ["GET", "/workspace/scenes/scene_none/changes?after=0", undefined], ["POST", "/workspace/scenes/scene_none/commands", commands],
+      ["GET", `/workspace/scenes/scene_none/changes?after=${SCENE_ORIGIN}`, undefined], ["POST", "/workspace/scenes/scene_none/commands", commands],
       ["GET", "/workspace/scenes/scene_none/views/client_1", undefined],
     ] as const) {
       expect(await call(method, path, body), path).toMatchObject({ status: 404, body: { code: "SCENE_NOT_FOUND" } });
@@ -142,7 +160,7 @@ describe("sending edits", () => {
     await send(scene.sceneId, [command(add("a")), command({ type: "item.move", itemId: "sitem_a", position: { x: 5, y: 5 } })]);
     const answer = await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_a", title: "Plan" }, 2)], { clientId: "client_tablet" });
     expect(answer.outcomes).toMatchObject([{ status: "applied", changed: true, revision: 3 }]);
-    expect(answer.delta).toMatchObject({ from: 0, revision: 3, items: [{ title: "Plan", position: { x: 5, y: 5 } }] });
+    expect(answer.delta).toMatchObject({ from: SCENE_ORIGIN, revision: 3, cursor: cursor(3), items: [{ title: "Plan", position: { x: 5, y: 5 } }] });
   });
 
   it("answers a request whose reply was lost exactly as the first time", async () => {
@@ -156,7 +174,7 @@ describe("sending edits", () => {
   it("refuses a body outside the schema, whole", async () => {
     const { scene } = await openWorkspace();
     const path = `/workspace/scenes/${scene.sceneId}/commands`;
-    const request = (commands: unknown[]) => ({ v: 1, clientId: "client_1", after: 0, commands });
+    const request = (commands: unknown[]) => ({ v: 1, clientId: "client_1", after: SCENE_ORIGIN, commands });
     for (const body of [
       {}, request([]), request([command(add("a")), { type: "item.explode" }]), { ...request([command(add("a"))]), v: 2 },
       request([command({ ...add("a"), target: { kind: "task", nodeId: nodeId(), taskId: "task_1", state: "running" } })]),
@@ -211,13 +229,13 @@ describe("sending edits", () => {
 });
 
 describe("catching up", () => {
-  it("replays what is different since a revision", async () => {
+  it("replays what is different since a scene the node had", async () => {
     const { scene } = await openWorkspace();
     await send(scene.sceneId, [command(add("a")), command(add("b")), command({ type: "item.remove", itemId: "sitem_a" })]);
-    const response = await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=1`);
+    const response = await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=${cursor(1)}`);
     expect(response.status).toBe(200);
-    expect(sceneDeltaSchema.parse(response.body)).toMatchObject({ from: 1, revision: 3, items: [{ itemId: "sitem_b" }], removedItemIds: ["sitem_a"] });
-    for (const after of ["", "-1", "x", "1.5"]) {
+    expect(sceneDeltaSchema.parse(response.body)).toMatchObject({ from: cursor(1), revision: 3, cursor: cursor(3), items: [{ itemId: "sitem_b" }], removedItemIds: ["sitem_a"] });
+    for (const after of ["", "1", "-1", "x", "1.5", `01${cursor(1).slice(1)}`]) {
       expect((await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=${after}`)).body, after).toMatchObject({ code: "INVALID_SCHEMA" });
     }
   });
@@ -228,11 +246,26 @@ describe("catching up", () => {
     clock = "2027-02-01T09:00:00.000Z";
     const late = await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_b", title: "Later" }, 2)], { after: 0 });
     expect(late).toMatchObject({ outcomes: [{ status: "applied" }], revision: 3, delta: null });
-    const response = await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=1`);
+    const response = await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=${cursor(1)}`);
     expect(response).toMatchObject({ status: 410, body: { code: "CURSOR_EXPIRED", revision: 3, retainedFrom: 2 } });
     const { message, snapshot } = response.body as { message: string; snapshot: string };
     expect(message).toContain("fresh snapshot");
     expect(await call("GET", snapshot)).toMatchObject({ status: 200, body: { revision: 3, items: [{ itemId: "sitem_a" }, { title: "Later" }] } });
+  });
+
+  it("tells a screen that holds a scene of another history the same, though the number is one it has", async () => {
+    const { scene } = await openWorkspace();
+    await send(scene.sceneId, [command(add("a")), command({ type: "item.rename", itemId: "sitem_a", title: "Here" }), command(add("b"))]);
+    const elsewhere = `2.${"e".repeat(32)}`;
+    expect(await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=${elsewhere}`)).toMatchObject({
+      status: 410, body: { code: "CURSOR_EXPIRED", revision: 3, retainedFrom: 0, snapshot: `/workspace/scenes/${scene.sceneId}` },
+    });
+    const edit = { ...command({ type: "item.rename", itemId: "sitem_a", title: "There" }, 0, "cmd_there"), base: elsewhere };
+    const response = await call("POST", `/workspace/scenes/${scene.sceneId}/commands`, { v: 1, clientId: "client_tablet", after: elsewhere, commands: [edit] });
+    expect(sceneCommandResponseSchema.parse(response.body)).toMatchObject({ outcomes: [{ status: "conflict", conflictIds: ["sconf_there"] }], delta: null });
+    expect((await openWorkspace()).scene).toMatchObject({
+      items: [{ title: "Here" }, {}], conflicts: [{ field: "title", current: "Here", drafts: [{ value: "There" }] }],
+    });
   });
 });
 
@@ -246,7 +279,7 @@ describe("two screens writing one title", () => {
     const [conflict] = held.delta?.conflicts ?? [];
     const path = `/workspace/scenes/${scene.sceneId}/conflicts/sconf_tablet/resolve`;
     const choose = (commandId: string, expectedRevision: number, choice: object = { use: "draft", commandId: "cmd_tablet" }) =>
-      call("POST", path, { v: 1, clientId: "client_desktop", commandId, after: held.revision, expectedRevision, choice });
+      call("POST", path, { v: 1, clientId: "client_desktop", commandId, after: cursor(held.revision), expectedRevision, choice });
 
     expect(await choose("cmd_r0", (conflict?.revision ?? 0) - 1)).toMatchObject({ status: 409, body: { code: "CONFLICT_CHANGED" } });
     expect(await choose("cmd_r1", conflict?.revision ?? 0, { use: "draft", commandId: "cmd_none" })).toMatchObject({ status: 400, body: { code: "CHOICE_NOT_POSSIBLE" } });
@@ -255,8 +288,63 @@ describe("two screens writing one title", () => {
     expect(sceneResolutionResponseSchema.parse(settled.body)).toMatchObject({ delta: { items: [{ title: "Tablet" }], closedConflictIds: ["sconf_tablet"] } });
     expect(await choose("cmd_r2", conflict?.revision ?? 0)).toEqual(settled);
     expect(await choose("cmd_r3", conflict?.revision ?? 0)).toMatchObject({ status: 409, body: { code: "CONFLICT_ALREADY_RESOLVED" } });
-    expect(await call("POST", path.replace("sconf_tablet", "sconf_none"), { v: 1, clientId: "client_1", commandId: "cmd_r4", after: 0, expectedRevision: 1, choice: { use: "current" } }))
+    expect(await call("POST", path.replace("sconf_tablet", "sconf_none"), { v: 1, clientId: "client_1", commandId: "cmd_r4", after: SCENE_ORIGIN, expectedRevision: 1, choice: { use: "current" } }))
       .toMatchObject({ status: 404, body: { code: "CONFLICT_UNKNOWN" } });
+  });
+
+  it("leaves the choice to the person: no machine surface can settle it, though it can make edits and read what is open", async () => {
+    const { scene } = await openWorkspace();
+    await send(scene.sceneId, [command(add("a"))]);
+    await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_a", title: "Desktop" }, 1)]);
+    const held = await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_a", title: "Tablet" }, 1, "cmd_tablet")], { clientId: "client_tablet" });
+    const path = `/workspace/scenes/${scene.sceneId}/conflicts/sconf_tablet/resolve`;
+    const choice = { v: 1, clientId: "client_program", commandId: "cmd_program", after: cursor(held.revision), expectedRevision: held.revision, choice: { use: "draft", commandId: "cmd_tablet" } };
+
+    // What the relays, MCP and `clarkcant api` ask before they pass anything on.
+    for (const spelled of [path, `/${path}/`, `${path}?x=1`]) expect(isPersonOnlyRoute("post", spelled), spelled).toBe(true);
+    expect(isPersonOnlyRoute("POST", `/workspace/scenes/${scene.sceneId}/commands`)).toBe(false);
+    expect(routeAccess(path)).toBe("person");
+    for (const surface of MACHINE_SURFACES) {
+      expect(await call("POST", path, choice, { surface }), surface).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+    }
+    const { conflicts, items, revision } = (await openWorkspace()).scene;
+    expect({ conflicts: conflicts.length, title: items[0]?.title, revision }).toEqual({ conflicts: 1, title: "Desktop", revision: held.revision });
+    expect(await call("GET", `/workspace/scenes/${scene.sceneId}`, undefined, { surface: "mcp" })).toMatchObject({ status: 200 });
+    expect(await call("POST", path, choice)).toMatchObject({ status: 200 });
+  });
+
+  it("refuses a machine surface an edit that would let go of words that wait, and applies nothing sent with it", async () => {
+    const { scene } = await openWorkspace();
+    await send(scene.sceneId, [command(add("a")), command(add("b"))]);
+    const { revision: seen } = (await openWorkspace()).scene;
+    await send(scene.sceneId, [command({ type: "note.edit", itemId: "sitem_a", note: "Desktop" }, seen)]);
+    const held = await send(scene.sceneId, [command({ type: "note.edit", itemId: "sitem_a", note: "Tablet" }, seen, "cmd_tablet")], { clientId: "client_tablet" });
+    expect(held.outcomes).toMatchObject([{ status: "conflict" }]);
+    const before = (await openWorkspace()).scene;
+    const other = { type: "item.rename", itemId: "sitem_b", title: "Program" };
+    const edit = (clientId: string, wanted: object, base = before.revision) =>
+      ({ v: 1, clientId, after: cursor(base), commands: [command(other, before.revision), command(wanted, base)] });
+    const path = `/workspace/scenes/${scene.sceneId}/commands`;
+
+    const lettingGo = {
+      "as the screen whose words wait": edit("client_tablet", { type: "note.edit", itemId: "sitem_a", note: "Program" }),
+      "as that screen, from an older scene": edit("client_tablet", { type: "note.edit", itemId: "sitem_a", note: "Program" }, seen),
+      "by writing the waiting words itself": edit("client_program", { type: "note.edit", itemId: "sitem_a", note: "Tablet" }),
+      "by taking the item off": edit("client_program", { type: "item.remove", itemId: "sitem_a" }),
+    };
+    for (const surface of MACHINE_SURFACES) {
+      for (const [how, body] of Object.entries(lettingGo)) {
+        expect(await call("POST", path, body, { surface }), `${surface} ${how}`).toMatchObject({ status: 403, body: { code: "PERSON_ONLY", surface } });
+      }
+    }
+    expect((await openWorkspace()).scene).toEqual(before);
+
+    // What it may do beside a conflict, and what the person may still do to end it.
+    const beside = await call("POST", path, edit("client_program", { type: "item.move", itemId: "sitem_a", position: { x: 9, y: 9 } }), { surface: "mcp" });
+    expect(beside).toMatchObject({ status: 200, body: { outcomes: [{ status: "applied" }, { status: "applied" }] } });
+    expect((await openWorkspace()).scene.conflicts).toMatchObject([{ drafts: [{ value: "Tablet" }] }]);
+    expect(await call("POST", path, { ...lettingGo["by writing the waiting words itself"], clientId: "client_desktop" })).toMatchObject({ status: 200 });
+    expect((await openWorkspace()).scene.conflicts).toEqual([]);
   });
 });
 
@@ -307,7 +395,7 @@ describe("the work a scene shows", () => {
     // Opened again, sent again after a lost reply, and replayed from the start.
     await send(scene.sceneId, [command(add("job-again", { kind: "background-work", nodeId: nodeId(), workId: job.workId }), 6)]);
     await send(scene.sceneId, place);
-    await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=0`);
+    await call("GET", `/workspace/scenes/${scene.sceneId}/changes?after=${SCENE_ORIGIN}`);
 
     expect({ aborted, started, modelTurns }).toEqual({ aborted: false, started: 1, modelTurns: 0 });
     expect(nodeWork().list()).toMatchObject([{ workId: job.workId, state: "running" }]);

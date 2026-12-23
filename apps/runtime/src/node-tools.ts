@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
+  CANVAS_PLACES,
   ORB_PROFILE_NAMES,
   SETTINGS_TABS,
   SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
+  canvasPlaceSchema,
   colorSchemeSchema,
   describeAppIntent,
   memoryKindSchema,
@@ -24,7 +26,7 @@ import {
   type TurnOrigin,
 } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { getAttachment } from "@clarkcant/storage";
+import { getAttachment, listProjects } from "@clarkcant/storage";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   decideExecution,
@@ -32,8 +34,10 @@ import {
   recordAppIntentEvent,
   recordEffectExecution,
   requestApproval,
+  savedToolNamed,
   type CoordinationDeps,
   type ExecutionAuditDeps,
+  type ExecutionQuestion,
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
@@ -42,8 +46,7 @@ import { fitHead } from "./card-text.ts";
 import { createAskUserQuestionTool } from "./ask-user-question.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
-import { describeSearch, machineRoots, searchFileSystem } from "./fs-search.ts";
-import { applyGuardrailConstraints, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
+import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./interactions.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
@@ -55,8 +58,12 @@ import {
   type CommandReach,
   type ExecutionScopes,
   type ProcessScope,
+  type SearchPlaces,
   type Widening,
 } from "./execution-scope.ts";
+import {
+  asksOnlyForIsolation, isolationCardDigest, isolationCardSaved, openIsolationQuestions, withdrawIsolationQuestion,
+} from "./isolation-question.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
@@ -69,15 +76,19 @@ import {
 } from "./widget-perform-tool.ts";
 import { createManagePackageTool, type ManagePackageToolDeps } from "./manage-package-tool.ts";
 import { createDevelopWidgetTool, type DevelopWidgetToolDeps } from "./develop-widget-tool.ts";
+import { createOpenHomepageTool, type OpenHomepageToolDeps } from "./open-homepage-tool.ts";
 import { createMapTilesTool, type MapTilesToolDeps } from "./map-tiles-tool.ts";
 import { createFeedbackTool, type FeedbackToolDeps } from "./feedback-tool.ts";
 import { createReadInboxTool } from "./read-inbox-tool.ts";
 import { type ShowChangelogToolDeps, createShowChangelogTool } from "./show-changelog-tool.ts";
 import { type ActOnNoticeToolDeps, createActOnNoticeTool } from "./act-on-notice-tool.ts";
+import { type EditViewToolDeps, createEditViewTool } from "./edit-view-tool.ts";
 import { type InspectUiDeps, createInspectUiTool } from "./inspect-ui-tool.ts";
 import { createTerminalTools } from "./terminal-tools.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
+import { ownersWordsFor } from "./memory-evidence.ts";
+import { memoryLearningPreference } from "./memory-learning.ts";
 import { rememberMemory, type MemoryDeps } from "./memory.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
 import { createSearchHistoryTool } from "./session-search.ts";
@@ -86,9 +97,13 @@ import { type BrowserTaskToolDeps, createBrowserTaskTool } from "./browser-task-
 import { createReadmeImagesTool, type ReadmeImagesToolDeps } from "./readme-images-tool.ts";
 import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents/tool.ts";
+import { type MeshToolDeps, createMeshTools } from "./mesh-tools.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
+import { canvasOffRefusal, canvasOffered, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
+import { savedToolTargetsOf } from "./application/saved-tool-intents.ts";
+import { createSearchFilesTool } from "./search-files-tool.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
@@ -116,7 +131,7 @@ export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
   beginProjectLookup?: (projects?: ProjectFinderDeps) => () => void;
-  /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
+  /** The folders `search_files` looks in, for a test. Absent is the authorised folders and the known projects. */
   roots?: () => readonly string[];
   /**
    * The interaction manager for the conversation this turn belongs to.
@@ -158,7 +173,7 @@ export function createNodeTools(input: {
    * Two different records on purpose: this one follows how far an external effect got, which is a question about
    * recovery, and the trail above answers who asked for what and how it ended.
    */
-  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string };
+  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string; messageId?: string | undefined };
   /** Resolve a command folder from an exact name or a checked project location. */
   resolveFolder?: (intent: string) => Promise<
     | { status: "resolved"; cwd: string; relPath: string }
@@ -178,7 +193,13 @@ export function createNodeTools(input: {
    * Absent means `remember` is not registered. Remembering is always about a conversation and a
    * principal, so a turn that has neither has nothing to attach a record to.
    */
-  memory?: { conversationId: string; newId: (prefix: string) => string };
+  memory?: {
+    conversationId: string;
+    newId: (prefix: string) => string;
+    /** Which node this is and the owner's message this turn answers: a note must rest on their words, not on Clark's. */
+    nodeId: string;
+    userMessageId: () => string | undefined;
+  };
   /**
    * Where a question's id comes from.
    *
@@ -258,6 +279,12 @@ export function createNodeTools(input: {
    */
   ui?: InspectUiDeps;
   /**
+   * Changing a composed view already in this conversation (`edit-view-tool.ts`), through the bindings its own parts use.
+   *
+   * Absent means `edit_view` is not registered: a turn with no conversation has no view to change.
+   */
+  editView?: EditViewToolDeps;
+  /**
    * Standing requests the person sets up in this conversation (`automation-tools.ts`), when the turn belongs to one.
    *
    * Absent means the three automation tools are not registered: an automation reports where it was set up, and a turn
@@ -273,6 +300,8 @@ export function createNodeTools(input: {
   readmeImages?: ReadmeImagesToolDeps;
   /** Handing work to a coding agent installed here. Absent means `use_coding_agent` is not registered. */
   codingAgents?: CodingAgentToolDeps;
+  /** Running work on the person's paired machines. Absent means `run_on_machine` and `where_is_work` are not registered. */
+  mesh?: MeshToolDeps;
   /**
    * The maps' tile policy (`map-tiles-tool.ts`), when this turn belongs to a node that holds one.
    *
@@ -280,6 +309,11 @@ export function createNodeTools(input: {
    * as the execution policy decides; the key stays bound to the origin the person entered it for.
    */
   mapTiles?: MapTilesToolDeps;
+  /**
+   * Opening a site the person named in the browser of this computer (`open-homepage-tool.ts`). Registered only with
+   * `command`, whose policy, approvals and trail it shares.
+   */
+  homepage?: OpenHomepageToolDeps;
   /**
    * What this version of Clark changed (`show-changelog-tool.ts`), from the release notes embedded with the build.
    *
@@ -298,15 +332,25 @@ export function createNodeTools(input: {
    */
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
-  const roots = input.roots ?? machineRoots;
-  const { beginProjectLookup } = input;
+  const { beginProjectLookup, projects } = input;
+  // Asked at the call, because the folders the person authorised and the projects this node knows both change.
+  const places = (): SearchPlaces => input.roots === undefined
+    ? (input.command?.scopes ?? createExecutionScopes({
+        resources: () => ownedResources(projects.roots()),
+        enrolled: () => projects.roots(),
+        projects: () => listProjects(projects.db, projects.nodeId, 2_000).map((project) => project.path),
+      })).searchable()
+    : { folders: input.roots(), hidden: [] };
   const limits = {
     ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
     ...(beginProjectLookup && { beginProjectLookup: () => beginProjectLookup(input.projects) }),
   };
   return [
     createSearchHistoryTool(input.search),
-    createSearchFilesTool(roots),
+    createSearchFilesTool({
+      places,
+      ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
+    }),
     ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
     ...(input.secrets === undefined ? [] : [createRequestSecretTool(input.secrets)]),
     ...(input.command === undefined
@@ -359,9 +403,8 @@ export function createNodeTools(input: {
           createRememberTool({
             db: input.search.db,
             principalId: input.search.principalId,
-            conversationId: input.memory.conversationId,
             now: input.search.now,
-            newId: input.memory.newId,
+            ...input.memory,
           }),
         ]),
     ...(input.appControl === undefined ? [] : [createControlAppTool(input.appControl)]),
@@ -373,13 +416,21 @@ export function createNodeTools(input: {
     ...(input.inbox === undefined ? [] : [createReadInboxTool(input.inbox)]),
     ...(input.notices === undefined ? [] : [createActOnNoticeTool(input.notices)]),
     ...(input.ui === undefined ? [] : [createInspectUiTool(input.ui)]),
+    ...(input.editView === undefined ? [] : [createEditViewTool(input.editView)]),
     ...(input.automations === undefined ? [] : createAutomationTools(input.automations)),
     ...(input.browserTasks === undefined ? [] : [createBrowserTaskTool(input.browserTasks)]),
     ...(input.readmeImages === undefined ? [] : [
       createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
+    ...(input.mesh === undefined ? [] : createMeshTools(input.mesh)),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
+    ...(input.homepage === undefined || input.command === undefined ? [] : [createOpenHomepageTool({
+      ...input.command,
+      ...input.homepage,
+      ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
+    })]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
   ];
@@ -408,6 +459,17 @@ const CONTROL_APP_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "canvas.open",
+  "canvas.add",
+  "canvas.focus",
+  "canvas.select",
+  "canvas.overview",
+  "canvas.arrange",
+  "canvas.group",
+  "canvas.undo-layout",
+  "canvas.back",
+  "tools.open",
+  "tools.save",
 ] as const;
 
 /**
@@ -469,6 +531,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "model.select": "model.select cần modelAlias của một profile đã cấu hình.",
   "orb.select": `orb.select cần orbProfile là một trong: ${ORB_PROFILE_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
+  "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
   "appearance.set-color-scheme": `appearance.set-color-scheme cần colorScheme là một trong: ${COLOR_SCHEMES.join(", ")}.`,
 };
 
@@ -516,7 +579,12 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "work), return to the current conversation, go to the home screen, start or end voice mode, switch the configured model (cycle to the next one, or select a specific alias), " +
       "or change the Orb's style to one of its named profiles (saved the same way the Settings buttons save it), " +
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
-      "Default, or open the list of themes (each saved the same way the Settings controls save it). " +
+      "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
+      "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
+      "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
+      "had open before, " +
+      "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
+      "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one). " +
       "This is not a scripting surface — it accepts only these fixed kinds, never a URL, selector or " +
       "arbitrary command. Only call it when the user's own request implies the app itself should change, " +
       "not merely to narrate what you are about to say. The result is the screen's own report: done, " +
@@ -563,10 +631,29 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...COLOR_SCHEMES],
           description: "Required only for kind \"appearance.set-color-scheme\": light, dark, or system to follow the OS.",
         },
+        canvasQuery: {
+          type: "string",
+          description:
+            "For kind \"canvas.focus\", what to go to in the person's own words, such as \"ảnh hồi nãy\" or " +
+            "\"budget table\"; refused when nothing on the canvas matches. Required for \"canvas.select\": what to select, " +
+            "such as \"tất cả ảnh\" or the numbers shown beside the items, \"2 đến 5 trừ 3\".",
+        },
+        canvasPlace: {
+          type: "string",
+          enum: [...CANVAS_PLACES],
+          description:
+            "Only for kind \"canvas.open\", and only when the person says where: \"beside\" the chat, or \"instead\" of it in the whole window.",
+        },
+        savedTool: {
+          type: "string",
+          description:
+            "Optional, only for kind \"tools.open\": the name of the saved tool to open, in the person's words. A name that " +
+            "fits none is refused; one that fits several opens nothing yet and asks the person which of them they mean.",
+        },
       },
     },
     promptSnippet:
-      "control_app — open Settings or the inbox, navigate, switch voice/model state, or change the Orb's style or the appearance for the user",
+      "control_app — open Settings or the inbox, navigate, show the canvas, switch voice/model state, or change the Orb's style or the appearance for the user",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       const outcome = await controlApp(deps, params);
       return { text: outcome.say };
@@ -634,6 +721,10 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...(kind === "appearance.set-theme" && typeof params.theme === "string" && params.theme.trim() !== ""
       ? { themeRef: BUILTIN_CLARK_THEME_REF }
       : {}),
+    ...((kind === "canvas.focus" || kind === "canvas.select") && typeof params.canvasQuery === "string" && params.canvasQuery.trim() !== ""
+      ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
+      : {}),
+    ...(kind === "canvas.open" && canvasPlaceSchema.safeParse(params.canvasPlace).success ? { canvasPlace: params.canvasPlace } : {}),
   });
   if (!parsed.success) {
     return {
@@ -656,6 +747,21 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     if (!checked.ok) return { status: "refused", reason: "unsupported", say: checked.say };
     intent = checked.intent;
     readBack = checked.readBack;
+  }
+  const canvas = { db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, now: deps.now };
+  if (isCanvasIntent(intent.kind) && !canvasOffered(canvas)) {
+    return { status: "refused", reason: "unsupported", say: canvasOffRefusal(locale) };
+  }
+  if (intent.kind === "canvas.focus") {
+    const found = resolveCanvasFocus(canvas, intent, locale);
+    if (!found.ok) return { status: "refused", reason: "unsupported", say: found.say };
+    ({ intent, readBack } = found);
+  }
+  if (intent.kind === "tools.open" && typeof params.savedTool === "string" && params.savedTool.trim() !== "") {
+    const named = savedToolNamed(params.savedTool, savedToolTargetsOf(deps.db, deps.principalId), locale);
+    if (named.kind === "refused") return { status: "refused", reason: "unsupported", say: named.say };
+    intent = named.intent;
+    readBack = describeAppIntent(intent, locale);
   }
   const onEvent = deps.onEvent();
   if (onEvent === undefined) {
@@ -850,6 +956,8 @@ export interface CommandToolDeps {
     deps: Parameters<typeof recordEffectExecution>[0];
     principalId: string;
     conversationId?: string;
+    /** The answer being written now, which a card raised by it is saved with. */
+    messageId?: string | undefined;
   };
   /**
    * The interaction manager, when this node may ask the person something.
@@ -1080,6 +1188,8 @@ export function createRunCommandTool(
     >;
   },
 ): ToolDefinition {
+  /** The answer each question about isolation was raised by, until that answer is saved with its card. */
+  const isolationAskedIn = new Map<string, string | undefined>();
   return {
     name: "run_command",
     label: "Chạy một lệnh",
@@ -1221,7 +1331,7 @@ export function createRunCommandTool(
        * budget — and no policy runs before it, which is what keeps a folder this node does not own out of the
        * conversation entirely rather than a question to put to a model.
        */
-      const decision = decideExecution({
+      const question: ExecutionQuestion = {
         policy,
         action: { kind: "effect", category: envelope.effectCategory, operationDigest: digest },
         /*
@@ -1233,7 +1343,8 @@ export function createRunCommandTool(
          */
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
         reach: reached.reach.kind,
-      });
+      };
+      const decision = decideExecution(question);
 
       if (decision.kind === "deny") {
         return {
@@ -1291,11 +1402,23 @@ export function createRunCommandTool(
               "Đổi mức tự chủ trong Settings → Control.",
           };
         }
+        // A question about the computer rather than the command, so one card in this conversation carries it.
+        const asker = asksOnlyForIsolation(question) ? input.effectAudit?.() : undefined;
+        const asking = asker?.conversationId;
+        const { db, now } = input.approvals();
+        const open = asking === undefined ? undefined : openIsolationQuestions(db, now()).find(({ scope }) => scope === asking);
+        if (asking !== undefined && open !== undefined) {
+          if (isolationAskedIn.get(open.approvalId) === asker?.messageId || isolationCardSaved(db, asking, open.approvalId)) {
+            return { text: hostText(input.language?.()).approvals.isolationAlreadyAsked };
+          }
+          withdrawIsolationQuestion(db, open.approvalId);
+        }
         /*
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const approvedDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
          * narrowed envelope whole — the directory and the budget — because a guardrail's narrowing is policy: a card that
@@ -1338,6 +1461,7 @@ export function createRunCommandTool(
           // on screen overnight cannot be approved the next morning for a stale reason.
           ttlMs: 15 * 60_000,
         });
+        if (asking !== undefined) isolationAskedIn.set(approval.approvalId, asker?.messageId);
         return {
           text:
             `Đã gửi yêu cầu duyệt để chạy \`${guarded.command}\` trong ${guarded.cwd}. Chưa có gì chạy cả — người dùng ` +
@@ -1456,51 +1580,13 @@ export function createRunCommandTool(
   };
 }
 
-/**
- * The machine-wide search, as the model may call it.
- *
- * Its description states what it does and what that costs, because both matter to the decision: it
- * reads files from the whole machine, and the lines it finds are sent to the model provider as the
- * tool's result. A tool that quietly did that and described itself as "search" would be a privacy
- * decision made by a model on the user's behalf.
- */
-export function createSearchFilesTool(roots: () => readonly string[]): ToolDefinition {
-  return {
-    name: "search_files",
-    label: "Tìm tệp trên máy",
-    description:
-      "Search this machine's filesystem, read-only, for a name or a phrase. Use it for questions about " +
-      "files on this computer, which the history search cannot answer. It walks the machine when it is " +
-      "called and keeps no index, so it is bounded: it reports what it scanned and why it stopped. The " +
-      "matching paths and lines are returned to you as this tool's result, which means they are sent to " +
-      "the model provider.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["query"],
-      properties: {
-        query: {
-          type: "string",
-          description: "Text to look for, matched without regard to case, in file names and contents.",
-        },
-        namesOnly: {
-          type: "boolean",
-          description: "Only match file names. Faster, and enough when the name is what is known.",
-        },
-      },
-    },
-    promptSnippet: "search_files — find a file or a phrase anywhere on this machine (read-only)",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
-      const query = typeof params.query === "string" ? params.query.trim() : "";
-      if (query === "") return { text: "Cần một chuỗi để tìm." };
-      const outcome = await searchFileSystem(
-        { query, ...(params.namesOnly === true ? { namesOnly: true } : {}) },
-        { roots: roots() },
-      );
-      return { text: describeSearch(outcome, query) };
-    },
-  };
-}
+/** What the model is told when a note does not rest on the owner's words. */
+const NOT_THEIRS = {
+  "not-owner": "only what the user says themselves is remembered, and this request did not come from them.",
+  "not-wanted": "the user asked for this not to be remembered. What was just kept from those words is gone; anything older is deleted in Settings, under Memory.",
+  "not-asked": "the user did not ask for this to be remembered.",
+  "not-said": "the user did not say this. Write it in the words and language they used, or ask them to say it.",
+} as const;
 
 /**
  * The tool that writes a memory down.
@@ -1509,9 +1595,9 @@ export function createSearchFilesTool(roots: () => readonly string[]): ToolDefin
  * could name the conversation it writes into could write into somebody else's, and the whole point of a
  * memory is that it belongs to the person whose node it is.
  *
- * `sourceMessageId` is deliberately not filled: a turn does not reliably know its own message id, and a
- * pointer that might be wrong is worse than no pointer at all, because it would make the Memory tab's
- * "where this came from" a claim nobody can check.
+ * Nor does the model decide what counts as said. The node looks for the owner's own message the note rests on
+ * (`ownersWordsFor`) and keeps that as its source; a sentence from a page, a tool, another person or Clark's own answer
+ * has none, and is refused.
  */
 export function createRememberTool(input: {
   db: SessionSearchDeps["db"];
@@ -1519,6 +1605,8 @@ export function createRememberTool(input: {
   conversationId: string;
   now: () => string;
   newId: (prefix: string) => string;
+  nodeId: string;
+  userMessageId: () => string | undefined;
 }): ToolDefinition {
   const deps: MemoryDeps = { db: input.db, now: input.now, newId: input.newId };
   return {
@@ -1526,7 +1614,9 @@ export function createRememberTool(input: {
     label: "Ghi nhớ một điều",
     description:
       "Keep one thing for later turns: a preference, a fact about a project, or a decision taken here. " +
-      "Use it when the user asks you to remember something, or when a choice will matter again. Secrets " +
+      "Use it when the user asks you to remember something. What they did not ask for is refused unless they let you " +
+      "remember by yourself in Settings. Write it in the " +
+      "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
       "user can read it and delete it.",
     parameters: {
@@ -1557,6 +1647,11 @@ export function createRememberTool(input: {
         };
       }
       if (typeof params.text !== "string") return { text: "text must be a string." };
+      const said = ownersWordsFor(input, {
+        conversationId: input.conversationId, messageId: input.userMessageId(),
+        unasked: memoryLearningPreference(input.db, input.principalId).mode === "on",
+      }, params.text);
+      if (!said.ok) return { text: `Could not remember it: ${NOT_THEIRS[said.reason]}` };
 
       const outcome = rememberMemory(deps, {
         principalId: input.principalId,
@@ -1564,6 +1659,8 @@ export function createRememberTool(input: {
         kind: kind.data,
         scope: scope.data,
         text: params.text,
+        sourceMessageId: said.messageId,
+        saidAt: said.saidAt,
       });
       if ("refused" in outcome) return { text: `Could not remember it: ${outcome.refused}` };
       return { text: `Remembered (${outcome.kind}): ${outcome.text}` };

@@ -6,13 +6,16 @@ import {
   resourceReferenceUseSchema,
   sceneCommandRequestSchema,
   sceneConflictIdSchema,
+  sceneCursorSchema,
   sceneIdSchema,
   sceneResolutionRequestSchema,
   sceneViewStateSchema,
-  sequenceSchema,
   workspaceClientIdSchema,
+  machineSurfaceOf,
+  personOnlyRefusal,
   type Instant,
   type ResourceRefusalCode,
+  type SceneCursor,
   type SceneDelta,
   type SceneResolutionCode,
 } from "@clarkcant/contracts";
@@ -27,19 +30,22 @@ import {
   type SceneRefusal,
 } from "@clarkcant/storage";
 
+import { sceneContentsOf } from "../application/scene-contents.ts";
+import { widgetPackageState } from "../application/widget-package-state.ts";
 import { checkSceneTarget } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
 import { newId, type NodeServices } from "../services.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The person's workspace: what is on its scenes, and where each screen is looking.
  *
  *   GET    /workspace                                              the workspace and its default scene
  *   GET    /workspace/scenes/:sceneId                              a fresh snapshot
- *   GET    /workspace/scenes/:sceneId/changes?after=<revision>     what is different since then
+ *   GET    /workspace/scenes/:sceneId/changes?after=<cursor>       what is different since then
+ *   GET    /workspace/scenes/:sceneId/contents                     a name, a line and a state for each item
  *   POST   /workspace/scenes/:sceneId/commands                     apply edits
- *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve
+ *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve   the person's choice, from their own surface
  *   GET    /workspace/scenes/:sceneId/views/:clientId              where one screen was looking
  *   PUT    /workspace/scenes/:sceneId/views/:clientId
  *   GET    /workspace/references                                   the references the person kept
@@ -123,17 +129,27 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
 
   if (action === "changes" && segments.length === 4) {
     if (method !== "GET") return notAllowed("changes are read with GET");
-    const raw = request.query.after ?? "";
-    const after = sequenceSchema.safeParse(/^\d{1,16}$/.test(raw) ? Number(raw) : undefined);
-    if (!after.success) return fail(400, "INVALID_SCHEMA", "after: must be the revision of the scene you hold");
+    const after = sceneCursorSchema.safeParse(request.query.after);
+    if (!after.success) return fail(400, "INVALID_SCHEMA", "after: must be the cursor of the scene you hold");
     const changes = readSceneChanges(db, { ...scope, after: after.data });
     if (changes.ok) return json(200, changes.delta);
     if (changes.code === "SCENE_UNKNOWN") return noScene();
-    return fail(410, "CURSOR_EXPIRED", "the changes since that revision are no longer kept; take a fresh snapshot of the scene", {
+    return fail(410, "CURSOR_EXPIRED", "the changes since then are not in the history kept here; take a fresh snapshot of the scene", {
       revision: changes.revision,
       retainedFrom: changes.retainedFrom,
       snapshot: `/workspace/scenes/${scope.sceneId}`,
     });
+  }
+
+  if (action === "contents" && segments.length === 4) {
+    if (method !== "GET") return notAllowed("what the items show is read with GET");
+    const scene = readSceneSnapshot(db, scope);
+    if (scene === undefined) return noScene();
+    const { runtime } = deps.services;
+    return json(200, sceneContentsOf(
+      { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at: instant(deps), packageState: (id) => widgetPackageState(runtime, id) },
+      scene,
+    ));
   }
 
   if (action === "commands" && segments.length === 4) {
@@ -142,6 +158,7 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
     if (!body.ok) return body.response;
     const at = instant(deps);
     const target = { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at };
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     const result = applySceneCommands(db, {
       ...scope,
       nodeId: identity.nodeId,
@@ -149,25 +166,38 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
       at,
       commands: body.value.commands,
       checkTarget: (wanted) => checkSceneTarget(target, wanted),
+      // Settling a conflict is the person's, by an ordinary edit as much as by the route below.
+      keepDrafts: surface !== undefined,
     });
+    if (!result.ok && result.code === "DRAFT_WAITS") {
+      return fail(403, "PERSON_ONLY", "this would let go of an edit that waits for the person's choice, so nothing sent was applied", { surface });
+    }
     if (!result.ok) return refusedWrite(result);
     return json(200, { outcomes: result.outcomes, revision: result.revision, delta: deltaSince(deps, scope, body.value.after) });
   }
 
   if (action === "conflicts" && segments[5] === "resolve" && segments.length === 6) {
     if (method !== "POST") return notAllowed("a conflict is resolved with POST");
+    // Whose words stay is the person's to say (`isPersonOnlyRoute`). The relays refuse this before it gets here; a
+    // request a machine surface marked is refused here too, so it does not rest on each of them remembering.
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
     const conflictId = sceneConflictIdSchema.safeParse(segments[4]);
     if (!conflictId.success) return fail(404, "CONFLICT_UNKNOWN", "there is no such conflict on this scene");
     const body = parseBody(request, sceneResolutionRequestSchema);
     if (!body.ok) return body.response;
     const { clientId, commandId, expectedRevision, choice, after } = body.value;
     const result = resolveStoredSceneConflict(db, {
-      ...scope, nodeId: identity.nodeId, clientId, at: instant(deps), conflictId: conflictId.data, commandId, expectedRevision, choice,
+      ...scope, nodeId: identity.nodeId, clientId, at: instant(deps), conflictId: conflictId.data, commandId, after, expectedRevision, choice,
     });
     if (result.ok) {
       const delta = deltaSince(deps, scope, after);
       const revision = delta?.revision ?? readSceneSnapshot(db, scope)?.revision ?? result.resolvedRevision;
-      return json(200, { conflictId: conflictId.data, resolvedRevision: result.resolvedRevision, revision, delta });
+      const { resolvedRevision, resolvedCursor } = result;
+      return json(200, { conflictId: conflictId.data, resolvedRevision, resolvedCursor, revision, delta });
     }
     if (result.code === "SCENE_UNKNOWN" || result.code === "AUTHORITY_HELD_ELSEWHERE") return refusedWrite(result);
     return fail(RESOLUTION_STATUS[result.code], result.code, result.message);
@@ -204,8 +234,8 @@ function refusedWrite(refusal: SceneRefusal): GatewayResponse {
   return fail(409, refusal.code, "another computer is this workspace's home; change it there", { homeNodeId: refusal.homeNodeId });
 }
 
-/** What the caller is missing, or `null` when its revision is too old for that. */
-function deltaSince(deps: WorkspaceRouteDeps, scope: { sceneId: string; ownerPrincipalId: string }, after: number): SceneDelta | null {
+/** What the caller is missing, or `null` when the scene it holds is not in the history kept here. */
+function deltaSince(deps: WorkspaceRouteDeps, scope: { sceneId: string; ownerPrincipalId: string }, after: SceneCursor): SceneDelta | null {
   const changes = readSceneChanges(deps.services.runtime.db, { ...scope, after });
   return changes.ok ? changes.delta : null;
 }

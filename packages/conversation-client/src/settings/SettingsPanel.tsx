@@ -117,6 +117,8 @@ export interface SettingsPanelProps {
    * (DESIGN.md §4) follows the mode the control just saved, the same way `onOrbChange` does for the orb.
    */
   onPolicyChange?: () => void;
+  /** Called after the canvas is turned on or off, so the conversation behind the panel follows at once. */
+  onCanvasChange?: () => void;
   /**
    * The tab to show, when something other than the panel chose one.
    *
@@ -154,6 +156,7 @@ export function SettingsPanel({
   onOrbChange,
   orbProfileKey,
   onPolicyChange,
+  onCanvasChange,
   openAt,
   themeGalleryRequest,
   voiceHostRef,
@@ -383,6 +386,7 @@ export function SettingsPanel({
             resolvedTheme={resolvedTheme}
             onThemeChoice={onThemeChoice}
             onOrbChange={orbChanged}
+            onCanvasChange={onCanvasChange}
             themeGalleryRequest={themeGalleryRequest}
           />
         )}
@@ -404,8 +408,8 @@ export function SettingsPanel({
             <MapTilesSettings client={client} prefs={prefs} />
           </>
         )}
-        {tab === "devices" && <DevicesVoiceSettings client={client} prefs={prefs} facts={facts} />}
-        {tab === "memory" && <MemorySettings client={client} />}
+        {tab === "devices" && <DevicesVoiceSettings client={client} prefs={prefs} />}
+        {tab === "memory" && <MemorySettings client={client} prefs={prefs} />}
         {tab === "developer" && (
           <DeveloperSettings client={client} facts={facts} onOpenWidgetLibrary={openWidgetLibrary} />
         )}

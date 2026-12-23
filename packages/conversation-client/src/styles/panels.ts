@@ -107,7 +107,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-tool-why > summary { cursor: pointer; width: fit-content; color: var(--cc-text-tertiary); }
 .cc-tool-why > summary:hover { color: var(--cc-text); }
 .cc-tool-why[open] > summary { margin-bottom: var(--cc-space-xxs); }
-.cc-memory-empty > p { margin: 0; }
 /* The tool lists: a subgroup heading in sentence case under the section's capitals, then one row per tool. */
 .cc-tool-list-heading {
   margin: var(--cc-space-md) 0 var(--cc-space-xs); font-size: var(--cc-text-body-sm); font-weight: 600; color: var(--cc-text);
@@ -829,11 +828,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
     cursor: pointer; display: grid; place-items: center;
   }
   .cc-desktop-collapsed button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
-  .cc-desktop-collapsed [data-desktop-settings] {
+  .cc-desktop-collapsed :is([data-desktop-settings], [data-desktop-canvas]) {
     position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px;
     color: var(--cc-text); background: var(--cc-elevated); border: 1px solid var(--cc-border);
   }
-  .cc-desktop-collapsed [data-desktop-settings]:hover { color: var(--cc-accent); }
+  .cc-desktop-collapsed [data-desktop-canvas] { right: auto; left: 4px; }
+  .cc-desktop-collapsed :is([data-desktop-settings], [data-desktop-canvas]):hover { color: var(--cc-accent); }
   .cc-settings-voice { width: 100%; }
   .cc-settings-voice [data-voice-state] {
     display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); flex-wrap: wrap;
@@ -1040,7 +1040,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   color: var(--cc-text-muted);
   transition: background-color var(--cc-motion-micro) var(--cc-motion-easing), color var(--cc-motion-micro) var(--cc-motion-easing), border-color var(--cc-motion-micro) var(--cc-motion-easing);
 }
-.cc-segmented > .cc-badge:hover { color: var(--cc-text); }
+.cc-segmented > .cc-badge:hover:not(:disabled) { color: var(--cc-text); }
+.cc-segmented > .cc-badge:disabled { cursor: not-allowed; color: var(--cc-text-tertiary); }
 .cc-segmented > .cc-badge[data-selected="true"] {
   outline: none; font-weight: 600; color: var(--cc-text);
   background: color-mix(in oklab, var(--cc-accent) 18%, var(--cc-elevated));

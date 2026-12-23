@@ -143,8 +143,9 @@ async function saveDraft(page: Page, widget: FrameLocator, prompt: string): Prom
   return draft.stateRevision;
 }
 
+/** Said once: the fixture would say it again every second, and a slow machine would start a second job before the session ends. */
 async function startSpokenRequest(page: Page, words = "tạo ảnh"): Promise<void> {
-  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words } });
+  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words, once: true } });
   expect(scripted.status()).toBe(200);
   await page.locator('[data-voice-open="true"]').click();
 }

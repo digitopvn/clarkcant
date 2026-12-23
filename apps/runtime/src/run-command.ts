@@ -8,6 +8,7 @@ import { fitHead, fitTail } from "./card-text.ts";
 import { commandEnvironment } from "./child-env.ts";
 import type { CommandReach, CommandTerms, ExecutionScopes, ProcessScope } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
+import { isIsolationCardFor } from "./isolation-question.ts";
 import { preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { STOP_GRACE_MS, noteStarted, readProcStartTime, signalTree, stopTree } from "./process-tree.ts";
 
@@ -687,7 +688,8 @@ export async function runApprovedCommand(input: {
   }
 
   // The binding: what is about to run must hash to what the user was shown.
-  if (commandDigest(command, cwd, terms) !== input.expectedDigest) {
+  const digest = commandDigest(command, cwd, terms);
+  if (digest !== input.expectedDigest && !isIsolationCardFor(input.expectedDigest, digest)) {
     return {
       ok: false,
       code: "APPROVAL_FORGED",

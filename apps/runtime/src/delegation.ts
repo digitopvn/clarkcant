@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import {
   type CapabilityRef,
+  type DataClass,
   type DelegatedArtifact,
   type DelegationBrief,
   type DelegationResult,
@@ -12,24 +13,37 @@ import {
   type MessageBlock,
   type PeerEnvelope,
   type PersistentIntent,
+  type PeerReadinessRequest,
   type Principal,
+  type RouteCost,
+  type RouteRejectionCode,
   type Signal,
+  type TaskEffectCounts,
   type TaskRecord,
   type TaskResource,
+  DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES,
+  MESH_ROUTING_VERSION,
+  NODELINK_VERSIONS,
   capabilityRefSchema,
   checkGrant,
+  dataClassSchema,
   delegationBriefSchema,
   delegationResultSchema,
   grantSchema,
   intersectGrants,
   isTerminal,
+  mimeTypePermitted,
+  taskEffectCountsSchema,
   taskIdSchema,
+  taskStateSchema,
 } from "@clarkcant/contracts";
 import {
   type ConductorDeps,
+  type TaskServiceDeps,
   applyTaskEvent,
   automationCapabilityFor,
   createTask,
+  recordEvidence,
   settleDispatchedTask,
   startTaskHere,
 } from "@clarkcant/core";
@@ -37,13 +51,19 @@ import { sendEnvelope } from "@clarkcant/node-link";
 import {
   type Database,
   activeGrants,
+  effectsForTask,
   getGrant,
   getPeer,
+  getPeerAllowance,
   getTask,
+  getTaskRoute,
   countDelegatedTasks,
   inTransaction,
+  insertTaskArtifact,
   livePeerAllowance,
   nextOutboundSequence,
+  putTaskRoute,
+  recordTaskLastKnown,
   revokeGrant,
   transaction,
   upsertGrant,
@@ -51,8 +71,9 @@ import {
 
 import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts";
 import { hostText, type HostText } from "./host-text.ts";
+import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
-import { describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
+import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
 
 /**
@@ -84,7 +105,7 @@ function confirmedPeer(db: Database, peerNodeId: string): boolean {
 }
 
 /** A task resource as the entry a grant names it by. A repository is changed, so it is written. */
-function grantResource(nodeId: string, resource: TaskResource): Grant["resources"][number] {
+export function grantResource(nodeId: string, resource: TaskResource): Grant["resources"][number] {
   return {
     nodeId,
     resourceId: resource.path,
@@ -118,10 +139,13 @@ export function taskGrant(input: {
   maxWallClockMs?: number;
   /** How many bytes of files one run may bring back from the receiver; absent brings none back. */
   maxArtifactBytes?: number;
+  /** How many tasks may be handed over under it; absent sets no number. */
+  maxRuns?: number;
 }): { ok: true; grant: Grant } | { ok: false; message: string } {
   const budget = {
     ...(input.maxWallClockMs === undefined ? {} : { maxWallClockMs: input.maxWallClockMs }),
     ...(input.maxArtifactBytes === undefined ? {} : { maxArtifactBytes: input.maxArtifactBytes }),
+    ...(input.maxRuns === undefined ? {} : { maxRuns: input.maxRuns }),
   };
   const parsed = grantSchema.safeParse({
     grantId: input.grantId,
@@ -167,13 +191,12 @@ export function writeGrant(deps: DelegationDeps, grant: Grant): WriteGrantResult
     return { ok: false, code: "PEER_UNKNOWN", message: "a grant can only be written for a peer that is paired and confirmed" };
   }
   const at = deps.now();
-  transaction(deps.db, () => {
+  const write = (): void => {
     upsertGrant(deps.db, grant, at);
-    const messageId = deps.newId("msg");
     sendEnvelope(deps, {
       protocol: "agent.nodelink",
       version: 1,
-      messageId,
+      messageId: deps.newId("msg"),
       correlationId: grant.grantId,
       senderNodeId: deps.identity.nodeId,
       recipientNodeId: grant.receiverNodeId,
@@ -182,7 +205,10 @@ export function writeGrant(deps: DelegationDeps, grant: Grant): WriteGrantResult
       sentAt: at,
       payload: { grant, fingerprint: deps.identity.fingerprint },
     });
-  });
+  };
+  // Inside a caller's own write, a grant for one task is kept exactly when that task is handed over.
+  if (inTransaction(deps.db)) write();
+  else transaction(deps.db, write);
   return { ok: true };
 }
 
@@ -228,7 +254,11 @@ export function grantCovering(
  * long the peer is away, and the peer refuses any later hand-over under it. Answers whether anything was withdrawn; a
  * grant already withdrawn, or not this node's, is left as it is.
  */
-export function withdrawGrant(deps: DelegationDeps, grantId: string, reason: string): boolean {
+export function withdrawGrant(
+  deps: Pick<DelegationDeps, "db" | "now" | "newId"> & { identity: Pick<NodeIdentity, "nodeId"> },
+  grantId: string,
+  reason: string,
+): boolean {
   const grant = getGrant(deps.db, grantId);
   if (grant === undefined || grant.senderNodeId !== deps.identity.nodeId || grant.revokedAt !== undefined) return false;
   const at = deps.now();
@@ -249,6 +279,16 @@ export function withdrawGrant(deps: DelegationDeps, grantId: string, reason: str
     });
     return true;
   });
+}
+
+/**
+ * Withdraw the grant a stopped task went under, when it was written for that task alone: nothing more of it may be
+ * fetched from here or started there. Answers whether anything was withdrawn.
+ */
+export function withdrawTaskGrant(deps: Parameters<typeof withdrawGrant>[0], taskId: string): boolean {
+  const route = getTaskRoute(deps.db, taskId);
+  if (route?.role !== "home" || route.grantId === undefined || route.nodeId === deps.identity.nodeId) return false;
+  return withdrawGrant(deps, route.grantId, "the task it was written for was stopped");
 }
 
 /** What started the task, in the fields a program set; a timer is nothing to tell. */
@@ -277,6 +317,29 @@ export function queueDelegate(
     allowedCategories: input.action.allowedCategories,
     ...(trigger === undefined ? {} : { trigger }),
   };
+  queueBrief(deps, { task: input.task, grant: input.grant, brief });
+}
+
+/**
+ * Queue one task and its brief for the node its grant names. Inside the caller's write, like the grant it goes under.
+ *
+ * Only a task of this node's own: one a peer handed here is run here or not at all, so work never travels on to a third
+ * node under this one's name.
+ */
+export function queueBrief(
+  deps: DelegationDeps,
+  input: {
+    task: TaskRecord;
+    grant: Grant;
+    brief: DelegationBrief;
+    /** The most sensitive class anything it carries has. Absent is what an automation's goal is taken as. */
+    dataClass?: DataClass;
+  },
+): void {
+  const { task, brief } = input;
+  if (task.origin?.kind === "delegated" || task.homeNodeId !== deps.identity.nodeId || input.grant.senderNodeId !== deps.identity.nodeId) {
+    throw new Error(`task ${task.taskId} was handed to this node by another and is not handed on`);
+  }
   sendEnvelope(deps, {
     protocol: "agent.nodelink",
     version: 1,
@@ -289,7 +352,7 @@ export function queueDelegate(
     taskId: input.task.taskId,
     sourceSequence: nextOutboundSequence(deps.db, input.grant.receiverNodeId),
     sentAt: deps.now(),
-    payload: { grant: input.grant, taskBrief: brief, dataClass: "internal" },
+    payload: { grant: input.grant, taskBrief: brief, dataClass: input.dataClass ?? "internal" },
   });
 }
 
@@ -300,6 +363,8 @@ export interface ResultReceiveDeps {
   conductor: ConductorDeps;
   /** The words this node's owner is told in, in their interface language. */
   say: HostText;
+  /** Why a peer refused a hand-over, in the owner's words, for a refusal it named a reason for. */
+  refusal?: (peerNodeId: string, code: RouteRejectionCode) => string;
   /** How a settled task is told, the same as one this node ran; `blocks` show what came back with it. */
   onSettled: (input: {
     taskId: string;
@@ -332,10 +397,22 @@ export function receiveResult(
   const peer = envelope.senderNodeId;
   // The files the peer named, as this node decided about each when it was offered: every offer was queued ahead of this.
   const files = describeResultArtifacts(deps.db, task.taskId, result.artifacts ?? [], deps.say.files);
-  const words = result.ran ? deps.say.delegation.ranThere(peer, result.message) : deps.say.delegation.notRunThere(peer, result.message);
+  const refusal = result.ran || result.code === undefined ? undefined : deps.refusal?.(peer, result.code);
+  const name = peerName(deps.db, peer, deps.say);
+  const words = result.ran ? deps.say.delegation.ranThere(name, result.message) : (refusal ?? deps.say.delegation.notRunThere(name, result.message));
   const said = files.text === "" ? words : `${words} ${files.text}`;
   const shown = files.blocks.length === 0 ? {} : { blocks: files.blocks };
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
+  recordTaskLastKnown(deps.db, { taskId: task.taskId, known: { state: result.outcome, ran: result.ran }, saidAt: envelope.sentAt, at: earlierOf(envelope.sentAt, deps.now()) });
+
+  if (task.state === "uncertain" || task.state === "reconciling") {
+    // How it ended was not known here, and this may be the answer: from the peer that ran it, about the task it was
+    // handed. One that says it does not know either changes nothing.
+    if (result.outcome === "uncertain") return { accepted: true, duplicate: true };
+    if (!settleReconciledHere(coordination, task.taskId, result.outcome, said)) return { accepted: true, duplicate: true };
+    deps.onSettled({ taskId: task.taskId, conversationId: task.conversationId, outcome: result.outcome, message: said, ...shown });
+    return { accepted: true, duplicate: false };
+  }
 
   if (task.state === "cancel_requested") {
     // Stopped here while the peer was working: what the peer did is what is known now. Stopped or never started is a
@@ -375,6 +452,33 @@ export function receiveResult(
   return { accepted: true, duplicate: false };
 }
 
+/** The earlier of what a peer says the time was and this node's own clock: a peer ahead of it never dates the future. */
+export function earlierOf(said: Instant, now: Instant): Instant {
+  return Date.parse(said) < Date.parse(now) ? said : now;
+}
+
+/**
+ * Settle a task whose outcome was unknown on the definite answer of the node that ran it, through the machine's own
+ * reconcile events. The answer is kept as what it is, a receipt from that node. Answers whether the task moved.
+ *
+ * Nothing is run and nothing is sent again: the only thing that changes is what is known about the one run there was.
+ */
+export function settleReconciledHere(
+  coordination: TaskServiceDeps,
+  taskId: string,
+  outcome: "succeeded" | "failed" | "cancelled",
+  message: string,
+): boolean {
+  // A node that stopped halfway through this finds the task still being reconciled, and goes on from there.
+  if (getTask(coordination.db, taskId)?.state === "uncertain" && !applyTaskEvent(coordination, taskId, "reconcile.start").ok) return false;
+  if (getTask(coordination.db, taskId)?.state !== "reconciling") return false;
+  recordEvidence(coordination, {
+    taskId,
+    evidence: { kind: "api-receipt", summary: message.slice(0, 1000), verdict: outcome === "succeeded" ? "verified" : "not-verified" },
+  });
+  return applyTaskEvent(coordination, taskId, `reconcile.${outcome}`).ok;
+}
+
 /**
  * A hand-over or a stop this node gave up delivering: the task that waits on it is settled here, since no answer comes.
  *
@@ -393,7 +497,7 @@ export function settleUndelivered(
     return false;
   }
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
-  const peer = letter.peerNodeId;
+  const peer = peerName(deps.db, letter.peerNodeId, deps.say);
   let settled: { outcome: "succeeded" | "failed" | "uncertain" | "cancelled"; message: string } | undefined;
 
   if (letter.kind === "delegate" && (letter.refusedByPeer || letter.neverSent === true)) {
@@ -431,7 +535,7 @@ export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: st
     taskId: task.taskId,
     conversationId: task.conversationId,
     outcome: "uncertain",
-    message: deps.say.delegation.resultLost(lost.peerNodeId),
+    message: deps.say.delegation.resultLost(peerName(deps.db, lost.peerNodeId, deps.say)),
   });
   return true;
 }
@@ -445,11 +549,19 @@ export function queueResult(
   deps: DelegationDeps,
   peerNodeId: string,
   taskId: string,
-  result: { outcome: DelegationResult["outcome"]; message: string; ran: boolean; artifacts?: readonly DelegatedArtifact[] },
+  result: {
+    outcome: DelegationResult["outcome"];
+    message: string;
+    ran: boolean;
+    artifacts?: readonly DelegatedArtifact[];
+    /** Why it was refused, told only to a peer that reads it: an older build would refuse the whole answer over it. */
+    code?: RouteRejectionCode;
+  },
 ): void {
   const evidence: DelegationResult["evidence"] = {
     message: result.message.slice(0, 1000) || result.outcome,
     ran: result.ran,
+    ...(result.code === undefined || !readsRouting(deps.db, peerNodeId) ? {} : { code: result.code }),
     ...(result.artifacts === undefined || result.artifacts.length === 0 ? {} : { artifacts: [...result.artifacts] }),
   };
   sendEnvelope(deps, {
@@ -483,6 +595,8 @@ export function reportDelegatedOutcome(
     outcome: DelegationResult["outcome"];
     message: string;
     ran?: boolean;
+    /** Why it never ran, where the peer has its own words for that. */
+    code?: RouteRejectionCode;
     files?: { dataDir: string; outputs: readonly TaskOutputFile[] };
   },
 ): boolean {
@@ -507,7 +621,7 @@ export function reportDelegatedOutcome(
       offering === undefined || offering.prepared.length === 0
         ? []
         : queueArtifactOffers(deps, { taskId: task.taskId, peerNodeId: peer, prepared: offering.prepared });
-    queueResult(deps, peer, task.taskId, { outcome: input.outcome, message, ran, artifacts });
+    queueResult(deps, peer, task.taskId, { outcome: input.outcome, message, ran, artifacts, ...(ran || input.code === undefined ? {} : { code: input.code }) });
   };
   // The offers and the answer that names them are queued together, so a peer never reads an answer whose files were
   // never offered.
@@ -518,6 +632,46 @@ export function reportDelegatedOutcome(
 
 /** The states a peer is told about while a task it handed over is still open here. */
 export type DelegatedStatus = "waiting_approval" | "waiting_capability" | "running";
+
+/** How a task's effects outside this node stand, counted. An effect that was only prepared never left it. */
+export function taskEffectCounts(db: Database, taskId: string): TaskEffectCounts {
+  const counts = { submitted: 0, confirmed: 0, unknown: 0 };
+  for (const effect of effectsForTask(db, taskId)) {
+    if (effect.state === "submitted" || effect.state === "confirmed" || effect.state === "unknown") counts[effect.state] += 1;
+  }
+  return counts;
+}
+
+/**
+ * Tell the peer that handed a task over how the task's effects outside this node stand, each time that changes.
+ *
+ * It is what that node's owner is shown if this node stops answering: that a request was sent out and not confirmed is
+ * the reason nothing is run again. Counts only, never what an effect was. Nothing for a peer that would read it as
+ * news of an approval, which an older build does.
+ */
+export function reportTaskEffects(deps: DelegationDeps, taskId: string): boolean {
+  const task = getTask(deps.db, taskId);
+  if (task?.origin?.kind !== "delegated" || !readsRouting(deps.db, task.origin.peerNodeId)) return false;
+  sendEnvelope(deps, {
+    protocol: "agent.nodelink",
+    version: 1,
+    messageId: deps.newId("msg"),
+    correlationId: task.taskId,
+    senderNodeId: deps.identity.nodeId,
+    recipientNodeId: task.origin.peerNodeId,
+    kind: "status",
+    taskId: task.taskId,
+    sourceSequence: nextOutboundSequence(deps.db, task.origin.peerNodeId),
+    sentAt: deps.now(),
+    payload: {
+      taskState: task.state,
+      taskRevision: task.revision,
+      message: "an effect outside this node was sent out or settled",
+      effects: taskEffectCounts(deps.db, taskId),
+    },
+  });
+  return true;
+}
 
 /**
  * Tell the peer that handed a task over that it now waits — for this node's owner, or for a capability this node cannot
@@ -559,6 +713,7 @@ export function reportDelegatedStatus(
 export interface StatusReceiveDeps {
   db: Database;
   nodeId: string;
+  now: () => Instant;
   /** The words this node's owner is told in, in their interface language. */
   say: HostText;
   /**
@@ -584,8 +739,21 @@ export function receiveStatus(
   }
   if (isTerminal(task.state)) return { accepted: true, told: false };
   const state = envelope.payload["taskState"];
+  const said = taskStateSchema.safeParse(state);
+  const effects = taskEffectCountsSchema.safeParse(envelope.payload["effects"]);
+  if (said.success) {
+    recordTaskLastKnown(deps.db, {
+      taskId: task.taskId,
+      known: { state: said.data, ...(effects.success ? { ran: true, effects: effects.data } : {}) },
+      saidAt: envelope.sentAt,
+      at: earlierOf(envelope.sentAt, deps.now()),
+    });
+  }
+  // How its effects stand is kept for when that node stops answering; there is nothing for the owner to do about it now.
+  if (effects.success) return { accepted: true, told: false };
   const revision = envelope.payload["taskRevision"];
-  const peer = envelope.senderNodeId;
+  const peer = peerName(deps.db, envelope.senderNodeId, deps.say);
+  const work = workOf(deps.db, task.taskId);
   const about = `${task.taskId}:${String(state)}:${typeof revision === "number" ? String(revision) : "?"}`;
   // The capability the peer names, read as a capability ref and nothing else: the peer's words are shown here.
   const named = capabilityRefSchema.safeParse(envelope.payload["capabilityRef"]);
@@ -595,7 +763,7 @@ export function receiveStatus(
     deps.tell({
       taskId: task.taskId,
       conversationId: task.conversationId,
-      text: deps.say.delegation.waitingApproval(task.taskId, peer, why),
+      text: deps.say.delegation.waitingApproval(work, peer, why),
       about,
       waiting: true,
       title: deps.say.delegation.waitingApprovalTitle,
@@ -606,7 +774,7 @@ export function receiveStatus(
     deps.tell({
       taskId: task.taskId,
       conversationId: task.conversationId,
-      text: deps.say.delegation.waitingCapability(task.taskId, peer, capability),
+      text: deps.say.delegation.waitingCapability(work, peer),
       about,
       waiting: true,
       title: deps.say.delegation.waitingCapabilityTitle,
@@ -619,8 +787,8 @@ export function receiveStatus(
       conversationId: task.conversationId,
       text:
         capability === undefined
-          ? deps.say.delegation.approvedThere(task.taskId, peer)
-          : deps.say.delegation.capabilityReadyThere(task.taskId, peer, capability),
+          ? deps.say.delegation.approvedThere(work, peer)
+          : deps.say.delegation.capabilityReadyThere(work, peer),
       about,
       waiting: false,
       title: "",
@@ -651,6 +819,20 @@ export interface DelegateReceiveDeps extends DelegationDeps {
   readRemote: (path: string) => string | undefined;
   /** Hand an acknowledged task to this node's dispatcher. Called after the envelope is recorded. */
   startTask: (taskId: string, capabilityRef: CapabilityRef) => void;
+  /**
+   * Fetch the files sent along with a task, and start it once every one is here as it was approved. Called after the
+   * envelope is recorded. Absent on a node that takes none, which refuses a task that comes with files.
+   */
+  collectInputs?: (taskId: string) => void;
+  /**
+   * Whether a task chosen for this node on what it said it could do may still run on those terms. Absent on a node that
+   * gives no such answers, which refuses a task that says it did.
+   */
+  arrivalRefusal?: (
+    peerNodeId: string,
+    request: PeerReadinessRequest,
+    accepted: { revision: string; cost: RouteCost },
+  ) => Extract<RouteRejectionCode, "TERMS_CHANGED" | "SUMMARY_STALE" | "AT_CAPACITY"> | undefined;
   /**
    * Tell this node's owner something about a peer's request, where they set up what it may do, or in the inbox. `about`
    * names the hand-over, so the same one told twice is one notice.
@@ -683,13 +865,12 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
     }
     // The same hand-over again, under any message id: the task it made is the answer. A node that stopped between
     // recording the task and starting it hears it again because its answer was never sent, and starts it now.
-    if (existing.state === "queued") {
-      const capabilityRef = automationCapabilityFor({ kind: "task", goal: existing.goal, resources: existing.resources ?? [], allowedCategories: [] });
-      const coordination = { db: deps.db, nodeId: deps.identity.nodeId, now: deps.now, newId: deps.newId };
-      const started = startTaskHere(coordination, taskId, capabilityRef, { park: hearsCapabilityWaits(deps.db, peer) });
-      if (!started.ok) return refuse(deps, peer, taskId, started.reason);
-      if (started.parked) reportWaitingForCapability(deps, taskId, capabilityRef);
-      else setImmediate(() => deps.startTask(taskId, capabilityRef));
+    if (existing.state === "queued" && comesWithInputs(deps.db, taskId)) {
+      // The files it waits for start it when they are here, whichever delivery of the hand-over goes after them.
+      setImmediate(() => deps.collectInputs?.(taskId));
+    } else if (existing.state === "queued") {
+      const refused = startHandedOver(deps, taskId);
+      if (refused !== undefined) return refused;
     }
     return { accepted: true, taskId, duplicate: true };
   }
@@ -699,20 +880,25 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   const brief = read.data;
   // Written by the peer: shown to this node's owner only as a quoted line, never as text of this node's own.
   const summary = quotedPeerText(brief.summary);
+  const from = peerName(deps.db, peer, deps.say);
 
   const at = deps.now();
   // The grant as it arrived and was checked then, never a copy in this envelope.
   const grant = envelope.delegationId === undefined ? undefined : getGrant(deps.db, envelope.delegationId);
   if (grant === undefined || grant.senderNodeId !== peer || grant.receiverNodeId !== deps.identity.nodeId) {
-    return refuse(deps, peer, taskId, "this node holds no grant from that peer under that id");
+    return refuse(deps, peer, taskId, "this node holds no grant from that peer under that id", "NOT_ALLOWED");
   }
   if (grant.revokedAt !== undefined || Date.parse(at) >= Date.parse(grant.expiresAt)) {
-    return refuse(deps, peer, taskId, grant.revokedAt !== undefined ? "the grant this hand-over names was revoked" : "the grant this hand-over names has expired");
+    return grant.revokedAt !== undefined
+      ? refuse(deps, peer, taskId, "the grant this hand-over names was revoked", "GRANT_REVOKED")
+      : refuse(deps, peer, taskId, "the grant this hand-over names has expired", "GRANT_EXPIRED");
   }
   const allowance = livePeerAllowance(deps.db, peer, at);
   if (allowance === undefined) {
-    deps.tell(deps.say.delegation.notAllowed(peer, summary), about);
-    return refuse(deps, peer, taskId, "this node's owner has not allowed that peer to run tasks here");
+    deps.tell(deps.say.delegation.notAllowed(from, summary), about);
+    const former = getPeerAllowance(deps.db, peer);
+    const code = former === undefined ? "NOT_ALLOWED" : former.revokedAt !== undefined ? "GRANT_REVOKED" : "GRANT_EXPIRED";
+    return refuse(deps, peer, taskId, "this node's owner has not allowed that peer to run tasks here", code);
   }
 
   const effective = intersectGrants(grant, { ...allowance.grant, grantId: grant.grantId });
@@ -722,20 +908,30 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
     return refuse(deps, peer, taskId, `the grant this hand-over names allows ${String(maxRuns)} run(s), and they are used up`);
   }
   const resources = localResources(brief.resources, effective);
-  if (!resources.ok) return refuse(deps, peer, taskId, resources.reason);
+  if (!resources.ok) return refuse(deps, peer, taskId, resources.reason, "DATA_ELSEWHERE");
   const capabilityRef = automationCapabilityFor({ kind: "task", goal: brief.goal, resources: resources.resources, allowedCategories: [] });
+  // A build from before routing always sends `internal`; a class this node cannot read is taken as the most sensitive.
+  const declared = dataClassSchema.safeParse(envelope.payload["dataClass"]);
+  const dataClass: DataClass = declared.success ? declared.data : "secret";
+  if (brief.routing !== undefined && !effective.allowedDataClasses.includes(dataClass)) {
+    return refuse(deps, peer, taskId, `this node may not be sent ${dataClass} data by that peer`, "DATA_CLASS");
+  }
   for (const resource of resources.resources) {
     const check = checkGrant(effective, {
       capabilityRef,
       at,
       resource: grantResource(deps.identity.nodeId, resource),
-      dataClass: "internal",
+      dataClass: brief.routing === undefined ? "internal" : dataClass,
       delegationDepth: 0,
     });
     if (!check.allowed) {
-      deps.tell(deps.say.delegation.outsideAllowance(peer, summary, resource.path), about, allowance.conversationId);
-      return refuse(deps, peer, taskId, `${resource.path}: ${check.message}`);
+      deps.tell(deps.say.delegation.outsideAllowance(from, summary, resource.path), about, allowance.conversationId);
+      return refuse(deps, peer, taskId, `${resource.path}: ${check.message}`, "DATA_ELSEWHERE");
     }
+  }
+  if (brief.routing !== undefined) {
+    const refused = refusedRouting(deps, peer, brief, brief.routing, { capabilityRef, dataClass, allowed: effective.allowedDataClasses });
+    if (refused !== undefined) return refuse(deps, peer, taskId, refused.reason, refused.code);
   }
 
   const trigger: Pick<Signal, "source" | "topic" | "subject"> | undefined =
@@ -761,6 +957,28 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   };
   const told = triggerBrief(trigger);
   const coordination = { db: deps.db, nodeId: deps.identity.nodeId, now: deps.now, newId: deps.newId };
+  const { routing } = brief;
+  if (routing !== undefined) {
+    // Before the task, so a node that stops between the two never finds a task that starts without the files it waits
+    // for: the hand-over comes again, and finds these rows as they are.
+    transaction(deps.db, () => {
+      putTaskRoute(deps.db, { taskId, role: "executor", nodeId: peer, grantId: grant.grantId, document: { routing }, at });
+      for (const file of routing.inputs ?? []) {
+        insertTaskArtifact(deps.db, {
+          taskId,
+          direction: "received",
+          peerArtifactId: file.artifactId,
+          peerNodeId: peer,
+          name: file.name,
+          digest: file.digest,
+          sizeBytes: file.sizeBytes,
+          mimeType: file.mimeType,
+          state: "accepted",
+          at,
+        });
+      }
+    });
+  }
   createTask(coordination, {
     taskId: taskId as TaskRecord["taskId"],
     conversationId: allowance.conversationId as TaskRecord["conversationId"],
@@ -779,19 +997,98 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
           },
         }),
   });
+  if (routing?.inputs !== undefined) {
+    deps.tell(deps.say.delegation.handedOverRunning(from, summary), about, allowance.conversationId);
+    setImmediate(() => deps.collectInputs?.(taskId));
+    return { accepted: true, taskId, duplicate: false };
+  }
   const started = startTaskHere(coordination, taskId, capabilityRef, { park: hearsCapabilityWaits(deps.db, peer) });
   if (!started.ok) return refuse(deps, peer, taskId, started.reason);
 
   if (started.parked) {
     // Kept here, not refused: it goes on by itself once this node can run it, and the peer hears at once that it waits.
-    deps.tell(deps.say.delegation.handedOverWaiting(peer, summary, taskId, capabilityRef), about, allowance.conversationId);
+    deps.tell(deps.say.delegation.handedOverWaiting(from, summary), about, allowance.conversationId);
     reportWaitingForCapability(deps, taskId, capabilityRef);
     return { accepted: true, taskId, duplicate: false };
   }
-  deps.tell(deps.say.delegation.handedOverRunning(peer, summary, taskId), about, allowance.conversationId);
+  deps.tell(deps.say.delegation.handedOverRunning(from, summary), about, allowance.conversationId);
   // After this answer is recorded, so a node that stops first finds the task and the boot calls it uncertain.
   setImmediate(() => deps.startTask(taskId, capabilityRef));
   return { accepted: true, taskId, duplicate: false };
+}
+
+/**
+ * Start a task a peer handed over that was recorded here and not started: its hand-over came again, or the files it
+ * waited for arrived. Answers the refusal when it cannot run here, which the peer is told, and nothing when it was
+ * started or is waiting for a capability.
+ */
+export function startHandedOver(
+  deps: DelegationDeps & Pick<DelegateReceiveDeps, "startTask">,
+  taskId: string,
+): Extract<DelegateOutcome, { accepted: false }> | undefined {
+  const task = getTask(deps.db, taskId);
+  if (task?.origin?.kind !== "delegated") return { accepted: false, reason: "no peer handed this node that task" };
+  const peer = task.origin.peerNodeId;
+  const capabilityRef = automationCapabilityFor({ kind: "task", goal: task.goal, resources: task.resources ?? [], allowedCategories: [] });
+  const coordination = { db: deps.db, nodeId: deps.identity.nodeId, now: deps.now, newId: deps.newId };
+  const started = startTaskHere(coordination, taskId, capabilityRef, { park: hearsCapabilityWaits(deps.db, peer) });
+  if (!started.ok) return refuse(deps, peer, taskId, started.reason, "CAPABILITY_NOT_READY");
+  if (started.parked) reportWaitingForCapability(deps, taskId, capabilityRef);
+  else setImmediate(() => deps.startTask(taskId, capabilityRef));
+  return undefined;
+}
+
+/**
+ * Why a task this node was chosen for does not run here after all: the files sent with it are not ones it may take, or
+ * what this node said it could do no longer holds.
+ */
+function refusedRouting(
+  deps: DelegateReceiveDeps,
+  peer: string,
+  brief: DelegationBrief,
+  routing: NonNullable<DelegationBrief["routing"]>,
+  read: { capabilityRef: CapabilityRef; dataClass: DataClass; allowed: readonly DataClass[] },
+): { code: RouteRejectionCode; reason: string } | undefined {
+  const files = routing.inputs ?? [];
+  const tooSensitive = files.find((file) => !read.allowed.includes(file.classification));
+  if (tooSensitive !== undefined) {
+    return { code: "DATA_CLASS", reason: `this node may not be sent ${tooSensitive.classification} files by that peer` };
+  }
+  if (files.length > 0 && deps.collectInputs === undefined) return { code: "PROTOCOL_INCOMPATIBLE", reason: "this node takes no files with a task" };
+  const wrongType = files.find((file) => !mimeTypePermitted(file.mimeType, RECEIVABLE_MIME_PREFIXES));
+  if (wrongType !== undefined) return { code: "ARTIFACT_CHANGED", reason: `a file of type ${wrongType.mimeType} is not taken with a task` };
+  if (files.reduce((sum, file) => sum + file.sizeBytes, 0) > DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES) {
+    return { code: "ARTIFACT_CHANGED", reason: `the files sent with the task are more than ${String(DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES)} bytes` };
+  }
+  if (deps.arrivalRefusal === undefined) return { code: "PROTOCOL_INCOMPATIBLE", reason: "this node takes no routed tasks" };
+  const code = deps.arrivalRefusal(
+    peer,
+    {
+      v: MESH_ROUTING_VERSION,
+      protocol: { ...NODELINK_VERSIONS },
+      capabilityRef: read.capabilityRef,
+      resources: brief.resources,
+      allowedCategories: brief.allowedCategories,
+      dataClass: read.dataClass,
+    },
+    { revision: routing.revision, cost: routing.acceptedCost },
+  );
+  if (code === undefined) return undefined;
+  return {
+    code,
+    reason:
+      code === "TERMS_CHANGED"
+        ? "running it here now costs more than was accepted"
+        : code === "SUMMARY_STALE"
+          ? "what this node said it could do for that peer has changed since"
+          : "this node is already running as much as it can",
+  };
+}
+
+/** Whether files were sent along with a task handed over here, so it starts only once they arrived. */
+export function comesWithInputs(db: Database, taskId: string): boolean {
+  const route = getTaskRoute(db, taskId);
+  return route?.role === "executor" && route.document.routing.inputs !== undefined;
 }
 
 /**
@@ -802,6 +1099,11 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
  */
 export function hearsCapabilityWaits(db: Database, peerNodeId: string): boolean {
   return (getPeer(db, peerNodeId)?.features ?? []).includes("capabilities");
+}
+
+/** Whether a peer reads what a routed task adds to the messages about it. */
+export function readsRouting(db: Database, peerNodeId: string): boolean {
+  return (getPeer(db, peerNodeId)?.features ?? []).includes("routing");
 }
 
 /** Tell the peer that handed a task over that it waits here for a capability this node cannot run yet. */
@@ -818,7 +1120,7 @@ function reportWaitingForCapability(deps: DelegationDeps, taskId: string, capabi
  * The peer's paths as this machine names them: absolute, resolved, and spelled the way this node's owner allowed them
  * where the filesystem does not tell case apart, so the grant's exact match compares the same folder.
  */
-function localResources(
+export function localResources(
   resources: readonly TaskResource[],
   grant: Grant,
 ): { ok: true; resources: TaskResource[] } | { ok: false; reason: string } {
@@ -840,8 +1142,14 @@ function quotedPeerText(text: string): string {
   return `"${line}"`;
 }
 
-function refuse(deps: DelegationDeps, peer: string, taskId: string, reason: string): DelegateOutcome {
-  queueResult(deps, peer, taskId, { outcome: "failed", message: reason.slice(0, 1000), ran: false });
+function refuse(
+  deps: DelegationDeps,
+  peer: string,
+  taskId: string,
+  reason: string,
+  code?: RouteRejectionCode,
+): Extract<DelegateOutcome, { accepted: false }> {
+  queueResult(deps, peer, taskId, { outcome: "failed", message: reason.slice(0, 1000), ran: false, ...(code === undefined ? {} : { code }) });
   return { accepted: false, reason };
 }
 

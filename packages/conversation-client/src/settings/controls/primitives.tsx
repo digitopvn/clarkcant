@@ -25,6 +25,8 @@ export interface SegmentedOption<T extends string> {
   label: string;
   /** What this choice means, shown under the control rather than in a tooltip. */
   note?: string;
+  /** Not a choice here. Whoever draws it says why beside the control. */
+  disabled?: boolean;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -65,6 +67,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={option.value === value}
             data-selected={option.value === value}
             data-segment={option.value}
+            disabled={option.disabled}
             onClick={() => onChange(option.value)}
           >
             {option.label}

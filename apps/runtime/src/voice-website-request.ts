@@ -23,10 +23,19 @@ const homepages = new Map([
   "www.google.com", "www.facebook.com", "github.com", "www.youtube.com",
   "www.wikipedia.org", "www.linkedin.com", "www.instagram.com", "www.reddit.com",
   "www.microsoft.com", "www.bing.com", "www.apple.com", "gitlab.com",
-].map((host) => [host.replace(/^www\./u, "").split(".")[0]!, "https://" + host + "/"] as const));
+].flatMap((host) => {
+  const bare = host.replace(/^www\./u, "");
+  // Its own address names a site as surely as its name does.
+  return [bare.split(".")[0]!, bare, host].map((name) => [name, "https://" + host + "/"] as const);
+}));
 
 export function knownHomepage(target: string): string | undefined {
   return homepages.get(target.toLowerCase());
+}
+
+/** Whether an address is one the host itself would give, character for character. */
+export function isKnownHomepageAddress(address: string): boolean {
+  return [...homepages.values()].includes(address);
 }
 
 // Spoken Vietnamese can omit “mở”. Require a direction as well as the
@@ -80,6 +89,7 @@ export function matchesDestination(target: string, name: string, params: Record<
   if (name === "ask_user_question" || name === "ask_user") return true;
   if (name === "run_command" && (params.secretRef || params.secretEnvVar)) return false;
   const address = name === "run_command" && typeof params.command === "string" ? launchAddress(params.command)
+    : name === "open_homepage" ? params.address
     : name === "start_browser_task" && Array.isArray(params.urls) && params.urls.length === 1 ? params.urls[0]
     : undefined;
   if (typeof address !== "string") return false;

@@ -95,6 +95,18 @@ export const PIN_UNSUPPORTED = Object.freeze({
   reason: "this desktop session (native Wayland) has no way for an app to keep its window above others",
 });
 
+/**
+ * What may have been asked for, seen from the start and length a window reports along one axis.
+ *
+ * On a scaled display the desktop rounds a request outwards to physical pixels and Electron rounds those outwards again
+ * to whole device-independent ones, so a window can report a start one lower and a length up to two greater than was
+ * asked for. Asking for the reported bounds would round them outwards once more.
+ */
+const BEFORE_ROUNDING = Object.freeze([[0, 0], [0, -1], [1, -1], [1, -2]]);
+
+/** A window further than this from what was asked for was placed there by the desktop, not rounded there. */
+const MOST_ROUNDING = 2;
+
 /** A refusal, in the shape every desktop channel answers with. */
 export function refuse(reason) {
   return { ok: false, refused: reason };
@@ -169,6 +181,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
   const backend = "electron-geometry";
   /** `undefined` until the first request or resize, when it is learned from the window rather than assumed. */
   let model;
+  /** What the last return asked for and what the window then reported, which a scaled display makes two things. */
   let lastNormal;
 
   /** What a geometry change asks for in this session. */
@@ -186,17 +199,56 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     }
   }
 
+  /** What the window reports is what it is returned to; what to ask for to get there is `returnTo`'s business. */
   function rememberNormalBounds(window) {
     if (model.mode !== "normal" || window.isFullScreen()) return;
-    // Keep each unedited coordinate's original request. Reusing the rounded size from getBounds would grow
-    // the window on every restore, even when someone only moved it or changed a single dimension.
     const bounds = { ...window.getBounds() };
-    if (lastNormal !== undefined) {
-      for (const key of ["x", "y", "width", "height"]) {
-        if (bounds[key] === lastNormal.actual[key]) bounds[key] = lastNormal.requested[key];
-      }
-    }
     model = { ...model, bounds, normalBounds: bounds };
+  }
+
+  /**
+   * Give the window back the bounds it reported before it was collapsed.
+   *
+   * The answer is read back, and the request moved within what rounding explains until the window reports what it did
+   * before. A window somebody dragged can sit on a physical pixel that no whole number reaches; it gets the closest
+   * place there is. The request that worked is kept, so the next return asks for it at once and nothing drifts.
+   */
+  function returnTo(window, wanted) {
+    const axes = [["x", "width"], ["y", "height"]].map(([start, length]) => {
+      const guesses = BEFORE_ROUNDING.map(([further, shorter]) => [wanted[start] + further, wanted[length] + shorter]);
+      if (lastNormal?.actual[start] === wanted[start] && lastNormal.actual[length] === wanted[length]) {
+        guesses.unshift([lastNormal.requested[start], lastNormal.requested[length]]);
+      }
+      return { start, length, guesses, best: guesses[0], distance: Infinity };
+    });
+    const request = (choose) => Object.fromEntries(axes.flatMap((axis) => {
+      const [start, length] = choose(axis);
+      return [[axis.start, start], [axis.length, length]];
+    }));
+
+    // Full screen ignores this, and what it reports then is the display's size rather than the window's.
+    if (window.isFullScreen()) {
+      window.setBounds(request((axis) => axis.best));
+      return;
+    }
+    let asked;
+    for (let attempt = 0; attempt === 0 || axes.some((axis) => axis.distance > 0 && attempt < axis.guesses.length); attempt += 1) {
+      const guess = (axis) => axis.distance === 0 ? axis.best : axis.guesses[attempt] ?? axis.best;
+      asked = request(guess);
+      window.setBounds(asked);
+      const actual = window.getBounds();
+      let rounded = true;
+      for (const axis of axes) {
+        const moved = support.position ? Math.abs(actual[axis.start] - wanted[axis.start]) : 0;
+        const resized = Math.abs(actual[axis.length] - wanted[axis.length]);
+        if (moved + resized < axis.distance) Object.assign(axis, { best: guess(axis), distance: moved + resized });
+        if (Math.max(moved, resized) > MOST_ROUNDING) rounded = false;
+      }
+      if (!rounded) break;
+    }
+    const requested = request((axis) => axis.best);
+    if (!sameBounds(requested, asked)) window.setBounds(requested);
+    lastNormal = { requested, actual: { ...window.getBounds() } };
   }
 
   function step(window, action) {
@@ -209,10 +261,10 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       model = { ...model, normalBounds: fitIntoWorkArea(model.normalBounds, workArea) };
     }
     model = nextWindowMode({ ...model, workArea }, action);
-    // A resize event can run inside setBounds or arrive later. Keep the request separate from either event.
-    const requested = model.bounds;
-    window.setBounds(requested);
-    if (model.mode === "normal" && !window.isFullScreen()) lastNormal = { requested, actual: window.getBounds() };
+    // A resize event can run inside setBounds and change the model, so what was asked for is read before it.
+    const { bounds } = model;
+    if (model.mode === "normal") returnTo(window, bounds);
+    else window.setBounds(bounds);
   }
 
   function state(window, parts = { applied: [], unsupported: [] }) {

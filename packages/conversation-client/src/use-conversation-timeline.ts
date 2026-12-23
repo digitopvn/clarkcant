@@ -1,11 +1,24 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
+import { TIMELINE_PAGE_MAX_INSTANCES } from "@clarkcant/contracts";
+
 import { GatewayError, type GatewayClient, type ResolvedDataset, type SnapshotPresentationResponse, type Timeline } from "./api.ts";
+import { capturedCompositionData, compositionPictures } from "./composition/composition-view.ts";
 import { composedImageRefs } from "./mini-app-surface.tsx";
 import { mergeTimeline, olderPageCursor } from "./timeline-window.ts";
 import { PRESENTATION_RETENTION, instanceIdsOf, presentMessages, retainRecent } from "./presentation-retention.ts";
 import { useHostObjectUrls } from "./use-image-urls.ts";
 import type { ObjectUrls } from "./use-object-urls.ts";
+
+const NONE_ELSEWHERE: readonly string[] = [];
+
+/** How a view other than the transcript reads the conversation. */
+export interface TimelineReach {
+  /** Widgets of this conversation drawn somewhere other than the transcript, wherever in it they are. */
+  shownElsewhere?: readonly string[];
+  /** How many messages the newest page holds. A view that draws one widget needs no history around it. */
+  pageLimit?: number;
+}
 
 /** Every block in these messages, flattened. */
 function blocksOf(messages: Timeline["messages"]): Record<string, unknown>[] {
@@ -80,6 +93,7 @@ export function useConversationTimeline(
   initialConversationId: string | undefined,
   onTimelineChange: ((timeline: Timeline) => void) | undefined,
   onOpenFailed: (missing: boolean) => void,
+  { shownElsewhere = NONE_ELSEWHERE, pageLimit }: TimelineReach = {},
 ): ConversationTimelineState {
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   const [timeline, setTimeline] = useState<Timeline | undefined>(undefined);
@@ -134,6 +148,14 @@ export function useConversationTimeline(
     [onTimelineChange],
   );
 
+  /** The newest page, with every widget shown elsewhere, whose own message may be far above it. */
+  const elsewhereNow = useRef(shownElsewhere);
+  elsewhereNow.current = shownElsewhere;
+  const readNewest = useCallback(
+    (id: string) => client.timelinePage(id, { kind: "latest" }, pageLimit, elsewhereNow.current.slice(0, TIMELINE_PAGE_MAX_INSTANCES)),
+    [client, pageLimit],
+  );
+
   /**
    * Read the conversation again.
    *
@@ -144,13 +166,12 @@ export function useConversationTimeline(
    */
   const refreshTimeline = useCallback((): void => {
     if (conversationId === undefined) return;
-    void client
-      .timelinePage(conversationId, { kind: "latest" })
+    void readNewest(conversationId)
       .then((loaded) => {
         if (shownConversation.current === conversationId) applyTimeline(loaded);
       })
       .catch(() => undefined);
-  }, [applyTimeline, client, conversationId]);
+  }, [applyTimeline, conversationId, readNewest]);
 
   /**
    * Read the page just older than the oldest message held, and merge it in front.
@@ -190,8 +211,7 @@ export function useConversationTimeline(
       // Forget an invalid target, but keep the host's saved id across a transient connection failure.
       reportOpenFailure(missing);
     };
-    client
-      .timelinePage(initialConversationId, { kind: "latest" })
+    readNewest(initialConversationId)
       .then((loaded) => {
         if (loaded.conversationId !== initialConversationId) unavailable(true);
         else if (stillHere()) applyTimeline(loaded);
@@ -200,7 +220,7 @@ export function useConversationTimeline(
     return () => {
       cancelled = true;
     };
-  }, [applyTimeline, client, initialConversationId]);
+  }, [applyTimeline, initialConversationId, readNewest]);
 
   const reportPresent = useCallback((messageIds: readonly string[]) => {
     setPresentIds((current) =>
@@ -214,21 +234,43 @@ export function useConversationTimeline(
     return map;
   }, [timeline]);
 
+  /*
+   * A widget shown elsewhere can be in a message no held page carries, so it is asked for by name, once: one the node
+   * does not answer with is not this conversation's any more, and asking again would not bring it.
+   */
+  const askedElsewhere = useRef(new Set<string>());
+  useEffect(() => {
+    if (timeline === undefined) return;
+    const missing = shownElsewhere.filter((id) => !instanceById.has(id) && !askedElsewhere.current.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) askedElsewhere.current.add(id);
+    const target = timeline.conversationId;
+    void client
+      .timelinePage(target, { kind: "latest" }, pageLimit, missing.slice(0, TIMELINE_PAGE_MAX_INSTANCES))
+      .then((page) => {
+        if (held.current?.conversationId === target) applyTimeline(page);
+      })
+      .catch(() => {
+        for (const id of missing) askedElsewhere.current.delete(id);
+      });
+  }, [applyTimeline, client, instanceById, pageLimit, shownElsewhere, timeline]);
+
   /** The messages drawn now, whose presentation is read. */
   const drawn = useMemo(() => presentMessages(timeline, presentIds), [presentIds, timeline]);
 
-  /** The instances drawn now: those the drawn messages show, and every pin's. */
+  /** The instances drawn now: those the drawn messages show, every pin's, and those shown elsewhere. */
   const drawnInstances = useMemo(() => {
     const ids = new Set<string>();
     for (const message of drawn) for (const id of instanceIdsOf(message)) ids.add(id);
     for (const pin of timeline?.pins ?? []) ids.add(pin.instanceId);
+    for (const id of shownElsewhere) ids.add(id);
     const instances: Timeline["instances"] = [];
     for (const id of ids) {
       const instance = instanceById.get(id);
       if (instance !== undefined) instances.push(instance);
     }
     return instances;
-  }, [drawn, instanceById, timeline]);
+  }, [drawn, instanceById, shownElsewhere, timeline]);
 
   /* Resolve every dataset a drawn widget references, and record its freshness. */
   const drawnDatasetRefs = useMemo(() => {
@@ -370,7 +412,9 @@ export function useConversationTimeline(
       collect(players, props.audioRef);
     }
     for (const entry of composedSnapshots) {
-      for (const ref of composedImageRefs(snapshots[entry.snapshotId]?.sections ?? [])) pictures.add(ref);
+      const captured = snapshots[entry.snapshotId];
+      if (captured === undefined) continue;
+      for (const ref of [...composedImageRefs(captured.sections), ...compositionPictures(capturedCompositionData(captured))]) pictures.add(ref);
     }
     return { inlineImageRefs: [...pictures].sort(), playerRefs: [...players].sort() };
   }, [composedSnapshots, drawnInstances, snapshots]);

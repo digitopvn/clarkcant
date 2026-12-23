@@ -29,3 +29,4 @@ export { createUpdateCheckFixture } from "./fixture-update-check.ts";
 export { createFakeGithub, type FakeGithub } from "./fake-github.ts";
 export { createVoiceFixture, type VoiceFixture } from "./fixture-voice.ts";
 export { createImageEditFixture } from "./fixture-image-edits.ts";
+export { createMemoryFixture } from "./fixture-memory.ts";

@@ -150,12 +150,13 @@ describe("a whole-machine search", () => {
     expect(outcome.hits[0]?.match).toBe("content");
   });
 
-  it("returns nothing, and says what it scanned, when the query is not there", async () => {
+  it("returns nothing, and counts what it looked at without naming it, when the query is not there", async () => {
     const outcome = await searchFileSystem({ query: "không có gì" }, { roots: ["/root"], ...fakeTree({ "/root/a.txt": "abc" }) });
     expect(outcome.hits).toEqual([]);
     const text = describeSearch(outcome, "không có gì");
     expect(text).toContain("Không tìm thấy");
-    expect(text).toContain("/root");
+    expect(text).toContain("1 tệp");
+    expect(text).not.toContain("/root");
   });
 
   it("ignores an empty query rather than matching everything", async () => {

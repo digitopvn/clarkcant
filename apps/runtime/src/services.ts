@@ -49,8 +49,7 @@ import type { ServiceHost } from "./service-host.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
 import type { PackageJobHost } from "./job-host.ts";
 import type { BrowserTokenBroker } from "./browser-token-broker.ts";
-import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
-import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
+import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE, PUBLIC_HOMEPAGE } from "./browser-capabilities.ts";
 import type { CodingAgentHost } from "./coding-agents/run.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 import type { createPatchReviewer } from "./selected-patch-review.ts";
@@ -68,8 +67,12 @@ import { getPreference } from "@clarkcant/core";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
+import { createCompositionHost } from "./composition-host.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
-import { resolveLocalProject, resolveProjectCorrection } from "./local-project-turn.ts";
+import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
+import { resolveLocalProject } from "./local-project-turn.ts";
+import type { MemoryLearning } from "./memory-learning.ts";
+import { forgetTakenBack } from "./memory.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -86,6 +89,8 @@ import { createHostControlAcks, type HostControlAcks } from "./host-control-acks
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
+import { type BrowserHandoff, createBrowserHandoff } from "./browser-handoff.ts";
+import { machineRoots } from "./fs-search.ts";
 import { UploadLedger } from "./upload-ledger.ts";
 import { WebAccess } from "./web-sessions.ts";
 import { createPiSessionWatcher, defaultPiSessionRoots, type PiSessionWatcher } from "./pi-session-watch.ts";
@@ -159,6 +164,10 @@ export interface NodeServices {
   uploads: UploadLedger;
   /** The names a browser may reach this node by. Loopback only, until the entry point says otherwise. */
   exposure: Exposure;
+  /** The browser of the person at this computer, when it has a desktop. */
+  browser: BrowserHandoff;
+  /** Where a search of the whole computer starts, once the person approved one: every drive, or the root. */
+  machineRoots: () => readonly string[];
   conductor: ConductorDeps;
   /**
    * Control of the turn that is running for a conversation, when one is.
@@ -210,7 +219,7 @@ export interface NodeServices {
    * fixture is otherwise a fixed sentence, and a browser journey that cannot say a command cannot test the command
    * path - which is what left phase 5's evidence unwritten.
    */
-  voiceFixture?: { setWords(words: string): void };
+  voiceFixture?: { setWords(words: string, once?: boolean): void };
 
   /**
    * A shorter lifetime for the frame grants this node mints, when it is running the frame-grant fixture.
@@ -321,6 +330,13 @@ export interface NodeServices {
    * `wireRuntime` — those tests exercise the sweep function itself rather than the timer around it.
    */
   expirySweep?: { stop(): void };
+  /**
+   * Keeps useful things the owner says, in the background and only once they turned that on.
+   *
+   * Assigned after boot, like `expirySweep`. Absent in a test that builds `NodeServices` directly, where the notes still
+   * work and nothing is ever checked.
+   */
+  memoryLearning?: MemoryLearning;
   /** Removes working artifacts whose time ran out. Assigned after boot like `expirySweep`, and stopped with it. */
   artifactSweep?: { stop(): void };
   /**
@@ -583,7 +599,9 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     sampleRecipes: QUICK_PLAY_RECIPES,
     locale: localeOf,
     resolveProjectCorrection: (input, locale) =>
-      resolveProjectCorrection(projects, runtime.identity.ownerPrincipalId, input, locale),
+      resolveCorrectionAndOffer({ projects, principalId: runtime.identity.ownerPrincipalId }, input, locale),
+    onUserMessage: (message) =>
+      forgetTakenBack({ db: runtime.db, nodeId, principalId: runtime.identity.ownerPrincipalId, now: base.now, newId }, message),
     resolveLocalProject: (input, message, locale) =>
       resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),
@@ -661,6 +679,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       const result = validateProps(definition, props);
       return result.ok ? { ok: true } : { ok: false, problems: result.problems };
     },
+    compositionHost: createCompositionHost({ db: runtime.db, registry: catalog, locale: localeOf }),
   };
 
   const sessions = sessionStoreDepsFrom({
@@ -806,6 +825,8 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),
     exposure: LOOPBACK_ONLY,
+    browser: createBrowserHandoff(),
+    machineRoots,
     conductor,
     model: options.model ?? null,
     jev: jevRuntime,

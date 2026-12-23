@@ -214,6 +214,21 @@ closes the window. The window never outlives the conversation that opened it: cl
 the pin closed), closing the conversation window or quitting closes the detached window, and its lease is given back
 on the way.
 
+**Shipped: the canvas.** It lies over the conversation, or beside it where the window has room for both, and is not a place
+of its own: the composer, Stop and the Orb stay where they are, and leaving it shows the conversation as it was. These
+rules hold for anything added to it:
+
+- One scene is the only state. A view of it keeps its camera, zoom and selection for its own screen and nothing else.
+- Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
+- A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
+  opens anything.
+- At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
+  words and stays where it was put.
+- Two edits that met are both kept, in the words that were written, until the person chooses.
+- What helps a person work on things (outlines, handles, numbers, toolbars) carries `data-canvas-chrome` and is left out of
+  pictures, prints and exports.
+- It can be turned off in Settings › Experience, and then every journey goes through chat.
+
 ### 2.3 Wake phrase
 
 Target UX: local wake phrase **"Hey Clark"** opens voice mode.
@@ -1471,9 +1486,21 @@ Each option has a 1–2 line concrete description.
 
 **Coding agents**
 
-- each agent the node knows how to run, with its state in words and its version, as the node just found them;
-- segmented control for how much one may touch, only its own copy (default) or everything the person can, with one
-  sentence on what the choice means. No choice is shown as made until the node has said what is stored.
+- each agent the node knows how to run, with its state in words and its version, as the node just found them, and
+  whether this machine keeps it in its copy;
+- segmented control for how much one may touch: limited (default), free in its own copy, or full access to this machine.
+  What each choice reaches is shown for all three before one is made. No choice is shown as made until the node has said
+  what is stored. Free in its own copy cannot be picked where the machine cannot keep an agent there, and the reason
+  stands beside it.
+
+**Copies agents worked in**
+
+- each copy with its project and agent, what the person asked for, what is only there, its size, when it last changed and
+  its path;
+- open its folder, on the machine Clark runs on, or remove it. A copy that holds nothing of its own goes at once. One that
+  holds work first shows, in its own row, what would be lost and what stays, with the focus on keeping it. One in use says
+  so and cannot be removed;
+- a refusal says what was kept and why, and the list is read again after every removal.
 
 **Safety controls**
 

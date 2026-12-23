@@ -31,6 +31,7 @@ import {
   type ColorScheme,
   type NoticeOperationId,
   type OrbProfileName,
+  type SavedToolChoice,
   type SettingsTab,
   type TypedSlashCommand,
   describeAppIntent,
@@ -38,6 +39,7 @@ import {
   isPersonOnlyAppIntent,
 } from "@clarkcant/contracts";
 
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
 
@@ -147,6 +149,22 @@ export interface AppIntentHost {
    * be refused with a sentence that names the limitation rather than reported as having done it.
    */
   openWidgetLibrary?(mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): HostEffect;
+  /**
+   * One of the canvas's own actions: open it, put a result on it, go to an item, overview, tidy, group, undo the layout,
+   * go back. One method for all of them, because the canvas answers a typed, spoken and clicked action in one place.
+   * Optional for the reason `openInbox` is: the canvas is the node's, so a host with no node has none.
+   */
+  canvas?(intent: CanvasIntent): HostEffect;
+  /**
+   * Opens the tools the person saved: on the one named, or on the several that fit what was asked for, so the person says
+   * which. Optional for the reason the library is.
+   */
+  openSavedTools?(target?: { toolId: string } | { choice: SavedToolChoice }): HostEffect;
+  /**
+   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the newest. Saving is
+   * the person's press in it; throws the reason when there is no mini-app to save.
+   */
+  saveAsTool?(instanceId?: string): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -207,6 +225,19 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "appearance.reset":
     case "appearance.open-theme-gallery":
       return catalog["shell.intent.notAppearance"];
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return catalog["shell.intent.notCanvas"];
+    case "tools.open":
+    case "tools.save":
+      return catalog["savedTools.intent.unavailable"];
     default:
       return catalog["shell.intent.notDesktop"];
   }
@@ -327,6 +358,16 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.resetAppearance?.();
     case "appearance.open-theme-gallery":
       return host.openThemeGallery?.();
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return host.canvas?.({ ...intent, kind: intent.kind });
     case "window.expand":
       return host.expandWindow?.();
     case "window.minimise":
@@ -346,6 +387,13 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
         ...(intent.definitionId === undefined ? {} : { definitionId: intent.definitionId }),
         ...(intent.family === undefined ? {} : { family: intent.family }),
       });
+    case "tools.open":
+      return host.openSavedTools?.(
+        intent.savedToolChoice !== undefined ? { choice: intent.savedToolChoice }
+          : intent.savedToolId === undefined ? undefined : { toolId: intent.savedToolId },
+      );
+    case "tools.save":
+      return host.saveAsTool?.(intent.savedToolSource);
     default: {
       // Every kind above returns. This keeps a tenth kind from being silently ignored by the executor.
       const unreachable: never = intent.kind;
@@ -401,6 +449,20 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.resetAppearance !== undefined;
     case "appearance.open-theme-gallery":
       return host.openThemeGallery !== undefined;
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return host.canvas !== undefined;
+    case "tools.open":
+      return host.openSavedTools !== undefined;
+    case "tools.save":
+      return host.saveAsTool !== undefined;
     default:
       return true;
   }

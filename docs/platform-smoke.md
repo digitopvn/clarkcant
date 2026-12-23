@@ -7,7 +7,9 @@ development**, and the right way to handle that is to say so rather than silentl
 as "passed".
 
 **Missing condition: a macOS machine with a real display (and a person sitting in front of it to answer the operating
-system's dialogs).** The macOS runner in CI has neither.
+system's dialogs).** [CI](../.github/workflows/ci.yml) does run on a hosted macOS runner: the unit suite with the
+command isolation cases, the widget tooling and the reference theme browser journeys. Nobody sits in front of that machine to answer a dialog, and the
+desktop shell's smoke is not part of what it runs, so it does not replace what is below.
 
 ## Three things that cannot be checked elsewhere
 
@@ -257,7 +259,7 @@ the summon key took, and the result of each step. A mismatch is a finding for it
 ## Why there is no skipped test
 
 A `skip` test on this machine would make the test suite say "green" while the thing it was meant to check has never
-run. The right thing is: no test exists for the three macOS items in "Three things that cannot be checked elsewhere",
+run. The right thing is: no test exists for the first three items in "Four things that cannot be checked elsewhere",
 and this document states the missing condition and how to run them where they can run. The service container suite is
 the exception named above: it does exist, runs in CI wherever an engine answers, and skips only where none does, which
 the manual run in "Service containers on macOS and Windows" covers.

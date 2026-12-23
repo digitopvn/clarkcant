@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolRecipe, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
+
+import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
+import { standInName } from "../src/saved-tools/saved-tool-text.ts";
+import { moveWordEdits } from "../src/saved-tools/move-word-edits.ts";
+import { NO_CHOICES, fitOf, readRate, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
+import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
+
+/** What the page does with a person's saved tools before anything is drawn. How it looks is for the browser journeys. */
+
+const tool = (toolId: string, name: string, extra: Partial<SavedToolSummary> = {}): SavedToolSummary => ({
+  toolId, name, version: 1, state: "ready", hasSample: false, createdAt: "2026-12-01T09:00:00.000Z", updatedAt: "2026-12-01T09:00:00.000Z", ...extra,
+} as SavedToolSummary);
+const survey = tool("t1", "Khảo sát hiện trường");
+const store = tool("t2", "Khảo sát kho", { description: "Đếm hàng theo kệ" });
+const trip = tool("t3", "Chuyến đi", { variantOf: { toolId: "t9", name: "Khảo sát mẫu" } });
+const tools = [survey, store, trip];
+type Offer = { id: string; version: string; name: string };
+
+describe("which saved tools the list shows", () => {
+  it("finds a tool by any words of its name, its description or the tool it came from, with or without accents", () => {
+    expect(toolsToShow(tools, "", undefined)).toEqual(tools);
+    expect(toolsToShow(tools, "  kho KHAO ", undefined)).toEqual([store]);
+    expect(toolsToShow(tools, "đếm", undefined)).toEqual([store]);
+    expect(toolsToShow(tools, "dem", undefined)).toEqual([store]);
+    expect(toolsToShow(tools, "khảo sát", undefined)).toEqual(tools);
+    expect(toolsToShow(tools, "hoá đơn", undefined)).toEqual([]);
+  });
+
+  it("shows only the tools a question is about, and all of them again as soon as something is typed", () => {
+    const choice = { asked: "khảo sát", tools: [{ savedToolId: "t1", name: survey.name }, { savedToolId: "t2", name: store.name }] };
+    expect(toolsToShow(tools, "", choice)).toEqual([survey, store]);
+    expect(toolsToShow(tools, "chuyến", choice)).toEqual([trip]);
+    // One of them was deleted after the question was asked.
+    expect(toolsToShow([store, trip], "", choice)).toEqual([store]);
+  });
+});
+
+describe("the name of a part offered in place of one that is gone", () => {
+  it("is the widget library's, with the version only where two offers share it, and the id of a part the library does not know", () => {
+    const [bar, line, newerLine, other] = ["canvas.bar@1", "canvas.line@1", "canvas.line@1", "acme.gauge@1"]
+      .map((id, index) => ({ id, version: index === 2 ? "2.0.0" : "1.0.0", name: id })) as [Offer, Offer, Offer, Offer];
+    const offered = [bar, line, newerLine, other];
+    expect(offered.map((part) => standInName(part, offered))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
+  });
+});
+
+describe("carrying out a request about saved tools", () => {
+  const run = async (intent: AppIntent) => {
+    const openSavedTools = vi.fn();
+    const saveAsTool = vi.fn();
+    const answer = await runAppIntent({ kind: "intent", intent, requiresConfirmation: false, readBack: "x" }, { openSavedTools, saveAsTool } as unknown as AppIntentHost);
+    return { answer, opened: openSavedTools.mock.calls, saved: saveAsTool.mock.calls };
+  };
+
+  it("opens the list, the one tool, or the question, exactly as the node decided", async () => {
+    const choice = { asked: "khảo sát", tools: [{ savedToolId: "t1", name: "A" }, { savedToolId: "t2", name: "B" }] };
+    expect((await run({ kind: "tools.open" })).opened).toEqual([[undefined]]);
+    expect((await run({ kind: "tools.open", savedToolId: "t1" })).opened).toEqual([[{ toolId: "t1" }]]);
+    expect((await run({ kind: "tools.open", savedToolChoice: choice })).opened).toEqual([[{ choice }]]);
+  });
+
+  it("saves the mini-app a press was made under, and the newest one when none is named", async () => {
+    expect((await run({ kind: "tools.save", savedToolSource: "inst_1" })).saved).toEqual([["inst_1"]]);
+    expect((await run({ kind: "tools.save" })).saved).toEqual([[undefined]]);
+  });
+});
+
+describe("what fits and what does not", () => {
+  const field = (key: string, extra: Partial<SavedToolFieldPreview>): SavedToolFieldPreview => ({
+    key, label: key.toUpperCase(), type: "text", required: true, column: key, why: "same-name", choice: { column: key }, issues: [], examples: [], ...extra,
+  });
+  const input = (inputId: string, fields: SavedToolFieldPreview[], leftOut = false): SavedToolInputPreview => ({
+    inputId, label: inputId, parts: [], sourceId: leftOut ? null : "file", leftOut, fields, rowCount: 1, blankRows: 0, skipBlank: false, overLimit: 0, ready: false,
+  });
+
+  it("counts the places with data that fits, names the ones that wait, and leaves out parts that are not used", () => {
+    const preview = {
+      inputs: [
+        input("one", [
+          field("a", {}),
+          field("b", { issues: [{ code: "unit-conflict", choice: true, detail: {} }] }),
+          field("c", { column: null, required: false, why: "none", choice: { column: null } }),
+        ]),
+        input("two", [field("d", { column: null, issues: [{ code: "missing", choice: false, detail: {} }] })], true),
+      ],
+    } as unknown as SavedToolPreview;
+    expect(fitOf(preview)).toEqual({ fits: 1, total: 3, open: [{ inputId: "one", key: "b", label: "B" }] });
+  });
+});
+
+describe("what is asked of the node about several tables", () => {
+  const sources = ["a", "b"].map((sourceId) => ({ sourceId, name: `${sourceId}.csv`, text: "x\n1" }));
+  const shown = { inputId: "one", sourceId: "b" };
+
+  it("sends a column the person chose, with the table it was chosen from", () => {
+    const chosen = withField(withShownTable(NO_CHOICES, shown), "one", "fee", { column: "x" });
+    expect(toolDataRequest(1, sources, chosen).bindings).toEqual([{ inputId: "one", sourceId: "b", fields: { fee: { column: "x" } } }]);
+    // What the person chose stands, and a table that is not decided yet is not decided here.
+    expect(withShownTable(withInput(NO_CHOICES, "one", { sourceId: "a" }), shown).inputs.one?.sourceId).toBe("a");
+    expect(withShownTable(NO_CHOICES, { inputId: "one", sourceId: null })).toBe(NO_CHOICES);
+  });
+
+  it("forgets a table that was taken away", () => {
+    const chosen = withInput(NO_CHOICES, "one", { sourceId: "b" });
+    expect(toolDataRequest(1, sources.slice(0, 1), chosen).bindings).toEqual([{ inputId: "one", sourceId: "a" }]);
+    expect(toolDataRequest(1, [...sources.slice(0, 1), { sourceId: "c", name: "c.csv", text: "x\n1" }], chosen).bindings).toBeUndefined();
+  });
+});
+
+describe("a rate a person writes", () => {
+  it("is read the way their language writes numbers, and is no rate when it is nothing, negative or not a number", () => {
+    expect(["27.500", "27500", "1,08", "1.08", "27.500,5"].map((text) => readRate(text, "vi"))).toEqual([27500, 27500, 1.08, 1.08, 27500.5]);
+    expect(readRate(writeAmount(1e-9, "vi"), "vi")).toBe(1e-9);
+    expect(["27,500", "0.9", "0,9"].map((text) => readRate(text, "en"))).toEqual([27500, 0.9, 0.9]);
+    expect(["", " ", "0", "-3", "nhiều", "1.2.3"].map((text) => readRate(text, "vi"))).toEqual(Array(6).fill(undefined));
+  });
+});
+
+describe("words typed while somebody else changed the tool", () => {
+  const recipe = (sections: { sectionId: string; props: object }[], inputs: { inputId: string; fields: { key: string; label: string }[] }[] = []) => ({ title: "T", composition: { sections }, inputs, actions: [] }) as unknown as SavedToolRecipe;
+  const [map, table, bar] = ["map", "table", "bar"].map((sectionId) => ({ sectionId, props: { title: sectionId, columns: [{ key: "a", label: "A" }, { key: "b", label: "B" }] } })) as [never, never, never];
+
+  it("stay on the part and the column they were typed for, and go with a part that was taken out", () => {
+    const typed = { "/title": "Name", "/composition/sections/2/props/title": "By day", "/composition/sections/1/props/columns/1/label": "Cost", "/composition/sections/0/props/title": "Places" };
+    expect(moveWordEdits(typed, recipe([map, table, bar]), recipe([table, bar]))).toEqual({
+      "/title": "Name", "/composition/sections/1/props/title": "By day", "/composition/sections/0/props/columns/1/label": "Cost",
+    });
+    const one = { inputId: "data-1", fields: [{ key: "x", label: "X" }] };
+    const two = { inputId: "data-2", fields: [{ key: "y", label: "Y" }, { key: "z", label: "Z" }] };
+    expect(moveWordEdits({ "/inputs/1/fields/1/label": "Fee" }, recipe([], [one, two]), recipe([], [{ ...two, fields: two.fields.slice(1) }]))).toEqual({ "/inputs/0/fields/0/label": "Fee" });
+  });
+});
