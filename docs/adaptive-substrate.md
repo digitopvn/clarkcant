@@ -2,7 +2,7 @@
 
 > English (default) · [Tiếng Việt](adaptive-substrate.vi.md)
 
-**Date:** 06/10/2026 · **Status:** target architecture, **not shipped**. Owner: epic [#507](https://github.com/digitopvn/clarkcant/issues/507). What exists today is only the typed contracts listed in §9; no runtime reads them yet, and no user-visible behaviour described here is available. [system-architecture.md](system-architecture.md) and its [diagram](system-architecture.png) describe what runs now; when this document and either of them disagree about the present, they win.
+**Date:** 06/10/2026 · **Status:** target architecture, **mostly not shipped**. Owner: epic [#507](https://github.com/digitopvn/clarkcant/issues/507). What exists today is the typed contracts listed in §9 and one first use of the runtime contracts: a person can hand work to Claude Code or Codex installed on the node ([§4](#4-agent-runtime-fabric)). Nothing else described here is available to a user. [system-architecture.md](system-architecture.md) and its [diagram](system-architecture.png) describe what runs now; when this document and either of them disagree about the present, they win.
 
 ## 1. Why
 
@@ -66,7 +66,7 @@ Nothing here adds a layer to [system-architecture.png](system-architecture.png).
 
 ## 4. Agent runtime fabric
 
-Clark runs work through more than one agent runtime — the bundled one today, other installed coding agents later — without assuming parity.
+Clark runs work through more than one agent runtime — the bundled one, and coding agents installed on the node — without assuming parity. What runs today for installed agents is described in [system-architecture.md §7.3](system-architecture.md); attaching to or observing a session Clark did not start, runtimes on other nodes and choosing a runtime without the person naming one are still targets.
 
 - Each runtime is described by a `RuntimeDescriptor`: an opaque Clark id, a display name that is only data, the node it is on, how Clark integrates with it, and a `RuntimeFeatures` record. Every trait (spawn, attach, observe, resume, fork, steer, stop, event stream, session history, model catalogue, model switching, usage, provider quota, extension/skill/MCP inventory, host approval bridge) is answered independently as `supported`, `unsupported` or `unknown`. `unknown` is never treated as support.
 - Integration preference, most structured first: native SDK, native protocol (RPC / app server), structured CLI, stored-session observer, terminal reading only as a last resort.
@@ -114,7 +114,7 @@ These are pure, runtime-validated contracts in `packages/contracts`, with unit t
 | `IngressMode` | [`ingress-mode.ts`](../packages/contracts/src/ingress-mode.ts) | How a source's events reach the node (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`), shared by channels and signal-source facets |
 | `ChannelAdapter`, `ChannelCapabilities`, `ChannelEvent`, `ChannelBinding`, `ChannelGrantRef`, `ExternalMessageLink`, `ChannelReplyRoute`, `ChannelDeliveryReceipt` | [`channels.ts`](../packages/contracts/src/channels.ts) | Provider-neutral external messaging channels ([#199](https://github.com/digitopvn/clarkcant/issues/199)); a binding id is meant to be the `target` an envelope's channel `DeliveryTarget` names, once the delivery router of [#526](https://github.com/digitopvn/clarkcant/issues/526) lands |
 
-None of these is on a public surface yet; [open-interfaces.md](open-interfaces.md) is unchanged until one is.
+`GET /coding-agents` answers with a `RuntimeDescriptor` for each installed coding agent; see [open-interfaces.md](open-interfaces.md). None of the others is on a public surface yet.
 
 ## 10. Order of work
 

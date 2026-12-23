@@ -1428,6 +1428,13 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 - segmented control 1 / 3 / 5 việc nền chạy cùng lúc (mặc định 3), lưu ngay khi chọn và áp dụng cho yêu cầu kế
   tiếp; việc đang chạy không bị dừng khi hạ giới hạn. Lượt chính của hội thoại không bao giờ bị tính vào giới hạn.
 
+**Coding agent**
+
+- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy;
+- segmented control cho mức agent được chạm tới, chỉ bản sao riêng của nó (mặc định) hoặc mọi thứ người dùng chạm tới
+  được, kèm một câu nói rõ lựa chọn nghĩa là gì. Chưa hiện lựa chọn nào là đã chọn cho tới khi node cho biết giá trị
+  đang lưu.
+
 **Safety controls**
 
 - Emergency stop all active tasks;
