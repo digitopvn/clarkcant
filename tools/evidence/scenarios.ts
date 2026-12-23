@@ -338,6 +338,8 @@ export const RELEASE_BOXES: readonly Scenario[] = [
         "turned off in Settings there is only the chat, which does everything; turned on again the canvas is as it was"),
       chromium("apps/web/e2e/journeys/release.spec.ts",
         "with the workspace turned off, the same requests through chat leave the same history, draft, pin and counts"),
+      chromium("apps/web/e2e/journeys/previous-client.spec.ts",
+        "the page of the release before carries on a conversation on this node, and says so where it cannot sign in"),
     ],
     openGates: ["people", "real-speech"],
   },

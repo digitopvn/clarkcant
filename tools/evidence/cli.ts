@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { blankForm, gateText, readAnswer, recordOfForm, type GateForm } from "./gate-form.ts";
 import { GATES, gateById, isGateId } from "./gates.ts";
 import { LEVEL_WORDS } from "./levels.ts";
+import { buildPreviousClient } from "./previous-client.ts";
 import { RecordError, RESULT_WORDS, type EvidenceRecord } from "./record.ts";
 import { RUNNABLE_LEVELS, runScenarios, type RunnableLevel } from "./run-scenarios.ts";
 import { browserName, runSpecs } from "./run-specs.ts";
@@ -26,6 +27,7 @@ const USAGE = `pnpm evidence <command>
   gate [<gate>]                        what only the owner can run: the list, or one gate's questions
   gate <gate> --form <file>            write the questions to a file, to answer on another machine
   gate <gate> --answers <file>         read the answers back and write the record
+  previous-client [<git ref>]          build the page of the release before, to open it against this node (origin/main)
   summary                              write the page that shows where everything stands
 
   --out <folder>                       keep records somewhere else than .data/evidence
@@ -173,6 +175,11 @@ async function main(): Promise<number> {
       return run(positionals, values.level, values.out, values["real-recording"]);
     case "gate":
       return gate(positionals[0], values);
+    case "previous-client": {
+      const { commit, dist } = buildPreviousClient(positionals[0] ?? "origin/main");
+      say(`The page of ${commit.slice(0, 12)} is in ${dist}`);
+      return 0;
+    }
     case "summary":
       return summary(values.out);
     default:
