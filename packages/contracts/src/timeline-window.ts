@@ -18,6 +18,8 @@ export const TIMELINE_WINDOW_VERSION = 1;
 export const TIMELINE_PAGE_DEFAULT_LIMIT = 200;
 /** The most messages one page may carry, so one read stays bounded however long the conversation is. */
 export const TIMELINE_PAGE_MAX_LIMIT = 500;
+/** The most widgets a page may be asked to bring besides those its own messages show. */
+export const TIMELINE_PAGE_MAX_INSTANCES = 50;
 
 /**
  * The page a reader asks for.
@@ -56,11 +58,18 @@ export type TimelineWindow = z.infer<typeof timelineWindowSchema>;
  *
  * - no parameter: `after=0`, the shape existing readers already send;
  * - `after=N`, `before=N` and `window=latest` each pick one page, and at most one of them may be given;
- * - `limit=N` sizes it, between 1 and `TIMELINE_PAGE_MAX_LIMIT`.
+ * - `limit=N` sizes it, between 1 and `TIMELINE_PAGE_MAX_LIMIT`;
+ * - `instances=a,b` brings those widgets of the conversation with the page, whichever message they are in. A view that
+ *   shows a widget away from its message, as the canvas does, asks for it by name.
  */
 export function parseTimelinePageQuery(
   query: Readonly<Record<string, string | undefined>>,
-): { ok: true; page: TimelinePageQuery; limit: number } | { ok: false; message: string } {
+): { ok: true; page: TimelinePageQuery; limit: number; instanceIds?: readonly string[] } | { ok: false; message: string } {
+  const asked = readInstances(query.instances);
+  if (asked === undefined) {
+    return { ok: false, message: `\`instances\` takes up to ${String(TIMELINE_PAGE_MAX_INSTANCES)} widget instance ids, separated by commas` };
+  }
+  const instances = asked.length === 0 ? {} : { instanceIds: asked };
   const after = query.after;
   const before = query.before;
   const windowName = query.window;
@@ -78,16 +87,22 @@ export function parseTimelinePageQuery(
 
   if (windowName !== undefined) {
     if (windowName !== "latest") return { ok: false, message: "the only named window is `latest`" };
-    return { ok: true, page: { kind: "latest" }, limit };
+    return { ok: true, page: { kind: "latest" }, limit, ...instances };
   }
   if (before !== undefined) {
     const parsed = wholeNumber(before);
     if (parsed === undefined || parsed < 1) return { ok: false, message: "the `before` cursor must be a positive integer" };
-    return { ok: true, page: { kind: "before", beforeSequence: parsed }, limit };
+    return { ok: true, page: { kind: "before", beforeSequence: parsed }, limit, ...instances };
   }
   const parsed = wholeNumber(after ?? "0");
   if (parsed === undefined) return { ok: false, message: "the `after` cursor must be a non-negative integer" };
-  return { ok: true, page: { kind: "after", afterSequence: parsed }, limit };
+  return { ok: true, page: { kind: "after", afterSequence: parsed }, limit, ...instances };
+}
+
+function readInstances(value: string | undefined): string[] | undefined {
+  if (value === undefined) return [];
+  const ids = [...new Set(value.split(","))];
+  return ids.length <= TIMELINE_PAGE_MAX_INSTANCES && ids.every((id) => /^[\w.:-]{1,200}$/.test(id)) ? ids : undefined;
 }
 
 /** A non-negative safe integer written in decimal digits, or `undefined`: "1e3", "0x10", "-1" and "2.5" are not one. */

@@ -1897,7 +1897,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     // Whether an answer is being written now, so a page that did not ask for it — a second browser, one that was
     // reloaded — says so and waits, rather than showing a question nobody seems to have answered.
     const replying = services.turnControl?.running().includes(conversationId) === true;
-    return json(200, { ...buildTimeline(services, { conversationId, page: asked.page, limit: asked.limit }), replying });
+    // Only this conversation's own widgets: an id from elsewhere is left out, as a page never says it exists.
+    const instanceIds = (asked.instanceIds ?? []).filter((id) => instanceIsInConversation(services.runtime.db, { conversationId, instanceId: id }));
+    return json(200, { ...buildTimeline(services, { conversationId, page: asked.page, limit: asked.limit, instanceIds }), replying });
   }
 
   // /conversations/:id/widgets/:instanceId/actions

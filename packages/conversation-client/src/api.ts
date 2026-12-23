@@ -1647,9 +1647,9 @@ export class GatewayClient {
    * One page of a conversation by message sequence: the newest, the one before a sequence, or the one after it.
    *
    * What the page stands for comes back as its `window`, so the caller merges it into what it holds
-   * (`mergeTimeline`) rather than replacing that with it.
+   * (`mergeTimeline`) rather than replacing that with it. `instanceIds` come with it whichever message shows them.
    */
-  timelinePage(conversationId: string, page: TimelinePageQuery, limit?: number): Promise<Timeline> {
+  timelinePage(conversationId: string, page: TimelinePageQuery, limit?: number, instanceIds: readonly string[] = []): Promise<Timeline> {
     const query =
       page.kind === "latest"
         ? "window=latest"
@@ -1657,7 +1657,8 @@ export class GatewayClient {
           ? `before=${String(page.beforeSequence)}`
           : `after=${String(page.afterSequence)}`;
     const sized = limit === undefined ? query : `${query}&limit=${String(limit)}`;
-    return this.#call("GET", `/conversations/${conversationId}/timeline?${sized}`);
+    const named = instanceIds.length === 0 ? "" : `&instances=${instanceIds.map(encodeURIComponent).join(",")}`;
+    return this.#call("GET", `/conversations/${conversationId}/timeline?${sized}${named}`);
   }
 
   dataset(datasetId: string): Promise<ResolvedDataset> {

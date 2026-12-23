@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { parseSlashCommand, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { allRows, createConversation, createPin, upsertPeer, upsertWidgetInstance } from "@clarkcant/storage";
+import { allRows, appendMessage, createConversation, createPin, upsertPeer, upsertWidgetInstance } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
@@ -157,6 +157,31 @@ describe("what each thing on a canvas is showing", () => {
     expect((await call("GET", "/workspace/scenes/scene_none/contents")).status).toBe(404);
     const anonymous = await handleRequest(deps, { method: "GET", path: `/workspace/scenes/${scene}/contents`, query: {}, headers: {}, body: "" });
     expect(anonymous.status).toBe(401);
+  });
+});
+
+describe("a widget shown away from its message", () => {
+  const page = async (query: Record<string, string>) => {
+    const response = await handleRequest(deps, {
+      method: "GET", path: "/conversations/conv_1/timeline", query, headers: { authorization: `Bearer ${services.runtime.identity.localToken}` }, body: "",
+    });
+    return { status: response.status, ids: ((response.body as { instances?: { instanceId: string }[] }).instances ?? []).map((instance) => instance.instanceId) };
+  };
+
+  it("comes with a page of its conversation when it is asked for by id, and no other conversation's does", async () => {
+    const { db, identity } = services.runtime;
+    createConversation(db, { conversationId: "conv_2", homeNodeId: identity.nodeId, at: AT as never, title: "Khác" });
+    const said = (messageId: string, sequence: number) =>
+      appendMessage(db, { messageId, conversationId: "conv_1", role: "user", authorNodeId: identity.nodeId, delivery: "settled", blocks: [{ type: "text", text: messageId }], createdAt: AT } as never, sequence);
+    said("msg_1", 1);
+    said("msg_2", 2);
+    widget("winst_here", "canvas.note@1", { text: "here" }, "here");
+    widget("winst_there", "canvas.note@1", { text: "there" });
+    db.exec("DELETE FROM pins WHERE instance_id = 'winst_here'; UPDATE pins SET conversation_id = 'conv_2' WHERE instance_id = 'winst_there'");
+    // The newest message does not show it, so the page alone does not bring it.
+    expect((await page({ window: "latest", limit: "1" })).ids).toEqual([]);
+    expect((await page({ window: "latest", limit: "1", instances: "winst_here,winst_there,winst_none" })).ids).toEqual(["winst_here"]);
+    expect((await page({ window: "latest", instances: "a b" })).status).toBe(400);
   });
 });
 
