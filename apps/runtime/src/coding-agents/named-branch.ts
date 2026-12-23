@@ -57,6 +57,20 @@ const NOT_A_NAME = new Set([
 const TAKEN_FROM = /(?:^| )(?:from|based(?: on)?|against|than|instead of|(?:compared?|diff)(?: it| that)? (?:to|with)|từ|dựa(?: trên| vào)?|so(?: sánh)? với|thay vì|thay cho)$/u;
 const NOT_THERE = /(?:^| )(?:not|never|don['’]?t|do not|đừng|chớ|không phải)(?: \S+){0,4}$/u;
 
+/**
+ * What the words between two names do to them: take the first back, rule the second out, or leave open which.
+ *
+ * “dev, không phải main” rules main out. “main, à không phải, dev” takes main back: `paused` is that comma, and without
+ * it nobody can tell which of the two it is.
+ */
+export function correctionIn(between: readonly string[], paused: boolean): "takes-back" | "rules-out" | "either" | undefined {
+  if (!paused && /(?:^| )không phải(?: là)?$/u.test(between.join(" "))) {
+    return between[0] === "không" || between[0] === "chứ" ? "rules-out" : "either";
+  }
+  return between.some((word) => TAKES_BACK.has(word)) && between.every((word) => TAKES_BACK.has(word) || AROUND.has(word))
+    ? "takes-back" : undefined;
+}
+
 const letters = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/gu, "");
 
 function wordsOf(said: string): Word[] {
@@ -157,10 +171,14 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
     const between = last === undefined ? [] : words.slice(last.to, mention.from).map(({ text }) => text);
     const previous = last;
     const wasTarget = previous !== undefined && targets.at(-1) === previous;
-    const takenBack = previous !== undefined && between.some((word) => TAKES_BACK.has(word)) &&
-      between.every((word) => TAKES_BACK.has(word) || AROUND.has(word));
+    const change = previous === undefined ? undefined : correctionIn(between, words[mention.from]?.opens === true);
     last = mention;
-    if (takenBack) {
+    if (wasTarget && change === "rules-out") continue;
+    if (wasTarget && change === "either") {
+      targets.push(mention);
+      continue;
+    }
+    if (change === "takes-back") {
       if (wasTarget) targets.pop();
       targets.push(mention);
       continue;

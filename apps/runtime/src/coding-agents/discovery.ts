@@ -13,6 +13,7 @@ import { probeTools } from "./agent-process.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { holdAgent, type HoldAnswer } from "./hold.ts";
+import { correctionIn } from "./named-branch.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
 /** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
@@ -216,9 +217,26 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. */
+/**
+ * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took
+ * back (“Claude, à không, Codex”) or ruled out (“Codex, not Claude”) in the same breath is not named.
+ */
 export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], words: string): T[] {
   const said = words.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ");
-  return agents.filter(({ adapter }) => adapter.spokenNames.some((name) =>
-    new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "u").test(said)));
+  const mentions = agents.flatMap((agent) => {
+    const names = [...agent.adapter.spokenNames].sort((one, other) => other.length - one.length).join("|");
+    return [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?![\\p{L}\\p{N}])`, "gu"))]
+      .map((found) => ({ agent, from: found.index, to: found.index + found[0].length }));
+  }).sort((one, other) => one.from - other.from);
+  const kept = new Set(mentions);
+  mentions.forEach((mention, index) => {
+    const before = mentions[index - 1];
+    if (before === undefined || before.agent === mention.agent) return;
+    const between = said.slice(before.to, mention.from);
+    const spoken = between.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    const change = correctionIn(spoken, /[,;:.!?…]\s*$/u.test(between));
+    if (change === "takes-back") kept.delete(before);
+    else if (change === "rules-out" || (spoken.length === 1 && spoken[0] === "not")) kept.delete(mention);
+  });
+  return agents.filter((agent) => [...kept].some((mention) => mention.agent === agent));
 }

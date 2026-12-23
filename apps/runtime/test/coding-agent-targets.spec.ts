@@ -119,6 +119,12 @@ describe.skipIf(process.platform === "win32")("the branch a person named", () =>
     expect(tasks().map(headOf).sort()).toEqual([heads.dev, heads.main].sort());
   });
 
+  it("goes to the agent they said last when they took the first one back", async () => {
+    const said = "Giao Claude, à không, Codex sửa signOut trong Atlas trên nhánh dev";
+    expect(await node.ask(said, onStart("[[write a.txt|one]]", { agent: "Claude" }))).toContain("does not name one agent");
+    expect(tasks()).toEqual([]);
+  });
+
   for (const [what, said, branch, why] of [
     ["the call makes up", "Have Claude work on Atlas", "dev", "does not ask for branch dev"],
     ["the person took back", "Nhờ Claude sửa Atlas trên main, à không, nhánh dev", "main", "said branch dev, not main"],
