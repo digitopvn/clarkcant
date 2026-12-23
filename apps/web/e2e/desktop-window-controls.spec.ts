@@ -258,6 +258,36 @@ test("the silent Orb opens Settings by keyboard and returns focus without starti
   ]);
 });
 
+test("the Orb offers the canvas once something is on it, after Settings and beside it, and opens it", async ({ page }) => {
+  await installBridge(page, "current");
+  await openApp(page);
+  await page.locator("[data-desktop-compact]").press("Enter");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(page.locator("[data-desktop-settings]")).toBeVisible();
+  await expect(page.locator("[data-desktop-canvas]"), "an empty canvas nobody asked for is not offered").toHaveCount(0);
+
+  await page.evaluate(() => localStorage.setItem("clarkcant.canvas.known", "2"));
+  await page.reload();
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.locator("[data-desktop-compact]").press("Enter");
+  await page.setViewportSize({ width: 148, height: 148 });
+  await expect(page.locator("[data-desktop-expand]")).toBeFocused();
+  const boxes = [];
+  for (const control of ["[data-desktop-settings]", "[data-desktop-canvas]"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(control)).toBeFocused();
+    await expect(page.locator(control)).toBeInViewport({ ratio: 1 });
+    boxes.push((await page.locator(control).boundingBox())!);
+  }
+  const [settings, canvas] = boxes;
+  expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(settings!.x);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-canvas='true']")).toBeVisible();
+  await expect(page.locator("[data-composer]")).toBeVisible();
+});
+
 test("a notification keeps the inbox in front when the Orb Settings click answers late", async ({ page }) => {
   await installBridge(page, "current");
   await openApp(page);

@@ -1,5 +1,6 @@
 import {
   MAX_SAVED_TOOL_SOURCE_CHARS,
+  type PartLocale,
   type SavedToolBinding,
   type SavedToolFieldChoice,
   type SavedToolInputPreview,
@@ -7,6 +8,7 @@ import {
   type SavedToolPreviewRequest,
   type SavedToolSource,
   type SavedToolUnit,
+  readAmount,
 } from "@clarkcant/contracts";
 
 import type { WordEdits } from "./ToolWords.tsx";
@@ -18,7 +20,7 @@ import type { WordEdits } from "./ToolWords.tsx";
  * so a line says "your choice" only where somebody chose.
  */
 export interface InputChoice {
-  /** Absent takes the only table there is; null leaves the parts that need it out. */
+  /** Absent takes the table the node offers; null leaves the parts that need it out. */
   sourceId?: string | null;
   fields: Readonly<Record<string, SavedToolFieldChoice>>;
   skipBlank: boolean;
@@ -44,10 +46,17 @@ export function withField(choices: ToolDataChoices, inputId: string, key: string
   return withInput(choices, inputId, { fields: { ...choiceFor(choices, inputId).fields, [key]: choice } });
 }
 
+/** The choices with the table the node read for an input, so that what is chosen in it is sent as being about that table. */
+export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices {
+  return sourceId === null || choiceFor(choices, inputId).sourceId !== undefined ? choices : withInput(choices, inputId, { sourceId });
+}
+
 export function toolDataRequest(version: number, sources: readonly SavedToolSource[], choices: ToolDataChoices): SavedToolPreviewRequest {
   const [only, ...more] = sources;
   const bindings = Object.entries(choices.inputs).flatMap(([inputId, choice]): SavedToolBinding[] => {
-    const sourceId = choice.sourceId === undefined ? (more.length === 0 ? only?.sourceId : undefined) : choice.sourceId;
+    // A table that was taken away since is no choice any more.
+    const chosen = choice.sourceId === null || sources.some((source) => source.sourceId === choice.sourceId) ? choice.sourceId : undefined;
+    const sourceId = chosen === undefined && more.length === 0 ? only?.sourceId : chosen;
     if (sourceId === undefined) return [];
     return [{
       inputId, sourceId,
@@ -62,6 +71,13 @@ export function toolDataRequest(version: number, sources: readonly SavedToolSour
     ...(Object.keys(choices.words).length === 0 ? {} : { words: Object.entries(choices.words).map(([path, text]) => ({ path, text })) }),
     ...(choices.allow.length === 0 ? {} : { allow: [...choices.allow] }),
   };
+}
+
+/** A rate as it was typed, read the way numbers are shown to that person: "27.500" is over twenty-seven thousand in Vietnamese. */
+export function readRate(text: string, locale: PartLocale): number | undefined {
+  // The rate between a milligram and a tonne is written with an exponent.
+  const rate = readAmount(text, locale) ?? (/^\d+(?:[.,]\d+)?e-?\d+$/iu.test(text.trim()) ? Number(text.trim().replace(",", ".")) : undefined);
+  return rate !== undefined && rate > 0 && rate <= 1e12 ? rate : undefined;
 }
 
 export const sameUnit = (a: SavedToolUnit | undefined, b: SavedToolUnit | undefined): boolean =>

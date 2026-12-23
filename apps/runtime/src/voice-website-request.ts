@@ -23,7 +23,11 @@ const homepages = new Map([
   "www.google.com", "www.facebook.com", "github.com", "www.youtube.com",
   "www.wikipedia.org", "www.linkedin.com", "www.instagram.com", "www.reddit.com",
   "www.microsoft.com", "www.bing.com", "www.apple.com", "gitlab.com",
-].map((host) => [host.replace(/^www\./u, "").split(".")[0]!, "https://" + host + "/"] as const));
+].flatMap((host) => {
+  const bare = host.replace(/^www\./u, "");
+  // Its own address names a site as surely as its name does.
+  return [bare.split(".")[0]!, bare, host].map((name) => [name, "https://" + host + "/"] as const);
+}));
 
 export function knownHomepage(target: string): string | undefined {
   return homepages.get(target.toLowerCase());

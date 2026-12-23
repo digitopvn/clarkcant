@@ -239,6 +239,10 @@ shown (`expectedRevision`) in the scene they were shown it on (`after`): `409 CO
 arrived meanwhile or that scene is not in the node's history, `409 CONFLICT_ALREADY_RESOLVED` when someone else settled
 it. A layout leaves pinned items, and items moved after its `base`, where they are; the last layout can be undone once.
 
+An ordinary edit can end a conflict as well: it replaces its own screen's draft, it writes what a draft says, or it takes
+the item away. Only the person's screens may do that. When a request from a [machine surface](#mcp) would let go of any
+waiting draft, even one it sent itself, all of it is refused with `403 PERSON_ONLY` and nothing in it is applied.
+
 **What an item shows.** `contents` describes each item from the node's own records and grants, starts and stores nothing.
 `look` is its kind for an icon and for words such as "the photo". `name` and `summary` are its own text, `null` when it
 has none. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
@@ -886,7 +890,9 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
-gave, and two columns that fit equally well are a question (`several`). A part this node no longer has makes the tool
+gave, and two columns that fit equally well are a question (`several`). With several `sources` and no binding, each input is
+offered the one that has the most of its columns by name; when two have as many, or none has any, its `sourceId` is `null`
+until the person picks one. An exported file leaves out the headings other data had (`knownAs`). A part this node no longer has makes the tool
 `needs-replacement`: `versions` takes `replace` for a part that can stand in, or `leaveOut` to go on without it. What a tool
 may read of the node (tasks, calendar, pictures) is off for every opening until `allow` names it, and is never saved.
 
@@ -918,18 +924,25 @@ corrected name is a spelling the owner put right and the one approved project it
 | POST | `/memory/forget-project` | `{ projectId }`: its notes, their earlier versions and its corrected names. **Person-only** |
 
 - **Only the owner's own words.** The `remember` tool keeps a note only when the owner's message says it, and refuses
-  one that rests on tool output, a page, a widget, another person in a channel, another machine or a reply of Clark's.
+  one that rests on tool output, a page, a widget, another person in a channel, another machine, a program using the API
+  or a reply of Clark's. Quoted, fenced and pasted text in a message is not the owner speaking, and neither is the text
+  beside a request to translate, sum up or answer it. While learning is not on, the owner also has to ask for it. "Do not
+  remember this" holds for that message, and right after a message it holds for the one before: a note just kept from it
+  is removed.
 - **A password or key is never kept.** `remember` cuts it out before anything is stored. Learning, Settings and an import
-  leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder.
+  leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder. One said in
+  plain words ("my PIN is ...") is refused by `remember` and learning; Settings and an import recognise only its shape.
 - **Learning is off until the owner turns it on**, with the preference `memory.learning`,
-  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. A reading then sends the owner's new sentences,
-  and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
+  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. A reading then sends the owner's sentences
+  that were not read yet, from before it was turned on as well, and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
   The node checks each choice against the notes as they are at that moment, and a note the owner asked for, wrote or
   changed is never replaced.
 - **A reading that fails, is stopped, or meets a change the owner made meanwhile changes nothing.** While nothing can
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
-  notes does not bring it back. The owner writing it again does.
+  notes does not bring it back. The owner writing it again does. The conversation keeps the message it came from until
+  that is deleted. A backup made earlier still holds the note, and so does the model's own record of turns it answered
+  while the note was there; a later turn is not given it again.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 

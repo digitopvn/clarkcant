@@ -232,7 +232,7 @@ test("the owner lets Clark read, sees what was kept and what was not, and can go
     await expect(changed).toHaveCount(1);
     await changed.locator("[data-memory-delete]").click();
     await expect(changed).toHaveCount(0);
-    await expect(page.locator("[data-memory-removed]")).toContainText("Clark không giữ lại lời nào");
+    await expect(page.locator("[data-memory-removed]")).toContainText("Ở đây không giữ lại lời nào");
     // Without that note the version is either how things are now, or holds only what earlier specs left.
     if ((await read.locator("[data-memory-restore]").count()) > 0) {
       await read.locator("[data-memory-restore]").click();

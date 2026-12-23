@@ -190,6 +190,13 @@ export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], int
 export const isQueuedIntent = (action: string): boolean => action === STATE_EVENT_OPERATION || isCompositionOperation(action);
 
 /**
+ * Undo, redo, and applying or dropping a proposal name nothing: they act on whatever the node holds last. The person
+ * means what is on screen, so they are sent only while that is what the node was last known to hold. Behind a change that
+ * was refused or got no answer, an undo would take back somebody else's step instead.
+ */
+export const actsOnWhatIsShown = (action: string): boolean => isCompositionOperation(action) && action !== "data.edit" && action !== "data.propose";
+
+/**
  * The binding an intent goes to: a section's `state.event` binding for a graph event, and its other binding for
  * anything else. A section can hold both, as a calendar that selects a day and also reports it to the graph does.
  * An edit of the surface's tables belongs to the surface, whichever part it was made on.

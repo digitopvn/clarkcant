@@ -65,13 +65,16 @@ const RECENT_WORDS: readonly string[] = [
   "i was looking at", "i just had", "we just had",
 ];
 
-/** Words that carry nothing about which item is meant. */
-const FILLER = new Set(
-  (
-    "cai chiec tam buc cuon con nhung cac mot do kia ay nay cua toi minh ve tren trong o len lai xem mo tim cho voi di nhe nha giup " +
-    "canvas the that this those a an my our from on of in to one me show find open please item muc"
-  ).split(" "),
-);
+/**
+ * Words that carry nothing about which item is meant, each as it is written. Without its marks "chợ", "nhà" or "vé" is
+ * one of them, so a word that was written with marks is one only when it is this very word.
+ */
+const FILLER_WORDS = (
+  "cái chiếc tấm bức cuốn con những các một đó kia ấy này của tôi mình về trên trong ở lên lại xem mở tìm cho với đi nhé nha giúp " +
+  "canvas the that this those a an my our from on of in to one me show find open please item mục"
+).split(" ");
+const FILLER = new Set(FILLER_WORDS);
+const FILLER_UNMARKED = new Set(FILLER_WORDS.map(foldRecallText));
 
 type Term = { words: readonly string[]; looks: readonly SceneItemLook[] };
 export interface RecallQuery {
@@ -87,30 +90,37 @@ const PHRASES: ReadonlyMap<string, readonly SceneItemLook[]> = (() => {
   }
   return phrases;
 })();
+const RECENT_PHRASES = [...RECENT_WORDS].sort((a, b) => b.length - a.length).map((phrase) => phrase.split(" "));
 const LONGEST_PHRASE = Math.max(...[...PHRASES.keys()].map((phrase) => phrase.split(" ").length));
 
 export function readRecallQuery(text: string): RecallQuery {
-  let rest = ` ${foldRecallText(text)} `;
+  const folded = foldRecallText(text);
+  // The same words with their marks, one for one with those without them.
+  const marked = text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim().split(" ");
+  let words = folded === "" ? [] : folded.split(" ").map((word, at, all) => ({ word, filler: marked.length === all.length && marked[at] !== word ? FILLER.has(marked[at] ?? "") : FILLER_UNMARKED.has(word) }));
   let recent = false;
-  for (const phrase of [...RECENT_WORDS].sort((a, b) => b.length - a.length)) {
-    if (!rest.includes(` ${phrase} `)) continue;
-    recent = true;
-    rest = rest.replaceAll(` ${phrase} `, " ");
+  for (const phrase of RECENT_PHRASES) {
+    for (let at = 0; at <= words.length - phrase.length; ) {
+      if (phrase.every((word, offset) => words[at + offset]?.word === word)) {
+        recent = true;
+        words = [...words.slice(0, at), ...words.slice(at + phrase.length)];
+      } else at += 1;
+    }
   }
-  const words = rest.trim().split(" ").filter((word) => word !== "");
   const terms: Term[] = [];
   for (let at = 0; at < words.length; ) {
+    const { word, filler } = words[at] ?? { word: "", filler: true };
     let taken = 0;
-    for (let length = Math.min(LONGEST_PHRASE, words.length - at); length > 0 && taken === 0; length -= 1) {
-      const phrase = words.slice(at, at + length);
+    // "The" is also the unmarked word for a card. On its own it says nothing; within a longer name it still counts.
+    for (let length = Math.min(LONGEST_PHRASE, words.length - at); length > (filler ? 1 : 0) && taken === 0; length -= 1) {
+      const phrase = words.slice(at, at + length).map((entry) => entry.word);
       const looks = PHRASES.get(phrase.join(" ")) ?? PHRASES.get(phrase.join(" ").replace(/s$/, ""));
       if (looks === undefined) continue;
       terms.push({ words: phrase, looks });
       taken = length;
     }
     if (taken === 0) {
-      const word = words[at] ?? "";
-      if (!FILLER.has(word)) terms.push({ words: [word], looks: [] });
+      if (!filler) terms.push({ words: [word], looks: [] });
       taken = 1;
     }
     at += taken;

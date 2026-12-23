@@ -140,6 +140,21 @@ describe("a scene kept before its histories were", () => {
     // A scene nobody had touched has no history to give.
     expect(allRows(db, "SELECT revision FROM scene_revisions ORDER BY revision")).toEqual([{ revision: 7 }, { revision: 8 }]);
   });
+
+  it("is still read and edited after an earlier build opened it meanwhile and changed the scene", () => {
+    send(add("a"));
+    const held = snapshot().cursor;
+    // What a build from before the histories does with an edit: the item and the scene move on, and nothing says why.
+    db.prepare("UPDATE scene_items SET document = json_set(document, '$.title', 'Written there', '$.revision', 2), revision = 2 WHERE scene_id = ?").run(SCENE);
+    db.prepare("UPDATE workspace_scenes SET revision = 2 WHERE scene_id = ?").run(SCENE);
+
+    const back = snapshot();
+    expect(back).toMatchObject({ revision: 2, items: [{ title: "Written there" }] });
+    expect(snapshot().cursor).toBe(back.cursor);
+    expect(readSceneChanges(db, { ...scope, after: held })).toMatchObject({ ok: true, delta: { cursor: back.cursor, items: [{ title: "Written there" }] } });
+    expect(send(rename("a", "Written here"))).toMatchObject({ status: "applied", revision: 3 });
+    expect(readSceneChanges(db, { ...scope, after: back.cursor })).toMatchObject({ ok: true, delta: { items: [{ title: "Written here" }] } });
+  });
 });
 
 describe("the default workspace", () => {

@@ -9,7 +9,6 @@ import type { ActResult, BrowserDriver, ObserveResult, ObservedElement } from "@
 import {
   type AppIntentLocale,
   type AutomationAction,
-  type CapabilityDescriptor,
   type ExecutionPolicyConfig,
   observationIdSchema,
 } from "@clarkcant/contracts";
@@ -23,7 +22,8 @@ import {
   recordEffectExecution,
 } from "@clarkcant/core";
 
-import { BROWSER_CAPABILITY, actWithLedger, browserDigest, type BrowserEffectLedger, possibleBrowserEffect } from "./browser-effects.ts";
+import { BROWSER_CAPABILITY } from "./browser-capabilities.ts";
+import { actWithLedger, browserDigest, type BrowserEffectLedger, possibleBrowserEffect } from "./browser-effects.ts";
 import { hostText } from "./host-text.ts";
 
 /**
@@ -99,29 +99,6 @@ export function parseTaskBrowserRequest(value: unknown): TaskBrowserRequest | un
   if (consequential === true) request.consequential = true;
   return request;
 }
-
-/**
- * The browser as something a task is dispatched to: a worker given `use_browser`, whose every action this node carries
- * out in a managed profile limited to the sites the task names.
- *
- * `external-write`, because a click can submit, order or send: the dispatcher's policy gate decides from this whether a
- * task may be let onto those sites at all, and asks the person where their policy says to. Registered never usable,
- * so the conductor never routes a message into a browser on its own and an automation cannot start one; the only way
- * in is a browser task the person asked for (`browser-task-tool.ts`).
- */
-export const BROWSER_TASK_CAPABILITY: Omit<CapabilityDescriptor, "executionNodeId" | "readiness"> = {
-  ref: BROWSER_CAPABILITY,
-  summary: "Act in a managed browser on the sites the person named, one observed step at a time",
-  resourceKinds: ["browser-profile"],
-  effectCategory: "external-write",
-  supportsCancellation: true,
-  requiresConnection: false,
-  uiAffordances: ["shows-evidence"],
-};
-
-/** Why the capability is never picked on its own, as its readiness says to anyone listing capabilities. */
-export const BROWSER_TASK_NOT_ROUTABLE =
-  "runs only as a browser task the person asks for in the conversation; never chosen for a message on its own";
 
 /** The most sites one browser task may be let onto. */
 export const MAX_TASK_ORIGINS = 8;

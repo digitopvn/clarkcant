@@ -2317,12 +2317,24 @@ export function answerIsolationForGood(
 export function letIsolationWaitersGo(services: ApprovalServices, now: Instant): void {
   const { identity } = services.runtime;
   releaseIsolationWaiters(services, now, (conversationId, text) => { appendHostReply(services, { conversationId, text, at: now }); });
-  void releaseIsolationCards(services, now, (card) =>
-    decideApprovalForNode(services, {
-      ...card, decision: "granted", principal: { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId }, at: now,
-    }),
+  void releaseIsolationCards(
+    services,
+    now,
+    ({ conversationId, approvalId }) => askedByOf(approvalCardOf(services, conversationId, approvalId)),
+    (card) =>
+      decideApprovalForNode(services, {
+        ...card, decision: "granted", principal: { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId }, at: now,
+      }),
   );
 }
+
+/** The card that displayed an approval, in the conversation it was displayed in. */
+function approvalCardOf(services: Pick<NodeServices, "runtime">, conversationId: string, approvalId: string): Record<string, unknown> | undefined {
+  return blocksOfConversation(services, conversationId).find((block) => block.type === "approval-card" && block.approvalId === approvalId);
+}
+
+/** Who asked for the operation on a card, as the host wrote it there. */
+const askedByOf = (card: Record<string, unknown> | undefined): TurnOrigin | undefined => turnOriginSchema.safeParse(card?.origin).data;
 
 /**
  * Carry out a decision on an operation the agent asked for.
@@ -2379,9 +2391,7 @@ export async function decideApprovalForNode(
   // recorded for an operation that then cannot be found would consume the approval and run nothing. The same
   // requirement holds for a denial - without it, any approvalId could be denied through this route regardless of
   // whether its card was ever shown in this conversation, or in any conversation at all.
-  const card = blocksOfConversation(services, input.conversationId).find(
-    (block) => block.type === "approval-card" && block.approvalId === input.approvalId,
-  );
+  const card = approvalCardOf(services, input.conversationId, input.approvalId);
   const payload = card !== undefined && typeof card.payload === "string" ? card.payload : undefined;
   if (payload === undefined) {
     return { ok: false, code: "APPROVAL_PAYLOAD_MISSING", message: "the approved operation is not in this conversation" };
@@ -2391,7 +2401,7 @@ export async function decideApprovalForNode(
    * effect, not the rest of a program's plan: the records keep who asked, and the turn that carries on after the
    * approval keeps that origin too, so a program's next risky step is still asked about under "Ask me first".
    */
-  const askedBy = card?.type === "approval-card" ? turnOriginSchema.safeParse(card.origin).data : undefined;
+  const askedBy = askedByOf(card);
   const askedByRecord = askedBy === undefined ? {} : { origin: askedBy };
 
   if (input.standing !== undefined && !mayAnswerForGood(services, input)) return STANDING_NOT_OFFERED;

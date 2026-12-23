@@ -102,10 +102,11 @@ let remembered: { key: string; at: number; paths: HostPaths } | undefined;
 
 function rememberedHostPaths(scope: ExecutionScope, variables: Record<string, string>, home: string): HostPaths {
   const work = [...scope.writable, ...scope.readable, ...scope.hidden];
-  const key = JSON.stringify([home, variables, scope.writable, work]);
+  const gitOnlyReads = scope.git === "read-only";
+  const key = JSON.stringify([home, variables, scope.writable, work, gitOnlyReads]);
   const now = Date.now();
   if (remembered?.key !== key || now - remembered.at > HOST_PATHS_MS) {
-    remembered = { key, at: now, paths: hostPaths({ home, variables, execPath: process.execPath, projects: scope.writable, work }) };
+    remembered = { key, at: now, paths: hostPaths({ home, variables, execPath: process.execPath, projects: scope.writable, work, gitOnlyReads }) };
   }
   return remembered.paths;
 }

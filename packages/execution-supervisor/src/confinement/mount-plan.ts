@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import type { GitMetadata } from "./git-metadata.ts";
 import type { HostPaths } from "./host-paths.ts";
-import { type ExecutionScope, fixedIn, isInside, realPath } from "./scope.ts";
+import { type ExecutionScope, fixedIn, isInside, realPath, realPathOfIntended } from "./scope.ts";
 
 /**
  * The file system one confined process sees on Linux.
@@ -236,6 +236,23 @@ function linksTo(path: string, real: string): { path: string; target: string }[]
     name = join(resolve(dirname(link.path), link.target), name.slice(link.path.length));
   }
   return found;
+}
+
+/**
+ * Whether something kept as it is could still be changed by changing what its name leads to. Keeping a name keeps a link
+ * and not what is behind it, so none of the places it passes or ends in may be one the process writes, unless that place
+ * is kept as well. A link to something that is not there yet counts by where that would be.
+ */
+export function changesBehind(name: string, writable: readonly string[], fixed: readonly string[]): boolean {
+  const places: string[] = [];
+  let at = name;
+  for (let hops = 0; hops < MAX_LINK_HOPS; hops += 1) {
+    const link = firstLink(at);
+    places.push(link?.path ?? realPathOfIntended(at));
+    if (link === undefined) break;
+    at = join(resolve(dirname(link.path), link.target), at.slice(link.path.length));
+  }
+  return places.some((place) => writable.some((folder) => isInside(folder, place)) && !fixed.some((path) => isInside(path, place)));
 }
 
 /** The first link met while walking down a path, and what it says. */

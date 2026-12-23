@@ -7,6 +7,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { SavedToolFile } from "@clarkcant/contracts";
 
 import { toolDigest } from "../../../apps/runtime/src/saved-tools/service.ts";
+import { FIRST_QUOTE_TRACES, SECOND_QUOTE_CSV, SECOND_ZONES_CSV, quoteMiniApp } from "../../../apps/runtime/src/test-support/quote-mini-app.ts";
 import { FIRST_PROJECT_TRACES, SECOND_PROJECT_CSV, surveyMiniApp } from "../../../apps/runtime/src/test-support/survey-mini-app.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
 
@@ -241,6 +242,88 @@ test("a survey made for one client is opened for another by keyboard, with its c
   await context.close();
 });
 
+test("tables a person changed are kept as a tool, and opened on another client's rows they can still be changed, totalled and taken back", async ({ page, browser }, testInfo) => {
+  const first = await start("first client", "vi");
+  await open(page, first, "vi");
+  await say(page, `bố cục JSON ${JSON.stringify(quoteMiniApp)}`);
+  const surfaceOf = async (shown: Page): Promise<Locator> => {
+    await shown.locator("[data-open-live]").last().click({ timeout: 40_000 });
+    const surface = shown.locator("[data-pin-live]").last().locator("[data-ownership='owner'] [data-surface-composition]");
+    await expect(surface).toBeVisible({ timeout: 30_000 });
+    return surface;
+  };
+  const type = async (surface: Locator, cell: string, value: string): Promise<void> => {
+    const target = surface.locator(`[data-cell="${cell}"]`);
+    await target.locator(".cc-cell-value").press("Enter");
+    await target.locator("input").fill(value);
+    await target.locator("input").press("Enter");
+    await expect(target.locator("input")).toHaveCount(0);
+  };
+  const total = (surface: Locator): Locator => surface.locator('[data-details-item="Tổng cộng"]');
+  const own = await surfaceOf(page);
+  await expect(total(own)).toContainText("2.732.500");
+  await type(own, "r1.item", "Tiệc nhà Trang");
+  await type(own, "r1.price", "777000");
+  await expect(total(own)).toContainText("4.313.500");
+  await page.locator("[data-close-live]").last().click();
+
+  await page.locator("[data-save-as-tool]").last().click();
+  // Two of the options are what the rows hold, so each is kept only because the person says so.
+  const repeats = page.locator("[data-saved-tool-repeats] [data-saved-tool-word]");
+  await expect(repeats).toHaveCount(2);
+  for (const word of await repeats.all()) await word.getByRole("checkbox").check();
+  await page.screenshot({ path: testInfo.outputPath("save-tables.png"), fullPage: true });
+  await button(page, "save").click();
+  await expect(note(page)).toBeVisible();
+  const file = await exportTool(page);
+  expect(tracesIn(file.text, [...FIRST_QUOTE_TRACES, first.localToken, first.dataDir])).toEqual([]);
+
+  const second = await start("second client", "vi");
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const other = await context.newPage();
+  await open(other, second, "vi");
+  await say(other, "/tools");
+  const pick = async (press: Locator, name: string, text: string): Promise<void> => {
+    const [chooser] = await Promise.all([other.waitForEvent("filechooser"), press.click()]);
+    await chooser.setFiles({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
+  };
+  await pick(button(other, "import"), file.name, file.text);
+  await button(other, "import-confirm").click();
+  await button(other, "use").click();
+  const source = other.locator("[data-saved-tool-source]");
+  await button(other, "add-table").click();
+  await pick(source.first().locator('[data-saved-tool-button="data"]'), "bao-gia-moi.csv", SECOND_QUOTE_CSV);
+  await pick(source.last().locator('[data-saved-tool-button="data"]'), "phi-giao.csv", SECOND_ZONES_CSV);
+  await expect(source.last().locator("textarea")).toHaveValue(SECOND_ZONES_CSV);
+  await button(other, "match").click();
+  await expect(field(other, "data-1", "item")).toHaveAttribute("data-saved-tool-column", "Món hàng");
+  await expect(field(other, "data-1", "quantity")).toHaveAttribute("data-saved-tool-column", "SL");
+  await expect(field(other, "data-2", "fee")).toHaveAttribute("data-saved-tool-column", "Phí (VND)");
+  // A choice made while two files are given is about the file it was made in.
+  await field(other, "data-2", "name").getByRole("combobox").selectOption("Mã kho");
+  await expect(field(other, "data-2", "name")).toHaveAttribute("data-saved-tool-column", "Mã kho");
+  await expect(field(other, "data-2", "name")).toContainText("bạn chọn");
+  await field(other, "data-2", "name").getByRole("combobox").selectOption("Tên kho");
+  await expect(field(other, "data-2", "name")).toHaveAttribute("data-saved-tool-column", "Tên kho");
+  await other.screenshot({ path: testInfo.outputPath("match-tables.png"), fullPage: true });
+  await button(other, "open").click();
+  await expect(other.locator("[data-saved-tool-data]")).toHaveCount(0);
+
+  const surface = await surfaceOf(other);
+  // 4 × 120.000 + 20.000 and 10 × 80.000 + 20.000; the cancelled line costs nothing.
+  await expect(total(surface)).toContainText("1.320.000");
+  await expect(surface.locator('[data-cell="r1.item"]')).toContainText("Bàn tròn");
+  await type(surface, "r1.quantity", "5");
+  await expect(total(surface)).toContainText("1.440.000");
+  await expect(surface.locator('[data-cell="r1.cost"]')).toContainText("620.000");
+  await other.screenshot({ path: testInfo.outputPath("changed-tables.png"), fullPage: true });
+  await surface.locator("[data-composition-undo]").click();
+  await expect(total(surface)).toContainText("1.320.000");
+  await expect(surface.locator('[data-cell="r1.quantity"]')).toContainText("4");
+  expect(tracesIn(kept(second), [...FIRST_QUOTE_TRACES, first.localToken, first.dataDir])).toEqual([]);
+  await context.close();
+});
+
 test("a tool is changed, compared and restored after the node restarts, then opened in a new conversation from the widget library", async ({ page }, testInfo) => {
   const node = await start("one client", "vi");
   await open(page, node, "vi");
@@ -333,6 +416,28 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   const shown = await timeline.text();
   expect(shown).toContain("Porto depot");
   expect(tracesIn(shown, FIRST_PROJECT_TRACES)).toEqual([]);
+});
+
+test("a title typed while another screen took a part out is saved on the part it was typed for", async ({ page }) => {
+  const node = await start("one client", "vi");
+  await open(page, node, "vi");
+  await saveSurvey(page);
+  const toolId = await page.locator("[data-saved-tool]").getAttribute("data-saved-tool");
+  await button(page, "edit").click();
+  await page.locator("[data-saved-tool-words] summary").click();
+  const title = (section: number): Locator => page.locator(`[data-saved-tool-word="/composition/sections/${String(section)}/props/title"] input`);
+  await title(3).fill("Từng ngày");
+  const headers = { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" };
+  const elsewhere = await fetch(`${node.origin}/saved-tools/${toolId ?? ""}/versions`, { method: "POST", headers, body: JSON.stringify({ expectedVersion: 1, leaveOut: ["map-1"] }) });
+  expect(elsewhere.status, await elsewhere.text()).toBe(200);
+  await button(page, "save-edit").click();
+  await expect(page.locator("[data-saved-tool-error]")).toContainText("Chưa ghi gì cả");
+  await expect(title(2)).toHaveValue("Từng ngày");
+  await expect(title(1)).toHaveValue("Chi phí khảo sát");
+  await button(page, "save-edit").click();
+  await expect(note(page)).toHaveText("Đã lưu thành phiên bản 3.");
+  const { recipe } = (await (await fetch(`${node.origin}/saved-tools/${toolId ?? ""}`, { headers })).json()) as { recipe: { composition: { sections: { props: { title?: string; label?: string } }[] } } };
+  expect(recipe.composition.sections.map(({ props }) => props.title ?? props.label)).toEqual(["Địa điểm", "Chi phí khảo sát", "Từng ngày"]);
 });
 
 test("files that were changed, are too large or come from a newer version import nothing, and a tool with a missing part goes on without it or with another one on a phone", async ({ page }, testInfo) => {

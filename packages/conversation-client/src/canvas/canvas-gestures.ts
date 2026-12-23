@@ -228,7 +228,7 @@ export function attachCanvasGestures(stage: HTMLElement, world: HTMLElement, las
       } else if (ended.kind === "drag") {
         if (ended.moved) {
           controller.move(ended.itemIds, dx, dy);
-          for (const itemId of ended.itemIds) uncover(itemId);
+          uncover(ended.itemIds);
         } else press(ended.itemId, ended.itemIds, ended.add);
       } else if (ended.kind === "lasso") {
         if (ended.moved) controller.select(under(ended.from, ended.to, ended.already), { bulk: true });
@@ -239,12 +239,17 @@ export function attachCanvasGestures(stage: HTMLElement, world: HTMLElement, las
     if (ended.kind === "pan" && ended.moved) commit();
   }
 
-  /** Bring an item in front of what lies over it. One that nothing covers stays in its order, so a press is not an edit. */
-  function uncover(itemId: string): void {
+  /**
+   * Bring items in front of what lies over them, still over one another as they were. Those that nothing else covers stay
+   * in their order, so a press is not an edit.
+   */
+  function uncover(itemIds: readonly string[]): void {
+    const wanted = new Set(itemIds);
     const items = shown();
-    const index = items.findIndex((item) => item.itemId === itemId);
-    const item = items[index];
-    if (item !== undefined && items.slice(index + 1).some((above) => intersects(rectOf(above), rectOf(item)))) controller.raise(itemId, "front");
+    const covered = items.some(
+      (item, index) => wanted.has(item.itemId) && items.slice(index + 1).some((above) => !wanted.has(above.itemId) && intersects(rectOf(above), rectOf(item))),
+    );
+    if (covered) for (const item of items) if (wanted.has(item.itemId)) controller.raise(item.itemId, "front");
   }
 
   /** A press that went nowhere: it chooses what is under it. */
@@ -261,7 +266,7 @@ export function attachCanvasGestures(stage: HTMLElement, world: HTMLElement, las
     }
     const selection = controller.getState().store?.view.selection ?? [];
     controller.select(add ? toggleSelected(selection, itemId) : [itemId]);
-    uncover(itemId);
+    uncover([itemId]);
     controller.setCursor(itemId);
     itemElement(itemId)?.focus({ preventScroll: true });
   }

@@ -734,7 +734,18 @@ label.cc-list-main { cursor: pointer; }
 }
 .cc-pin button { background: none; border: none; color: var(--cc-text-muted); cursor: pointer; font: inherit; padding: 0 2px; }
 .cc-pin button:hover { color: var(--cc-text); }
-.cc-pin-expanded { max-width: var(--cc-conversation-max-width); margin: 0 auto var(--cc-space-sm); width: 100%; padding: 0 var(--cc-space-lg); }
+/*
+ * An open view can be taller than the window, and the shell does not scroll. So the view scrolls in the room that is
+ * left, and the conversation above it and the composer below it stay on screen: they are how it is changed in words.
+ */
+.cc-pin-expanded {
+  max-width: var(--cc-conversation-max-width); margin: 0 auto var(--cc-space-sm); width: 100%;
+  padding: var(--cc-space-xxs) var(--cc-space-lg);
+  border-block-start: var(--cc-line, 1px solid) var(--cc-border);
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+}
+.cc-body:has(> .cc-pin-expanded) > .cc-scroll { min-height: min(30%, 12rem); }
+.cc-body:has(> .cc-pin-expanded) > .cc-composer-wrap { flex: none; }
 
 /*
  * Terminal card. The xterm.js rules it needs are carried here rather than imported from the package's stylesheet,

@@ -106,12 +106,20 @@ export function relatedTexts<T>(textOf: (item: T) => string) {
     },
     of(text: string): Related<T>[] {
       const words = wordsOf(text);
-      const shared = new Map<number, number>();
-      for (const word of words.about) for (const row of byWord.get(word) ?? []) shared.set(row, (shared.get(row) ?? 0) + 1);
       const same = new Set(byKey.get(memoryKey(text)));
-      return [...new Set([...same, ...shared.keys()])].sort((a, b) => a - b).flatMap((row) => {
+      const shared = new Uint32Array(rows.length);
+      const near: number[] = [...same];
+      for (const word of words.about) {
+        for (const row of byWord.get(word) ?? []) {
+          shared[row]! += 1;
+          // Reached once, the moment it shares half of the shorter one's words. Most rows never do and cost nothing more.
+          const half = Math.max(1, Math.ceil(Math.min(words.about.size, rows[row]!.words.about.size) / 2));
+          if (shared[row] === half && !same.has(row)) near.push(row);
+        }
+      }
+      return near.sort((a, b) => a - b).flatMap((row) => {
         const { item, words: other } = rows[row]!;
-        const relation = same.has(row) ? "same" : relate(words, other, shared.get(row) ?? 0);
+        const relation = same.has(row) ? "same" : relate(words, other, shared[row]!);
         return relation === "unrelated" ? [] : [{ item, relation }];
       });
     },
@@ -147,6 +155,18 @@ export function carriesSecret(text: string): boolean {
   return containsSecretShape(text) || containsSecretShape(plain) || redactSecrets(plain) !== plain;
 }
 
+const SECRET_NAME = /(?<![\p{L}\p{N}])(?:pass ?(?:word|code|phrase)|pin|cvv|otp|(?:api|access|secret|private|recovery) (?:key|token|code)|mật khẩu|mã (?:pin|otp|bí mật|truy cập|khôi phục))(?![\p{L}\p{N}])(.*)$/u;
+
+/**
+ * A password, a PIN or a key said in plain words: “my password is hunter2”. It has no shape to recognise, only the word
+ * for it and then what it is. Clark and a check keep none of these; it can also stop a harmless sentence, which the owner
+ * can still write by hand.
+ */
+export function givesSecret(text: string): boolean {
+  const rest = SECRET_NAME.exec(visibleText(text).toLowerCase())?.[1];
+  return rest !== undefined && (/(?:\s(?:is|are|was|là)\s|['’]s\s|[:=])\s*\S/u.test(rest) || /(?:^|\s)(?=\S*\p{L})(?=\S*\d)\S{5,}/u.test(rest));
+}
+
 const TAKEN_BACK = /(?:^|[\s,.;])(?:à không|ý (?:tôi|mình|tui|em) là|nhầm(?: rồi)?|nói lại|thôi khỏi|bỏ câu đó|no wait|wait,? no|i meant?|scratch that|actually,? no|never ?mind|forget (?:that|it|what i said))(?=$|[\s,.;!])/u;
 
 /** Somebody correcting themselves mid-message: nothing in it can be taken as settled. */
@@ -154,13 +174,66 @@ export function takesItBack(message: string): boolean {
   return TAKEN_BACK.test(visibleText(message).toLowerCase());
 }
 
-const ASKED_TO_KEEP = /(?:^|[\s,.;:!])(?:remember|memori[sz]e|keep (?:it |this |that )?in mind|note (?:that|this|down)|(?:make|take) a note|don['’]t forget|do not forget)(?=$|[\s,.;:!])|(?:^|[\s,.;:!])(?:(?:hãy|ghi) nhớ|nhớ (?:rằng|là|giúp|hộ|cho|điều|cái|những|mấy|dùm|giùm|luôn|nhé|nha)|nhớ:|lưu ý|đừng quên|ghi (?:lại|chú))|^nhớ\s/u;
-const ASKED_NOT_TO = /(?:^|[\s,.;:!])(?:(?:don['’]t|do not|never|no need to) (?:remember|memori[sz]e|note|keep|save)|(?:đừng|không cần|khỏi)(?: phải)? (?:ghi nhớ|nhớ|ghi|lưu))(?=$|[\s,.;:!])/u;
+const ASKED_TO_KEEP = [
+  /(?<=^|[\s,.;:!])(?<!\b(?:i|we|they|he|she|still|not|never|don['’]t|didn['’]t|can['’]t|(?:do|did) (?:you|i|we|they)) )(?:remember|memori[sz]e)(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?:keep (?:it |this |that )?in mind|note (?:that|this|down)|(?:make|take|keep) a note|don['’]t forget|do not forget|write (?:this|that|it) down)(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?:save|add|store|put|write|commit|keep)(?: [^\s,.;:!]+){0,4} (?:to|in|into) (?:your )?memory(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?:(?:hãy|ghi) nhớ|nhớ (?:rằng|là|giúp|hộ|cho|điều|cái|những|mấy|dùm|giùm|luôn|nhé|nha)|nhớ:|lưu ý|đừng quên|ghi (?:lại|chú)|lưu lại (?:là|rằng|điều))|^nhớ\s/u,
+  /(?<=^|[\s,.;:!])(?:lưu|ghi|thêm)(?: \p{L}+){0,4} vào (?:bộ|trí) nhớ/u,
+];
+/** How things are to be from here on: that asks for it to be kept without a word for keeping. */
+const STANDING = /(?<=^|[\s,.;:!])(?:from (?:now|today) on|going forward|for future reference|từ (?:giờ|nay|bây giờ|hôm nay))(?=$|[\s,.;:!])/u;
+/** Not to remember, or to forget. "Keep" and "save" count only when it is what was said that is not to be kept, not a file. */
+const ASKED_NOT_TO = [
+  /(?<=^|[\s,.;:!])(?<!\b(?:i|we|they) )(?:don['’]t|do not|never|no need to|(?:must|should)(?:n['’]t| not))(?: (?:need|have) to)? (?:remember|memori[sz]e|note|(?:write|take) (?:that|this|it) down|(?:keep|make|take) (?:a|any) (?:note|record)|(?:add|put) (?:that|this|it) (?:to|in|into) (?:your )?memory|(?:keep|save|store)(?= (?:that|this|it|what|any of)(?:$|[\s,.;!])))(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?<!(?:don['’]t|not|never) )forget (?:about )?(?:that|this|it|what i(?: just)? said)(?=$|[\s,.;:!])|(?<=^|[\s,.;:!])off the record(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?:delete|remove|erase|take|drop) (?:that|this|it) (?:from|out of) (?:your )?memory(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?:đừng|không cần|không được|không nên|chớ|khỏi)(?: phải)? (?:ghi nhớ|nhớ|(?:ghi|lưu|giữ)(?: lại)?(?= (?:điều|cái|chuyện|câu|gì|này|đó|nhé|nha|đâu|vào (?:bộ|trí) nhớ)|$|[,.;!]))(?=$|[\s,.;:!])/u,
+  /(?<=^|[\s,.;:!])(?<!(?:mình|tôi|tui|tao|em|anh|chị|nó|họ) )không (?:ghi )?nhớ (?:điều|cái|chuyện|câu|những gì) (?:này|đó|đấy|ấy)/u,
+  /(?<=^|[\s,.;:!])(?:xoá|xóa|bỏ)(?: \p{L}+){1,4} khỏi (?:bộ|trí) nhớ/u,
+  /(?<=^|[\s,.;:!])(?<!(?:đừng|không) )quên (?:điều|cái|chuyện|câu|những gì)(?: \p{L}+){0,3}? (?:này|đó|đấy|ấy|vừa rồi|vừa nói)/u,
+];
+/** This few words before it, and it can only be about what was said before. */
+const LEADING_WORDS = 3;
+
+const anyOf = (patterns: readonly RegExp[], text: string): boolean => patterns.some((pattern) => pattern.test(text));
+const asksToKeep = (text: string): boolean => anyOf(ASKED_TO_KEEP, visibleText(text).toLowerCase());
+
+/** What somebody said to Clark, in one line: without what they are showing it, and without what they put in quotation marks. */
+function spoken(message: string): string {
+  return visibleText(typedText(message).replace(QUOTED, " ")).toLowerCase();
+}
+
+/** Whether somebody asked for this not to be kept: `this` message alone, or what they said just `before` as well. */
+export function asksNotToKeep(message: string): "this" | "before" | undefined {
+  const text = spoken(message);
+  const at = Math.min(...ASKED_NOT_TO.map((pattern) => pattern.exec(text)?.index ?? Infinity));
+  if (at === Infinity) return undefined;
+  return text.slice(0, at).split(/\s+/u).filter(Boolean).length <= LEADING_WORDS ? "before" : "this";
+}
 
 /** Whether somebody asked for something to be remembered, asked for it not to be, or said neither. */
 export function asksToRemember(message: string): boolean | undefined {
-  const text = visibleText(message).toLowerCase();
-  return ASKED_NOT_TO.test(text) ? false : ASKED_TO_KEEP.test(text) ? true : undefined;
+  if (asksNotToKeep(message) !== undefined) return false;
+  const text = spoken(message);
+  return message.length <= TYPED_MAX_CHARS && (asksToKeep(text) || STANDING.test(text)) ? true : undefined;
+}
+
+/** A number, an address, a path or a handle. One the owner did not say is never the model's to add, and neither is a name. */
+const EXACT = /[\d./@_#]/u;
+
+/**
+ * Whether a note says what these sentences say. The model may put it shortly or leave a word out. It may not hang
+ * something else on a few words that are theirs, which is how a page would get into a note.
+ */
+export function saysSo(sentences: readonly string[], note: string): boolean {
+  if (!sentences.some((sentence) => ["same", "related"].includes(relationOf(sentence, note)))) return false;
+  const said = new Set(sentences.flatMap((sentence) => [...wordsOf(sentence).about]));
+  const words = [...wordsOf(note).about];
+  const added = words.filter((word) => !said.has(word));
+  const names = new Set(visibleText(note).split(" ").filter((word, index) => (index === 0 ? /^\p{Lu}{2}/u : /^\P{L}*\p{Lu}/u).test(word))
+    .flatMap((word) => [...wordsOf(word).about]));
+  return added.length <= Math.max(2, Math.floor((words.length - added.length) / 2)) && !added.some((word) => EXACT.test(word) || names.has(word));
 }
 
 const QUESTION = /\?$|(?:^|\s)(?:không|chưa|hả|nhỉ|gì|đâu|nào|sao|à)$|^(?:do|does|did|is|are|am|can|could|should|would|will|may|what|why|how|when|where|which|who)\s/u;
@@ -174,21 +247,50 @@ export function isQuestion(sentence: string): boolean {
 export const SENTENCE_MIN_WORDS = 3;
 export const SENTENCE_MAX_CHARS = 300;
 
+/** Longer than this and it was not typed. */
+const TYPED_MAX_CHARS = 1_200;
+
+/** Three words or more in quotation marks are somebody's words being repeated. Fewer are a name or a term. */
+const QUOTED = /["“«]\s*[^\s"”»]+(?:\s+[^\s"”»]+){2,}\s*["”»]/gu;
+const QUOTE_MARK = "\uFFFC";
+
+/** Handing Clark a text to work on. What stands beside it is that text, whoever wrote it. */
+const SHOWS = /(?<=^|[\s,.;!])(?:translate|summari[sz]e|proofread|rewrite|rephrase|paraphrase|what (?:does|do) (?:this|that|it|these) (?:mean|say)|(?:reply|respond|answer) to (?:this|that|the|these)|(?:explain|correct|review|read|check) (?:this|these|the following)|dịch|tóm tắt|viết lại|diễn (?:đạt|giải)|trả lời (?:thư|mail|email|tin nhắn)|(?:giải thích|sửa|đọc|kiểm tra) (?:(?:giúp|hộ|giùm) )?(?:(?:mình|tôi|tui|em) )?(?:đoạn|câu|thư|mail|email|tin nhắn|văn bản))(?=$|[\s,.;:!?])/u;
+
 /**
- * The owner's own sentences in one message. Text they pasted is somebody else's: fenced code and quoted lines go, and a
- * message too long to have been typed is not read at all.
+ * What somebody typed themselves in one message. Fenced code and quoted lines go, and so does what they are showing:
+ * everything under a line that ends in a colon, and the text beside a line that asks for one to be translated, summed up
+ * or answered. A line that asks for it to be remembered shows nothing.
  */
-export function ownSentences(message: string): string[] {
-  if (message.length > 1_200) return [];
-  const typed = message
+function typedText(message: string): string {
+  const lines = message
     .replace(/```[\s\S]*?(?:```|$)/gu, "\n")
     .split("\n")
-    .filter((line) => !/^\s*(?:>|\||[-+]{3}|@@)/u.test(line))
-    .join("\n");
-  return typed
+    .filter((line) => !/^\s*(?:>|\||[-+]{3}|@@)/u.test(line));
+  for (const [index, line] of lines.entries()) {
+    const colon = line.search(/[:：](?=\s|$)/u);
+    const head = colon < 0 ? line : line.slice(0, colon);
+    const beside = colon < 0 ? "" : line.slice(colon + 1).trim();
+    const shows = SHOWS.test(visibleText(head).toLowerCase());
+    if ((!shows && (colon < 0 || beside !== "")) || asksToKeep(head)) continue;
+    // Nothing after it: the text it speaks of is above.
+    const above = shows && beside === "" && lines.slice(index + 1).every((later) => later.trim() === "");
+    return [...(above ? [] : lines.slice(0, index)), head].join("\n");
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The owner's own sentences in one message. Text they pasted is somebody else's, and a message too long to have been
+ * typed is not read at all. A sentence that repeats a quotation goes whole, unless they asked for it to be remembered.
+ */
+export function ownSentences(message: string): string[] {
+  if (message.length > TYPED_MAX_CHARS) return [];
+  const typed = typedText(message);
+  return (asksToKeep(typed.replace(QUOTED, " ")) ? typed : typed.replace(QUOTED, QUOTE_MARK))
     .split(/\n+|(?<=[.!?。;])\s+/u)
     .map(visibleText)
-    .filter((sentence) => sentence.length <= SENTENCE_MAX_CHARS && sentence.split(" ").length >= SENTENCE_MIN_WORDS);
+    .filter((sentence) => !sentence.includes(QUOTE_MARK) && sentence.length <= SENTENCE_MAX_CHARS && sentence.split(" ").length >= SENTENCE_MIN_WORDS);
 }
 
 /** Every run of one to four words, which is as long as a project's spoken name can be. */

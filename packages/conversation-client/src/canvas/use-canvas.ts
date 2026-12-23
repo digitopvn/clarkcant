@@ -91,6 +91,7 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
           const result = here === undefined ? undefined : messages.toReversed().map((message) => resultIn(message, here)).find((found) => found !== undefined);
           return result === undefined ? undefined : sized(result);
         },
+        held: () => document.activeElement?.closest("[data-canvas-content]")?.closest<HTMLElement>("[data-canvas-item]")?.dataset.canvasItem,
       }),
     };
   });

@@ -84,12 +84,14 @@ export function eventsSince(
  * Read in insertion order (`rowid`) rather than by `source_sequence`, which counts per stream and node: a task's own
  * history is only ever written by the node that holds it, in the order it happened.
  */
-export function taskEventDocuments(db: Database, filter: { taskId: string; kind: string; limit?: number }): unknown[] {
+export function taskEventDocuments(db: Database, filter: { taskId: string; kind: string; before?: string; limit?: number }): unknown[] {
   const rows = allRows<{ document: string }>(
     db,
-    "SELECT document FROM events WHERE task_id = ? AND kind = ? ORDER BY rowid DESC LIMIT ?",
+    "SELECT document FROM events WHERE task_id = ? AND kind = ? AND (? IS NULL OR occurred_at < ?) ORDER BY rowid DESC LIMIT ?",
     filter.taskId,
     filter.kind,
+    filter.before ?? null,
+    filter.before ?? null,
     filter.limit ?? 20,
   );
   return rows.map((row) => parseJson<unknown>(row.document, "events.document"));

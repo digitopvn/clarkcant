@@ -49,7 +49,8 @@ interface FieldProps {
  * One value of one row, being typed.
  *
  * Enter and leaving the field keep it, Escape puts back what was there. A value the column cannot hold is said next to
- * the field and stays typed, so nobody has to type it again to correct it.
+ * the field and stays typed, so nobody has to type it again to correct it. Enter on a value Clark assumed says it is
+ * right; only leaving the field says nothing about it.
  */
 export function RowValueField({ host, table, row, column, id, onDone, autoFocus, label }: FieldProps): ReactElement {
   const t = useT();
@@ -65,7 +66,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
   }
   const settled = useRef(false);
   const options = optionsFor(host, table, column);
-  const write = (value: string): boolean => {
+  const write = (value: string, meant = false): boolean => {
     const typed = typedValue(column, value, host.locale, placeColumns(table.spec).includes(column.key));
     const read = typed === undefined ? undefined : columnValue(column, typed);
     if (read?.ok !== true) {
@@ -73,7 +74,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
       return false;
     }
     setProblem(undefined);
-    if (read.value === (row.cells[column.key] ?? null)) return true;
+    if (read.value === (row.cells[column.key] ?? null) && !(meant && row.origins[column.key] === "assumed" && read.value !== null)) return true;
     return host.edit({ kind: "set", table: table.key, row: row.id, cells: { [column.key]: read.value } });
   };
   const common = {
@@ -112,7 +113,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
           if (event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
-            if (write(event.currentTarget.value)) { settled.current = onDone !== undefined; onDone?.(true); }
+            if (write(event.currentTarget.value, true)) { settled.current = onDone !== undefined; onDone?.(true); }
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -160,6 +161,13 @@ export function RowFields({ host, table, row, only }: { host: PartHost; table: D
               </>
             )}
             <OriginMark table={table} row={row} column={column} />
+            {editable && row.origins[column.key] === "assumed" && (row.cells[column.key] ?? null) !== null && (
+              <button type="button" className="cc-action" data-origin-confirm={`${table.key}.${column.key}`}
+                aria-label={fillMessage(t("composition.origin.confirmWhat"), { column: column.label, row: rowLabel(table.spec, row), value: formatCell(row.cells[column.key], column, host.locale) })}
+                onClick={(event) => { if (host.edit({ kind: "set", table: table.key, row: row.id, cells: { [column.key]: row.cells[column.key] ?? null } })) focusUndo(event.currentTarget); }}>
+                {t("composition.origin.confirm")}
+              </button>
+            )}
           </div>
         );
       })}

@@ -138,3 +138,15 @@ export function proposeColumns(fields: readonly SavedToolField[], columns: reado
   for (const field of fields) if (!matches.has(field.key)) matches.set(field.key, { column: null, why: "none" });
   return matches;
 }
+
+/**
+ * Which of several tables an input reads until the person says: the one that has the most of its fields by name. Two that
+ * have as many, or none that has any, propose nothing, so the person is asked instead of being shown the first one.
+ */
+export function proposeTable<T extends { columns: readonly MatchableColumn[] }>(fields: readonly SavedToolField[], tables: readonly T[]): T | undefined {
+  const named = tables.map((table) => ({
+    table, count: [...proposeColumns(fields, table.columns).values()].filter(({ why }) => why !== "none" && why !== "only-one-that-fits").length,
+  })).sort((a, b) => b.count - a.count);
+  const [best, next] = named;
+  return best === undefined || best.count === 0 || best.count === next?.count ? undefined : best.table;
+}

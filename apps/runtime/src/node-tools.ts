@@ -88,6 +88,7 @@ import { createTerminalTools } from "./terminal-tools.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
 import { ownersWordsFor } from "./memory-evidence.ts";
+import { memoryLearningPreference } from "./memory-learning.ts";
 import { rememberMemory, type MemoryDeps } from "./memory.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
 import { createSearchHistoryTool } from "./session-search.ts";
@@ -1582,7 +1583,8 @@ export function createRunCommandTool(
 /** What the model is told when a note does not rest on the owner's words. */
 const NOT_THEIRS = {
   "not-owner": "only what the user says themselves is remembered, and this request did not come from them.",
-  "not-wanted": "the user asked for this not to be remembered.",
+  "not-wanted": "the user asked for this not to be remembered. What was just kept from those words is gone; anything older is deleted in Settings, under Memory.",
+  "not-asked": "the user did not ask for this to be remembered.",
   "not-said": "the user did not say this. Write it in the words and language they used, or ask them to say it.",
 } as const;
 
@@ -1612,7 +1614,8 @@ export function createRememberTool(input: {
     label: "Ghi nhớ một điều",
     description:
       "Keep one thing for later turns: a preference, a fact about a project, or a decision taken here. " +
-      "Use it when the user asks you to remember something, or when a choice will matter again. Write it in the " +
+      "Use it when the user asks you to remember something. What they did not ask for is refused unless they let you " +
+      "remember by yourself in Settings. Write it in the " +
       "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
       "user can read it and delete it.",
@@ -1644,7 +1647,10 @@ export function createRememberTool(input: {
         };
       }
       if (typeof params.text !== "string") return { text: "text must be a string." };
-      const said = ownersWordsFor(input, { conversationId: input.conversationId, messageId: input.userMessageId() }, params.text);
+      const said = ownersWordsFor(input, {
+        conversationId: input.conversationId, messageId: input.userMessageId(),
+        unasked: memoryLearningPreference(input.db, input.principalId).mode === "on",
+      }, params.text);
       if (!said.ok) return { text: `Could not remember it: ${NOT_THEIRS[said.reason]}` };
 
       const outcome = rememberMemory(deps, {

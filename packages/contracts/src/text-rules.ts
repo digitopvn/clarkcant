@@ -140,6 +140,13 @@ export function hiddenCharacterProblem(value: string, options: { lineBreaks?: bo
   return `contains ${found.codePoint}, ${WHAT[found.kind]}; remove it`;
 }
 
+const MULTI_LINE_HIDDEN = new RegExp(`[${MULTI_LINE_HIDDEN_CLASS}\\u{e0000}-\\u{e007f}]`, "gu");
+
+/** The same text without its hidden characters, for words that come with a file or a paste and nobody could correct. */
+export function withoutHiddenCharacters(value: string): string {
+  return value.replace(MULTI_LINE_HIDDEN, "");
+}
+
 /**
  * One line of the model's words, as a card shows it.
  *

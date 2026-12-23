@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 
 import type { ActResult } from "@clarkcant/browser-playwright";
-import { type AutomationAction, type CapabilityRef, type EffectRecord, advanceEffect } from "@clarkcant/contracts";
+import { type AutomationAction, type EffectRecord, advanceEffect } from "@clarkcant/contracts";
 import { type BrowserPress, browserPressIntent, markEffectUnknown, prepareEffect } from "@clarkcant/core";
 import { effectsForTask, transaction, upsertEffect } from "@clarkcant/storage";
 
+import { BROWSER_CAPABILITY } from "./browser-capabilities.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { ownerLocale } from "./host-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
@@ -40,9 +41,6 @@ export interface BrowserEffectLedger {
   taskId: string;
   runId?: string;
 }
-
-/** The capability a browser action is carried out under, which is how the effect ledger names it. */
-export const BROWSER_CAPABILITY = "browser.playwright@1" as CapabilityRef;
 
 /** The action as a person recognises it in a notice: what it did, to what, where. Never the typed value. */
 function browserIntent(action: AutomationAction): string {

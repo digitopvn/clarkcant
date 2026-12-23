@@ -890,6 +890,8 @@ dùng đang kéo.
 - **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, được tính, hoặc do Clark giả định. Phần được vẽ
   từ giá trị giả định nói điều đó bằng lời, kể cả khi giá trị ấy đi qua phép tính. Dòng chưa có toạ độ được liệt kê là
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
+  Người dùng có thể xác nhận một giá trị giả định mà không phải nhập lại. Tổng được cộng khi còn giá trị trống thì nêu tên
+  giá trị đó, và tổng ghi đơn vị khác với các giá trị nó cộng thì bị từ chối.
 - **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
   mặt, cả lúc ghép lẫn lúc đổi một phần. Chọn phần mở rộng của một gap chỉ ghi lại lựa chọn, không cài gì cả.
 - **Giới hạn.** 300 dòng mỗi bảng, 24 cột, 12 thay đổi có tên và 6 gap. Một bề mặt bắt đầu với nhiều nhất 192 KiB dữ
@@ -899,7 +901,8 @@ dùng đang kéo.
 Các dòng người dùng đã sửa nằm trong state của chính bề mặt, nên vẫn còn khi dataset ban đầu mất đi. Hội thoại giữ bề
 mặt như lúc mới vẽ. `blueprintOf` trong
 [composition-blueprint.ts](../packages/contracts/src/composition-blueprint.ts) lấy các phần, bảng và quy tắc ra khỏi một
-bề mặt mà không kèm các dòng, và nêu tên những phần đọc dữ liệu riêng; hiện chưa có gì lưu một blueprint.
+bề mặt mà không kèm các dòng, và nêu tên những phần đọc dữ liệu riêng. [Công cụ đã lưu](./open-interfaces.vi.md#công-cụ-đã-lưu) được
+làm từ đó.
 
 **Chưa có:** hai màn hình chưa sửa được cùng một bề mặt cùng lúc. Một bên giữ quyền sửa, bên kia xem theo.
 

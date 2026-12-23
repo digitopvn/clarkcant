@@ -35,6 +35,7 @@ import {
 import { actionRefusalMessage, actionResultMessage, bindingUnavailableMessage, pressMayHaveRun } from "./action-messages.ts";
 import { type SurfaceBlockRef } from "./blocks.tsx";
 import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
+import { widgetResult } from "./canvas/canvas-results.ts";
 import { type ArtifactFileHost, type MapTileHost, resolveRenderer, toRendererDataset } from "./renderers.tsx";
 import { createStateOnlyWriter, type StateOnlyWriter } from "./state-only-writes.ts";
 import { tableExportRequestFrom } from "./table-model.ts";
@@ -599,7 +600,7 @@ export function useSurfaceRenderer({
               </button>
             )}
             {input.bare !== true && conversationId !== undefined && (
-              <PutOnCanvas result={{ thing: { kind: "widget", instanceId: instance.instanceId, conversationId } }} />
+              <PutOnCanvas result={widgetResult(instance.instanceId, conversationId)} />
             )}
             {onSaveTool !== undefined && (
               <button
@@ -857,7 +858,7 @@ export function useSurfaceRenderer({
             </button>
           )}
           {input.bare !== true && conversationId !== undefined && (
-            <PutOnCanvas result={{ thing: { kind: "widget", instanceId: instance.instanceId, conversationId } }} />
+            <PutOnCanvas result={widgetResult(instance.instanceId, conversationId)} />
           )}
         </div>
       );
