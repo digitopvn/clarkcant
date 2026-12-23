@@ -370,9 +370,9 @@ function placesKey(resources: readonly TaskResource[]): string {
  * Work already handed to another node that may have been done there, or may still be: asking for it again would do it
  * twice. The same request while it is open; or, in the same conversation, anything on the same folders while how the
  * earlier one ended is not known — however the request is worded this time. One the person stopped with nothing sent
- * out of that node is over as far as they are concerned.
+ * out of that node is over as far as they are concerned; `stoppedBefore` leaves out a stop made since then.
  */
-function earlierRun(services: MeshServices, request: { goal: string; resources: readonly TaskResource[]; conversationId: string }): HomeTaskRoute | undefined {
+function earlierRun(services: MeshServices, request: { goal: string; resources: readonly TaskResource[]; conversationId: string; stoppedBefore?: Instant }): HomeTaskRoute | undefined {
   const { db, identity } = services.runtime;
   const wanted = workKey(request.goal, request.resources);
   const places = placesKey(request.resources);
@@ -381,7 +381,7 @@ function earlierRun(services: MeshServices, request: { goal: string; resources: 
     const task = getTask(db, route.taskId);
     // One still waiting for the person's answer has not left.
     if (task === undefined || isTerminal(task.state) || task.activeRunId === undefined) return false;
-    if (!wentOut(route) && askedToStop(db, task)) return false;
+    if (!wentOut(route) && askedToStop(db, task, request.stoppedBefore)) return false;
     const earlier = route.document.request;
     if (workKey(earlier.goal, earlier.resources) === wanted) return true;
     const unknown = task.state === "uncertain" || task.state === "reconciling" || route.silentSince !== undefined;
@@ -390,9 +390,9 @@ function earlierRun(services: MeshServices, request: { goal: string; resources: 
 }
 
 /** Whether the person said to stop it, also when nobody was left to answer that and how it ended stayed unknown. */
-function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord): boolean {
-  if (task.state === "cancel_requested") return true;
-  return taskEventDocuments(db, { taskId: task.taskId, kind: "task.state_changed", limit: 50 }).some(
+function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord, before?: Instant): boolean {
+  if (task.state === "cancel_requested" && before === undefined) return true;
+  return taskEventDocuments(db, { taskId: task.taskId, kind: "task.state_changed", limit: 50, ...(before === undefined ? {} : { before }) }).some(
     (change) => (change as { state?: unknown } | null)?.state === "cancel_requested",
   );
 }
@@ -444,6 +444,7 @@ export async function previewPlacement(services: MeshServices, now: () => Instan
 /**
  * Place one task the person asked for: decide where it runs, write the decision down, and start it there or hand it
  * over. `filesApproved` says the person picked the exact files themselves; otherwise they are asked before any leaves.
+ * `stoppedBefore` is when the person asked, where a later stop of the same work is not their word for running it again.
  *
  * Called with the person's own request only. A turn some program or peer started never reaches this, so no node can
  * use another as a way to a third.
@@ -451,7 +452,7 @@ export async function previewPlacement(services: MeshServices, now: () => Instan
 export async function placeTask(
   services: MeshServices,
   now: () => Instant,
-  input: { request: MeshTaskRequest; filesApproved: boolean; taskId?: string },
+  input: { request: MeshTaskRequest; filesApproved: boolean; taskId?: string; stoppedBefore?: Instant },
   client: MeshClient = {},
 ): Promise<PlaceOutcome> {
   const { request } = input;
@@ -459,7 +460,7 @@ export async function placeTask(
   const read = readRequest(services, request);
   if (!read.ok) return auditRefusal(services, now(), read.refused);
   const { shape } = read;
-  const about = { ...shape, conversationId: request.conversationId };
+  const about = { ...shape, conversationId: request.conversationId, ...(input.stoppedBefore === undefined ? {} : { stoppedBefore: input.stoppedBefore }) };
   const before = earlierRun(services, about);
   if (before !== undefined) return auditRefusal(services, now(), refusedEarlier(services, before));
 

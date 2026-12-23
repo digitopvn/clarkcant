@@ -27,6 +27,7 @@ function tellingWords(name: string): string[] {
   return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && !ANY_MACHINE.has(word)))];
 }
 
+const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua toi|minh)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;
 const THIS_MACHINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:nay|cua toi|minh)|(?:o|tai) day|(?:on )?(?:this|my) (?:machine|computer|laptop|pc|mac|device)|here|local|locally)$/u;
 const THE_OTHER = /^(?:(?:tren |o )?may (?:kia|khac|con lai)|(?:on )?the other (?:machine|computer|laptop|pc|one))$/u;
 
@@ -55,24 +56,78 @@ export function machineNamed(name: string, machines: readonly NamedMachine[]): M
     const exact = machines.filter((machine) => said !== "" && foldWords(nameOf(machine)) === said);
     if (exact.length > 0) return answer(exact);
   }
-  if (THIS_MACHINE.test(said)) return answer(machines.filter((machine) => machine.here));
-  if (THE_OTHER.test(said)) return answer(machines.filter((machine) => !machine.here));
   const telling = tellingWords(name);
-  if (telling.length === 0) return { kind: "none" };
-  return answer(machines.filter((machine) => {
+  const holding = telling.length === 0 ? [] : machines.filter((machine) => {
     const words = foldWords(machine.label).split(" ");
     return telling.every((word) => words.includes(word));
-  }));
+  });
+  // "My laptop" is the machine called that, and only without one the machine they are at.
+  if (THIS_MACHINE.test(said) && !(MINE.test(said) && holding.length > 0)) return answer(machines.filter((machine) => machine.here));
+  if (THE_OTHER.test(said)) return answer(machines.filter((machine) => !machine.here));
+  return answer(holding);
 }
 
-/** Whether a text the person wrote names this machine: its id, or a word of its name that tells it from others. */
-export function namesMachine(text: string, machine: NamedMachine): boolean {
+/**
+ * Whether a text the person wrote names this machine rather than another of `machines`: its id, or words of its name.
+ * Words two machines share name neither, so "gpu-tram-2" does not name "gpu-tram-1", and "the other machine" names one
+ * only when there is one other.
+ */
+export function namesMachine(text: string, machine: NamedMachine, machines: readonly NamedMachine[]): boolean {
   const said = ` ${foldWords(text)} `;
   if (said.includes(` ${foldWords(machine.nodeId)} `)) return true;
   if (machine.here && /\s(?:may|may tinh|laptop|pc) nay\s|\sthis (?:machine|computer|laptop|pc|mac)\s/u.test(said)) return true;
-  if (!machine.here && /\smay (?:kia|khac|con lai)\s|\sthe other (?:machine|computer|laptop|pc|one)\s/u.test(said)) return true;
+  if (!machine.here && machines.filter((one) => !one.here).length === 1 && /\smay (?:kia|khac|con lai)\s|\sthe other (?:machine|computer|laptop|pc|one)\s/u.test(said)) return true;
   const telling = tellingWords(machine.label);
-  return telling.length === 0 ? said.includes(` ${foldWords(machine.label)} `) : telling.some((word) => said.includes(` ${word} `));
+  if (telling.length === 0) return said.includes(` ${foldWords(machine.label)} `);
+  const heardOf = (one: NamedMachine): string[] => tellingWords(one.label).filter((word) => said.includes(` ${word} `));
+  const heard = heardOf(machine);
+  if (heard.length === 0) return false;
+  return !machines.some((other) => {
+    if (other.nodeId === machine.nodeId) return false;
+    const theirs = heardOf(other);
+    return heard.every((word) => theirs.includes(word)) && (theirs.length > heard.length || heard.length < telling.length);
+  });
+}
+
+const PLACE = /(?<= )(?:tren|o|sang|qua|bang|dung|on|onto|at|using) (?=\S)/gu;
+const MACHINE_NOUN = /^(?:(?:cai|con|chiec|the|my|our|this|other) )*(?:may|laptop|pc|mac|machine|computer|server|box) /u;
+const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3} $/u;
+
+/**
+ * The machines a text gives as the place to work: "chạy trên máy GPU", "on Studio". A place it rules out ("đừng chạy
+ * trên Studio") is not one. Read from the whole name, or from part of it after a word for a machine, so an ordinary
+ * "on the logs" names none.
+ */
+export function machinesGivenAsPlace(text: string, machines: readonly NamedMachine[]): NamedMachine[] {
+  const given = new Set<NamedMachine>();
+  for (const clause of text.split(/[,;:!?\n]+|\.\s/u)) {
+    const said = ` ${foldWords(clause)} `;
+    // Without its marks "dùng" (use) reads as "đừng" (do not).
+    const marked = clause.normalize("NFC").toLowerCase();
+    const uses = marked.includes("dùng") && !marked.includes("đừng");
+    for (const place of said.matchAll(PLACE)) {
+      const before = NOT_THERE.exec(said.slice(0, place.index))?.[0].trimStart();
+      if (before !== undefined && !(uses && before.startsWith("dung "))) continue;
+      const words = said.slice(place.index + place[0].length).trimEnd().split(" ");
+      const noun = MACHINE_NOUN.test(`${words.join(" ")} `);
+      for (let length = Math.min(words.length, 8); length > 0; length -= 1) {
+        const name = words.slice(0, length).join(" ");
+        const whole = machines.filter((machine) => [machine.label, machine.called ?? machine.label].some((label) => foldWords(label) === name || tellingWords(label).join(" ") === name));
+        const match = whole.length > 0 || !noun ? whole : found(machineNamed(name, machines));
+        for (const machine of match) given.add(machine);
+        if (match.length > 0) break;
+      }
+    }
+  }
+  return [...given];
+}
+
+const found = (match: MachineMatch): NamedMachine[] => (match.kind === "one" ? [match.machine] : match.kind === "several" ? match.machines : []);
+
+/** Whether a text asks for something to be stopped. "dừng" typed without its mark is "dùng" (use) unless what follows says so. */
+export function asksToStop(text: string): boolean {
+  const said = ` ${text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return / (?:dừng|ngừng|ngưng|hủy|huỷ|stop|cancel|abort|kill) | (?:dung|ngung|huy) (?:viec|lai|no|cai|het|lenh) /u.test(said);
 }
 
 const SEND_VI = "(?:gui|dua|chuyen|day|copy|sao chep|chep|up|upload|tai|dang|chia se|mang)";
