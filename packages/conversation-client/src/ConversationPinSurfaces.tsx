@@ -3,7 +3,7 @@ import type { ReactElement, RefObject } from "react";
 import type { AttachmentRef } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { PinnedLiveSurface } from "./DesktopSurfaces.tsx";
+import { LiveSlot } from "./canvas/live-surfaces.tsx";
 import { useT } from "./i18n/locale-context.tsx";
 
 export interface ConversationPinSurfacesProps {
@@ -18,6 +18,8 @@ export interface ConversationPinSurfacesProps {
   scroller: RefObject<HTMLDivElement | null>;
   /** A widget attached a finalized file: it goes into the composer as a chip the person may send or remove. */
   onAttachArtifact?: (attachment: AttachmentRef) => void;
+  /** The canvas lies over the conversation: an Escape pressed there is not meant for a view that cannot be seen. */
+  covered?: boolean;
 }
 
 /**
@@ -53,6 +55,7 @@ export function ConversationPinSurfaces({
   liveTrigger,
   scroller,
   onAttachArtifact,
+  covered = false,
 }: ConversationPinSurfacesProps): ReactElement {
   const t = useT();
   const shelf =
@@ -95,16 +98,17 @@ export function ConversationPinSurfaces({
           .filter((pin) => pin.displayMode === "expanded" && instanceById.get(pin.instanceId) !== undefined)
           .map((pin) => (
           <div key={`live-${pin.pinId}`} className="cc-pin-expanded" data-pin-live={pin.pinId}>
-            <PinnedLiveSurface
+            <LiveSlot
+              view="chat"
               client={client}
               conversationId={conversationId}
               instanceId={pin.instanceId}
-              displayMode="expanded"
               refreshSignal={liveRefresh}
               title={typeof instanceById.get(pin.instanceId)?.props.title === "string" ? String(instanceById.get(pin.instanceId)?.props.title) : undefined}
               onTimeline={applyTimeline}
               {...(onAttachArtifact === undefined ? {} : { onAttachArtifact })}
               onClose={() => {
+                if (covered) return;
                 // Collapsing is an unpin: the expanded view exists because the pin says so, and
                 // leaving the pin behind would make the next render open it again.
                 void client

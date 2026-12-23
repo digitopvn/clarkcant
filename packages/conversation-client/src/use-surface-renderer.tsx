@@ -1,5 +1,5 @@
 import type { MessageKey } from "./i18n/messages.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
 import {
   CALENDAR_ID,
@@ -205,6 +205,8 @@ export interface SurfaceRendererDeps {
   liveTrigger: RefObject<HTMLElement | null>;
   /** Told whenever a press starts or stops waiting on the node, so the conversation can offer Stop meanwhile. */
   onActionsRunningChange?: (running: boolean) => void;
+  /** More of what can be done with a widget from the conversation, after its own button. */
+  beside?: (instanceId: string) => ReactNode;
 }
 
 /**
@@ -231,6 +233,7 @@ export function useSurfaceRenderer({
   liveTrigger,
   t,
   onActionsRunningChange,
+  beside,
 }: SurfaceRendererDeps): (input: SurfaceBlockRef) => ReactElement {
   /*
    * A standalone widget's view (a table's sort, search, page and selection; a form's draft; a list's page and
@@ -574,7 +577,7 @@ export function useSurfaceRenderer({
                 imageUrl={imageUrl}
               />
             )}
-            {conversationId !== undefined && (
+            {conversationId !== undefined && input.bare !== true && (
               <button
                 className="cc-action"                style={{ marginTop: "var(--cc-space-xs)" }}
                 data-open-live={instance.instanceId}
@@ -591,6 +594,7 @@ export function useSurfaceRenderer({
                 {t("widgets.surface.openCurrent")}
               </button>
             )}
+            {input.bare !== true && beside?.(instance.instanceId)}
           </div>
         );
       }
@@ -810,7 +814,7 @@ export function useSurfaceRenderer({
                   })}
             />
           )}
-          {conversationId !== undefined && (
+          {conversationId !== undefined && input.bare !== true && (
             <button
               className="cc-action"              style={{ marginTop: "var(--cc-space-xs)" }}
               {...(Renderer === undefined
@@ -835,12 +839,14 @@ export function useSurfaceRenderer({
               {Renderer === undefined ? t("widgets.surface.openCurrent") : t("widgets.surface.pin")}
             </button>
           )}
+          {input.bare !== true && beside?.(instance.instanceId)}
         </div>
       );
     },
     [
       actionRuns,
       applyTimeline,
+      beside,
       client,
       conversationId,
       datasets,

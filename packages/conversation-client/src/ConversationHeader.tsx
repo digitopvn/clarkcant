@@ -1,4 +1,4 @@
-import type { ReactElement, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 
 import type { GatewayClient } from "./api.ts";
 import { Orb } from "./Orb.tsx";
@@ -19,6 +19,8 @@ export interface ConversationHeaderProps {
   onHome: () => void;
   onOpenSettings: () => void;
   onOpenInbox: () => void;
+  /** The way to the canvas, once there is something on it. */
+  canvasMark?: ReactNode;
 }
 
 /**
@@ -39,6 +41,7 @@ export function ConversationHeader({
   onHome,
   onOpenSettings,
   onOpenInbox,
+  canvasMark,
 }: ConversationHeaderProps): ReactElement {
   const t = useT();
   return (
@@ -67,6 +70,7 @@ export function ConversationHeader({
         <BackgroundSessionsMark client={client} refreshKey={backgroundTick} />
         {/* The way to the inbox, always there once the node answers; it carries a count while something waits or is new. */}
         <InboxMark client={client} refreshKey={inboxRefreshKey} onOpen={onOpenInbox} />
+        {canvasMark}
         <SettingsButton onClick={onOpenSettings} />
       </div>
     </header>

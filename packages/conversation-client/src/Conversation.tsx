@@ -1,6 +1,7 @@
-import { type CSSProperties, type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
+  type AttachmentRef,
   type NoticeOperationId,
   type NoticeOperationSource,
   type OrbProfileName,
@@ -10,6 +11,7 @@ import {
 } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
+import type { SurfaceBlockRef } from "./blocks.tsx";
 import { agentStateFrom, windowModeFrom } from "./input-modality.ts";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { selectOrbProfileShown } from "./use-orb-profile.ts";
@@ -67,6 +69,12 @@ import { useBlockActions } from "./use-block-actions.ts";
 import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
+import { CanvasMark, OrbCanvasButton, PutOnCanvas } from "./canvas/canvas-entry.tsx";
+import { CanvasView } from "./canvas/canvas-view.tsx";
+import type { CanvasHome } from "./canvas/canvas-widget.tsx";
+import { ChatSurface } from "./canvas/chat-surface.tsx";
+import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
+import { useCanvas } from "./canvas/use-canvas.ts";
 
 /**
  * Conversation surface.
@@ -149,6 +157,8 @@ export interface ConversationProps {
  */
 const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder.2", "composer.placeholder.3"] as const;
 
+const NO_MESSAGES: Timeline["messages"] = [];
+
 export function Conversation({
   client,
   localPhotos,
@@ -173,6 +183,8 @@ export function Conversation({
   const nodeId = active?.nodeId;
   const waitingForNode = active === undefined;
 
+  const canvas = useCanvas(client, initialConversationId, localeState.t);
+  const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
     conversationId,
     setConversationId,
@@ -196,7 +208,7 @@ export function Conversation({
   } = useConversationTimeline(client, initialConversationId, onTimelineChange, (missing) => {
     if (missing) onSessionReset?.();
     appIntents.setIntentNotice(localeState.t("shell.hero.conversationUnavailable"));
-  });
+  }, canvasReach);
   /** The view state of this conversation's transcript surfaces, for the session (`surface-view-state.tsx`). */
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
   const pendingReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
@@ -213,7 +225,8 @@ export function Conversation({
     return pendingReviews;
   }, [pendingReviews, conversationId, nodeId, waitingForNode]);
 
-  const blocks = timeline?.messages ?? [];
+  const blocks = timeline?.messages ?? NO_MESSAGES;
+  canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
@@ -447,6 +460,7 @@ export function Conversation({
     fullScreen: desktop.fullScreen,
     t: localeState.t,
     client,
+    canvas: canvas.intents,
     conversationId,
     replying: busy,
     restartSession,
@@ -599,9 +613,39 @@ export function Conversation({
     setError,
     liveTrigger,
     onActionsRunningChange: setActionRunning,
+    beside: useCallback((instanceId: string) => <PutOnCanvas canvas={canvas} instanceId={instanceId} />, [canvas.controller, canvas.put]),
   });
+  /** The same renderer, making way in the transcript for a widget the canvas is drawing. */
+  const renderChatSurface = useCallback(
+    (input: SurfaceBlockRef) => (
+      <ChatSurface instanceId={input.instanceId} canvas={canvas.controller}>
+        {renderSurface(input)}
+      </ChatSurface>
+    ),
+    [canvas.controller, renderSurface],
+  );
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  const shownInstanceId = canvas.presented ?? focusedInstanceId;
+  const attachArtifact = useCallback(
+    ({ attachmentId, filename, mime, sizeBytes }: AttachmentRef) => addStored({ attachmentId, filename, mime, sizeBytes }),
+    [addStored],
+  );
+  const canvasHome = useMemo<CanvasHome>(
+    () => ({
+      client,
+      conversationId,
+      renderSurface,
+      instanceById,
+      messages: blocks,
+      views: surfaceViews,
+      applyTimeline,
+      refreshTimeline,
+      liveRefresh: appIntents.liveRefresh,
+      onAttachArtifact: attachArtifact,
+    }),
+    [client, conversationId, renderSurface, instanceById, blocks, surfaceViews, applyTimeline, refreshTimeline, appIntents.liveRefresh, attachArtifact],
+  );
   const wasCollapsed = useRef(false);
   const wasDesktopSettings = useRef(false);
   useLayoutEffect(() => {
@@ -653,6 +697,7 @@ export function Conversation({
   return (
     <LocaleProvider value={localeState}>
     <AgentAvatarProvider profile={orbProfile}>
+    <LiveSurfacesProvider>
     <div
       className="cc-shell"
       data-view={heroPhase === "shown" ? "hero" : "conversation"}
@@ -666,6 +711,7 @@ export function Conversation({
       data-agent-state={agentState}
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
+      data-canvas-open={canvas.open || undefined}
       {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
@@ -682,6 +728,7 @@ export function Conversation({
         onHome={() => appIntents.clickIntent("nav.home")}
         onOpenSettings={() => appIntents.clickIntent("settings.open")}
         onOpenInbox={() => appIntents.clickIntent("inbox.open")}
+        canvasMark={<CanvasMark canvas={canvas} />}
       />
       <ConnectionNotice
         status={connection}
@@ -716,7 +763,7 @@ export function Conversation({
                 <VirtualTranscript
                   key={conversationId ?? ""}
                   messages={blocks}
-                  renderSurface={renderSurface}
+                  renderSurface={renderChatSurface}
                   blockActions={blockActions}
                   client={client}
                   undoIndex={undoIndex}
@@ -770,14 +817,18 @@ export function Conversation({
           setError={setError}
           liveTrigger={liveTrigger}
           scroller={scroller}
-          onAttachArtifact={(attachment) =>
-            addStored({
-              attachmentId: attachment.attachmentId,
-              filename: attachment.filename,
-              mime: attachment.mime,
-              sizeBytes: attachment.sizeBytes,
-            })
-          }
+          onAttachArtifact={attachArtifact}
+          covered={canvas.open}
+        />
+        <CanvasView
+          controller={canvas.controller}
+          clientId={canvas.clientId}
+          home={canvasHome}
+          composerWrap={composerWrap}
+          voiceOpen={voiceOpen}
+          replying={busy || awaited}
+          onOpenConversation={onOpenConversation}
+          onClose={canvas.controller.close}
         />
 
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
@@ -841,7 +892,12 @@ export function Conversation({
         orbProfile={orbProfile}
         notice={appIntents.intentNotice}
         recovery={localPhotos?.recovery}
-        settingsButton={<SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />}
+        settingsButton={
+          <>
+            <OrbCanvasButton onClick={() => appIntents.clickIntent("canvas.open")} />
+            <SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />
+          </>
+        }
       />
       {/* The field parts around the ball, a little wider than it, so the glass never has dots showing through it. */}
       <DotGrid
@@ -970,6 +1026,7 @@ export function Conversation({
           client={client}
           settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
+          aside={canvas.open}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
@@ -985,7 +1042,8 @@ export function Conversation({
           })}
           onAppIntent={appIntents.runIntent}
           onWidgetActionResult={appIntents.bumpLiveRefresh}
-          {...(focusedInstanceId === undefined ? {} : { focusedInstanceId })}
+          // What the person has in front of them is what a spoken action is about.
+          {...(shownInstanceId === undefined ? {} : { focusedInstanceId: shownInstanceId })}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
@@ -999,6 +1057,7 @@ export function Conversation({
         />
       )}
     </div>
+    </LiveSurfacesProvider>
     </AgentAvatarProvider>
     </LocaleProvider>
   );

@@ -438,6 +438,8 @@ export function useAppIntentSurfaces({
         ? {}
         : {
             canvas: async (intent: CanvasIntent) => {
+              // The Orb and the voice bar have no room for it, so the window grows first or the canvas is not opened.
+              if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
               cancelPendingSettings();
               setUiCheckOpen(false);
               setWidgetLibrary(CLOSED_LIBRARY);
@@ -479,6 +481,7 @@ export function useAppIntentSurfaces({
     };
   }, [
     cancelPendingSettings,
+    currentMode,
     openWidgetLibrary,
     openSettings,
     requestMode,

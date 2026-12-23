@@ -829,11 +829,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
     cursor: pointer; display: grid; place-items: center;
   }
   .cc-desktop-collapsed button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
-  .cc-desktop-collapsed [data-desktop-settings] {
+  .cc-desktop-collapsed :is([data-desktop-settings], [data-desktop-canvas]) {
     position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px;
     color: var(--cc-text); background: var(--cc-elevated); border: 1px solid var(--cc-border);
   }
-  .cc-desktop-collapsed [data-desktop-settings]:hover { color: var(--cc-accent); }
+  .cc-desktop-collapsed [data-desktop-canvas] { right: auto; left: 4px; }
+  .cc-desktop-collapsed :is([data-desktop-settings], [data-desktop-canvas]):hover { color: var(--cc-accent); }
   .cc-settings-voice { width: 100%; }
   .cc-settings-voice [data-voice-state] {
     display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); flex-wrap: wrap;

@@ -2162,6 +2162,8 @@ export interface SurfaceBlockRef {
   catalogDigest: string | undefined;
   capturedAt: string | undefined;
   stale: boolean;
+  /** Drawn where the conversation's own actions beside a widget (pin it, open it) have no place, such as the canvas. */
+  bare?: boolean;
 }
 
 /**
