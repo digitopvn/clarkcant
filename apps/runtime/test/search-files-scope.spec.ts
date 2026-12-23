@@ -1,4 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -114,6 +116,72 @@ describe("where a file search looks", () => {
     const { text } = await searchTool([home], [project]).execute({ query: "budget" });
     expect(text).not.toContain("notes.txt");
     expect(text).not.toContain("private-ledger");
+  });
+
+  // A command confined to the project can still change what is in it while the search is running.
+  it("does not follow a folder that becomes a link after the folder holding it was read", async () => {
+    writeFileSync(join(project, "a.txt"), "first\n");
+    const swapped = join(project, "src");
+    let done = false;
+    const outcome = await searchFileSystem({ query: "budget" }, {
+      roots: [project],
+      stat: async (path) => {
+        if (!done) {
+          renameSync(swapped, join(home, "moved"));
+          symlinkSync(outside, swapped);
+          done = true;
+        }
+        const info = await lstat(path);
+        return { size: info.size, modifiedAt: info.mtime.toISOString() };
+      },
+    });
+    expect(done).toBe(true);
+    expect(outcome.hits).toEqual([]);
+    expect((await searchFileSystem({ query: `${NEEDLE}-salary` }, { roots: [project] })).hits).toEqual([]);
+  });
+
+  it("does not read a file through a folder that becomes a link once it was listed", async () => {
+    writeFileSync(join(project, "src", "ledger.txt"), "nothing here\n");
+    writeFileSync(join(outside, "ledger.txt"), `the ${NEEDLE} budget\n`);
+    const swapped = join(project, "src");
+    let done = false;
+    const outcome = await searchFileSystem({ query: "budget" }, {
+      roots: [project],
+      stat: async (path) => {
+        const info = await lstat(path);
+        if (path === join(swapped, "ledger.txt")) {
+          renameSync(swapped, join(home, "moved"));
+          symlinkSync(outside, swapped);
+          done = true;
+        }
+        return { size: info.size, modifiedAt: info.mtime.toISOString() };
+      },
+    });
+    expect(done).toBe(true);
+    expect(outcome.hits).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("does not wait on a pipe that took the place of a file", async () => {
+    const path = join(project, "notes.txt");
+    writeFileSync(path, "later\n");
+    const outcome = await searchFileSystem({ query: "budget" }, {
+      roots: [project],
+      stat: async (asked) => {
+        const info = await lstat(asked);
+        if (asked === path) {
+          rmSync(path);
+          execFileSync("mkfifo", [path]);
+        }
+        return { size: info.size, modifiedAt: info.mtime.toISOString() };
+      },
+    });
+    expect(outcome.hits).toEqual([]);
+  });
+
+  it("still finds what is in a folder that was named through a link", async () => {
+    symlinkSync(project, join(home, "shortcut"));
+    const { hits } = await searchFileSystem({ query: NEEDLE }, { roots: [join(home, "shortcut")] });
+    expect(hits.map((hit) => hit.path)).toEqual([join(home, "shortcut", "src", "bird.ts")]);
   });
 });
 

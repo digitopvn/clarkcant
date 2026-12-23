@@ -1,5 +1,5 @@
 import { constants, existsSync } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
+import { type FileHandle, lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { extname, join, sep } from "node:path";
 
 import { type AppIntentLocale, redactSecrets } from "@clarkcant/contracts";
@@ -133,6 +133,12 @@ export interface FileSearchOutcome {
   stoppedBecause?: "results" | "files" | "budget";
 }
 
+interface FoundEntry {
+  name: string;
+  directory: boolean;
+  opaque?: boolean;
+}
+
 export interface FileSearchOptions {
   /** Where to start. */
   roots: readonly string[];
@@ -142,7 +148,7 @@ export interface FileSearchOptions {
    * How the tree is read, so the walk can be exercised without touching a real disk. `opaque` marks what is neither a
    * folder nor an ordinary file: a link, a pipe, a device. It is found by its name and never opened.
    */
-  list?: (directory: string) => Promise<{ name: string; directory: boolean; opaque?: boolean }[]>;
+  list?: (directory: string) => Promise<FoundEntry[]>;
   readText?: (path: string) => Promise<string>;
   stat?: (path: string) => Promise<{ size: number; modifiedAt: string }>;
   now?: () => number;
@@ -178,15 +184,62 @@ function isTextual(name: string, sizeBytes: number): boolean {
   return !BINARY_EXTENSIONS.has(extname(name).toLowerCase());
 }
 
-/** Read a file as text without following a link somebody put in its place since it was listed. */
-async function readPlainFile(path: string): Promise<string> {
-  // The flag does not exist on Windows, where it is left out.
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+/**
+ * Open what is at a real path itself, and nothing that a link put in its place, or in place of a folder above it, leads
+ * to: whoever can write in a folder being searched can put one there meanwhile.
+ *
+ * Linux says where an open file is, so nothing can change between the question and the answer. Elsewhere the path is
+ * followed again once the file is open and has to lead to that same file, which leaves a far smaller window.
+ */
+async function openInPlace(path: string): Promise<FileHandle> {
+  // Neither flag exists on Windows, where they are left out. Without the second, opening a pipe waits for a writer.
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    if ((await placeOf(file, path)) !== path) throw new Error("the path leads somewhere else now");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+async function placeOf(file: FileHandle, path: string): Promise<string | undefined> {
+  if (process.platform === "linux") return readlink(`/proc/self/fd/${String(file.fd)}`);
+  const opened = await file.stat({ bigint: true });
+  const found = await lstat(path, { bigint: true });
+  return opened.ino === found.ino ? realpath(path) : undefined;
+}
+
+async function readPlainFile(path: string): Promise<string> {
+  const file = await openInPlace(path);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > MAX_CONTENT_BYTES) throw new Error("this is not a file to read as text");
     return await file.readFile("utf8");
   } finally {
     await file.close();
   }
+}
+
+async function readFolder(directory: string): Promise<FoundEntry[]> {
+  const found = async (path: string) => (await readdir(path, { withFileTypes: true })).map((entry) => ({
+    name: entry.name,
+    // A link is never followed: a linked folder turns a bounded walk into one that can loop for ever, and either
+    // kind can lead out of the folders this search was given.
+    directory: entry.isDirectory(),
+    opaque: !entry.isDirectory() && !entry.isFile(),
+  }));
+  if (process.platform === "linux") {
+    const folder = await openInPlace(directory);
+    try {
+      return await found(`/proc/self/fd/${String(folder.fd)}`);
+    } finally {
+      await folder.close();
+    }
+  }
+  const entries = await found(directory);
+  if ((await realpath(directory)) !== directory) throw new Error("the path leads somewhere else now");
+  return entries;
 }
 
 /**
@@ -228,18 +281,7 @@ export async function searchFileSystem(
   };
   if (query === "") return outcome;
 
-  const list =
-    options.list ??
-    (async (directory: string) => {
-      const entries = await readdir(directory, { withFileTypes: true });
-      return entries.map((entry) => ({
-        name: entry.name,
-        // A link is never followed: a linked folder turns a bounded walk into one that can loop for ever, and either
-        // kind can lead out of the folders this search was given.
-        directory: entry.isDirectory(),
-        opaque: !entry.isDirectory() && !entry.isFile(),
-      }));
-    });
+  const list = options.list ?? readFolder;
   const readText = options.readText ?? readPlainFile;
   const stat =
     options.stat ??
@@ -249,7 +291,9 @@ export async function searchFileSystem(
     });
 
   const needle = query.toLowerCase();
-  const queue: string[] = [...options.roots];
+  // A folder may be named through a link. What is found is named the same way; what is opened is the real place.
+  const queue: { path: string; real: string }[] = [];
+  for (const path of options.roots) queue.push({ path, real: options.list === undefined ? await realpath(path).catch(() => path) : path });
   const hidden = new Set(options.hidden ?? []);
 
   /**
@@ -274,13 +318,13 @@ export async function searchFileSystem(
       break;
     }
 
-    const directory = queue.shift();
-    if (directory === undefined) break;
+    const folder = queue.shift();
+    if (folder === undefined) break;
     outcome.scanned.directories += 1;
 
-    let entries: { name: string; directory: boolean; opaque?: boolean }[];
+    let entries: FoundEntry[];
     try {
-      entries = await list(directory);
+      entries = await list(folder.real);
     } catch {
       // An unreadable directory is ordinary on a real machine — permissions, a disconnected drive, a
       // file that vanished between listing and reading. It is not a reason to fail the search.
@@ -295,9 +339,10 @@ export async function searchFileSystem(
         break;
       }
 
-      const path = join(directory, entry.name);
+      const path = join(folder.path, entry.name);
+      const real = join(folder.real, entry.name);
       if (entry.directory) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".") && !hidden.has(path)) queue.push(path);
+        if (!SKIPPED_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".") && !hidden.has(real)) queue.push({ path, real });
         continue;
       }
       if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
@@ -305,7 +350,7 @@ export async function searchFileSystem(
       outcome.scanned.files += 1;
       let info: { size: number; modifiedAt: string };
       try {
-        info = await stat(path);
+        info = await stat(real);
       } catch {
         continue;
       }
@@ -323,7 +368,7 @@ export async function searchFileSystem(
 
       if (request.namesOnly === true || entry.opaque === true || isSecretFileName(entry.name) || !isTextual(entry.name, info.size)) continue;
       try {
-        const content = await readText(path);
+        const content = await readText(real);
         const index = content.toLowerCase().indexOf(needle);
         if (index === -1) continue;
         outcome.hits.push({
