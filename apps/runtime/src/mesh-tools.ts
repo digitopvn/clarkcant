@@ -63,6 +63,7 @@ export function createMeshTools(deps: MeshToolDeps): ToolDefinition[] {
         "or the ability it needs may be on another one. The node picks the machine and says why; a task this machine can do stays " +
         "here unless the person named another. Pass `machine` only as the person said it. Folders and repositories are absolute " +
         "paths on the machine that has them; ask the person when you do not know them. Files are sent only after the person agrees. " +
+        "Pictures for a README are put in a draft in a copy of its own there, not previewed and without Undo; say so. " +
         "Pass keepHere when they said their files must not leave this machine. If it is refused, tell them the reason as given; " +
         "do not try another machine they did not name.",
       promptSnippet: "run_on_machine — run a task on a paired machine the person names, or on the one that has the data",
@@ -166,6 +167,8 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   }
   const files = readFiles(services, conversationId, params);
   if (!files.ok) return refuse(files.why);
+  // Work for a README stops at a draft, and it is known by its goal.
+  if (files.inputs.length > 0 && /readme/iu.test(asked) && !/readme/iu.test(goal)) return refuse("The person asked about their README. Say README.md in the goal.");
 
   const request = meshTaskRequestSchema.safeParse({
     conversationId,

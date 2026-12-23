@@ -78,6 +78,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return `refused: this machine keeps no place for a task's own copy of a repository, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "I could not verify Git links in the new checkout. The README is unchanged. Use git worktree list to inspect it before restarting. A restart may remove a clean checkout.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
     case "inputs-not-placed":
@@ -145,6 +147,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã từ chối: máy này không có chỗ để giữ bản sao repository riêng cho việc, nên không thể làm việc trên một repository; ${never}`;
     case "draft-links-unverified":
       return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
+    case "readme-draft-not-made":
+      return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
     case "inputs-not-placed":

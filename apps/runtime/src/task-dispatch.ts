@@ -65,6 +65,7 @@ import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database 
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
+import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
@@ -1361,6 +1362,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           await refuse(job, editRefusal());
         } else if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
           await refuse(job, { code: "draft-links-unverified" });
+        } else if (!gallery && madeReadmeDraft(deps.conductor.db, task)) {
+          if ("message" in made) process.stderr.write(`dispatch: no checkout for the README draft of ${job.taskId} (${made.message})\n`);
+          await refuse(job, { code: "readme-draft-not-made" });
         } else {
           await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
         }

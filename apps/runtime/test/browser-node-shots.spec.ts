@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { digestSchema } from "@clarkcant/contracts";
+import { managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
 import { allRows, getPeer, getTask, listTaskArtifacts } from "@clarkcant/storage";
 
 import { maskProtectedPng } from "../../../packs/browser-playwright/src/inspect-captures.ts";
@@ -36,6 +38,21 @@ const digestOf = (bytes: Uint8Array) => digestSchema.parse("sha256:" + createHas
 const outbox = (node: LiveNode): string => allRows<{ document: string }>(node.services.runtime.db, "SELECT document FROM outbox").map((row) => row.document).join("\n");
 const holds = (node: LiveNode, digest: string): boolean => blobPathForDigest({ dataDir: node.services.runtime.dataDir, digest }) !== undefined;
 const read = (path: string): string => readFileSync(path, "utf8");
+/** The project on the machine with the README, kept in Git as a project is. */
+function project(gpu: MeshNode): void {
+  writeFileSync(join(gpu.root, "README.md"), README);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], {
+    cwd: gpu.root, windowsHide: true, stdio: "pipe",
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+  });
+  git("init", "--initial-branch=main");
+  git("add", ".");
+  git("commit", "-m", "initial");
+}
+const draftOn = (gpu: MeshNode, taskId: string): string => managedWorktreePath(join(gpu.services.runtime.dataDir, "worktrees"), taskId, gpu.root);
+/** Said once the run let go of the draft, which is after its answer left. */
+const kept = (gpu: MeshNode, onGpu: string, taskId: string) =>
+  waitUntil(() => said(gpu, onGpu).some((text) => text.includes(draftOn(gpu, taskId)) && text.includes("để lại bản sao")), "the place of the draft to be said");
 const pulled = (requests: readonly { path: string }[], digest: string): number => requests.filter(({ path }) => path === `/peers/artifacts/${encodeURIComponent(digest)}`).length;
 
 /** What the browser on `home` saw, masked there, and the pictures of it the person put in the conversation. */
@@ -96,7 +113,7 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
   it("are masked where they were taken, and only the ones the person kept travel", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: adds });
     await allow(gpu, onGpu, home);
-    writeFileSync(join(gpu.root, "README.md"), README);
+    project(gpu);
     const shots = await captured(home, onHome);
     // The hidden part is gone from the picture itself, and the rest of it is as it was.
     expect([shade(png(200, 0, 64), 20, 10), shade(shots.maskedBytes, 20, 10), shade(shots.maskedBytes, 20, 40)]).toEqual([200, 0, 200]);
@@ -111,9 +128,11 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
 
     expect((await answer(home, taskId, "granted")).status).toBe(200);
     await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "succeeded", "the README to be done there");
-    expect(read(join(gpu.root, "README.md")).match(/^## Demo$/gmu)).toHaveLength(1);
-    expect(readdirSync(join(gpu.root, "docs/demo")).sort()).toEqual(["dashboard.png", "overview.png"]);
-    expect(readFileSync(join(gpu.root, "docs/demo/dashboard.png")).equals(shots.maskedBytes)).toBe(true);
+    await kept(gpu, onGpu, taskId);
+    const draft = draftOn(gpu, taskId);
+    expect(read(join(draft, "README.md")).match(/^## Demo$/gmu)).toHaveLength(1);
+    expect(readdirSync(join(draft, "docs/demo")).sort()).toEqual(["dashboard.png", "overview.png"]);
+    expect(readFileSync(join(draft, "docs/demo/dashboard.png")).equals(shots.maskedBytes)).toBe(true);
     // The unmasked frame was never a file anywhere, and that machine can neither find nor ask for the picture left out.
     for (const digest of [shots.raw, shots.spare.digest]) {
       expect(outbox(home)).not.toContain(digest);
@@ -124,10 +143,63 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
     expect(holds(home, shots.raw)).toBe(false);
   });
 
-  it("are not applied again when the answer got lost: the earlier work is asked about first", async () => {
+  it("stop at a draft there: the README itself is untouched, and both machines say what the draft is", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { language: "en" }, other: adds });
+    await allow(gpu, onGpu, home);
+    project(gpu);
+    // What the person was writing there and has not committed is neither taken nor lost.
+    writeFileSync(join(gpu.root, "README.md"), `${README}\nStill writing this.\n`);
+    const shots = await captured(home, onHome);
+    const taskId = await handOver(home, gpu, onHome, shots);
+    expect((await answer(home, taskId, "granted")).status).toBe(200);
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "succeeded", "the draft to be done there");
+
+    expect(read(join(gpu.root, "README.md"))).toBe(`${README}\nStill writing this.\n`);
+    expect(existsSync(join(gpu.root, "docs"))).toBe(false);
+    const branch = managedBranchFor(taskId);
+    const here = said(home, onHome).at(-1)!;
+    expect(here).toContain(`This is a draft and is not applied: the original README.md is unchanged, and the edit is in a separate checkout on branch ${branch}. It was not previewed at 390 and 1280 px and has no one-time Undo.`);
+    await kept(gpu, onGpu, taskId);
+    expect(said(gpu, onGpu).join("\n")).toContain(`Đây là bản nháp, chưa áp dụng: README.md gốc vẫn giữ nguyên, phần sửa nằm trong một bản sao riêng ở nhánh ${branch}.`);
+  });
+
+  it("stop at a draft also when a worker does it on the machine the person is at", async () => {
+    const { home, onHome } = await twoMachines(nodes, { home: adds });
+    project(home);
+    const shots = await captured(home, onHome);
+    const asked = says(home, onHome, "Thêm hai ảnh này vào README");
+    const request = { goal: work(home).goal, folders: work(home).folders, files: chosen(shots) };
+    expect(await useTool(home, onHome, asked, "run_on_machine", { ...request, goal: "Add the pictures to the page." })).toContain("Nothing was started");
+    expect(tasksOn(home)).toEqual([]);
+    const told = await useTool(home, onHome, asked, "run_on_machine", request);
+    const taskId = /task_mesh_[0-9a-f]{40}/u.exec(told)?.[0] ?? "";
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "succeeded", "the draft to be done");
+    await kept(home, onHome, taskId);
+    expect(read(join(home.root, "README.md"))).toBe(README);
+    expect(existsSync(join(home.root, "docs"))).toBe(false);
+    expect(read(join(draftOn(home, taskId), "README.md")).match(/^## Demo$/gmu)).toHaveLength(1);
+    expect(said(home, onHome).join("\n")).toContain("Đây là bản nháp, chưa áp dụng");
+  });
+
+  it("change nothing in a folder Git does not keep, and say so", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: adds });
     await allow(gpu, onGpu, home);
     writeFileSync(join(gpu.root, "README.md"), README);
+    const shots = await captured(home, onHome);
+    const taskId = await handOver(home, gpu, onHome, shots);
+    expect((await answer(home, taskId, "granted")).status).toBe(200);
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "failed", "the work there to be refused");
+    expect(gpu.runs()).toBe(0);
+    expect(readdirSync(gpu.root)).toEqual(["README.md"]);
+    expect(read(join(gpu.root, "README.md"))).toBe(README);
+    expect(said(home, onHome).at(-1)).toContain("Git could not make one of that folder. Nothing in the project was changed.");
+    expect(said(gpu, onGpu).at(-1)).toContain("Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.");
+  });
+
+  it("are not applied again when the answer got lost: the earlier work is asked about first", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: adds });
+    await allow(gpu, onGpu, home);
+    project(gpu);
     const shots = await captured(home, onHome);
     const there = await networkBetween(home, gpu, (request) => (request.body.toString("utf8").includes('"kind":"delegate"') ? "drop" : undefined));
     const back = await networkBetween(gpu, home, () => undefined);
@@ -146,9 +218,10 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
       return false;
     }, "this machine to stop trying");
     await waitUntil(() => tasksOn(gpu)[0]?.state === "succeeded", "the README to be done there");
+    await kept(gpu, onGpu, taskId);
 
-    // The owner of that checkout goes on writing. Another run would put the script's own text over it.
-    const edited = `${read(join(gpu.root, "README.md"))}\nTides are in local time.\n`;
+    // The owner of that checkout goes on writing while nobody here knows how the draft ended.
+    const edited = `${README}\nTides are in local time.\n`;
     writeFileSync(join(gpu.root, "README.md"), edited);
     const again = await home.ask("POST", "/mesh/tasks", {
       conversationId: onHome, goal: work(gpu).goal, node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }],
@@ -182,7 +255,7 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
   ] as const)("stop at the next picture when sharing is ended %s half way, and the README stays as it was", async (where, refused, end) => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: adds });
     await allow(gpu, onGpu, home);
-    writeFileSync(join(gpu.root, "README.md"), README);
+    project(gpu);
     const shots = await captured(home, onHome);
     const asGpu = tokenFor(gpu, home);
     let ended = false;

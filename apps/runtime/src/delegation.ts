@@ -75,6 +75,7 @@ import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
 import { peerAnswerText } from "./peer-answers.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
+import { readmeDraftResources } from "./delegated-inputs.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
 
 /**
@@ -987,7 +988,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
     goal: (told === undefined ? brief.goal : `${brief.goal}\n\n${told}`).slice(0, 4000),
     principal,
     origin: { kind: "delegated", principalId: grant.ownerPrincipalId, peerNodeId: peer, delegationId: grant.grantId, allowedCategories },
-    resources: resources.resources,
+    resources: readmeDraftResources(brief.goal, routing?.inputs ?? [], resources.resources),
     // The time and tokens either owner gave one run; the worker is stopped when either runs out, as for any task here.
     ...(effective.budget?.maxWallClockMs === undefined && effective.budget?.maxTokens === undefined
       ? {}

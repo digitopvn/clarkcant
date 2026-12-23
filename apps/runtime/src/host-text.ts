@@ -113,6 +113,8 @@ export interface HostText {
     turnCame: (work: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
+    /** A README another machine, or a task of a worker here, put pictures in: what it is, and what it does not have. */
+    readmeDraftOnly: (branch: string) => string;
     worktreeKeptNoticeTitle: string;
     worktreeKeptNoticeBody: (taskId: string) => string;
     /** `work` is the task's own words, quoted. */
@@ -634,6 +636,9 @@ const VI: HostText = {
     turnCame: (work) => `Đã đến lượt việc ${work}; nó đang chạy.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `Đây là bản nháp, chưa áp dụng: README.md gốc vẫn giữ nguyên, phần sửa nằm trong một bản sao riêng ở nhánh ${branch}. ` +
+      "Bản này chưa được xem trước ở chiều rộng 390 và 1280 px và không có Hoàn tác một lần.",
     retainedCheckout: (taskId, path, branch) =>
       `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
@@ -1073,6 +1078,9 @@ const EN: HostText = {
     turnCame: (work) => `It is the turn of ${work}; it is running now.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `This is a draft and is not applied: the original README.md is unchanged, and the edit is in a separate checkout on branch ${branch}. ` +
+      "It was not previewed at 390 and 1280 px and has no one-time Undo.",
     retainedCheckout: (taskId, path, branch) =>
       `Clark kept the checkout for task ${taskId} at ${path} (branch ${branch}). Check its contents before using it.`,
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",
