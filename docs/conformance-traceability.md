@@ -53,6 +53,27 @@ speech, corrected targets, interruption and cancellation. See ADR-005 for the re
 mappings. Scripted provider, native device, real speech and independent-host results must
 remain distinct. No existing status or external gate changes with this decision.
 
+The canvas has evidence of its own, from Chromium against a node whose model, recogniser and
+widget package are fixtures (`apps/web/e2e/canvas.spec.ts`) and from the canvas's controller
+against that node's routes (`apps/runtime/test/canvas-controller.spec.ts`):
+
+- UX-06 — "thirty things later, the photo from before is found by asking, and the view is as it
+  was left" and "finds the photo from before among thirty things, goes back to where the person
+  was, and folds what is idle". Search compares words and kinds of thing; it asks no model. The
+  view, the selection and the open item come back when the page is loaded again. A message being
+  written is kept while the canvas opens and closes, and through a reload only in a browser that
+  signed in to the node.
+- UX-16 — "everything is done from the keyboard, without movement and without a microphone" and
+  "two edits that met are both kept in words, and the keyboard comes back when the question
+  closes". These check names, roles, focus and the announcement region. No screen reader was run.
+- One widget moving between chat and canvas — "a mini-app goes from chat to the canvas, on its
+  own, beside the chat and back without starting again", which compares the frame's own document
+  and the node's lease at every step. "twenty frames, six of which cannot run, come back with no
+  more than eight running" prints the time, the page's memory and the number running.
+- "on a phone" sends touch events to Chromium at a phone's size. No phone was used, and no real
+  speech: "opens however it is asked, and closing it cancels nothing and loses nothing" says its
+  sentence through the scripted recogniser.
+
 ## Acceptance tests
 
 | ID | Status | Scenario | Evidence |
