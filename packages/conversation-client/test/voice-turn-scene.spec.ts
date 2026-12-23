@@ -38,6 +38,7 @@ function page() {
       clock = at;
       scene.sent(1_600);
     },
+    at: (time: number) => void (clock = time),
     press: (ref: string, at: number) => press?.({ ref, label: ref, at }),
     /** The audio thread answers what it was asked first. */
     echo: () => scene.marked(markers.shift() ?? 0),
@@ -55,6 +56,23 @@ describe("the page's account of a spoken sentence", () => {
     scene.frame({ type: "turn-scene-ask", version: 1, turn: 3, sample: null });
     scene.frame({ type: "turn-scene-ask", version: 1, turn: 4, sample: 9_999 });
     expect(asked).toEqual([1_050, 1_100, null, null]);
+  });
+
+  it("hears nothing from before it began to listen, however early the first sound arrives", () => {
+    const { scene, audio, asked, at } = page();
+    // A tenth of a second of sound, in after 95 ms: the sound card was ahead, and nobody spoke before the start.
+    audio(95);
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 1, sample: 0 });
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 2, sample: 1_600 });
+    at(1_000);
+    scene.setMuted(true);
+    at(2_000);
+    scene.setMuted(false);
+    audio(2_060);
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 3, sample: 1_700 });
+    // Said before the mute, which forgot what was on the screen then. It is not moved to after it.
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 4, sample: 1_600 });
+    expect(asked).toEqual([0, 95, 2_000, 95]);
   });
 
   it("gives each press the audio from before it, though the page only got to it later", () => {

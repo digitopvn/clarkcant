@@ -58,6 +58,8 @@ export function createVoiceTurnScene(deps: {
   let asked: number[] = [];
   let begun = false;
   let forget: (() => void) | undefined;
+  /** When it last began to listen, once the screen had been looked at. */
+  let listening = 0;
 
   const answerPresses = (): void => {
     if (pending.length > 0) return;
@@ -65,13 +67,15 @@ export function createVoiceTurnScene(deps: {
     asked = [];
   };
   const start = (): void => {
-    forget ??= screen.remember(({ ref, label, at }) => {
+    if (forget !== undefined) return;
+    forget = screen.remember(({ ref, label, at }) => {
       if (pending.length >= TURN_SCENE_LIMITS.presses) return;
       markers += 1;
       const since = frames.findLast((frame) => frame.at < at)?.through ?? before;
       pending.push({ marker: markers, since, ref, label: label.slice(0, TURN_SCENE_LIMITS.labelChars) });
       mark(-markers);
     });
+    listening = now();
   };
   const drop = (): void => {
     forget?.();
@@ -80,10 +84,17 @@ export function createVoiceTurnScene(deps: {
     // Whoever waits is told that nothing more is coming.
     answerPresses();
   };
-  /** When a sample was heard. Before what is remembered, or ahead of what has left, there is no such moment. */
+  /**
+   * When a sample was heard. Before what is remembered, or ahead of what has left, there is no such moment.
+   *
+   * A piece can arrive a little sooner than it takes to say, which would date its first samples to before the microphone
+   * was open. Someone who speaks at once spoke to the screen that was there when it opened.
+   */
   const momentOf = (sample: number | null): number | null => {
     const frame = sample === null ? undefined : frames.find((entry) => entry.through >= sample);
-    return frame === undefined || sample === null || sample < before ? null : frame.at - (frame.through - sample) / SAMPLES_PER_MS;
+    if (frame === undefined || sample === null || sample < before) return null;
+    const heard = frame.at - (frame.through - sample) / SAMPLES_PER_MS;
+    return frame.at < listening ? heard : Math.max(heard, listening);
   };
 
   return {
