@@ -13,7 +13,7 @@ import {
   meshTaskRequestSchema,
 } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { getTask, latestMessages } from "@clarkcant/storage";
+import { getTask, latestMessages, messageById } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { heldRevision } from "./delegated-inputs.ts";
@@ -21,7 +21,7 @@ import { ownerHostText } from "./host-text.ts";
 import { aboutTask } from "./machine-names.ts";
 import { placementOf, placementsIn, reconcileTask } from "./mesh-reconcile.ts";
 import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, placeTask } from "./mesh-tasks.ts";
-import { machineNamed, namesMachine } from "./mesh-words.ts";
+import { asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "./mesh-words.ts";
 import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { stopTaskForPerson } from "./task-stop.ts";
 
@@ -139,13 +139,23 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   const goal = words(params.goal);
   if (goal === "") return refuse("Say what the task should do.");
 
+  // Which machine work goes to is the person's to say. A name only the model came up with is not theirs, and one they
+  // gave is not the model's to leave out: another machine would then be chosen, or this one.
   const machine = words(params.machine);
-  if (machine !== "") {
-    const found = machineNamed(machine, knownMachines(services));
-    const spoken = personTextOf(latestMessages(conductor.db, conversationId, NAMED_WITHIN_MESSAGES), conductor.nodeId);
-    // Which machine work goes to is the person's to say. A name only the model came up with is not theirs.
-    if (found.kind === "one" && !namesMachine(spoken, found.machine)) {
-      return refuse(`The person did not name ${found.machine.label}. Leave machine out, or ask them which one they want.`);
+  const machines = knownMachines(services);
+  const answered = messageById(conductor.db, conversationId, messageId);
+  const asked = answered === undefined ? "" : personTextOf([answered], conductor.nodeId);
+  const given = machinesGivenAsPlace(asked, machines);
+  const givenNames = given.map((one) => one.label).join(", ");
+  if (machine === "") {
+    if (given.length > 0) return refuse(`The person named a machine for this: ${givenNames}. Pass it as machine, or ask them which one they want. Tell them if it cannot take the work.`);
+  } else {
+    const found = machineNamed(machine, machines);
+    if (found.kind === "one") {
+      const { machine: one } = found;
+      if (given.length > 0 && !given.includes(one)) return refuse(`The person did not name ${one.label} for this but ${givenNames}. Pass that, or ask them which one they want.`);
+      const spoken = latestMessages(conductor.db, conversationId, NAMED_WITHIN_MESSAGES).map((message) => personTextOf([message], conductor.nodeId));
+      if (!spoken.some((text) => namesMachine(text, one, machines))) return refuse(`The person did not name ${one.label}. Ask them which machine they want, or leave machine out when they named none.`);
     }
   }
   const resources = readResources(params);
@@ -176,7 +186,18 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   if (getTask(conductor.db, taskId) !== undefined) return refuse(`This message already started that as ${taskId}. Use where_is_work for it.`);
 
   // The files are the model's choice until the person has seen them.
-  const outcome = await placeTask(services, now, { request: request.data, filesApproved: false, taskId }, deps.client);
+  const outcome = await placeTask(
+    services,
+    now,
+    {
+      request: request.data,
+      filesApproved: false,
+      taskId,
+      // A stop made while answering this message is the model's own, unless the message asks for one.
+      ...(answered === undefined || asksToStop(asked) ? {} : { stoppedBefore: answered.createdAt }),
+    },
+    deps.client,
+  );
   switch (outcome.kind) {
     case "started":
       return { text: `${outcome.text} ${HANDED_OVER} Its id, for where_is_work only: ${outcome.taskId}.` };
