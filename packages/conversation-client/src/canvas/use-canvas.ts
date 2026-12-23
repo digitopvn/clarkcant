@@ -11,6 +11,7 @@ import type { CanvasIntent } from "./canvas-intent.ts";
 import { canvasShortcut } from "./canvas-keys.ts";
 import { resultIn, type CanvasResult } from "./canvas-results.ts";
 import { isBeside, storageOr } from "./canvas-state.ts";
+import { readScreenShape } from "../workspace/projection/screen-shape.ts";
 
 /** How often another screen's edits are looked for while the canvas is on screen. The node does not push yet. */
 const LOOK_MS = { scene: 4_000, contents: 20_000 } as const;
@@ -18,8 +19,11 @@ const LOOK_MS = { scene: 4_000, contents: 20_000 } as const;
 const HEAD = 40;
 const ITEM_SIZE = { least: { width: 300, height: 180 }, most: { width: 720, height: 640 } } as const;
 
-/** From here the window has room for a readable column of chat and a canvas that is still worth arranging on. */
-const ROOMY = "(min-width: 1080px)";
+/**
+ * From here the window has room for a readable column of chat and a canvas that is still worth arranging on. A tablet on
+ * its side is let in a little under that: it has no other window to make wider.
+ */
+const ROOMY = "(min-width: 1080px), (min-width: 960px) and (pointer: coarse)";
 
 /** The conversation the canvas lies over, as it is now. */
 export interface CanvasChat {
@@ -87,6 +91,7 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
         clientId: id,
         tab,
         device: storageOr(() => window.localStorage),
+        sideBySide: readScreenShape() === "tablet",
         text: () => words.current,
         latestResult: () => {
           const { conversationId: here, messages } = chat.current;

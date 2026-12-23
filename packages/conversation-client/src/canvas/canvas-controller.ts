@@ -28,14 +28,14 @@ import {
   type WorkspaceApi,
 } from "../workspace/index.ts";
 import { COMPOSED } from "../saved-tools/newest-composed.ts";
-import { freePlace, tidyLayout } from "./auto-layout.ts";
+import { LAYOUT_GAP, freePlace, tidyLayout } from "./auto-layout.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import { isBeside, readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
 import { boundsOf, clampZoom, fitCamera, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
 import { groupBoxes } from "./group-boxes.ts";
-import { groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
+import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
 import { chooseLive } from "./live-budget.ts";
 import { readingRuns } from "./reading-runs.ts";
 import { inOrder, selectFromWords } from "./selection.ts";
@@ -82,6 +82,8 @@ export interface CanvasControllerDeps {
   latestResult: () => CanvasResult | undefined;
   /** The item whose widget the keyboard is in now. */
   held?: () => string | undefined;
+  /** Whether chat and canvas share this screen until the person says otherwise, where there is room for both. */
+  sideBySide?: boolean;
   now?: () => Date;
 }
 
@@ -125,7 +127,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     // What the node last said, so a canvas that is off is not offered for a moment on every load.
     offered: read(device, KEY.off) !== "true",
     open: false,
-    place: read(device, KEY.place) === "beside" ? "beside" : "instead",
+    place: (read(device, KEY.place) ?? (deps.sideBySide === true ? "beside" : "instead")) === "beside" ? "beside" : "instead",
     roomy: false,
     inChat: new Set(),
     space: read(tab, KEY.space) === "list" ? "list" : "map",
@@ -544,7 +546,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   /* ---------------------------------- items ---------------------------------- */
 
-  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}): SceneItemId | undefined {
+  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}, near: ScenePoint = camera()): SceneItemId | undefined {
     const current = scene();
     if (current === null) return undefined;
     if (current.items.length >= WORKSPACE_LIMITS.itemsPerScene) {
@@ -553,7 +555,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
     const itemId = newSceneItemId();
     const as = sizeAt(size);
-    const spot = placeAt(freePlace(as, camera(), current.items));
+    const spot = placeAt(freePlace(as, near, current.items));
     if (!edit({ type: "item.add", itemId, target, position: spot, size: as, ...extra }).ok) return undefined;
     canUndo({ kind: "edit", run: () => itemOf(nowId(itemId)) !== undefined && edit({ type: "item.remove", itemId: nowId(itemId) }).ok });
     visit(itemId);
@@ -599,8 +601,18 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (item !== undefined) askFocus(item.itemId);
   }
 
-  function addNote(): void {
-    const itemId = add({ kind: "note" }, NOTE_SIZE);
+  /** A note to write in now: in front of the person, or right beside the item it is about and named after it. */
+  function addNote(about?: string): void {
+    const item = itemOf(about);
+    const itemId =
+      item === undefined
+        ? add({ kind: "note" }, NOTE_SIZE)
+        : add(
+            { kind: "note" },
+            NOTE_SIZE,
+            { title: fill(t("canvas.note.about"), { title: firstWords(named(item)) }) },
+            { x: item.position.x + item.size.width + LAYOUT_GAP + NOTE_SIZE.width / 2, y: item.position.y + NOTE_SIZE.height / 2 },
+          );
     if (itemId === undefined) return;
     // A list has no place to write in, so there the note opens on its own.
     if (state.space === "list") focus(itemId);
