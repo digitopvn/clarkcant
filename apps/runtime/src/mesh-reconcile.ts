@@ -19,6 +19,7 @@ import {
   getTaskRoute,
   listActiveTasks,
   listHomeTaskRoutes,
+  listOpenHandOvers,
   listTaskArtifacts,
   markTaskSilence,
   peerDeliveryState,
@@ -241,6 +242,7 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
     recordTaskLastKnown(db, {
       taskId,
       known: { state: report.state, ...(report.ran === undefined ? {} : { ran: report.ran }), ...(report.effects === undefined ? {} : { effects: report.effects }) },
+      saidAt: report.answeredAt,
       at,
     });
   }
@@ -376,10 +378,7 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
       if (running) return;
       running = true;
       try {
-        for (const route of listHomeTaskRoutes(services.runtime.db)) {
-          if (route.nodeId === services.runtime.identity.nodeId) continue;
-          await look(route);
-        }
+        for (const route of listOpenHandOvers(services.runtime.db, services.runtime.identity.nodeId)) await look(route);
       } finally {
         running = false;
       }

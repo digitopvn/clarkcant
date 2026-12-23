@@ -54,6 +54,8 @@ export interface TaskLastKnown {
   state: TaskState;
   ran?: boolean;
   effects?: TaskEffectCounts;
+  /** When it said so, by its own clock. */
+  saidAt?: Instant;
 }
 
 interface TaskRouteCommon {
@@ -123,21 +125,30 @@ export function getTaskRoute(db: Database, taskId: string): TaskRoute | undefine
   return row === undefined ? undefined : fromRow(row);
 }
 
+/** How many requests a node said it sent out, whatever became of them. */
+const sentOut = (effects: TaskEffectCounts | undefined): number => (effects === undefined ? 0 : effects.submitted + effects.confirmed + effects.unknown);
+
 /**
- * Keep the last thing the other node said about a task, and when. Never moves back: a message that was queued before a
- * newer answer and arrives after it says nothing new. What it said before about effects outside it stands until it says
- * otherwise. Answers whether it was kept.
+ * Keep the last thing the other node said about a task, and when. `saidAt` is when it said so by its own clock, which is
+ * what tells a newer word from an older one: two machines' clocks rarely agree. `at` is that moment as near as this node
+ * knows it, and is what is shown.
+ *
+ * Never moves back: a message that was queued before a newer answer and arrives after it says nothing new, except that
+ * something was sent out, which is never missed. What it said before about effects outside it stands until it says
+ * otherwise. Answers whether any of it was kept.
  */
-export function recordTaskLastKnown(db: Database, input: { taskId: string; known: TaskLastKnown; at: Instant }): boolean {
-  const before = getTaskRoute(db, input.taskId)?.lastKnown;
-  const known: TaskLastKnown = { ...(before?.effects === undefined ? {} : { effects: before.effects }), ...input.known };
-  const result = db
-    .prepare(
-      `UPDATE task_routes SET last_known = ?, last_known_at = ?, updated_at = ?
-        WHERE task_id = ? AND (last_known_at IS NULL OR last_known_at <= ?)`,
-    )
-    .run(toJson(known), input.at, input.at, input.taskId, input.at);
-  return Number(result.changes) > 0;
+export function recordTaskLastKnown(db: Database, input: { taskId: string; known: TaskLastKnown; saidAt: Instant; at: Instant }): boolean {
+  const route = getTaskRoute(db, input.taskId);
+  if (route === undefined) return false;
+  const { lastKnown: before, lastKnownAt: beforeAt } = route;
+  let known: TaskLastKnown = { ...(before?.effects === undefined ? {} : { effects: before.effects }), ...input.known, saidAt: input.saidAt };
+  if (before?.saidAt !== undefined && Date.parse(input.saidAt) < Date.parse(before.saidAt)) {
+    if (input.known.effects === undefined || sentOut(input.known.effects) <= sentOut(before.effects)) return false;
+    known = { ...before, ran: true, effects: input.known.effects };
+  }
+  const at = beforeAt !== undefined && Date.parse(beforeAt) > Date.parse(input.at) ? beforeAt : input.at;
+  db.prepare("UPDATE task_routes SET last_known = ?, last_known_at = ?, updated_at = ? WHERE task_id = ?").run(toJson(known), at, at, input.taskId);
+  return true;
 }
 
 /**
@@ -161,6 +172,17 @@ export function listExecutorTasksAwaitingInputs(db: Database): string[] {
       WHERE r.role = 'executor' AND t.state = 'queued' AND json_extract(r.document, '$.routing.inputs') IS NOT NULL
       ORDER BY r.created_at, r.rowid`,
   ).map((row) => row.task_id);
+}
+
+/** Every task placed on a node other than `hereNodeId` that has not ended here, newest first, however long ago it was placed. */
+export function listOpenHandOvers(db: Database, hereNodeId: string): HomeTaskRoute[] {
+  return allRows<TaskRouteRow>(
+    db,
+    `SELECT r.* FROM task_routes r JOIN tasks t ON t.task_id = r.task_id
+      WHERE r.role = 'home' AND r.node_id <> ? AND t.state NOT IN ('succeeded','failed','cancelled')
+      ORDER BY r.created_at DESC, r.rowid DESC`,
+    hereNodeId,
+  ).map(fromRow).filter((route): route is HomeTaskRoute => route.role === "home");
 }
 
 /** Tasks this node placed on another one, newest first; `nodeId` narrows to one node. */

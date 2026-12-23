@@ -403,7 +403,7 @@ export function receiveResult(
   const said = files.text === "" ? words : `${words} ${files.text}`;
   const shown = files.blocks.length === 0 ? {} : { blocks: files.blocks };
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
-  recordTaskLastKnown(deps.db, { taskId: task.taskId, known: { state: result.outcome, ran: result.ran }, at: earlierOf(envelope.sentAt, deps.now()) });
+  recordTaskLastKnown(deps.db, { taskId: task.taskId, known: { state: result.outcome, ran: result.ran }, saidAt: envelope.sentAt, at: earlierOf(envelope.sentAt, deps.now()) });
 
   if (task.state === "uncertain" || task.state === "reconciling") {
     // How it ended was not known here, and this may be the answer: from the peer that ran it, about the task it was
@@ -745,6 +745,7 @@ export function receiveStatus(
     recordTaskLastKnown(deps.db, {
       taskId: task.taskId,
       known: { state: said.data, ...(effects.success ? { ran: true, effects: effects.data } : {}) },
+      saidAt: envelope.sentAt,
       at: earlierOf(envelope.sentAt, deps.now()),
     });
   }
