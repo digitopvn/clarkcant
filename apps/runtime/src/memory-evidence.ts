@@ -51,7 +51,7 @@ export function isOwnersOwnMessage(message: MessageRecord, nodeId: string, princ
 }
 
 /** The owner writing to Clark: here, or from their own linked account on a channel. Nobody else on that channel is. */
-function isOwnerSpeaking(message: MessageRecord, nodeId: string, principalId: string): boolean {
+export function isOwnerSpeaking(message: MessageRecord, nodeId: string, principalId: string): boolean {
   return isOwnersOwnMessage(message, nodeId, principalId) ||
     (message.role === "user" && message.authorNodeId === nodeId && message.delivery === "accepted" && !message.hostWritten &&
       message.origin === "channel" && message.authorPrincipalId === principalId);

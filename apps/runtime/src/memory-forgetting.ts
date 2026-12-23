@@ -7,6 +7,7 @@ import {
   latestUserMessages,
   listMemoryRevisions,
   markForgotten,
+  onlyInMemoryVersions,
   removeFromMemoryVersions,
 } from "@clarkcant/storage";
 
@@ -33,6 +34,9 @@ export function forgetNotes(db: Database, principalId: string, notes: readonly M
   // Everything a note ever said goes with it: an earlier wording is the same thing the owner wants gone.
   const before = notes.flatMap((note) => listMemoryRevisions<MemoryRecordInput>(db, principalId, note.memoryId).map(({ was }) => was));
   for (const note of notes) removeFromMemoryVersions(db, principalId, note.memoryId);
+  // The same words can stand in an earlier version under another id, from a file or a check that was taken back.
+  const words = new Set([...notes, ...before].map((note) => noteDigest(note.text)));
+  for (const copy of onlyInMemoryVersions(db, principalId)) if (words.has(noteDigest(copy.text))) removeFromMemoryVersions(db, principalId, copy.memoryId);
   forgetWords(db, principalId, [...notes, ...before], at);
   for (const note of notes) markForgotten(db, principalId, [], at, noteDigest(note.text));
 }

@@ -117,6 +117,32 @@ describe("the owner's own hand", () => {
   });
 });
 
+describe("asking not to remember what was just kept", () => {
+  /** Two messages through the ordinary turn; a note kept from the first is written in between, as Clark or a check does. */
+  async function sayThen(first: string, then: string, surface?: string) {
+    node.conversation("conv_turn", "Turn");
+    const said = await node.call("POST", "/conversations/conv_turn/messages", { text: first });
+    expect(said.status).toBeLessThan(300);
+    const source = allRows<{ message_id: string }>(node.db, "SELECT message_id FROM messages WHERE conversation_id = 'conv_turn' AND role = 'user'")[0]!.message_id;
+    rememberMemory({ db: node.db, now: node.now, newId: node.services.conductor.newId }, {
+      principalId: node.principalId, conversationId: "conv_turn", kind: "preference", scope: "node", text: "Always deploy on Tuesday", sourceMessageId: source,
+    });
+    await write("Standup is always at nine");
+    expect((await node.call("POST", "/conversations/conv_turn/messages", { text: then }, surface)).status).toBeLessThan(300);
+    return node.texts();
+  }
+
+  it.each(["Don't remember that", "Đừng nhớ điều đó nhé"])("takes it away again when the owner says “%s” next", async (words) => {
+    expect(await sayThen("We always deploy on Tuesday", words)).toEqual(["Standup is always at nine"]);
+  });
+
+  it.each([
+    ["something else", "Don't forget the standup", undefined], ["a program", "Don't remember that", "cli-api"],
+  ])("leaves it for %s", async (_who, words, surface) => {
+    expect(await sayThen("We always deploy on Tuesday", words, surface)).toEqual(["Always deploy on Tuesday", "Standup is always at nine"]);
+  });
+});
+
 describe("the versions of one note", () => {
   const revisions = async (memoryId: string) =>
     (await ok<{ revisions: MemoryRevision[] }>("GET", `/memory/notes/${memoryId}/revisions`)).revisions;
@@ -358,6 +384,18 @@ describe("a file of what is remembered", () => {
     expect(skipped).toEqual(expect.arrayContaining([{ reason: "forgotten", count: 1 }]));
     expect(node.texts().filter((text) => !text.startsWith("Habit"))).toEqual(["Standup is always at nine"]);
     expect(node.texts()).toHaveLength(brought + 1);
+  });
+
+  it("leaves no copy of a removed note in earlier versions, not even one that came under another id", async () => {
+    const learning = node.learning(undefined);
+    await load({ notes: [row("Reports are always one page")] });
+    await ok("POST", `/memory/versions/${String(learning.view().versions.at(-1)!.version)}/restore`);
+    expect(node.texts()).toEqual([]);
+    const again = await write("Reports are always one page");
+    await ok("DELETE", `/memory/${again.memoryId}`);
+    for (const table of ["memory_records", "memory_version_notes", "memory_revisions", "memory_left_out", "memory_forgotten"]) {
+      expect(JSON.stringify(allRows(node.db, `SELECT * FROM ${table}`)), table).not.toContain("one page");
+    }
   });
 
   it("is one step the owner can go back from", async () => {

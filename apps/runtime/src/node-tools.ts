@@ -1583,7 +1583,7 @@ export function createRunCommandTool(
 /** What the model is told when a note does not rest on the owner's words. */
 const NOT_THEIRS = {
   "not-owner": "only what the user says themselves is remembered, and this request did not come from them.",
-  "not-wanted": "the user asked for this not to be remembered. Anything kept before is deleted in Settings, under Memory.",
+  "not-wanted": "the user asked for this not to be remembered. What was just kept from those words is gone; anything older is deleted in Settings, under Memory.",
   "not-asked": "the user did not ask for this to be remembered.",
   "not-said": "the user did not say this. Write it in the words and language they used, or ask them to say it.",
 } as const;

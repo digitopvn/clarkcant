@@ -136,6 +136,16 @@ export function removeFromMemoryVersions(db: Database, principalId: string, memo
   deleteMemoryRevisions(db, principalId, memoryId);
 }
 
+/** Notes an earlier version holds that are not among the notes now. */
+export function onlyInMemoryVersions(db: Database, principalId: string): { memoryId: string; text: string }[] {
+  return allRows<{ memory_id: string; text: string }>(
+    db,
+    `SELECT DISTINCT memory_id, text FROM memory_version_notes WHERE principal_id = ?
+        AND memory_id NOT IN (SELECT memory_id FROM memory_records)`,
+    principalId,
+  ).map((row) => ({ memoryId: row.memory_id, text: row.text }));
+}
+
 /** Every distinct note any version still holds, for finding what else a forgotten project appears in. */
 export function versionedMemoryNotes(db: Database, principalId: string): MemoryRecordInput[] {
   return allRows<MemoryRow>(
