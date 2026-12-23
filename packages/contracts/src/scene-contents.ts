@@ -1,0 +1,78 @@
+import { z } from "zod";
+
+import { instantSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
+
+/**
+ * What each item on a scene is showing now, as the node that holds it describes it.
+ *
+ * A scene stores where things are and never what is in them, so a screen that draws thirty items without mounting all
+ * thirty needs a name, a line of content and a state for each. That is this, read from the node's own records when it is
+ * asked for. It is a description and nothing more: it grants nothing, starts nothing and is not kept by the scene.
+ */
+
+/** What an item looks like, coarsely enough for an icon and for "the photo from before". */
+export const SCENE_ITEM_LOOKS = [
+  "image",
+  "video",
+  "audio",
+  "document",
+  "chart",
+  "table",
+  "calendar",
+  "map",
+  "board",
+  "form",
+  "list",
+  "diagram",
+  "timeline",
+  "code",
+  "app",
+  "card",
+  "note",
+  "conversation",
+  "task",
+  "work",
+  "file",
+] as const;
+export const sceneItemLookSchema = z.enum(SCENE_ITEM_LOOKS);
+export type SceneItemLook = z.infer<typeof sceneItemLookSchema>;
+
+/**
+ * Whether an item can be shown here now.
+ *
+ * `missing`: the thing itself is gone. `disabled`: its package is not running on this node. `incompatible`: it is here,
+ * and in a form this node cannot draw. `elsewhere`: another computer holds it, and this one cannot say how it is.
+ */
+export const SCENE_ITEM_STATES = ["ready", "missing", "disabled", "incompatible", "elsewhere"] as const;
+export const sceneItemStateSchema = z.enum(SCENE_ITEM_STATES);
+export type SceneItemState = z.infer<typeof sceneItemStateSchema>;
+
+export const SCENE_CONTENTS_LIMITS = { nameMaxChars: 200, summaryMaxChars: 280 } as const;
+
+export const sceneItemContentsSchema = z.strictObject({
+  itemId: sceneItemIdSchema,
+  look: sceneItemLookSchema,
+  state: sceneItemStateSchema,
+  /** The thing's own name. `null` when it has none, so the screen says what kind of thing it is in the person's language. */
+  name: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
+  /** The first of what it says, as text. `null` when it says nothing. */
+  summary: z.string().min(1).max(SCENE_CONTENTS_LIMITS.summaryMaxChars).nullable(),
+  /** For a widget: which one, so a screen can say what is missing and choose a renderer. */
+  definitionId: z.string().min(1).max(160).nullable(),
+  /** For a widget: whether it has live content of its own that only one view at a time may own. */
+  live: z.boolean(),
+  conversationTitle: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
+  /** When what it shows last changed, as far as this node knows. */
+  changedAt: instantSchema,
+});
+export type SceneItemContents = z.infer<typeof sceneItemContentsSchema>;
+
+/** The answer of `GET /workspace/scenes/:sceneId/contents`. */
+export const sceneContentsResponseSchema = z.strictObject({
+  v: z.literal(1),
+  sceneId: sceneIdSchema,
+  /** The scene these describe. A screen that has moved on asks again. */
+  revision: sequenceSchema,
+  items: z.array(sceneItemContentsSchema),
+});
+export type SceneContentsResponse = z.infer<typeof sceneContentsResponseSchema>;

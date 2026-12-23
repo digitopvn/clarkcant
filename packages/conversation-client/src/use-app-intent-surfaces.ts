@@ -12,6 +12,7 @@ import {
   type WindowModeAnswer,
 } from "./desktop-compact.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -175,6 +176,8 @@ export interface AppIntentSurfacesDeps {
   setTheme?: (themeRef: string, themeName: string | undefined) => Promise<string>;
   setColorScheme?: (scheme: ColorScheme) => void;
   resetAppearance?: () => Promise<void>;
+  /** The canvas's own actions (`useCanvasSurface`), and how it is left. Absent where there is no canvas to open. */
+  canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
 }
 
 /**
@@ -209,6 +212,7 @@ export function useAppIntentSurfaces({
   setTheme,
   setColorScheme,
   resetAppearance,
+  canvas,
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
   const [uiCheckOpen, setUiCheckOpen] = useState(false);
@@ -388,6 +392,7 @@ export function useAppIntentSurfaces({
       },
       goHome: () => {
         cancelPendingSettings();
+        canvas?.close();
         restartSession();
       },
       openFilePicker: () => attachmentInput.current?.click(),
@@ -401,6 +406,7 @@ export function useAppIntentSurfaces({
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
+        canvas?.close();
       },
       // Awaited, so "switched" is reported only once the pool has switched; a refusal becomes the run's reason.
       cycleModel: async () => {
@@ -427,6 +433,18 @@ export function useAppIntentSurfaces({
       ...(setTheme === undefined ? {} : { setTheme }),
       ...(setColorScheme === undefined ? {} : { setColorScheme }),
       ...(resetAppearance === undefined ? {} : { resetAppearance }),
+      // The canvas lies under every panel, so whatever was asked of it is only seen once they are out of the way.
+      ...(canvas === undefined
+        ? {}
+        : {
+            canvas: async (intent: CanvasIntent) => {
+              cancelPendingSettings();
+              setUiCheckOpen(false);
+              setWidgetLibrary(CLOSED_LIBRARY);
+              setInboxOpen(false);
+              return canvas.run(intent);
+            },
+          }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
       openThemeGallery: async () => {
         await openSettings("experience");
@@ -478,6 +496,7 @@ export function useAppIntentSurfaces({
     setTheme,
     setColorScheme,
     resetAppearance,
+    canvas,
     t,
   ]);
 

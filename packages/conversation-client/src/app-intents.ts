@@ -38,6 +38,7 @@ import {
   isPersonOnlyAppIntent,
 } from "@clarkcant/contracts";
 
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
 
@@ -147,6 +148,12 @@ export interface AppIntentHost {
    * be refused with a sentence that names the limitation rather than reported as having done it.
    */
   openWidgetLibrary?(mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): HostEffect;
+  /**
+   * One of the canvas's own actions: open it, put a result on it, go to an item, overview, tidy, group, undo the layout,
+   * go back. One method for all of them, because the canvas answers a typed, spoken and clicked action in one place.
+   * Optional for the reason `openInbox` is: the canvas is the node's, so a host with no node has none.
+   */
+  canvas?(intent: CanvasIntent): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -207,6 +214,16 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "appearance.reset":
     case "appearance.open-theme-gallery":
       return catalog["shell.intent.notAppearance"];
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return catalog["shell.intent.notCanvas"];
     default:
       return catalog["shell.intent.notDesktop"];
   }
@@ -327,6 +344,16 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.resetAppearance?.();
     case "appearance.open-theme-gallery":
       return host.openThemeGallery?.();
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return host.canvas?.({ ...intent, kind: intent.kind });
     case "window.expand":
       return host.expandWindow?.();
     case "window.minimise":
@@ -401,6 +428,16 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.resetAppearance !== undefined;
     case "appearance.open-theme-gallery":
       return host.openThemeGallery !== undefined;
+    case "canvas.open":
+    case "canvas.add":
+    case "canvas.focus":
+    case "canvas.select":
+    case "canvas.overview":
+    case "canvas.arrange":
+    case "canvas.group":
+    case "canvas.undo-layout":
+    case "canvas.back":
+      return host.canvas !== undefined;
     default:
       return true;
   }

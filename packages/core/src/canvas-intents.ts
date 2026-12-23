@@ -1,0 +1,98 @@
+import { foldRecallText, type AppIntent, type AppIntentKind } from "@clarkcant/contracts";
+
+/**
+ * What a sentence or a `/canvas` command asks of the canvas.
+ *
+ * Two shapes. The fixed phrases are whole sentences, so "mở canvas" is a command and "canvas element trong HTML là gì"
+ * is a question for Clark. The other shape goes to one thing, named in the person's own words, and it is only a command
+ * when something on the canvas answers those words: "quay lại ảnh hồi nãy" with no photo on the canvas is said to Clark
+ * like any other sentence.
+ */
+
+type CanvasIntentKind = Extract<AppIntentKind, `canvas.${string}` | "nav.conversation">;
+
+const WHOLE: Readonly<Record<string, CanvasIntentKind>> = Object.fromEntries(
+  (
+    [
+      ["canvas.open", ["mo canvas", "mo canvas len", "hien canvas", "xem canvas", "vao canvas", "chuyen sang canvas", "open canvas", "open the canvas", "show canvas", "show the canvas", "go to the canvas", "switch to the canvas", "switch to canvas"]],
+      ["nav.conversation", ["dong canvas", "thoat canvas", "roi canvas", "tat canvas", "an canvas", "close canvas", "close the canvas", "leave the canvas", "exit the canvas", "hide the canvas"]],
+      ["canvas.add", ["dua len canvas", "dat len canvas", "dua cai nay len canvas", "dat cai nay len canvas", "cho cai nay len canvas", "them cai nay vao canvas", "dua ket qua nay len canvas", "dat ket qua nay len canvas", "dua widget nay len canvas", "put this on the canvas", "put it on the canvas", "put that on the canvas", "add this to the canvas", "add it to the canvas", "move this to the canvas", "put this widget on the canvas", "put this result on the canvas"]],
+      ["canvas.overview", ["xem toan canh", "xem toan canh canvas", "toan canh canvas", "xem toan bo canvas", "hien toan bo canvas", "xem tat ca tren canvas", "hien tat ca tren canvas", "canvas overview", "show the overview", "show the canvas overview", "show everything on the canvas", "show me everything on the canvas", "fit the canvas"]],
+      ["canvas.arrange", ["sap xep canvas", "sap xep lai canvas", "tu sap xep canvas", "don canvas", "don gon canvas", "arrange canvas", "arrange the canvas", "tidy the canvas", "tidy up the canvas", "clean up the canvas", "auto arrange the canvas"]],
+      ["canvas.group", ["gom nhom cac muc da chon", "gom nhom cac muc dang chon", "gom cac muc da chon thanh nhom", "nhom cac muc da chon", "nhom cac muc dang chon", "group the selection", "group the selected items", "group selected items"]],
+      ["canvas.undo-layout", ["hoan tac sap xep", "hoan tac sap xep canvas", "hoan tac bo cuc", "hoan tac bo cuc canvas", "undo layout", "undo the layout", "undo the canvas layout", "undo the arrangement"]],
+      ["canvas.back", ["quay lai muc truoc", "quay lai muc truoc tren canvas", "ve muc truoc", "go back on the canvas", "back to the previous item", "go back to the previous item", "previous item on the canvas"]],
+    ] as const satisfies readonly (readonly [CanvasIntentKind, readonly string[]])[]
+  ).flatMap(([kind, phrases]) => phrases.map((phrase) => [phrase, kind])),
+);
+
+const POLITE = /(?: (?:giup toi|cho toi|di|nhe|nha|please|for me))+$/;
+/** "… trên canvas": the canvas is named, so a name it does not hold is answered rather than passed on. */
+const ON_CANVAS = /^(?:quay lai|tro lai|mo lai|mo|xem lai|xem|tim|den|dua toi den|phong vao|phong to|go back to|go to|return to|back to|open|show me|show|find|focus on|focus|zoom in on|zoom to|take me to) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
+const RETURN = /^(?:quay lai|tro lai|mo lai|xem lai|cho toi xem lai|dua toi ve|go back to|return to|back to|take me back to|reopen|show me) (.+)$/;
+const FROM_BEFORE = /(?: |^)(?:hoi nay|luc nay|ban nay|khi nay|vua nay|vua roi|truoc do|from earlier|from before|from just now|earlier|i was looking at|we were looking at|i just had|we just had)$/;
+
+/** "Select … on the canvas". Only with the canvas named: "chọn số 2" is how a person answers a question from Clark. */
+const SELECT = /^(?:chon|select|pick) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
+
+/** The person's own spelling of a stretch of the folded sentence, so what is said back to them keeps its tone marks. */
+function asWritten(text: string, folded: string, part: string): string {
+  const [words, plain, wanted] = [text.trim().split(/\s+/), folded.split(" "), part.split(" ")];
+  const at = plain.findIndex((_, from) => wanted.every((word, offset) => plain[from + offset] === word));
+  if (words.length !== plain.length || at === -1) return part;
+  return words.slice(at, at + wanted.length).join(" ").replace(/^[\s"“'‘]+|[\s"”'’.,!?]+$/g, "") || part;
+}
+
+/** Whether something on the canvas answers these words. Only the node can say, so it hands this in. */
+export type CanvasRecall = (query: string) => boolean;
+
+export function matchCanvasIntent(text: string, recalls: CanvasRecall | undefined): AppIntent | undefined {
+  if (text.length > 200) return undefined;
+  const folded = foldRecallText(text);
+  const sentence = folded.replace(POLITE, "");
+  const whole = Object.hasOwn(WHOLE, sentence) ? WHOLE[sentence] : undefined;
+  if (whole !== undefined) return { kind: whole };
+  const named = ON_CANVAS.exec(sentence)?.[1];
+  if (named !== undefined) return { kind: "canvas.focus", canvasQuery: asWritten(text, folded, named) };
+  if (SELECT.test(sentence)) return selectIntent(text);
+  // The conversation is the app's own, whatever is on the canvas: "quay lại cuộc trò chuyện" goes to it.
+  const returned = RETURN.exec(sentence)?.[1];
+  if (returned === undefined || !FROM_BEFORE.test(returned) || /^(?:cuoc tro chuyen|the conversation|conversation)\b/.test(returned)) return undefined;
+  return recalls?.(returned) === true ? { kind: "canvas.focus", canvasQuery: asWritten(text, folded, returned) } : undefined;
+}
+
+/** What follows "select", with "2-5" written out: the dash that makes it a range is not a word. */
+function selectIntent(text: string): AppIntent {
+  const written = text.trim().replace(/(\d)\s*[-–—]\s*(?=\d)/g, "$1 đến ");
+  const words = written.replace(/^\S+\s+/, "").replace(/\s+(?:trên|trong|tren|on|in)(?:\s+the)?\s+canvas\b.*$/iu, "");
+  return { kind: "canvas.select", canvasQuery: words.slice(0, 200) };
+}
+
+const ARGUMENTS: Readonly<Record<string, AppIntentKind>> = {
+  "": "canvas.open",
+  open: "canvas.open",
+  mo: "canvas.open",
+  close: "nav.conversation",
+  dong: "nav.conversation",
+  add: "canvas.add",
+  them: "canvas.add",
+  overview: "canvas.overview",
+  "toan canh": "canvas.overview",
+  arrange: "canvas.arrange",
+  "sap xep": "canvas.arrange",
+  group: "canvas.group",
+  nhom: "canvas.group",
+  "gom nhom": "canvas.group",
+  undo: "canvas.undo-layout",
+  "hoan tac": "canvas.undo-layout",
+  back: "canvas.back",
+  "quay lai": "canvas.back",
+};
+
+/** `/canvas`, `/canvas arrange`, `/canvas ảnh hồi nãy`: one of the canvas's own actions, or words about something on it. */
+export function canvasCommandIntent(argument: string): AppIntent {
+  const folded = foldRecallText(argument);
+  if (/^(?:chon|select|pick) \S/.test(folded)) return selectIntent(argument);
+  const kind = Object.hasOwn(ARGUMENTS, folded) ? ARGUMENTS[folded] : undefined;
+  return kind === undefined ? { kind: "canvas.focus", canvasQuery: argument.trim().slice(0, 200) } : { kind };
+}

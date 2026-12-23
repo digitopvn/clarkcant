@@ -108,4 +108,6 @@ export * from "./client-environment.ts";
 
 export * from "./workspace.ts";
 export * from "./workspace-scene.ts";
+export * from "./scene-contents.ts";
+export * from "./scene-recall.ts";
 export * from "./resource-references.ts";

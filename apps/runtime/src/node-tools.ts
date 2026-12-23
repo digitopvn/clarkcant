@@ -88,6 +88,7 @@ import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents/tool.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
+import { resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
@@ -408,6 +409,15 @@ const CONTROL_APP_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "canvas.open",
+  "canvas.add",
+  "canvas.focus",
+  "canvas.select",
+  "canvas.overview",
+  "canvas.arrange",
+  "canvas.group",
+  "canvas.undo-layout",
+  "canvas.back",
 ] as const;
 
 /**
@@ -469,6 +479,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "model.select": "model.select cần modelAlias của một profile đã cấu hình.",
   "orb.select": `orb.select cần orbProfile là một trong: ${ORB_PROFILE_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
+  "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
   "appearance.set-color-scheme": `appearance.set-color-scheme cần colorScheme là một trong: ${COLOR_SCHEMES.join(", ")}.`,
 };
 
@@ -516,7 +527,10 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "work), return to the current conversation, go to the home screen, start or end voice mode, switch the configured model (cycle to the next one, or select a specific alias), " +
       "or change the Orb's style to one of its named profiles (saved the same way the Settings buttons save it), " +
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
-      "Default, or open the list of themes (each saved the same way the Settings controls save it). " +
+      "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
+      "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
+      "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
+      "had open before. " +
       "This is not a scripting surface — it accepts only these fixed kinds, never a URL, selector or " +
       "arbitrary command. Only call it when the user's own request implies the app itself should change, " +
       "not merely to narrate what you are about to say. The result is the screen's own report: done, " +
@@ -563,10 +577,17 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...COLOR_SCHEMES],
           description: "Required only for kind \"appearance.set-color-scheme\": light, dark, or system to follow the OS.",
         },
+        canvasQuery: {
+          type: "string",
+          description:
+            "For kind \"canvas.focus\", what to go to in the person's own words, such as \"ảnh hồi nãy\" or " +
+            "\"budget table\"; refused when nothing on the canvas matches. Required for \"canvas.select\": what to select, " +
+            "such as \"tất cả ảnh\" or the numbers shown beside the items, \"2 đến 5 trừ 3\".",
+        },
       },
     },
     promptSnippet:
-      "control_app — open Settings or the inbox, navigate, switch voice/model state, or change the Orb's style or the appearance for the user",
+      "control_app — open Settings or the inbox, navigate, show the canvas, switch voice/model state, or change the Orb's style or the appearance for the user",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       const outcome = await controlApp(deps, params);
       return { text: outcome.say };
@@ -634,6 +655,9 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...(kind === "appearance.set-theme" && typeof params.theme === "string" && params.theme.trim() !== ""
       ? { themeRef: BUILTIN_CLARK_THEME_REF }
       : {}),
+    ...((kind === "canvas.focus" || kind === "canvas.select") && typeof params.canvasQuery === "string" && params.canvasQuery.trim() !== ""
+      ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
+      : {}),
   });
   if (!parsed.success) {
     return {
@@ -656,6 +680,11 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     if (!checked.ok) return { status: "refused", reason: "unsupported", say: checked.say };
     intent = checked.intent;
     readBack = checked.readBack;
+  }
+  if (intent.kind === "canvas.focus") {
+    const found = resolveCanvasFocus({ db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, now: deps.now }, intent, locale);
+    if (!found.ok) return { status: "refused", reason: "unsupported", say: found.say };
+    ({ intent, readBack } = found);
   }
   const onEvent = deps.onEvent();
   if (onEvent === undefined) {

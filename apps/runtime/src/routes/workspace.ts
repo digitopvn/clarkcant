@@ -27,6 +27,8 @@ import {
   type SceneRefusal,
 } from "@clarkcant/storage";
 
+import { sceneContentsOf } from "../application/scene-contents.ts";
+import { widgetPackageState } from "../application/widget-package-state.ts";
 import { checkSceneTarget } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
 import { newId, type NodeServices } from "../services.ts";
@@ -38,6 +40,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  *   GET    /workspace                                              the workspace and its default scene
  *   GET    /workspace/scenes/:sceneId                              a fresh snapshot
  *   GET    /workspace/scenes/:sceneId/changes?after=<revision>     what is different since then
+ *   GET    /workspace/scenes/:sceneId/contents                     a name, a line and a state for each item
  *   POST   /workspace/scenes/:sceneId/commands                     apply edits
  *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve
  *   GET    /workspace/scenes/:sceneId/views/:clientId              where one screen was looking
@@ -134,6 +137,17 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
       retainedFrom: changes.retainedFrom,
       snapshot: `/workspace/scenes/${scope.sceneId}`,
     });
+  }
+
+  if (action === "contents" && segments.length === 4) {
+    if (method !== "GET") return notAllowed("what the items show is read with GET");
+    const scene = readSceneSnapshot(db, scope);
+    if (scene === undefined) return noScene();
+    const { runtime } = deps.services;
+    return json(200, sceneContentsOf(
+      { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at: instant(deps), packageState: (id) => widgetPackageState(runtime, id) },
+      scene,
+    ));
   }
 
   if (action === "commands" && segments.length === 4) {

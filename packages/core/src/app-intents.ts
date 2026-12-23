@@ -50,6 +50,8 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
+import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
  *
@@ -162,7 +164,7 @@ const PHRASES: readonly {
 
   // Back to the conversation already open, without leaving it - distinct from nav.home below.
   { phrase: "ve cuoc tro chuyen", kind: "nav.conversation" },
-  { phrase: "quay lai cuoc tro chuyen", kind: "nav.conversation" },
+  { phrase: "quay lai cuoc tro chuyen", kind: "nav.conversation", opener: "quay lai cuoc" },
   { phrase: "dong lai xem tro chuyen", kind: "nav.conversation" },
   { phrase: "back to the conversation", kind: "nav.conversation" },
   { phrase: "back to conversation", kind: "nav.conversation" },
@@ -612,6 +614,8 @@ export function slashCommandAppIntent(typed: TypedSlashCommand, locale: AppInten
             : `Settings không có tab “${named}”. Các tab: ${settingsTabLabelList("vi")}. Gõ /settings để mở Settings.`,
       };
     }
+    case "canvas":
+      return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
     default:
       return undefined;
   }
@@ -834,11 +838,15 @@ export function matchAppIntent(
     widgetTargets?: readonly WidgetTarget[];
     /** The themes a sentence may name; see `ThemeTarget`. A getter, read only for a sentence about the look. */
     themeTargets?: () => readonly ThemeTarget[];
+    /** Whether something on the canvas answers a description; asked only for a sentence that goes back to something. */
+    canvasRecall?: CanvasRecall;
     locale?: AppIntentLocale;
   },
 ): AppIntentMatch | undefined {
   const appearance = matchAppearance(text, options?.themeTargets ?? (() => []));
   if (appearance !== undefined) return { kind: "intent", intent: appearance };
+  const canvas = matchCanvasIntent(text, options?.canvasRecall);
+  if (canvas !== undefined) return { kind: "intent", intent: canvas };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";
@@ -915,6 +923,7 @@ export function resolveAppIntent(input: {
   mintConfirmationToken: () => ConfirmationToken;
   widgetTargets?: readonly WidgetTarget[];
   themeTargets?: () => readonly ThemeTarget[];
+  canvasRecall?: CanvasRecall;
   locale?: AppIntentLocale;
 }): AppIntentResolution {
   const locale = input.locale ?? "vi";
@@ -924,6 +933,7 @@ export function resolveAppIntent(input: {
   const match = matchAppIntent(input.text ?? "", {
     ...(input.widgetTargets === undefined ? {} : { widgetTargets: input.widgetTargets }),
     ...(input.themeTargets === undefined ? {} : { themeTargets: input.themeTargets }),
+    ...(input.canvasRecall === undefined ? {} : { canvasRecall: input.canvasRecall }),
     locale,
   });
   if (match === undefined) return { kind: "none" };
@@ -968,6 +978,7 @@ export function recordAppIntentEvent(
     ...(input.intent.inboxTarget === undefined ? {} : { inboxTarget: input.intent.inboxTarget }),
     ...(input.intent.themeRef === undefined ? {} : { themeRef: input.intent.themeRef }),
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
+    ...(input.intent.canvasItemId === undefined ? {} : { canvasItemId: input.intent.canvasItemId }),
     source: input.source,
     confirmed: input.confirmed,
   };

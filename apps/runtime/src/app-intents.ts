@@ -77,6 +77,7 @@ import {
 import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
+import { canvasRecall, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal } from "./application/conversation-delete.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
@@ -274,6 +275,8 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.inboxTarget === undefined ? {} : { inboxTarget: request.inboxTarget }),
     ...(request.themeRef === undefined ? {} : { themeRef: request.themeRef }),
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
+    ...(request.canvasQuery === undefined ? {} : { canvasQuery: request.canvasQuery }),
+    ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -318,6 +321,7 @@ export function decideAppIntent(
   if (slashIntent?.kind === "refused") return { kind: "refused", say: slashIntent.say };
   const named = slashIntent?.intent ?? input.intent;
   const text = slash === undefined ? input.request.text : undefined;
+  const canvas = { db: deps.db, nodeId: deps.nodeId, principalId: input.principalId, now: deps.now };
   const resolution = resolveAppIntent({
     ...(text === undefined ? {} : { text }),
     ...(named === undefined ? {} : { intent: named }),
@@ -327,6 +331,7 @@ export function decideAppIntent(
       const read = themes();
       return read === undefined ? [] : themeTargets(read);
     },
+    canvasRecall: canvasRecall(canvas),
     locale,
   });
 
@@ -334,8 +339,13 @@ export function decideAppIntent(
     return resolution.kind === "refused" ? resolution : { kind: "none" };
   }
 
-  const themed = checkedTheme(resolution, themes, locale);
+  let themed = checkedTheme(resolution, themes, locale);
   if (themed.kind === "refused") return themed;
+  if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {
+    const found = resolveCanvasFocus(canvas, themed.intent, locale);
+    if (!found.ok) return { kind: "refused", say: found.say };
+    themed = { ...themed, intent: found.intent, readBack: found.readBack };
+  }
   const effectAnswer = answerAboutEffect(deps, input, themed, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);

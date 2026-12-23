@@ -114,6 +114,51 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "attach a file",
   },
   {
+    kind: "canvas.open",
+    vietnamese: ["mở canvas", "Mở canvas lên nhé."],
+    english: "open the canvas",
+  },
+  {
+    kind: "canvas.add",
+    vietnamese: ["đưa lên canvas", "đặt cái này lên canvas"],
+    english: "put this on the canvas",
+  },
+  {
+    kind: "canvas.focus",
+    vietnamese: ["mở bảng ngân sách trên canvas"],
+    english: "go to the budget table on the canvas",
+  },
+  {
+    kind: "canvas.select",
+    vietnamese: ["chọn tất cả ảnh trên canvas"],
+    english: "select items 2 to 5 on the canvas",
+  },
+  {
+    kind: "canvas.overview",
+    vietnamese: ["xem toàn cảnh canvas"],
+    english: "show everything on the canvas",
+  },
+  {
+    kind: "canvas.arrange",
+    vietnamese: ["sắp xếp lại canvas", "dọn gọn canvas giúp tôi"],
+    english: "tidy up the canvas",
+  },
+  {
+    kind: "canvas.group",
+    vietnamese: ["gom nhóm các mục đang chọn"],
+    english: "group the selected items",
+  },
+  {
+    kind: "canvas.undo-layout",
+    vietnamese: ["hoàn tác sắp xếp"],
+    english: "undo the layout",
+  },
+  {
+    kind: "canvas.back",
+    vietnamese: ["quay lại mục trước trên canvas"],
+    english: "go back to the previous item",
+  },
+  {
     kind: "app.quit",
     vietnamese: ["thoát ứng dụng", "thoát app", "đóng ứng dụng"],
     english: "quit the app",

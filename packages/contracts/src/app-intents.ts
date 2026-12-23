@@ -28,6 +28,7 @@ import { z } from "zod";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
 import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
+import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
 
@@ -73,6 +74,15 @@ export const APP_INTENT_KINDS = [
   "appearance.set-color-scheme",
   "appearance.reset",
   "appearance.open-theme-gallery",
+  "canvas.open",
+  "canvas.add",
+  "canvas.focus",
+  "canvas.select",
+  "canvas.overview",
+  "canvas.arrange",
+  "canvas.group",
+  "canvas.undo-layout",
+  "canvas.back",
 ] as const;
 
 export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
@@ -133,6 +143,9 @@ export const widgetFamilySchema = z
   .max(40)
   .regex(/^[a-z][a-z0-9-]*$/, { error: "must be a catalog family name" });
 export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
+
+/** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
+export const canvasQuerySchema = z.string().trim().min(1).max(200);
 
 /** A theme's display name as a read-back carries it: the same bound a theme document's `displayName` has. */
 export const appIntentThemeNameSchema = z.string().trim().min(1).max(80);
@@ -197,7 +210,26 @@ export const appIntentSchema = z
     themeName: appIntentThemeNameSchema.optional(),
     /** Carried only by `appearance.set-color-scheme`: System, Light or Dark. */
     colorScheme: colorSchemeSchema.optional(),
+    /**
+     * The words the person used for what is on the canvas.
+     *
+     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that something on the canvas answers them. When only
+     * one thing can be meant it says which in `canvasItemId`, with its name for the read-back; otherwise the screen
+     * picks, because it alone knows what the person had open before. Without either, the item already selected is meant.
+     *
+     * With `canvas.select`, and required there, any number of items: "tất cả ảnh", or the numbers the screen shows beside
+     * them, "2 đến 5 trừ 3". The screen reads them, because the numbers are its own.
+     */
+    canvasQuery: canvasQuerySchema.optional(),
+    canvasItemId: sceneItemIdSchema.optional(),
+    canvasTitle: z.string().trim().min(1).max(200).optional(),
   })
+  .refine(
+    (intent) =>
+      intent.kind === "canvas.focus" ||
+      (intent.canvasItemId === undefined && intent.canvasTitle === undefined && (intent.canvasQuery !== undefined) === (intent.kind === "canvas.select")),
+    { message: "canvas.focus may name something on the canvas, canvas.select has to, and nothing else can", path: ["canvasQuery"] },
+  )
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
     path: ["conversationId"],
@@ -513,6 +545,24 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
     case "appearance.open-theme-gallery":
       return "Tôi mở danh sách chủ đề giao diện nhé.";
+    case "canvas.open":
+      return "Tôi mở canvas nhé.";
+    case "canvas.add":
+      return "Tôi đưa kết quả này lên canvas nhé.";
+    case "canvas.focus":
+      return intent.canvasTitle === undefined ? "Tôi đưa bạn tới mục đó trên canvas nhé." : `Tôi đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
+    case "canvas.select":
+      return `Tôi chọn ${intent.canvasQuery ?? "các mục đó"} trên canvas nhé.`;
+    case "canvas.overview":
+      return "Tôi thu canvas lại để bạn thấy toàn bộ nhé.";
+    case "canvas.arrange":
+      return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
+    case "canvas.group":
+      return "Tôi gom các mục đang chọn thành một nhóm nhé.";
+    case "canvas.undo-layout":
+      return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
+    case "canvas.back":
+      return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -588,6 +638,24 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Resetting the appearance: Clark Default, with light or dark following the system.";
     case "appearance.open-theme-gallery":
       return "Opening the list of themes.";
+    case "canvas.open":
+      return "Opening the canvas.";
+    case "canvas.add":
+      return "Putting this result on the canvas.";
+    case "canvas.focus":
+      return intent.canvasTitle === undefined ? "Going to that item on the canvas." : `Going to “${intent.canvasTitle}” on the canvas.`;
+    case "canvas.select":
+      return `Selecting ${intent.canvasQuery ?? "those items"} on the canvas.`;
+    case "canvas.overview":
+      return "Zooming the canvas out so you can see everything.";
+    case "canvas.arrange":
+      return "Tidying the canvas. Pinned items stay where they are, and you can undo this.";
+    case "canvas.group":
+      return "Putting the selected items in one group.";
+    case "canvas.undo-layout":
+      return "Undoing the last canvas layout.";
+    case "canvas.back":
+      return "Going back to the item you had open before on the canvas.";
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
@@ -688,6 +756,9 @@ export const appIntentRequestSchema = z
     themeRef: themeRefSchema.optional(),
     /** Carried so a click can name the scheme an `appearance.set-color-scheme` switches to. */
     colorScheme: colorSchemeSchema.optional(),
+    /** Carried so a click can name what a `canvas.focus` goes to, by its id or in words. */
+    canvasQuery: canvasQuerySchema.optional(),
+    canvasItemId: sceneItemIdSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
@@ -737,6 +808,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   themeRef: themeRefSchema.optional(),
   /** Recorded so the audit can answer which scheme an `appearance.set-color-scheme` chose. */
   colorScheme: colorSchemeSchema.optional(),
+  /** Recorded so the audit can answer which item a `canvas.focus` went to. The words used for it are not kept. */
+  canvasItemId: sceneItemIdSchema.optional(),
   source: appIntentSourceSchema,
   confirmed: z.boolean(),
 });

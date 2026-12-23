@@ -20,6 +20,9 @@ import { instantSchema } from "./primitives.ts";
  * `/model` brings up the model picker: every provider and model this node can run, which one is in use, which providers
  * are signed in, and a choice that changes nothing until the person confirms it (`/model <words>`: the picker, searching
  * for those words).
+ * `/canvas` opens the canvas over the conversation, and what follows it is either one of the canvas's own actions
+ * (`/canvas overview`, `/canvas arrange`, `/canvas undo`…) or words about something on it, which it goes to
+ * (`/canvas ảnh hồi nãy`): the same app intents a sentence, a click and Clark reach.
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
@@ -36,6 +39,7 @@ export const SLASH_COMMANDS = [
   "develop",
   "settings",
   "model",
+  "canvas",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

@@ -40,3 +40,4 @@ export * from "./image-edits.ts";
 export * from "./web-sessions.ts";
 export * from "./workspace.ts";
 export * from "./resource-references.ts";
+export * from "./scene-contents.ts";
