@@ -5,7 +5,7 @@ import { type CompositionColumn, type DerivedRow, type DerivedTable, type ValueO
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
-import { type PartHost, findRow, focusUndo, followedTable, typedText, typedValue, usePartHost, wantedText } from "./part-host.tsx";
+import { type PartHost, findRow, focusUndo, followedTable, placeColumns, typedText, typedValue, usePartHost, wantedText } from "./part-host.tsx";
 
 export const ORIGIN_KEYS: Readonly<Record<ValueOrigin, MessageKey>> = {
   user: "composition.origin.user",
@@ -53,7 +53,7 @@ interface FieldProps {
  */
 export function RowValueField({ host, table, row, column, id, onDone, autoFocus, label }: FieldProps): ReactElement {
   const t = useT();
-  const stored = typedText(row.cells[column.key]);
+  const stored = typedText(row.cells[column.key], host.locale);
   const [text, setText] = useState(stored);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const problemId = useId();
@@ -66,7 +66,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
   const settled = useRef(false);
   const options = optionsFor(host, table, column);
   const write = (value: string): boolean => {
-    const typed = typedValue(column, value);
+    const typed = typedValue(column, value, host.locale, placeColumns(table).includes(column.key));
     const read = typed === undefined ? undefined : columnValue(column, typed);
     if (read?.ok !== true) {
       setProblem(wantedText(t, column, (number) => formatAmount(number, column.unit, host.locale)));

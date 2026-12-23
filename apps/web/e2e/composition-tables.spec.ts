@@ -493,6 +493,11 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
   await cost.locator("input").fill("nhiều lắm");
   await cost.locator("input").press("Enter");
   await expect(cost.locator("[role='alert']")).toHaveText("Cần một con số.");
+  // Typed the way the table shows it: a full stop marks thousands here.
+  await cost.locator("input").fill("1.160");
+  await cost.locator("input").press("Enter");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.450");
+  await cost.locator(".cc-cell-value").press("Enter");
   await cost.locator("input").fill("360");
   await cost.locator("input").press("Enter");
   await expect(total(live, "Tổng chi phí")).toContainText("650");
@@ -508,6 +513,7 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
 
   // Where the values came from, and which of them Clark chose.
   await live.locator("[data-composition-rules] > summary").click();
+  await expect(live.locator("[data-build='field']")).toHaveValue("cost");
   await expect(live.locator("[data-rank='sites']")).toHaveValue("said");
   await expect(live.locator("[data-source-table='sites']")).toHaveAttribute("data-origin", "user");
   await expect(live.locator("[data-source-assumed]")).toContainText("Lượt khách");

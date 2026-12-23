@@ -75,8 +75,9 @@ export const COMPOSITION_CSS = `
 }
 .cc-cell-value:hover { border-color: var(--cc-accent); }
 .cc-cell-value:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
+.cc-cell:has(> .cc-row-remove) { display: flex; }
 .cc-row-remove {
-  cursor: pointer; font: inherit; color: var(--cc-text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--cc-radius-badge);
+  margin-inline-start: auto; cursor: pointer; font: inherit; color: var(--cc-text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--cc-radius-badge);
   min-width: 28px; min-height: 28px; padding: 0;
 }
 .cc-row-remove:hover { color: var(--cc-text); border-color: var(--cc-border); }

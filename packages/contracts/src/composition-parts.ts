@@ -181,6 +181,24 @@ export function formatAmount(value: number, unit: string | undefined, locale: Pa
   return unit === undefined ? text : `${text} ${unit}`;
 }
 
+const GROUPED = { en: /^[-+]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/u, vi: /^[-+]?[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/u } as const;
+
+/**
+ * Read a number a person typed, the way it is shown to them: "1.160" beside "1.160 USD" is over a thousand in
+ * Vietnamese. The mark for thousands counts as one only where every group it makes has three digits, so "3.5" and
+ * "3,5" are three and a half in both languages. Without `grouped` it is always the decimal mark, for a coordinate.
+ */
+export function readAmount(text: string, locale: PartLocale, grouped = true): number | undefined {
+  const typed = text.replace(/\s/gu, "");
+  const plain = (grouped && GROUPED[locale].test(typed) ? typed.replaceAll(locale === "vi" ? "." : ",", "") : typed).replace(",", ".");
+  return /^[-+]?(?:\d+\.?\d*|\.\d+)$/u.test(plain) ? Number(plain) : undefined;
+}
+
+/** A number in a field, which `readAmount` reads back as the same one: no thousands, no unit, nothing rounded. */
+export function writeAmount(value: number, locale: PartLocale): string {
+  return locale === "vi" ? String(value).replace(".", ",") : String(value);
+}
+
 export function formatCell(value: CellValue | undefined, column: Pick<CompositionColumn, "type" | "unit">, locale: PartLocale): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "number") return formatAmount(value, column.unit, locale);

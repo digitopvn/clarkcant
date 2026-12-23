@@ -5,6 +5,7 @@ import {
   type CompositionExpression,
   type CompositionTable,
   type CompositionTransform,
+  type PartLocale,
   type PartRows,
   type TableRank,
   ROW_PARTS,
@@ -16,10 +17,10 @@ import {
 } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { CompositionDataView } from "./composition-view.ts";
-import { type PartHost, followedTable, typedValue } from "./part-host.tsx";
+import { type PartHost, followedTable, placeColumns, typedValue } from "./part-host.tsx";
 import { ORIGIN_KEYS } from "./row-fields.tsx";
 import type { CompositionHandle } from "./use-composition.ts";
 
@@ -48,8 +49,8 @@ type Change = "scale" | "add" | "set";
 type Test = "all" | "equals" | "at-least" | "at-most";
 
 /** The transformation a filled-in form describes, or undefined while a value it needs is missing. */
-export function builtTransform(form: { table: string; field: CompositionColumn; change: Change; amount: string; test: Test; by: CompositionColumn | undefined; against: string; name: string }): CompositionTransform | undefined {
-  const amount = typedValue(form.change === "set" ? form.field : { type: "number" }, form.amount);
+export function builtTransform(form: { table: string; field: CompositionColumn; change: Change; amount: string; test: Test; by: CompositionColumn | undefined; against: string; name: string; locale: PartLocale }): CompositionTransform | undefined {
+  const amount = typedValue(form.change === "set" ? form.field : { type: "number" }, form.amount, form.locale);
   if (amount === undefined || amount === null) return undefined;
   const now: CompositionExpression = { field: form.field.key };
   const to: CompositionExpression = form.change === "set"
@@ -57,7 +58,7 @@ export function builtTransform(form: { table: string; field: CompositionColumn; 
     : { op: form.change === "scale" ? "multiply" : "add", args: [now, form.change === "scale" ? Number(amount) / 100 : amount] };
   let where: CompositionExpression | undefined;
   if (form.test !== "all" && form.by !== undefined) {
-    const against = typedValue(form.by, form.against);
+    const against = typedValue(form.by, form.against, form.locale);
     if (against === undefined || against === null) return undefined;
     where = { op: form.test, args: [{ field: form.by.key }, form.by.type === "boolean" ? against === "true" : against] };
   }
@@ -66,6 +67,7 @@ export function builtTransform(form: { table: string; field: CompositionColumn; 
 
 function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactElement | null {
   const t = useT();
+  const locale = useLocale();
   const base = useId();
   const changeable = (table: CompositionTable) => table.columns.filter((column) => isEditable(table, column) && column.key !== table.rowId && column.type !== "picture" && column.type !== "crop" && followedTable(table, column) === undefined);
   const tables = handle.spec.tables.filter((table) => changeable(table).length > 0);
@@ -82,7 +84,8 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
   const table = tables.find((entry) => entry.key === tableKey) ?? tables[0];
   if (table === undefined) return null;
   const fields = changeable(table);
-  const field = fields.find((entry) => entry.key === fieldKey) ?? fields.find((entry) => entry.type === "number") ?? fields[0];
+  // A share of a longitude means nothing, so a place on the map is never what the form starts from.
+  const field = fields.find((entry) => entry.key === fieldKey) ?? fields.find((entry) => entry.type === "number" && !placeColumns(table).includes(entry.key)) ?? fields[0];
   if (field === undefined) return null;
   const how: Change = field.type === "number" ? change : "set";
   const tested = table.columns.filter((column) => column.type !== "picture" && column.type !== "crop");
@@ -91,7 +94,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
   const against_ = tests.includes(test) ? test : "all";
   const suggested = fillMessage(t(how === "scale" ? "composition.build.nameScale" : how === "add" ? "composition.build.nameAdd" : "composition.build.nameSet"), { field: field.label, amount: amount.trim() || "…" });
   const preview = () => {
-    const transform = builtTransform({ table: table.key, field, change: how, amount, test: against_, by, against, name: name.trim() || suggested.slice(0, 120) });
+    const transform = builtTransform({ table: table.key, field, change: how, amount, test: against_, by, against, name: name.trim() || suggested.slice(0, 120), locale });
     if (transform === undefined) return setProblem(t("composition.build.incomplete"));
     const asked = handle.propose({ kind: "transform", transform, ...(save ? { save: true } : {}) });
     setProblem(asked.ok ? undefined : t("composition.build.refused"));

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-import type { CellValue, CompositionColumn, CompositionDataSpec, CompositionEdit, CompositionTable, DerivedRow, DerivedTable, PartLocale } from "@clarkcant/contracts";
+import { type CellValue, type CompositionColumn, type CompositionDataSpec, type CompositionEdit, type CompositionTable, type DerivedRow, type DerivedTable, type PartLocale, readAmount, writeAmount } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
 import type { MessageKey } from "../i18n/messages.ts";
@@ -48,16 +48,22 @@ export function wantedText(t: (key: MessageKey) => string, column: CompositionCo
   return t("composition.value.number");
 }
 
-/** Read what a person typed for a column: "3,5" and "3.5" are the same number, and nothing typed is no value. */
-export function typedValue(column: Pick<CompositionColumn, "type">, text: string): CellValue | undefined {
-  const trimmed = text.trim();
-  if (trimmed === "") return null;
-  if (column.type !== "number") return trimmed;
-  const number = Number(trimmed.replace(/\s/gu, "").replace(",", "."));
-  return Number.isFinite(number) ? number : undefined;
+/** The columns that say where a row is on a map. */
+export function placeColumns(table: Pick<CompositionTable, "roles">): readonly string[] {
+  const place = table.roles?.place;
+  return place === undefined ? [] : [place.longitude, place.latitude];
 }
 
-export const typedText = (value: CellValue | undefined): string => (value === null || value === undefined ? "" : String(value));
+/** Read what a person typed for a column. Nothing typed is no value; what cannot be read is undefined. */
+export function typedValue(column: Pick<CompositionColumn, "type">, text: string, locale: PartLocale, place = false): CellValue | undefined {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  return column.type === "number" ? readAmount(trimmed, locale, !place) : trimmed;
+}
+
+/** A value as it stands in a field, which `typedValue` reads back unchanged. */
+export const typedText = (value: CellValue | undefined, locale: PartLocale): string =>
+  value === null || value === undefined ? "" : typeof value === "number" ? writeAmount(value, locale) : String(value);
 
 /** Move the focus to the surface's Undo after the thing that held it is gone, since undoing is the likeliest next press. */
 export function focusUndo(from: Element): void {

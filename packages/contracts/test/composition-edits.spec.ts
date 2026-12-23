@@ -14,11 +14,14 @@ import {
   checkTransform,
   currentDataSpec,
   deriveTables,
+  formatAmount,
   openCompositionDocument,
   partText,
   previewCompositionEdit,
   questionsFor,
+  readAmount,
   startCompositionDocument,
+  writeAmount,
 } from "../src/index.ts";
 import { FILM, FILM_ROWS, SHORTEN, editContext } from "./composition-data-fixtures.ts";
 
@@ -311,5 +314,25 @@ describe("editing without losing anything else", () => {
     expect(applyCompositionEdit(start(), { kind: "run", code: "x" }, context_)).toMatchObject({ ok: false });
     expect(applyCompositionEdit(start(), { kind: "part", section: "table-1", widget: "canvas.bar@1" }, context_)).toMatchObject({ ok: false, node: true });
     expect(applyCompositionOperation(start(), "data.undo", { edit: SHORTEN }, context_)).toMatchObject({ ok: false, problem: "data.undo does not take edit" });
+  });
+});
+
+describe("a number typed by hand", () => {
+  it("is read the way it is shown in each language, thousands and decimals alike", () => {
+    expect([readAmount("1.160", "vi"), readAmount("1,160", "en"), readAmount("20 000", "vi"), readAmount("-1.234.567,5", "vi")]).toEqual([1160, 1160, 20_000, -1_234_567.5]);
+    expect([readAmount("3,5", "vi"), readAmount("3.5", "vi"), readAmount("3,5", "en"), readAmount("0.125", "vi")]).toEqual([3.5, 3.5, 3.5, 0.125]);
+    expect([readAmount("1,160", "vi"), readAmount("1.160", "en")]).toEqual([1.16, 1.16]);
+  });
+
+  it("is never taken for thousands in a coordinate, and is refused when it is not a number", () => {
+    expect([readAmount("105.804", "vi", false), readAmount("21,028", "en", false)]).toEqual([105.804, 21.028]);
+    expect(["", "12abc", "0x10", "1e5", "1.2.3", "1.160,5,5"].map((text) => readAmount(text, "vi"))).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("stands in a field so that leaving it alone changes nothing", () => {
+    for (const locale of ["en", "vi"] as const) {
+      for (const value of [0, 8.5, 10.125, 1160, 20_000.75, -4]) expect(readAmount(writeAmount(value, locale), locale)).toBe(value);
+    }
+    expect(readAmount(formatAmount(1160, undefined, "vi"), "vi")).toBe(1160);
   });
 });
