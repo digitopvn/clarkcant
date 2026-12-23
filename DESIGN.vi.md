@@ -821,7 +821,24 @@ Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên 
 
 Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
 
-### 7.5 Chỉ bằng lời, và các số trên màn hình
+### 7.5 Khay ngữ cảnh và câu trả lời trên Orb
+
+Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nói tiếp theo nhắc tới. Đó là khay phía trên ô soạn được vẽ ở chỗ thứ hai, không phải danh sách thứ hai: bỏ một thứ ở bên này thì bên kia cũng không còn.
+
+- Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo.
+- Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
+- Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.
+- Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
+- Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do.
+- Câu hỏi, yêu cầu duyệt hoặc bản nháp xong trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Mini-app vẫn ở trong chat và trên canvas.
+
+**Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
+
+**Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
+
+**Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
+
+### 7.6 Chỉ bằng lời, và các số trên màn hình
 
 Câu nói chỉ vào cái gì được chốt ngay khi câu bắt đầu. Clark đánh dấu lên chính thứ đó và nói lý do trong vài chữ (“bạn vừa bấm vào”, “bạn gọi bằng số”). Dấu tự mất sau sáu giây. Dấu được vẽ phía trên trang chứ không nằm trong trang, và không phải là thứ mà câu nói có thể chỉ vào.
 

@@ -501,6 +501,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đọc một câu cố định, gửi một mẫu PCM16 đơn kênh ở 24 kHz (tối đa tám giây) rồi đóng kết nối, hoặc
   gửi `denied`. Không thu hoặc gửi âm thanh từ mic khi nghe thử. Đóng kết nối để hủy mẫu đang chờ.
   Nghe thử không tạo tin nhắn. Phiên thoại tiếp theo dùng giọng đã lưu cho mọi câu trả lời.
+- Khi `ready` có `trayVersion: 1`, gửi [`{ type: "tray", version: 1, items }`](../packages/contracts/src/context-tray.ts)
+  mỗi khi số mục trong khay ngữ cảnh thay đổi. Máy chỉ dùng con số này để phân biệt “bỏ ảnh thứ hai” nói về khay với
+  lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
+  mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
+  đó trong `trayItems`.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

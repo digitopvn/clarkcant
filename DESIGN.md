@@ -840,7 +840,24 @@ Bind “this” to the selection, client, scene and revision at speech time. A l
 
 Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
 
-### 7.5 Pointing with words, and numbers on the screen
+### 7.5 The context tray and answers on the Orb
+
+With chat closed, the Orb carries one small tray of what the next sentence is about. It is the tray above the composer drawn in a second place, never a second list: a thing taken out in one is out of both.
+
+- The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so.
+- Remove one, clear all, pin and attach have the same result by voice, by keyboard (Delete on a row, Enter on its button) and by pointer. A pinned file goes with every message until it is unpinned. Taking a thing out never touches the original.
+- A thing that changed or ran out of time is refused when it is used, and the tray says to bring it in again.
+- In a browser the tray offers drop, paste and the file picker, and says the rest needs the desktop app.
+- One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason.
+- A question, an approval or a finished draft that comes while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. Mini-apps stay in the chat and on the canvas.
+
+**Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
+
+**Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
+
+**Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
+
+### 7.6 Pointing with words, and numbers on the screen
 
 What a sentence points at is fixed when it begins. Clark marks the thing on the thing itself and says why in a few words ("you just pressed it", "you said its number"). The mark goes after six seconds. It is drawn over the page, never in it, and belongs to nothing a sentence can point at.
 
