@@ -115,6 +115,20 @@ ${GATES.map((gate) => {
 </tbody></table></div>`;
 }
 
+/** What a hosted or local machine checked of its own system. It stands beside the owner's gates and fills none. */
+function platformSection(records: readonly EvidenceRecord[], commit: string): string {
+  const names = [...new Set(records.map(({ about: subject }) => subject).filter((subject) => subject.startsWith("platform-")))].sort();
+  if (names.length === 0) return "";
+  return `<h2>What a system checked by itself</h2>
+<p>Without a person in front of it, so it takes the place of no gate above.</p>
+<ul>${names.map((name) => {
+    const record = latest(records.filter(({ about: subject }) => subject === name), commit)!;
+    const broke = record.checks.filter(({ outcome }) => outcome === "broke");
+    return `<li>${html(`${record.device.os}: ${about(record, commit)}${record.why === null ? "" : `. ${record.why}`}${
+      broke.length === 0 ? "" : `. Did not hold: ${broke.map(({ title }) => title).join("; ")}`}`)}</li>`;
+  }).join("")}</ul>`;
+}
+
 function measured(records: readonly EvidenceRecord[], commit: string): string {
   // Each test's own newest measurement: an older one of the same test would only repeat it.
   const seen = new Set<string>();
@@ -195,6 +209,7 @@ code { font: .85em ui-monospace, monospace; }
 ${scenarioTable("Before a release", rows.filter(({ scenario }) => RELEASE_BOXES.includes(scenario)))}
 ${scenarioTable("Scenarios", rows.filter(({ scenario }) => SCENARIOS.includes(scenario)))}
 ${gateTable(records, commit)}
+${platformSection(records, commit)}
 ${measured(records, commit)}
 ${speechSection(speech)}
 ${unreadable.length === 0 ? "" : `<h2>Files that could not be read</h2>\n<ul>${unreadable.map(({ file, why }) => `<li><code>${html(file)}</code>: ${html(why)}</li>`).join("")}</ul>`}

@@ -11,10 +11,11 @@ import { parseArgs } from "node:util";
 import { blankForm, gateText, readAnswer, recordOfForm, type GateForm } from "./gate-form.ts";
 import { GATES, gateById, isGateId } from "./gates.ts";
 import { LEVEL_WORDS } from "./levels.ts";
+import { PLATFORM, platformRecord, runDesktopSmoke } from "./platform.ts";
 import { buildPreviousClient } from "./previous-client.ts";
 import { RecordError, RESULT_WORDS, type EvidenceRecord } from "./record.ts";
 import { RUNNABLE_LEVELS, runScenarios, type RunnableLevel } from "./run-scenarios.ts";
-import { browserName, runSpecs } from "./run-specs.ts";
+import { browserName, runSpecs, runUnitSpecs } from "./run-specs.ts";
 import { ALL_SCENARIOS, scenarioById, type Scenario } from "./scenarios.ts";
 import { EVIDENCE_DIR, buildIdentity, readRecords, thisDevice, writeRecord } from "./store.ts";
 import { readSpeechReports, speechPlay, speechScore, speechScript, type SpeechOptions } from "./speech/commands.ts";
@@ -28,6 +29,8 @@ const USAGE = `pnpm evidence <command>
   gate [<gate>]                        what only the owner can run: the list, or one gate's questions
   gate <gate> --form <file>            write the questions to a file, to answer on another machine
   gate <gate> --answers <file>         read the answers back and write the record
+  platform                             what a machine can check of this system by itself: that a command stays in its
+                                       folder, the desktop adapters and the desktop app's own check
   speech script                        who reads which sentence, and which speakers are held out
                                        --recordings <folder> writes the sheets; --speakers <file> uses your own list
   speech play                          play the recordings to a running node and write turns.json beside them
@@ -170,6 +173,15 @@ function readForm(file: string, id: string): GateForm {
   };
 }
 
+async function platform(out: string): Promise<number> {
+  const build = buildIdentity();
+  const startedAt = new Date().toISOString();
+  const specs = await runUnitSpecs(PLATFORM.flatMap(({ files }) => files));
+  const record = platformRecord({ specs, smoke: await runDesktopSmoke(), build, device: thisDevice(), startedAt, endedAt: new Date().toISOString() });
+  report(record, writeRecord(record, out));
+  return record.result === "broke" || record.result === "not-run" ? 1 : 0;
+}
+
 async function speech(step: string | undefined, values: ReturnType<typeof options>["values"]): Promise<number> {
   const { recordings, speakers, set, url, turns, recognizer: recognizers, out } = values;
   const chosen: SpeechOptions = { recordings, speakers, set, url, dataDir: values["data-dir"], turns, recognizers, out, say };
@@ -209,6 +221,8 @@ async function main(): Promise<number> {
       say(`The page of ${commit.slice(0, 12)} is in ${dist}`);
       return 0;
     }
+    case "platform":
+      return platform(values.out);
     case "speech":
       return speech(positionals[0], values);
     case "summary":

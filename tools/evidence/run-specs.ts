@@ -112,39 +112,50 @@ async function runTool(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<v
   });
 }
 
+// A runner that never got as far as a report ran nothing.
+const reportIn = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return {};
+  }
+};
+
+async function inFolder<T>(work: (folder: string) => Promise<T>): Promise<T> {
+  const folder = mkdtempSync(join(tmpdir(), "clarkcant-evidence-"));
+  try {
+    return await work(folder);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** Runs unit specs, all of them or only the titles that match. */
+export const runUnitSpecs = (files: readonly string[], pattern?: string): Promise<ReportedTest[]> =>
+  inFolder(async (folder) => {
+    const report = join(folder, "specs.json");
+    await runTool([binary("vitest", "vitest.mjs"), "run", ...files, "--maxWorkers=1", ...(pattern === undefined ? [] : ["-t", pattern]),
+      "--reporter=default", "--reporter=json", `--outputFile.json=${report}`]);
+    return readVitestReport(reportIn(report));
+  });
+
 /**
  * Runs exactly the titles the proofs name, each runner once however many scenarios share a file. Nothing here sets a
  * variable that lets a test reach a paid service: the caller checks that the person did.
  */
 export const runSpecs: RunSpecs = async (proofs) => {
-  const folder = mkdtempSync(join(tmpdir(), "clarkcant-evidence-"));
-  // A runner that never got as far as a report ran nothing.
-  const read = (file: string): unknown => {
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return {};
-    }
-  };
-  try {
-    const journeys = proofs.filter(({ file }) => isJourney(file));
-    const specs = proofs.filter(({ file }) => !isJourney(file));
-    const files = (group: readonly Proof[]): string[] => [...new Set(group.map(({ file }) => file))];
-    const ran: ReportedTest[] = [];
-    if (specs.length > 0) {
-      const report = join(folder, "specs.json");
-      await runTool([binary("vitest", "vitest.mjs"), "run", ...files(specs), "--maxWorkers=1", "-t", titlePattern(specs),
-        "--reporter=default", "--reporter=json", `--outputFile.json=${report}`]);
-      ran.push(...readVitestReport(read(report)));
-    }
-    if (journeys.length > 0) {
+  const journeys = proofs.filter(({ file }) => isJourney(file));
+  const specs = proofs.filter(({ file }) => !isJourney(file));
+  const files = (group: readonly Proof[]): string[] => [...new Set(group.map(({ file }) => file))];
+  const ran: ReportedTest[] = [];
+  if (specs.length > 0) ran.push(...(await runUnitSpecs(files(specs), titlePattern(specs))));
+  if (journeys.length > 0) {
+    ran.push(...(await inFolder(async (folder) => {
       const report = join(folder, "journeys.json");
       await runTool([binary("@playwright/test", "cli.js"), "test", ...files(journeys).map(escaped), "--workers=1", "--retries=0",
         "--trace=off", `--grep=${titlePattern(journeys)}`, "--reporter=list,json"], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
-      ran.push(...readPlaywrightReport(read(report)));
-    }
-    return outcomeOf(proofs, ran);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
+      return readPlaywrightReport(reportIn(report));
+    })));
   }
+  return outcomeOf(proofs, ran);
 };
