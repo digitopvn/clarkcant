@@ -43,6 +43,7 @@ import {
 import { extensionForMimeType, fetchArtifactFromPeer } from "./artifact-transfer.ts";
 import { writeBlob } from "./blobs.ts";
 import type { HostText } from "./host-text.ts";
+import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
 import { outboundPeerToken } from "./peers.ts";
 import type { TaskOutputFile } from "./task-dispatch.ts";
@@ -378,7 +379,7 @@ export interface ArtifactIntakeDeps {
   /** Say something in a task's conversation: a file that arrived, or did not, after the task's result was said. */
   say: (conversationId: string, text: string, blocks?: readonly MessageBlock[]) => void;
   /** What is said about a file, in the interface language of this node's owner, read when it is said. */
-  words: () => HostText["files"];
+  words: () => HostText;
 }
 
 /** Fetches under way, so the same file delivered twice while its bytes are on the way is fetched once. */
@@ -427,7 +428,7 @@ export async function collectTaskArtifact(deps: ArtifactIntakeDeps, taskId: stri
     const at = deps.now();
     if (!fetched.ok) {
       if (!settleReceivedTaskArtifact(deps.db, { taskId, peerArtifactId, at, state: "failed", reason: fetched.message.slice(0, 500) })) return;
-      tellIfSettled(deps, taskId, deps.words().failedLater(file.name, file.peerNodeId, taskId, fetched.message));
+      tellIfSettled(deps, taskId, deps.words().files.failedLater(file.name, peerName(deps.db, file.peerNodeId, deps.words()), workOf(deps.db, taskId), fetched.message));
       return;
     }
     const artifactId = deps.newId("art");
@@ -451,14 +452,14 @@ export async function collectTaskArtifact(deps: ArtifactIntakeDeps, taskId: stri
           kind: "file-version",
           ref: `artifact:${artifactId}`,
           digest: file.digest,
-          summary: deps.words().receivedEvidence(file.name, fetched.bytes, file.peerNodeId).slice(0, 1000),
+          summary: deps.words().files.receivedEvidence(file.name, fetched.bytes, peerName(deps.db, file.peerNodeId, deps.words())).slice(0, 1000),
           verdict: "verified",
         },
       },
     );
     const received = getTaskArtifact(deps.db, taskId, "received", peerArtifactId);
     const block = received === undefined ? undefined : artifactBlockFor(received);
-    tellIfSettled(deps, taskId, deps.words().receivedLater(file.name, file.peerNodeId, taskId), block === undefined ? [] : [block]);
+    tellIfSettled(deps, taskId, deps.words().files.receivedLater(file.name, peerName(deps.db, file.peerNodeId, deps.words()), workOf(deps.db, taskId)), block === undefined ? [] : [block]);
   } catch (cause) {
     process.stderr.write(
       `artifact: ${file.name} for task ${taskId} not taken in — ${cause instanceof Error ? cause.message : String(cause)}\n`,

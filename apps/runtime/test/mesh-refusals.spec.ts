@@ -235,7 +235,7 @@ describe("what a machine that was handed work may do with it", { timeout: 60_000
       conversationId: onGpu as never,
       goal: "Work the home asked for.",
       principal: { principalId: identity.ownerPrincipalId as never, kind: "user", nodeId: identity.nodeId as never },
-      origin: { kind: "delegated", peerNodeId: identityOf(home).nodeId as never, delegationId: "grant_from_home", allowedCategories: ["read"] },
+      origin: { kind: "delegated", principalId: identity.ownerPrincipalId, peerNodeId: identityOf(home).nodeId as never, delegationId: "grant_from_home", allowedCategories: ["read"] },
     });
     const itemId = await showTask(gpu, "task_from_home");
     const asked = await refusal(gpu, {

@@ -71,6 +71,7 @@ import {
 
 import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts";
 import { hostText, type HostText } from "./host-text.ts";
+import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
@@ -397,7 +398,8 @@ export function receiveResult(
   // The files the peer named, as this node decided about each when it was offered: every offer was queued ahead of this.
   const files = describeResultArtifacts(deps.db, task.taskId, result.artifacts ?? [], deps.say.files);
   const refusal = result.ran || result.code === undefined ? undefined : deps.refusal?.(peer, result.code);
-  const words = result.ran ? deps.say.delegation.ranThere(peer, result.message) : (refusal ?? deps.say.delegation.notRunThere(peer, result.message));
+  const name = peerName(deps.db, peer, deps.say);
+  const words = result.ran ? deps.say.delegation.ranThere(name, result.message) : (refusal ?? deps.say.delegation.notRunThere(name, result.message));
   const said = files.text === "" ? words : `${words} ${files.text}`;
   const shown = files.blocks.length === 0 ? {} : { blocks: files.blocks };
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
@@ -495,7 +497,7 @@ export function settleUndelivered(
     return false;
   }
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
-  const peer = letter.peerNodeId;
+  const peer = peerName(deps.db, letter.peerNodeId, deps.say);
   let settled: { outcome: "succeeded" | "failed" | "uncertain" | "cancelled"; message: string } | undefined;
 
   if (letter.kind === "delegate" && (letter.refusedByPeer || letter.neverSent === true)) {
@@ -533,7 +535,7 @@ export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: st
     taskId: task.taskId,
     conversationId: task.conversationId,
     outcome: "uncertain",
-    message: deps.say.delegation.resultLost(lost.peerNodeId),
+    message: deps.say.delegation.resultLost(peerName(deps.db, lost.peerNodeId, deps.say)),
   });
   return true;
 }
@@ -593,6 +595,8 @@ export function reportDelegatedOutcome(
     outcome: DelegationResult["outcome"];
     message: string;
     ran?: boolean;
+    /** Why it never ran, where the peer has its own words for that. */
+    code?: RouteRejectionCode;
     files?: { dataDir: string; outputs: readonly TaskOutputFile[] };
   },
 ): boolean {
@@ -617,7 +621,7 @@ export function reportDelegatedOutcome(
       offering === undefined || offering.prepared.length === 0
         ? []
         : queueArtifactOffers(deps, { taskId: task.taskId, peerNodeId: peer, prepared: offering.prepared });
-    queueResult(deps, peer, task.taskId, { outcome: input.outcome, message, ran, artifacts });
+    queueResult(deps, peer, task.taskId, { outcome: input.outcome, message, ran, artifacts, ...(ran || input.code === undefined ? {} : { code: input.code }) });
   };
   // The offers and the answer that names them are queued together, so a peer never reads an answer whose files were
   // never offered.
@@ -747,7 +751,8 @@ export function receiveStatus(
   // How its effects stand is kept for when that node stops answering; there is nothing for the owner to do about it now.
   if (effects.success) return { accepted: true, told: false };
   const revision = envelope.payload["taskRevision"];
-  const peer = envelope.senderNodeId;
+  const peer = peerName(deps.db, envelope.senderNodeId, deps.say);
+  const work = workOf(deps.db, task.taskId);
   const about = `${task.taskId}:${String(state)}:${typeof revision === "number" ? String(revision) : "?"}`;
   // The capability the peer names, read as a capability ref and nothing else: the peer's words are shown here.
   const named = capabilityRefSchema.safeParse(envelope.payload["capabilityRef"]);
@@ -757,7 +762,7 @@ export function receiveStatus(
     deps.tell({
       taskId: task.taskId,
       conversationId: task.conversationId,
-      text: deps.say.delegation.waitingApproval(task.taskId, peer, why),
+      text: deps.say.delegation.waitingApproval(work, peer, why),
       about,
       waiting: true,
       title: deps.say.delegation.waitingApprovalTitle,
@@ -768,7 +773,7 @@ export function receiveStatus(
     deps.tell({
       taskId: task.taskId,
       conversationId: task.conversationId,
-      text: deps.say.delegation.waitingCapability(task.taskId, peer, capability),
+      text: deps.say.delegation.waitingCapability(work, peer),
       about,
       waiting: true,
       title: deps.say.delegation.waitingCapabilityTitle,
@@ -781,8 +786,8 @@ export function receiveStatus(
       conversationId: task.conversationId,
       text:
         capability === undefined
-          ? deps.say.delegation.approvedThere(task.taskId, peer)
-          : deps.say.delegation.capabilityReadyThere(task.taskId, peer, capability),
+          ? deps.say.delegation.approvedThere(work, peer)
+          : deps.say.delegation.capabilityReadyThere(work, peer),
       about,
       waiting: false,
       title: "",
@@ -874,6 +879,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   const brief = read.data;
   // Written by the peer: shown to this node's owner only as a quoted line, never as text of this node's own.
   const summary = quotedPeerText(brief.summary);
+  const from = peerName(deps.db, peer, deps.say);
 
   const at = deps.now();
   // The grant as it arrived and was checked then, never a copy in this envelope.
@@ -888,7 +894,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   }
   const allowance = livePeerAllowance(deps.db, peer, at);
   if (allowance === undefined) {
-    deps.tell(deps.say.delegation.notAllowed(peer, summary), about);
+    deps.tell(deps.say.delegation.notAllowed(from, summary), about);
     const former = getPeerAllowance(deps.db, peer);
     const code = former === undefined ? "NOT_ALLOWED" : former.revokedAt !== undefined ? "GRANT_REVOKED" : "GRANT_EXPIRED";
     return refuse(deps, peer, taskId, "this node's owner has not allowed that peer to run tasks here", code);
@@ -918,7 +924,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
       delegationDepth: 0,
     });
     if (!check.allowed) {
-      deps.tell(deps.say.delegation.outsideAllowance(peer, summary, resource.path), about, allowance.conversationId);
+      deps.tell(deps.say.delegation.outsideAllowance(from, summary, resource.path), about, allowance.conversationId);
       return refuse(deps, peer, taskId, `${resource.path}: ${check.message}`, "DATA_ELSEWHERE");
     }
   }
@@ -991,7 +997,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
         }),
   });
   if (routing?.inputs !== undefined) {
-    deps.tell(deps.say.delegation.handedOverRunning(peer, summary, taskId), about, allowance.conversationId);
+    deps.tell(deps.say.delegation.handedOverRunning(from, summary), about, allowance.conversationId);
     setImmediate(() => deps.collectInputs?.(taskId));
     return { accepted: true, taskId, duplicate: false };
   }
@@ -1000,11 +1006,11 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
 
   if (started.parked) {
     // Kept here, not refused: it goes on by itself once this node can run it, and the peer hears at once that it waits.
-    deps.tell(deps.say.delegation.handedOverWaiting(peer, summary, taskId, capabilityRef), about, allowance.conversationId);
+    deps.tell(deps.say.delegation.handedOverWaiting(from, summary), about, allowance.conversationId);
     reportWaitingForCapability(deps, taskId, capabilityRef);
     return { accepted: true, taskId, duplicate: false };
   }
-  deps.tell(deps.say.delegation.handedOverRunning(peer, summary, taskId), about, allowance.conversationId);
+  deps.tell(deps.say.delegation.handedOverRunning(from, summary), about, allowance.conversationId);
   // After this answer is recorded, so a node that stops first finds the task and the boot calls it uncertain.
   setImmediate(() => deps.startTask(taskId, capabilityRef));
   return { accepted: true, taskId, duplicate: false };

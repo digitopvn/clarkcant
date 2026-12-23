@@ -22,7 +22,8 @@ import {
 import type { DeadLetter } from "./peer-transport.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { arrivalRefusal, meshReadinessDepsOf } from "./mesh-readiness.ts";
-import { machineName, meshTexts } from "./mesh-texts.ts";
+import { peerName, workOf } from "./machine-names.ts";
+import { meshTexts } from "./mesh-texts.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { DelegationHandlers } from "./routes/peers.ts";
@@ -75,7 +76,7 @@ export function artifactIntakeDeps(services: Pick<NodeServices, "runtime" | "con
         at: now(),
       });
     },
-    words: () => ownerHostText(runtime).files,
+    words: () => ownerHostText(runtime),
   };
 }
 
@@ -106,10 +107,10 @@ export function inputIntakeDeps(services: NodeServices, now: () => Instant): Inp
       const coordination = { db: runtime.db, nodeId: runtime.identity.nodeId, now, newId: conductor.newId };
       if (!applyTaskEvent(coordination, taskId, "resolve.start").ok || !applyTaskEvent(coordination, taskId, "resolve.failed").ok) return;
       queueResult(deps, task.origin.peerNodeId, taskId, { outcome: "failed", ran: false, message: failure.message, code: failure.code });
-      const peer = machineName(getPeer(runtime.db, task.origin.peerNodeId), task.origin.peerNodeId, ownerLocale(runtime));
+      const peer = peerName(runtime.db, task.origin.peerNodeId, ownerHostText(runtime));
       appendHostReply(services, {
         conversationId: task.conversationId,
-        text: meshTexts(ownerLocale(runtime)).inputsNotTaken(peer, taskId, failure.message),
+        text: meshTexts(ownerLocale(runtime)).inputsNotTaken(peer, workOf(runtime.db, taskId), failure.message),
         at: now(),
       });
       services.peerDelivery?.kick();
@@ -125,8 +126,8 @@ export function resumeTaskInputs(services: NodeServices, now: () => Instant): nu
 /** Why a peer refused a hand-over, as its own machine is called here. */
 function refusalWords(services: Pick<NodeServices, "runtime">): (peerNodeId: string, code: RouteRejectionCode) => string {
   return (peerNodeId, code) => {
-    const locale = ownerLocale(services.runtime);
-    return meshTexts(locale).rejected(code, machineName(getPeer(services.runtime.db, peerNodeId), peerNodeId, locale), false);
+    const { runtime } = services;
+    return meshTexts(ownerLocale(runtime)).rejected(code, peerName(runtime.db, peerNodeId, ownerHostText(runtime)), false);
   };
 }
 
@@ -302,8 +303,8 @@ export function answerApprovalDecision(
             ran: false,
             message:
               decision === "denied"
-                ? "chủ của node này đã từ chối việc cần duyệt, nên không có gì được chạy"
-                : "yêu cầu duyệt đã hết hạn mà chủ của node này chưa quyết định, nên không có gì được chạy",
+                ? "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy"
+                : "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy",
           });
     if (told) services.peerDelivery?.kick();
   };

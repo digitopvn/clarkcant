@@ -68,11 +68,12 @@ import {
 import { personTextOf } from "./browser-task-tool.ts";
 import { INPUTS_LIFETIME_MS, approvedInputs } from "./delegated-inputs.ts";
 import { type DelegationDeps, queueBrief, taskGrant, writeGrant } from "./delegation.ts";
-import { ownerLocale } from "./host-text.ts";
+import { ownerHostText, ownerLocale } from "./host-text.ts";
+import { machineName, machineNameAt, peerName, quotedWork } from "./machine-names.ts";
 import { type PeerAnswer, type PeerClientDeps, askPeerReadiness } from "./mesh-peer-client.ts";
 import { taskCostHere } from "./mesh-readiness.ts";
-import { type MeshTexts, machineName, meshTexts } from "./mesh-texts.ts";
-import { type NamedMachine, carriesSource, keepsFilesHere, machineNamed } from "./mesh-words.ts";
+import { type MeshTexts, meshTexts } from "./mesh-texts.ts";
+import { type NamedMachine, carriesSource, foldWords, keepsFilesHere, machineNamed } from "./mesh-words.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import type { NodeServices } from "./services.ts";
 import { taskDispatchReports } from "./task-reporting.ts";
@@ -126,19 +127,25 @@ function clientOf(services: MeshServices, client: MeshClient): PeerClientDeps {
 /** This node and every node it is paired with, by the names the person knows them by. */
 export function knownMachines(services: Pick<MeshServices, "runtime">): NamedMachine[] {
   const { db, identity } = services.runtime;
-  const locale = ownerLocale(services.runtime);
+  const say = ownerHostText(services.runtime);
+  const peers = listPeers(db).filter((peer) => peer.trustedAt !== null && peer.revokedAt === null);
+  const names = [identity.label, ...peers.map((peer) => machineName(peer, say))].map(foldWords);
   return [
     { nodeId: identity.nodeId, label: identity.label, here: true },
-    ...listPeers(db)
-      .filter((peer) => peer.trustedAt !== null && peer.revokedAt === null)
-      .map((peer) => ({ nodeId: peer.peerNodeId, label: machineName(peer, peer.peerNodeId, locale), here: false })),
+    ...peers.map((peer) => {
+      const called = machineName(peer, say);
+      // Two of one name are shown with where they answer, or the person could not say which they mean.
+      const shared = names.filter((name) => name === foldWords(called)).length > 1;
+      return shared ? { nodeId: peer.peerNodeId, label: machineNameAt(peer, say), called, here: false } : { nodeId: peer.peerNodeId, label: called, here: false };
+    }),
   ];
 }
 
 function labelOf(services: Pick<MeshServices, "runtime">, nodeId: string): { nodeId: string; label: string; here: boolean } {
   const { db, identity } = services.runtime;
   if (nodeId === identity.nodeId) return { nodeId, label: identity.label, here: true };
-  return { nodeId, label: machineName(getPeer(db, nodeId), nodeId, ownerLocale(services.runtime)), here: false };
+  const known = knownMachines(services).find((machine) => machine.nodeId === nodeId);
+  return { nodeId, label: known?.label ?? peerName(db, nodeId, ownerHostText(services.runtime)), here: false };
 }
 
 /** What the person said about their files in this conversation, or asked for with this request. */
@@ -454,7 +461,7 @@ export async function placeTask(
 
   const taskId = (input.taskId ?? services.conductor.newId("task")) as TaskRecord["taskId"];
   if (getTask(db, taskId) !== undefined) {
-    return { kind: "refused", code: "NOT_STARTED", text: `task ${taskId} was already started by this request`, taskId, decision: placed.decision };
+    return { kind: "refused", code: "NOT_STARTED", text: meshTexts(ownerLocale(services.runtime)).alreadyStarted, taskId, decision: placed.decision };
   }
   const document: HomeRouteDocument = {
     decision: placed.decision,
@@ -487,12 +494,18 @@ export async function placeTask(
     : goOn(services, now, taskId, client, placed);
 }
 
+/** What the person hears when a task could not start for a reason of this node's own, which goes to its log. */
+function notStarted(services: MeshServices, taskId: string, detail: string): string {
+  process.stderr.write(`mesh: task ${taskId} was not started — ${detail}\n`);
+  return meshTexts(ownerLocale(services.runtime)).couldNotStart;
+}
+
 function startHere(services: MeshServices, now: () => Instant, taskId: string, capabilityRef: CapabilityRef, decision: RouteDecision): PlaceOutcome {
   const say = meshTexts(ownerLocale(services.runtime));
   const started = startTaskHere(coordinationOf(services, now), taskId, capabilityRef, { park: true });
-  if (!started.ok) return { kind: "refused", code: "NOT_STARTED", text: started.reason, decision, taskId };
+  if (!started.ok) return { kind: "refused", code: "NOT_STARTED", text: notStarted(services, taskId, started.reason), decision, taskId };
   if (!started.parked) services.conductor.runTask?.({ taskId, capabilityRef, executionNodeId: services.runtime.identity.nodeId });
-  return { kind: "started", taskId, decision, text: say.startedHere(taskId, decision.reason) };
+  return { kind: "started", taskId, decision, text: say.startedHere(quotedWork(getTask(services.runtime.db, taskId)?.goal ?? ""), decision.reason) };
 }
 
 /* ------------------------------------------------------------------ *
@@ -530,7 +543,7 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   const deps = coordinationOf(services, now);
   const say = meshTexts(ownerLocale(services.runtime));
   const route = homeRoute(services, taskId);
-  if (route === undefined) return { kind: "refused", code: "NOT_STARTED", text: `task ${taskId} was not placed by this node` };
+  if (route === undefined) return { kind: "refused", code: "NOT_STARTED", text: say.noSuchTask };
   const { request } = route.document;
   if (getTask(db, taskId)?.state === "queued") applyTaskEvent(deps, taskId, "resolve.start");
 
@@ -549,7 +562,7 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   const placed = decided ?? (await decide(services, now, shape, client));
   const state = getTask(db, taskId)?.state;
   // Stopped, or gone on by another call, while the node was answering.
-  if (state !== "resolving" && state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: `task ${taskId} is ${state ?? "gone"}`, taskId };
+  if (state !== "resolving" && state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
   const decision: RouteDecision = decided === undefined && placed.outcome.ok ? { ...route.document.decision, cost: placed.decision.cost, decidedAt: placed.decision.decidedAt } : placed.decision;
   if (!placed.outcome.ok) return failBeforeLeaving(services, now, route, placed.outcome.code, decision.reason, decision);
   if (placed.readiness === undefined) return failBeforeLeaving(services, now, route, "UNREACHABLE", say.rejected("UNREACHABLE", labelOf(services, route.nodeId).label, false), decision);
@@ -604,8 +617,8 @@ function askTerms(services: MeshServices, now: () => Instant, route: HomeTaskRou
       ttlMs: TERMS_TTL_MS,
     }).approvalId;
   });
-  if (!parked.ok) return { kind: "refused", code: "NOT_STARTED", text: parked.message, taskId: route.taskId };
-  const text = say.termsAsked(label, route.taskId);
+  if (!parked.ok) return { kind: "refused", code: "NOT_STARTED", text: notStarted(services, route.taskId, parked.message), taskId: route.taskId };
+  const text = say.termsAsked(label, quotedWork(route.document.request.goal));
   return { kind: "asked", taskId: route.taskId, approvalId, decision: terms.decision, text: again ? `${say.termsChangedAgain(label)} ${text}` : text };
 }
 
@@ -630,14 +643,14 @@ function handOver(services: MeshServices, now: () => Instant, route: HomeTaskRou
     maxRuns: 1,
   });
   const { decision } = document;
-  if (!granted.ok) return failBeforeLeaving(services, now, route, "NOT_STARTED", granted.message, decision);
+  if (!granted.ok) return failBeforeLeaving(services, now, route, "NOT_STARTED", notStarted(services, taskId, granted.message), decision);
   const { grant } = granted;
   if (getTask(db, taskId)?.state === "resolving") {
     const ready = advanceResolving(deps, taskId, { kind: "ready", executionNodeId: nodeId });
-    if (!ready.ok) return failBeforeLeaving(services, now, route, "NOT_STARTED", ready.message, decision);
+    if (!ready.ok) return failBeforeLeaving(services, now, route, "NOT_STARTED", notStarted(services, taskId, ready.message), decision);
   }
   const task = getTask(db, taskId);
-  if (task?.state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: `task ${taskId} is ${task?.state ?? "gone"}`, taskId };
+  if (task?.state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
 
   const inputsUntil = inputs.length === 0 ? undefined : later(INPUTS_LIFETIME_MS);
   const runId = services.conductor.newId("run") as RunRecord["runId"];
@@ -678,12 +691,12 @@ function handOver(services: MeshServices, now: () => Instant, route: HomeTaskRou
       if (!written.ok) throw new Error(written.message);
       queueBrief(delegation, { task, grant, brief, dataClass: document.dataClass });
     });
-    if (!acknowledged.ok) return { kind: "refused", code: "NOT_STARTED", text: acknowledged.message, taskId };
+    if (!acknowledged.ok) return { kind: "refused", code: "NOT_STARTED", text: notStarted(services, taskId, acknowledged.message), taskId };
   } catch (cause) {
-    return failBeforeLeaving(services, now, route, "NOT_STARTED", cause instanceof Error ? cause.message : String(cause), decision);
+    return failBeforeLeaving(services, now, route, "NOT_STARTED", notStarted(services, taskId, cause instanceof Error ? cause.message : String(cause)), decision);
   }
   services.peerDelivery?.kick();
-  return { kind: "started", taskId, decision, text: say.handedOver(labelOf(services, nodeId).label, taskId, decision.reason) };
+  return { kind: "started", taskId, decision, text: say.handedOver(labelOf(services, nodeId).label, quotedWork(request.goal), decision.reason) };
 }
 
 /* ------------------------------------------------------------------ *

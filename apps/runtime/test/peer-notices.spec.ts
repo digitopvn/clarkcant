@@ -567,8 +567,9 @@ describe("a paired node that cannot be reached", () => {
       dedup_key: `peer-offline:${peerB}:${lastTaken ?? "never"}:0:unreachable`,
       dismissed_at: null,
     });
-    // A knows no name for B, so it shows B's node id.
-    expect(offline()[0]?.body).toMatch(new RegExp(`^Không gửi được tới thiết bị ${peerB} từ lúc \\d{2}:\\d{2} ngày .*không trả lời`));
+    // A knows no name for B, so it says where B answers, never B's id.
+    const { host } = new URL(getPeer(a.services.runtime.db, peerB)?.endpoint ?? "");
+    expect(offline()[0]?.body).toMatch(new RegExp(`^Không gửi được tới thiết bị ${host.replaceAll(".", "\\.")} từ lúc \\d{2}:\\d{2} ngày .*không trả lời`));
     expect(offline()[0]?.body).toContain("vẫn nằm trong hàng đợi");
 
     // B is back: the message goes, and the notice with it.

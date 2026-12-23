@@ -12,7 +12,8 @@ import {
   nextOutboundSequence,
 } from "@clarkcant/storage";
 
-import { ownerLocale } from "./host-text.ts";
+import { ownerHostText, ownerLocale } from "./host-text.ts";
+import { peerName } from "./machine-names.ts";
 import { noticeText } from "./notice-text.ts";
 import { type NodeNotice, type NoticeServices, tryRecordNodeNotice } from "./notices.ts";
 import type { TurnedDown } from "./peer-transport.ts";
@@ -225,12 +226,12 @@ export function peerNoticeTurnedDownNotice(input: {
 
 /** Tell this node's owner that a peer did not take one of this node's notices. Never throws into the delivery pass. */
 export function tellNoticeTurnedDown(services: NoticeServices, turned: TurnedDown, at: Instant): void {
-  const label = getPeer(services.runtime.db, turned.peerNodeId)?.label;
+  const label = peerName(services.runtime.db, turned.peerNodeId, ownerHostText(services.runtime));
   tryRecordNodeNotice(
     services,
     peerNoticeTurnedDownNotice({
       peerNodeId: turned.peerNodeId,
-      ...(label === undefined ? {} : { label }),
+      label,
       envelope: turned.envelope,
       reason: turned.reason,
       ...(turned.code === undefined ? {} : { code: turned.code }),

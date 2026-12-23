@@ -220,27 +220,27 @@ describe("what the node writes outside any turn follows its owner's interface la
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
 
     const { taskId, said } = await handOffStatusLine();
-    expect(said).toContain(`The owner of node_peer approved it; task ${taskId} is running on node_peer again.`);
+    expect(said).toContain('The owner of a machine with no name approved it; "write the weekly report" is running on a machine with no name again.');
     expect(said).not.toMatch(VIETNAMESE_LETTER);
   });
 
   it("words the files a peer brings back in the owner's language, read when they are said", async () => {
     const intake = artifactIntakeDeps(services, () => AT as Instant);
-    expect(intake.words().receivedLater("notes.md", "node_peer", "task_1")).toBe("Đã nhận tệp notes.md từ node_peer cho task task_1.");
+    expect(intake.words().files.receivedLater("notes.md", "Studio", "\"Notes\"")).toBe("Đã nhận tệp notes.md từ Studio cho việc \"Notes\".");
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
-    expect(intake.words().receivedLater("notes.md", "node_peer", "task_1")).toBe("Received the file notes.md from node_peer for task task_1.");
+    expect(intake.words().files.receivedLater("notes.md", "Studio", "\"Notes\"")).toBe("Received the file notes.md from Studio for \"Notes\".");
   });
 
   it("writes it in the same Vietnamese as before when no language was ever chosen", async () => {
     const { taskId, said } = await handOffStatusLine();
-    expect(said).toContain(`Chủ của node_peer đã duyệt; task ${taskId} tiếp tục chạy trên node_peer.`);
+    expect(said).toContain('Chủ của máy chưa đặt tên đã duyệt; việc "write the weekly report" tiếp tục chạy trên máy chưa đặt tên.');
   });
 
   it("says a stopped task in English when the interface is English", async () => {
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
 
     const { taskId, said } = await stopReceipt();
-    expect(said).toContain(hostText("en").tasks.stopped(taskId));
+    expect(said).toContain(hostText("en").tasks.stopped(`task ${taskId}`));
     expect(said).not.toMatch(VIETNAMESE_LETTER);
   });
 
@@ -396,14 +396,14 @@ describe("the host's catalog", () => {
       en.background.queueFull(2, 4),
       en.background.rebootRerun("Weekly report", true),
       en.background.rebootLost("Weekly report", false),
-      en.tasks.stopped("task_1"),
-      en.tasks.stopRequested("task_1"),
+      en.tasks.stopped("task task_1"),
+      en.tasks.stopRequested("task task_1"),
       en.tasks.approvalExpired,
       en.tasks.approvalDenied,
       en.tasks.approvalRerunning,
       en.tasks.approvalNotRerun,
-      en.tasks.settled("uncertain", "task_1", "ok"),
-      en.tasks.waitingApproval("task_1", "ok"),
+      en.tasks.settled("uncertain", "task task_1", "ok"),
+      en.tasks.waitingApproval("task task_1", "ok"),
       en.tasks.worktreeKept("task_1", [{ path: "/tmp/w", branch: "work/1" }]),
       en.tasks.retainedCheckout("task_1", "/tmp/w", "work/1"),
       en.tasks.worktreeKeptNoticeTitle,
@@ -427,10 +427,10 @@ describe("the host's catalog", () => {
       en.questions.expired,
       en.questions.answered("Which branch?"),
       en.delegation.waitingApproval("task_1", "node_b", "“push”"),
-      en.delegation.waitingCapability("task_1", "node_b", "project.work"),
+      en.delegation.waitingCapability("task_1", "node_b"),
       en.delegation.approvedThere("task_1", "node_b"),
       en.delegation.notAllowed("node_b", "“triage”"),
-      en.delegation.handedOverRunning("node_b", "“triage”", "task_1"),
+      en.delegation.handedOverRunning("node_b", "“triage”"),
       en.delegation.resultLost("node_b"),
       en.files.summary([en.files.received("notes.md"), en.files.notTaken("big.bin", undefined)].join("; ")),
       en.files.receivedLater("notes.md", "node_b", "task_1"),
@@ -438,7 +438,7 @@ describe("the host's catalog", () => {
       en.confirmations.declined,
       ...Object.values(en.confirmations.failed),
     ];
-    expect(en.files.receivedEvidence("notes.md", 12, "node_b")).toBe("notes.md (12 bytes) from node_b, matching the offered digest");
+    expect(en.files.receivedEvidence("notes.md", 12, "node_b")).toBe("notes.md (12 bytes) from node_b, exactly the file it said it made");
     for (const sample of samples) expect(sample).not.toMatch(VIETNAMESE_LETTER);
   });
 
@@ -461,7 +461,7 @@ describe("the host's catalog", () => {
 
   it("keeps the Vietnamese words the node wrote before", () => {
     const vi = hostText();
-    expect(vi.tasks.stopped("task_1")).toBe("Đã dừng task task_1. Không có việc nào đang chạy nên không còn gì đang chờ.");
+    expect(vi.tasks.stopped("task task_1")).toBe("Đã dừng task task_1. Không có việc nào đang chạy nên không còn gì đang chờ.");
     expect(vi.automation.signal("issues.opened", "", "acme/widgets")).toBe("issues.opened ở acme/widgets");
     expect(vi.duration(90_000)).toBe("2 phút");
     expect(vi.questions.expired).toBe("Câu hỏi đã hết hạn");

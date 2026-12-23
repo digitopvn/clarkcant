@@ -8,18 +8,17 @@ import type { AppIntentLocale, RouteCost, RouteReasonCode, RouteRejectionCode, T
  */
 
 export interface MeshTexts {
-  /** A machine with no name of its own. */
-  unnamed: (nodeId: string) => string;
   chosen: (reason: RouteReasonCode, label: string, here: boolean) => string;
   /** Why this machine cannot run it, or was passed over. */
   rejected: (code: RouteRejectionCode, label: string, here: boolean) => string;
   unknownName: (name: string, known: readonly string[]) => string;
   ambiguousName: (name: string, labels: readonly string[]) => string;
-  handedOver: (label: string, taskId: string, reason: string) => string;
-  startedHere: (taskId: string, reason: string) => string;
+  /** `work` is the work's own words, quoted, here and below. */
+  handedOver: (label: string, work: string, reason: string) => string;
+  startedHere: (work: string, reason: string) => string;
   /** What the person is asked before anything leaves, or before it costs more than they accepted. */
   terms: (input: { label: string; goal: string; cost: RouteCost; costRises: boolean; files: readonly string[] }) => string;
-  termsAsked: (label: string, taskId: string) => string;
+  termsAsked: (label: string, work: string) => string;
   termsChangedAgain: (label: string) => string;
   notHandedOver: (reason: string) => string;
   /** A file that could not be sent. */
@@ -31,7 +30,7 @@ export interface MeshTexts {
   /** A file another machine sent here for its own work. */
   fileOnward: (name: string) => string;
   /** On the machine that would have run it: a task's files did not come, or were not the ones approved. */
-  inputsNotTaken: (label: string, taskId: string, reason: string) => string;
+  inputsNotTaken: (label: string, work: string, reason: string) => string;
   state: (state: TaskState) => string;
   effects: (effects: TaskEffectCounts) => string;
   age: (ms: number) => string;
@@ -43,10 +42,10 @@ export interface MeshTexts {
   lastSaid: (label: string, state: string, effects: string, age: string) => string;
   nothingSaidYet: (label: string) => string;
   /** Said when the machine a task runs on stopped answering. */
-  wentSilent: (input: { label: string; taskId: string; last: string }) => string;
+  wentSilent: (input: { label: string; work: string; last: string }) => string;
   silentTitle: (label: string) => string;
   silentChoices: string;
-  answersAgain: (label: string, taskId: string, last: string) => string;
+  answersAgain: (label: string, work: string, last: string) => string;
   reconciled: (label: string, outcome: "succeeded" | "failed" | "cancelled", message: string) => string;
   neverArrived: (label: string) => string;
   noRecordThere: (label: string) => string;
@@ -58,7 +57,14 @@ export interface MeshTexts {
   stillUnknownThere: (label: string) => string;
   alreadyEnded: string;
   /** A task this machine does not have. */
-  noSuchTask: (taskId: string) => string;
+  noSuchTask: string;
+  /** It could not be started for a reason of the machine's own, which is in its log. */
+  couldNotStart: string;
+  alreadyStarted: string;
+  /** It was stopped, or went on, while its machine was being asked. */
+  noLongerWaiting: string;
+  /** Asked to stop work on another machine when none is open there. */
+  nothingToStop: string;
 }
 
 const list = (items: readonly string[], and: string): string =>
@@ -84,7 +90,6 @@ const VI_STATE: Partial<Record<TaskState, string>> = {
 };
 
 const VI: MeshTexts = {
-  unnamed: (nodeId) => `máy ${nodeId}`,
   chosen: (reason, label, here) => {
     switch (reason) {
       case "NAMED":
@@ -151,13 +156,13 @@ const VI: MeshTexts = {
       ? `Máy này chưa ghép với máy nào, nên không tìm thấy “${name}”.`
       : `Không có máy nào đã ghép tên là “${name}”. Các máy đã ghép: ${list(known, "và")}.`,
   ambiguousName: (name, labels) => `Có nhiều máy khớp với “${name}”: ${list(labels, "và")}. Bạn muốn máy nào?`,
-  handedOver: (label, taskId, reason) => `Đã giao việc cho ${label} (task ${taskId}). ${reason}`,
-  startedHere: (taskId, reason) => `Đã bắt đầu trên máy này (task ${taskId}). ${reason}`,
+  handedOver: (label, work, reason) => `Đã giao việc ${work} cho ${label}. ${reason}`,
+  startedHere: (work, reason) => `Đã bắt đầu việc ${work} trên máy này. ${reason}`,
   terms: ({ label, goal, cost, costRises, files }) =>
     `Chạy trên ${label}: ${goal.replace(/[.\s]+$/u, "")}.` +
     (costRises ? (cost === "metered" ? ` ${label} dùng dịch vụ có tính phí.` : ` Chưa biết chạy trên ${label} có tốn phí hay không.`) : "") +
     (files.length === 0 ? "" : ` Gửi sang ${label}: ${list(files, "và")}.`),
-  termsAsked: (label, taskId) => `Việc này (task ${taskId}) cần bạn đồng ý trước khi giao cho ${label}. Chưa có gì được gửi đi.`,
+  termsAsked: (label, work) => `Việc ${work} cần bạn đồng ý trước khi giao cho ${label}. Chưa có gì được gửi đi.`,
   termsChangedAgain: (label) => `Điều kiện chạy trên ${label} vừa thay đổi so với điều bạn đã đồng ý, nên cần bạn xem lại.`,
   notHandedOver: (reason) => `Chưa giao việc cho máy nào. ${reason}`,
   fileUnknown: (name) => `Cuộc trò chuyện này không có tệp ${name}.`,
@@ -166,7 +171,7 @@ const VI: MeshTexts = {
   fileTooLarge: (name) => `Tệp ${name} quá lớn để gửi kèm một việc.`,
   fileType: (name) => `Tệp ${name} thuộc loại không gửi được sang máy khác.`,
   fileOnward: (name) => `Tệp ${name} do một máy khác gửi tới cho việc của nó, nên không được gửi tiếp sang máy thứ ba.`,
-  inputsNotTaken: (label, taskId, reason) => `Không nhận đủ tệp ${label} gửi kèm task ${taskId}, nên việc không chạy ở đây: ${reason}.`,
+  inputsNotTaken: (label, work, reason) => `Không nhận đủ tệp ${label} gửi kèm việc ${work}, nên việc không chạy ở đây: ${reason}.`,
   state: (state) => VI_STATE[state] ?? state,
   effects: ({ submitted, confirmed, unknown }) => {
     const parts = [
@@ -189,12 +194,12 @@ const VI: MeshTexts = {
   waitsForTerms: (label) => `Việc này chưa chạy ở đâu cả: đang chờ bạn đồng ý trước khi giao cho ${label}.`,
   lastSaid: (label, state, effects, age) => `${label} báo lần cuối ${age}: ${state}${effects === "" ? "" : `, ${effects}`}.`,
   nothingSaidYet: (label) => `${label} chưa báo gì về việc này.`,
-  wentSilent: ({ label, taskId, last }) =>
-    `${label} không còn trả lời trong khi giữ task ${taskId}. ${last} ` +
+  wentSilent: ({ label, work, last }) =>
+    `${label} không còn trả lời trong khi giữ việc ${work}. ${last} ` +
     "Tôi không gửi lại việc này và không chuyển nó sang dịch vụ hay máy khác, vì nó có thể đã chạy rồi.",
   silentTitle: (label) => `${label} không còn trả lời`,
   silentChoices: "Bạn có thể đợi máy đó trở lại, bảo tôi hỏi lại nó, hoặc dừng việc.",
-  answersAgain: (label, taskId, last) => `${label} đã trả lời lại về task ${taskId}. ${last}`,
+  answersAgain: (label, work, last) => `${label} đã trả lời lại về việc ${work}. ${last}`,
   reconciled: (label, outcome, message) =>
     `Đã đối chiếu với ${label}: ${outcome === "succeeded" ? "việc đã xong" : outcome === "failed" ? "việc không xong" : "việc đã dừng"}. ${message}`,
   neverArrived: (label) => `Việc này chưa từng tới ${label}, nên chưa có gì chạy.`,
@@ -205,7 +210,11 @@ const VI: MeshTexts = {
   reportComing: (label, last) => `${label} đã kết thúc việc này; báo cáo của nó đang trên đường về. ${last}`,
   stillUnknownThere: (label) => `${label} cũng chưa biết việc này có hiệu lực hay chưa; cần kiểm tra ở nơi nó tác động rồi ghi lại trên máy đó.`,
   alreadyEnded: "Việc này đã kết thúc; không còn gì để đối chiếu.",
-  noSuchTask: (taskId) => `Máy này không có task ${taskId}.`,
+  noSuchTask: "Không tìm thấy việc đó trên máy này.",
+  couldNotStart: "Máy này không bắt đầu được việc đó, nên chưa có gì chạy.",
+  alreadyStarted: "Việc này đã được bắt đầu rồi, nên không bắt đầu lần nữa.",
+  noLongerWaiting: "Việc đó không còn chờ được giao nữa, nên không có gì được gửi thêm.",
+  nothingToStop: "Không có việc nào trên máy khác để dừng.",
 };
 
 const EN_STATE: Partial<Record<TaskState, string>> = {
@@ -230,7 +239,6 @@ const EN_STATE: Partial<Record<TaskState, string>> = {
 const plural = (count: number, one: string): string => `${String(count)} ${one}${count === 1 ? "" : "s"}`;
 
 const EN: MeshTexts = {
-  unnamed: (nodeId) => `machine ${nodeId}`,
   chosen: (reason, label, here) => {
     switch (reason) {
       case "NAMED":
@@ -297,13 +305,13 @@ const EN: MeshTexts = {
       ? `This machine is not paired with any other, so there is no “${name}”.`
       : `No paired machine is called “${name}”. Paired machines: ${list(known, "and")}.`,
   ambiguousName: (name, labels) => `More than one machine fits “${name}”: ${list(labels, "and")}. Which one do you mean?`,
-  handedOver: (label, taskId, reason) => `Handed to ${label} (task ${taskId}). ${reason}`,
-  startedHere: (taskId, reason) => `Started on this machine (task ${taskId}). ${reason}`,
+  handedOver: (label, work, reason) => `Handed ${work} to ${label}. ${reason}`,
+  startedHere: (work, reason) => `Started ${work} on this machine. ${reason}`,
   terms: ({ label, goal, cost, costRises, files }) =>
     `Run on ${label}: ${goal.replace(/[.\s]+$/u, "")}.` +
     (costRises ? (cost === "metered" ? ` ${label} uses a service that charges.` : ` Whether running on ${label} costs anything is not known.`) : "") +
     (files.length === 0 ? "" : ` Send to ${label}: ${list(files, "and")}.`),
-  termsAsked: (label, taskId) => `This work (task ${taskId}) needs your approval before it is handed to ${label}. Nothing has been sent.`,
+  termsAsked: (label, work) => `${work} needs your approval before it is handed to ${label}. Nothing has been sent.`,
   termsChangedAgain: (label) => `The terms of running on ${label} just changed from what you approved, so please look again.`,
   notHandedOver: (reason) => `Not handed to any machine. ${reason}`,
   fileUnknown: (name) => `This conversation has no file ${name}.`,
@@ -312,7 +320,7 @@ const EN: MeshTexts = {
   fileTooLarge: (name) => `The file ${name} is too large to send with a task.`,
   fileType: (name) => `The file ${name} is of a kind that cannot be sent to another machine.`,
   fileOnward: (name) => `Another machine sent the file ${name} here for its own work, so it is not sent on to a third one.`,
-  inputsNotTaken: (label, taskId, reason) => `The files ${label} sent with task ${taskId} did not all arrive as approved, so it does not run here: ${reason}.`,
+  inputsNotTaken: (label, work, reason) => `The files ${label} sent with ${work} did not all arrive as approved, so it does not run here: ${reason}.`,
   state: (state) => EN_STATE[state] ?? state,
   effects: ({ submitted, confirmed, unknown }) => {
     const parts = [
@@ -335,12 +343,12 @@ const EN: MeshTexts = {
   waitsForTerms: (label) => `This is not running anywhere yet: it waits for your approval before it is handed to ${label}.`,
   lastSaid: (label, state, effects, age) => `${label} last reported ${age}: ${state}${effects === "" ? "" : `, ${effects}`}.`,
   nothingSaidYet: (label) => `${label} has not said anything about it yet.`,
-  wentSilent: ({ label, taskId, last }) =>
-    `${label} stopped answering while it holds task ${taskId}. ${last} ` +
+  wentSilent: ({ label, work, last }) =>
+    `${label} stopped answering while it holds ${work}. ${last} ` +
     "I am not sending this work again and not moving it to another service or machine, because it may already have run.",
   silentTitle: (label) => `${label} stopped answering`,
   silentChoices: "You can wait for it to come back, tell me to ask it again, or stop the work.",
-  answersAgain: (label, taskId, last) => `${label} is answering again about task ${taskId}. ${last}`,
+  answersAgain: (label, work, last) => `${label} is answering again about ${work}. ${last}`,
   reconciled: (label, outcome, message) =>
     `Checked with ${label}: ${outcome === "succeeded" ? "the work is done" : outcome === "failed" ? "the work was not done" : "the work was stopped"}. ${message}`,
   neverArrived: (label) => `This never reached ${label}, so nothing has run.`,
@@ -351,14 +359,13 @@ const EN: MeshTexts = {
   reportComing: (label, last) => `${label} has finished this; its report is on its way. ${last}`,
   stillUnknownThere: (label) => `${label} does not know either whether it took effect; check where it acts, then record it on that machine.`,
   alreadyEnded: "This work has already ended; there is nothing to check.",
-  noSuchTask: (taskId) => `This machine has no task ${taskId}.`,
+  noSuchTask: "That work was not found on this machine.",
+  couldNotStart: "This machine could not start it, so nothing has run.",
+  alreadyStarted: "This was already started, so it is not started again.",
+  noLongerWaiting: "That work is no longer waiting to be handed over, so nothing more was sent.",
+  nothingToStop: "There is no work on another machine to stop.",
 };
 
 export function meshTexts(locale: AppIntentLocale): MeshTexts {
   return locale === "en" ? EN : VI;
-}
-
-/** What a paired machine is called: the name it gave itself, or its id when it never said one. */
-export function machineName(peer: { label?: string | null } | undefined, nodeId: string, locale: AppIntentLocale): string {
-  return peer?.label ?? meshTexts(locale).unnamed(nodeId);
 }

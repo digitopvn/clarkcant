@@ -73,6 +73,9 @@ export function meshNodes(): {
         mkdirSync(root, { recursive: true });
         // Both nodes share this disk, so each is told which folders are its own.
         setPreference(services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [root], source: "user" });
+        if (options.language !== undefined) {
+          setPreference(services.conductor, { principalId: identity.ownerPrincipalId, key: "experience.language", scope: "global", value: options.language, source: "user" });
+        }
         setCost(services, options.cost ?? "none");
         services.automation = startAutomationService(services, { intervalMs: 3_600_000 });
         watch = watchMeshTasks(services, now, options.watch ?? {});

@@ -15,7 +15,6 @@ import {
   type HomeTaskRoute,
   delegateDelivery,
   getGrant,
-  getPeer,
   getTask,
   getTaskRoute,
   listActiveTasks,
@@ -27,9 +26,10 @@ import {
 } from "@clarkcant/storage";
 
 import { settleReconciledHere } from "./delegation.ts";
+import { ownerHostText } from "./host-text.ts";
+import { peerName, quotedWork } from "./machine-names.ts";
 import { type PeerAnswer, askPeerTask } from "./mesh-peer-client.ts";
 import { type MeshClient, type MeshServices, ownerMeshTexts } from "./mesh-tasks.ts";
-import { machineName } from "./mesh-texts.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import { taskDispatchReports } from "./task-reporting.ts";
@@ -60,7 +60,7 @@ export interface ReconcileTiming {
 
 function labelFor(services: Pick<MeshServices, "runtime">, nodeId: string): string {
   const { db, identity } = services.runtime;
-  return nodeId === identity.nodeId ? identity.label : machineName(getPeer(db, nodeId), nodeId, ownerMeshTexts(services).locale);
+  return nodeId === identity.nodeId ? identity.label : peerName(db, nodeId, ownerHostText(services.runtime));
 }
 
 /** The last thing the other machine said about a task, in words, with how old it is. */
@@ -218,7 +218,7 @@ export async function reconcileTask(services: MeshServices, now: () => Instant, 
   if (open === undefined) {
     const { say } = ownerMeshTexts(services);
     const placement = placementOf(services, now, taskId);
-    const text = placement === undefined ? say.noSuchTask(taskId) : isTerminal(placement.state) ? say.alreadyEnded : placement.sentence;
+    const text = placement === undefined ? say.noSuchTask : isTerminal(placement.state) ? say.alreadyEnded : placement.sentence;
     return { text, answered: false, silenceChanged: false };
   }
   return takeAnswer(services, now, open, await askPeerTask({ db, identity, ...client }, open.route.nodeId, taskId));
@@ -360,14 +360,14 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
       const at = now();
       if (!markTaskSilence(db, { taskId, silent: true, at })) return;
       const last = lastWord(services, open.route, at);
-      tell(open.route, open.task.conversationId, `${say.wentSilent({ label, taskId, last })} ${say.silentChoices}`, say.silentTitle(label), at);
+      tell(open.route, open.task.conversationId, `${say.wentSilent({ label, work: quotedWork(open.task.goal), last })} ${say.silentChoices}`, say.silentTitle(label), at);
       return;
     }
     failingSince.delete(taskId);
     const outcome = takeAnswer(services, now, open, answer);
     if (!wasSilent || !outcome.silenceChanged || outcome.settled !== undefined) return;
     const route = getTaskRoute(db, taskId);
-    if (route !== undefined) appendHostReply(services, { conversationId: open.task.conversationId, text: say.answersAgain(label, taskId, lastWord(services, route, now())), at: now() });
+    if (route !== undefined) appendHostReply(services, { conversationId: open.task.conversationId, text: say.answersAgain(label, quotedWork(open.task.goal), lastWord(services, route, now())), at: now() });
   };
 
   return {

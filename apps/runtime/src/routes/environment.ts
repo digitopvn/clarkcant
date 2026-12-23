@@ -2,6 +2,8 @@ import { NODE_ENVIRONMENT_VERSION, type NodeEnvironment } from "@clarkcant/contr
 import { listPeers, listProjects, readCredential } from "@clarkcant/storage";
 
 import { clarkVersion } from "../application/changelog.ts";
+import { ownerHostText } from "../host-text.ts";
+import { machineName } from "../machine-names.ts";
 import type { NodeServices } from "../services.ts";
 import { voiceCredential } from "../voice-live-check.ts";
 import { VOICE_CREDENTIAL_NAME } from "../voice-session.ts";
@@ -58,7 +60,7 @@ export async function handleEnvironmentRoute(deps: EnvironmentRouteDeps): Promis
     pairedNodes: listPeers(db)
       .filter((peer) => peer.trustedAt !== null && peer.revokedAt === null)
       .slice(0, 200)
-      .map((peer) => ({ nodeId: peer.peerNodeId, label: peer.label ?? peer.peerNodeId })),
+      .map((peer) => ({ nodeId: peer.peerNodeId, label: machineName(peer, ownerHostText(services.runtime)) })),
   };
   return { ...json(200, environment), cache: "no-store" };
 }

@@ -87,8 +87,9 @@ export interface HostText {
     refusedCommand: string;
     /** `markers` is the project's markers already joined, or empty. */
     projectSessionOpened: (project: string, relPath: string, kind: string, markers: string) => string;
-    stopped: (taskId: string) => string;
-    stopRequested: (taskId: string) => string;
+    /** `about` is the task as it is said: its id, or the work's own words for work on another machine. */
+    stopped: (about: string) => string;
+    stopRequested: (about: string) => string;
     workNotFound: string;
     workAmbiguous: string;
     workStopFailed: string;
@@ -96,8 +97,8 @@ export interface HostText {
     approvalDenied: string;
     approvalRerunning: string;
     approvalNotRerun: string;
-    settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
-    waitingApproval: (taskId: string, message: string) => string;
+    settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", about: string, message: string) => string;
+    waitingApproval: (about: string, message: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
@@ -152,14 +153,19 @@ export interface HostText {
     expired: string;
     expiredResult: string;
   };
-  /** Work handed to a peer or by one, as this node's owner is told about it. A peer's own words arrive already quoted. */
+  /**
+   * Work handed to a peer or by one, as this node's owner is told about it. `peer` is that machine's name and `work` the
+   * work's own words, quoted: no id of either is said. A peer's own words arrive already quoted.
+   */
   delegation: {
-    waitingApproval: (taskId: string, peer: string, why: string) => string;
+    /** What a paired machine is called that never gave itself a name, when not even where it answers is known. */
+    unnamedMachine: string;
+    waitingApproval: (work: string, peer: string, why: string) => string;
     waitingApprovalTitle: string;
-    waitingCapability: (taskId: string, peer: string, capability: string) => string;
+    waitingCapability: (work: string, peer: string) => string;
     waitingCapabilityTitle: string;
-    approvedThere: (taskId: string, peer: string) => string;
-    capabilityReadyThere: (taskId: string, peer: string, capability: string) => string;
+    approvedThere: (work: string, peer: string) => string;
+    capabilityReadyThere: (work: string, peer: string) => string;
     ranThere: (peer: string, message: string) => string;
     notRunThere: (peer: string, message: string) => string;
     refusedByPeer: (peer: string) => string;
@@ -170,8 +176,8 @@ export interface HostText {
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
-    handedOverWaiting: (peer: string, summary: string, taskId: string, capabilityRef: string) => string;
-    handedOverRunning: (peer: string, summary: string, taskId: string) => string;
+    handedOverWaiting: (peer: string, summary: string) => string;
+    handedOverRunning: (peer: string, summary: string) => string;
   };
   /** The files a peer brings back for a task handed to it. */
   files: {
@@ -181,9 +187,9 @@ export interface HostText {
     received: (name: string) => string;
     downloading: (name: string) => string;
     notTaken: (name: string, reason: string | undefined) => string;
-    receivedLater: (name: string, peer: string, taskId: string) => string;
-    failedLater: (name: string, peer: string, taskId: string, message: string) => string;
-    /** The evidence a received file leaves on its task: its size, the node it came from, and that its digest matched. */
+    receivedLater: (name: string, peer: string, work: string) => string;
+    failedLater: (name: string, peer: string, work: string, message: string) => string;
+    /** The evidence a received file leaves on its task: its size, the machine it came from, and that it is the one offered. */
     receivedEvidence: (name: string, bytes: number, peer: string) => string;
   };
   /**
@@ -523,9 +529,9 @@ const VI: HostText = {
       `Đã mở phiên làm việc trong ${project} (${relPath}). ` +
       `Thư mục đã chọn: ${project} (${kind}${markers === "" ? "" : `, dấu hiệu: ${markers}`}). ` +
       "Nếu không phải, nói \"không phải, dùng dự án X\".",
-    stopped: (taskId) => `Đã dừng task ${taskId}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
-    stopRequested: (taskId) =>
-      `Đã ghi nhận yêu cầu dừng task ${taskId}. Việc đang chạy vẫn có thể đang hoàn tất, nên task chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
+    stopped: (about) => `Đã dừng ${about}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
+    stopRequested: (about) =>
+      `Đã ghi nhận yêu cầu dừng ${about}. Việc đang chạy vẫn có thể đang hoàn tất, nên chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
     workNotFound: "Không tìm thấy việc có mã này trên máy này.",
     workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
     workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
@@ -534,11 +540,11 @@ const VI: HostText = {
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
     approvalNotRerun:
       "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
-    settled: (outcome, taskId, message) => {
+    settled: (outcome, about, message) => {
       const label = { succeeded: "Xong", failed: "Không xong", cancelled: "Đã hủy", uncertain: "Chưa rõ kết quả" }[outcome];
-      return `${label} (task ${taskId}): ${message}`;
+      return `${label} (${about}): ${message}`;
     },
-    waitingApproval: (taskId, message) => `Đang chờ bạn duyệt (task ${taskId}): ${message}`,
+    waitingApproval: (about, message) => `Đang chờ bạn duyệt (${about}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -606,16 +612,17 @@ const VI: HostText = {
     expiredResult: "Câu hỏi hết hạn mà không có câu trả lời.",
   },
   delegation: {
-    waitingApproval: (taskId, peer, why) =>
-      `Task ${taskId} trên ${peer} đang chờ chủ của ${peer} duyệt${why === "" ? "" : `: ${why}`}. ` +
+    unnamedMachine: "máy chưa đặt tên",
+    waitingApproval: (work, peer, why) =>
+      `Việc ${work} trên ${peer} đang chờ chủ của ${peer} duyệt${why === "" ? "" : `: ${why}`}. ` +
       `Chỉ họ quyết định được; nếu họ duyệt, việc tiếp tục ở đó. Bạn vẫn có thể dừng nó từ đây.`,
     waitingApprovalTitle: "Việc đang chờ chủ máy kia duyệt",
-    waitingCapability: (taskId, peer, capability) =>
-      `Task ${taskId} đã tới ${peer} nhưng chưa chạy: ${peer} chưa chạy được ${capability} lúc này. ` +
-      `Việc được giữ ở đó và tự chạy khi ${capability} dùng được trên ${peer}; bạn vẫn có thể dừng nó từ đây.`,
+    waitingCapability: (work, peer) =>
+      `Việc ${work} đã tới ${peer} nhưng chưa chạy: ${peer} lúc này chưa sẵn sàng cho loại việc này. ` +
+      `Việc được giữ ở đó và tự chạy khi ${peer} sẵn sàng; bạn vẫn có thể dừng nó từ đây.`,
     waitingCapabilityTitle: "Việc đang chờ máy kia sẵn sàng",
-    approvedThere: (taskId, peer) => `Chủ của ${peer} đã duyệt; task ${taskId} tiếp tục chạy trên ${peer}.`,
-    capabilityReadyThere: (taskId, peer, capability) => `${capability} đã dùng được trên ${peer}; task ${taskId} bắt đầu chạy ở đó.`,
+    approvedThere: (work, peer) => `Chủ của ${peer} đã duyệt; việc ${work} tiếp tục chạy trên ${peer}.`,
+    capabilityReadyThere: (work, peer) => `${peer} đã sẵn sàng; việc ${work} bắt đầu chạy ở đó.`,
     ranThere: (peer, message) => `trên ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} không chạy việc này: ${message}`,
     refusedByPeer: (peer) => `${peer} từ chối nhận việc này nên nó không chạy ở đó`,
@@ -623,15 +630,15 @@ const VI: HostText = {
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
     undeliveredStop: (peer) => `không gửi được yêu cầu dừng tới ${peer} sau nhiều lần thử; không rõ việc ở đó đã dừng hay chưa`,
     resultLost: (peer) => `kết quả của việc này từ ${peer} bị mất trên đường gửi về sau nhiều lần thử; không rõ việc ở đó đã xong hay chưa`,
-    handOverNoticeTitle: "Việc một node khác giao",
+    handOverNoticeTitle: "Việc một máy khác giao",
     notAllowed: (peer, summary) =>
-      `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép node đó chạy việc ở đây nên việc không chạy. ` +
-      "Nếu muốn, hãy nói với Clark những thư mục và quyền node đó được dùng.",
-    outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho node đó, nên việc không chạy.`,
-    handedOverWaiting: (peer, summary, taskId, capabilityRef) =>
-      `${peer} giao việc ${summary} (task ${taskId}), nhưng máy này chưa chạy được ${capabilityRef} lúc này. ` +
-      "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi nó dùng được.",
-    handedOverRunning: (peer, summary, taskId) => `${peer} giao việc ${summary} (task ${taskId}); nó đang chạy trên máy này trong phạm vi bạn đã cho phép.`,
+      `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
+      "Nếu muốn, hãy nói với Clark những thư mục và quyền máy đó được dùng.",
+    outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho máy đó, nên việc không chạy.`,
+    handedOverWaiting: (peer, summary) =>
+      `${peer} giao việc ${summary}, nhưng máy này lúc này chưa sẵn sàng cho loại việc đó. ` +
+      "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi máy sẵn sàng.",
+    handedOverRunning: (peer, summary) => `${peer} giao việc ${summary}; nó đang chạy trên máy này trong phạm vi bạn đã cho phép.`,
   },
   files: {
     summary: (parts) => `Tệp: ${parts}.`,
@@ -639,9 +646,9 @@ const VI: HostText = {
     received: (name) => `đã nhận ${name}`,
     downloading: (name) => `đang tải ${name} về`,
     notTaken: (name, reason) => `không nhận ${name}: ${reason ?? "không rõ lý do"}`,
-    receivedLater: (name, peer, taskId) => `Đã nhận tệp ${name} từ ${peer} cho task ${taskId}.`,
-    failedLater: (name, peer, taskId, message) => `Không nhận được tệp ${name} từ ${peer} cho task ${taskId}: ${message}.`,
-    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, khớp digest đã đề nghị`,
+    receivedLater: (name, peer, work) => `Đã nhận tệp ${name} từ ${peer} cho việc ${work}.`,
+    failedLater: (name, peer, work, message) => `Không nhận được tệp ${name} từ ${peer} cho việc ${work}: ${message}.`,
+    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, đúng bản máy đó đã báo`,
   },
   approvals: {
     effectCategory: VI_EFFECT_CATEGORY,
@@ -891,9 +898,9 @@ const EN: HostText = {
       `Opened a work session in ${project} (${relPath}). ` +
       `Folder chosen: ${project} (${kind}${markers === "" ? "" : `, markers: ${markers}`}). ` +
       "If that's the wrong one, say \"not that one, use project X\".",
-    stopped: (taskId) => `Stopped task ${taskId}. Nothing was running, so nothing is left waiting.`,
-    stopRequested: (taskId) =>
-      `Noted the request to stop task ${taskId}. The running work may still be finishing, so the task is not counted as stopped until where it runs confirms it.`,
+    stopped: (about) => `Stopped ${about}. Nothing was running, so nothing is left waiting.`,
+    stopRequested: (about) =>
+      `Noted the request to stop ${about}. The running work may still be finishing, so it is not counted as stopped until where it runs confirms it.`,
     workNotFound: "No work with this ID was found on this node.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
@@ -902,11 +909,11 @@ const EN: HostText = {
     approvalRerunning: "Approved. This is running again with the permission just granted.",
     approvalNotRerun:
       "Approved, but the node did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
-    settled: (outcome, taskId, message) => {
+    settled: (outcome, about, message) => {
       const label = { succeeded: "Done", failed: "Did not finish", cancelled: "Cancelled", uncertain: "Outcome unknown" }[outcome];
-      return `${label} (task ${taskId}): ${message}`;
+      return `${label} (${about}): ${message}`;
     },
-    waitingApproval: (taskId, message) => `Waiting for your approval (task ${taskId}): ${message}`,
+    waitingApproval: (about, message) => `Waiting for your approval (${about}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -974,16 +981,17 @@ const EN: HostText = {
     expiredResult: "The question expired without an answer.",
   },
   delegation: {
-    waitingApproval: (taskId, peer, why) =>
-      `Task ${taskId} on ${peer} is waiting for the owner of ${peer} to approve it${why === "" ? "" : `: ${why}`}. ` +
+    unnamedMachine: "a machine with no name",
+    waitingApproval: (work, peer, why) =>
+      `${work} on ${peer} is waiting for the owner of ${peer} to approve it${why === "" ? "" : `: ${why}`}. ` +
       "Only they can decide; if they approve, the work carries on there. You can still stop it from here.",
     waitingApprovalTitle: "Work is waiting for the other machine's owner to approve it",
-    waitingCapability: (taskId, peer, capability) =>
-      `Task ${taskId} reached ${peer} but has not run: ${peer} cannot run ${capability} right now. ` +
-      `It is kept there and runs by itself once ${capability} is available on ${peer}; you can still stop it from here.`,
+    waitingCapability: (work, peer) =>
+      `${work} reached ${peer} but has not run: ${peer} is not ready for this kind of work right now. ` +
+      `It is kept there and runs by itself once ${peer} is ready; you can still stop it from here.`,
     waitingCapabilityTitle: "Work is waiting for the other machine to be ready",
-    approvedThere: (taskId, peer) => `The owner of ${peer} approved it; task ${taskId} is running on ${peer} again.`,
-    capabilityReadyThere: (taskId, peer, capability) => `${capability} is available on ${peer} now; task ${taskId} has started running there.`,
+    approvedThere: (work, peer) => `The owner of ${peer} approved it; ${work} is running on ${peer} again.`,
+    capabilityReadyThere: (work, peer) => `${peer} is ready now; ${work} has started running there.`,
     ranThere: (peer, message) => `on ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} did not run this: ${message}`,
     refusedByPeer: (peer) => `${peer} refused to take this, so it did not run there`,
@@ -991,15 +999,15 @@ const EN: HostText = {
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,
     undeliveredStop: (peer) => `the request to stop could not be sent to ${peer} after several tries; whether the work there stopped is unknown`,
     resultLost: (peer) => `the result of this from ${peer} was lost on its way back after several tries; whether the work there finished is unknown`,
-    handOverNoticeTitle: "Work another node handed over",
+    handOverNoticeTitle: "Work another machine handed over",
     notAllowed: (peer, summary) =>
-      `${peer} wants to run ${summary} on this machine, but you have not allowed that node to run work here, so it did not run. ` +
-      "If you want it to, tell Clark which folders and permissions that node may use.",
-    outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that node, so it did not run.`,
-    handedOverWaiting: (peer, summary, taskId, capabilityRef) =>
-      `${peer} handed over ${summary} (task ${taskId}), but this machine cannot run ${capabilityRef} right now. ` +
-      "It is kept and runs by itself, within what you allowed, once it is available.",
-    handedOverRunning: (peer, summary, taskId) => `${peer} handed over ${summary} (task ${taskId}); it is running on this machine within what you allowed.`,
+      `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
+      "If you want it to, tell Clark which folders and permissions that machine may use.",
+    outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that machine, so it did not run.`,
+    handedOverWaiting: (peer, summary) =>
+      `${peer} handed over ${summary}, but this machine is not ready for that kind of work right now. ` +
+      "It is kept and runs by itself, within what you allowed, once this machine is ready.",
+    handedOverRunning: (peer, summary) => `${peer} handed over ${summary}; it is running on this machine within what you allowed.`,
   },
   files: {
     summary: (parts) => `Files: ${parts}.`,
@@ -1007,9 +1015,9 @@ const EN: HostText = {
     received: (name) => `received ${name}`,
     downloading: (name) => `downloading ${name}`,
     notTaken: (name, reason) => `did not take ${name}: ${reason ?? "no reason given"}`,
-    receivedLater: (name, peer, taskId) => `Received the file ${name} from ${peer} for task ${taskId}.`,
-    failedLater: (name, peer, taskId, message) => `Did not receive the file ${name} from ${peer} for task ${taskId}: ${message}.`,
-    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, matching the offered digest`,
+    receivedLater: (name, peer, work) => `Received the file ${name} from ${peer} for ${work}.`,
+    failedLater: (name, peer, work, message) => `Did not receive the file ${name} from ${peer} for ${work}: ${message}.`,
+    receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, exactly the file it said it made`,
   },
   approvals: {
     effectCategory: EN_EFFECT_CATEGORY,

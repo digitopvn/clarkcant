@@ -10,10 +10,11 @@ import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readm
 import { agentTexts } from "../coding-agents/texts.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
-import { withdrawTaskGrant } from "../delegation.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
+import { aboutTask } from "../machine-names.ts";
 import type { PlaceOutcome } from "../mesh-tasks.ts";
-import { decideTaskApprovalForNode, stopTask } from "../task-dispatch.ts";
+import { decideTaskApprovalForNode } from "../task-dispatch.ts";
+import { stopTaskForPerson } from "../task-stop.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
@@ -237,23 +238,14 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
    */
   if (segments.length === 3 && segments[0] === "tasks" && segments[2] === "cancel" && request.method === "POST") {
     const taskId = decodeURIComponent(segments[1] ?? "");
-    const outcome = stopTask(
-      { db: runtime.db, nodeId: runtime.identity.nodeId, now: nowInstant, newId: services.conductor.newId },
-      services.taskDispatch,
-      taskId,
-    );
+    const outcome = stopTaskForPerson(services, nowInstant, taskId);
     if (!outcome.ok) return fail(409, outcome.code, outcome.message, { taskId });
-    // What the task was allowed there ends with it, so no more of its files are fetched from here.
-    withdrawTaskGrant({ db: runtime.db, identity: runtime.identity, now: nowInstant, newId: services.conductor.newId }, taskId);
-    // A task running on a peer is stopped by a message to it, queued with the request: send it now. One running here
-    // was stopped by `stopTask`, and its run confirms the stop when it settles.
-    if (!outcome.confirmed) services.peerDelivery?.kick();
     appendHostReply(services, {
       conversationId: outcome.task.conversationId,
       at: nowInstant(),
       text: outcome.confirmed
-        ? ownerHostText(runtime).tasks.stopped(taskId)
-        : ownerHostText(runtime).tasks.stopRequested(taskId),
+        ? ownerHostText(runtime).tasks.stopped(aboutTask(runtime, taskId))
+        : ownerHostText(runtime).tasks.stopRequested(aboutTask(runtime, taskId)),
     });
     return json(200, { taskId: outcome.task.taskId, state: outcome.task.state, confirmed: outcome.confirmed });
   }

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { getTask, getTaskRoute } from "@clarkcant/storage";
+import { getGrant, getTask, getTaskRoute } from "@clarkcant/storage";
 
 import { identityOf, pair } from "./live-nodes.ts";
-import { type MeshNode, allow, meshNodes, said, says, tasksOn, twoMachines, useTool, waitUntil } from "./mesh-nodes.ts";
+import { type MeshNode, allow, conversation, meshNodes, questionOn, said, says, tasksOn, twoMachines, useTool, waitUntil } from "./mesh-nodes.ts";
 
 const nodes = meshNodes();
 afterEach(() => nodes.stopAll());
@@ -99,7 +99,71 @@ describe("asking which machine is doing the work", { timeout: 60_000 }, () => {
   it("says so when there is no such work", async () => {
     const { home, onHome } = await twoMachines(nodes);
     expect(await useTool(home, onHome, says(home, onHome, "Máy nào đang chạy?"), "where_is_work", {})).toContain("No task of this conversation");
-    expect(await useTool(home, onHome, says(home, onHome, "Việc kia đâu?"), "where_is_work", { task: "task_nowhere" })).toContain("task_nowhere");
+    expect(await useTool(home, onHome, says(home, onHome, "Việc kia đâu?"), "where_is_work", { task: "task_nowhere" })).toBe("Không tìm thấy việc đó trên máy này.");
     expect(said(home, onHome)).toEqual([]);
+  });
+});
+
+describe("asking Clark to stop work on another machine", { timeout: 60_000 }, () => {
+  const running = async () => {
+    const machines = await twoMachines(nodes, { other: { hang: true } });
+    const { home, gpu, onHome, onGpu } = machines;
+    await allow(gpu, onGpu, home);
+    const taskId = taskIn(await useTool(home, onHome, says(home, onHome, "Chạy trên máy GPU"), "run_on_machine", { ...logs(gpu), machine: "máy GPU" }));
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the task to run there");
+    return { ...machines, taskId };
+  };
+
+  it.each(["composer", "voice"] as const)("reaches that machine from the %s, and does not call it stopped before that machine says so", async (surface) => {
+    const { home, gpu, onHome, taskId } = await running();
+    const { db } = home.services.runtime;
+    const told = await useTool(home, onHome, says(home, onHome, "Dừng việc đó đi", surface), "where_is_work", { stop: true });
+    expect(told).toContain('yêu cầu dừng "Summarise the training logs"');
+    expect(told).toContain("cho tới khi nơi chạy xác nhận");
+    expect(getTask(db, taskId)?.state).toBe("cancel_requested");
+    // Nothing more of it may start there or be fetched from here.
+    const { grantId } = getTaskRoute(db, taskId)!;
+    expect(getGrant(db, grantId!)?.revokedAt).toBeDefined();
+    await waitUntil(() => ["cancel_requested", "cancelled"].includes(tasksOn(gpu)[0]?.state ?? ""), "the stop to reach that machine");
+    expect(gpu.runs()).toBe(1);
+  });
+
+  it("is only the owner's own words' to do, and asks which when there are several", async () => {
+    const { home, onHome, taskId } = await running();
+    const { db } = home.services.runtime;
+    const asks = says(home, onHome, "Máy nào đang chạy việc này?");
+    for (const other of [{ origin: () => "automation" as never }, { principalId: "principal_guest" }]) {
+      expect(await useTool(home, onHome, asks, "where_is_work", { stop: true }, other)).toContain("Nothing was stopped");
+    }
+    const studio = await nodes.start("Studio", { hang: true });
+    await pair(home, studio, { advertise: true });
+    await allow(studio, await conversation(studio, "Studio"), home);
+    const more = taskIn(await useTool(home, onHome, says(home, onHome, "Đếm tệp trên Studio nhé"), "run_on_machine", { goal: "Count the files.", folders: [{ path: studio.root, access: "write" }], machine: "Studio" }));
+    const which = await useTool(home, onHome, says(home, onHome, "Dừng đi"), "where_is_work", { stop: true });
+    expect(which).toContain("Nothing was stopped. Ask the person which one");
+    for (const id of [taskId, more]) {
+      expect(which).toContain(id);
+      expect(getTask(db, id)?.state).not.toBe("cancel_requested");
+    }
+    await useTool(home, onHome, says(home, onHome, "Dừng việc đếm tệp"), "where_is_work", { task: more, stop: true });
+    expect(getTask(db, more)?.state).toBe("cancel_requested");
+    expect(getTask(db, taskId)?.state).toBe("running");
+  });
+
+  it("ends work that still waits for the person's agreement, which then goes nowhere", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { cost: "metered" } });
+    await allow(gpu, onGpu, home);
+    const taskId = taskIn(await useTool(home, onHome, says(home, onHome, "Chạy trên máy GPU"), "run_on_machine", { ...logs(gpu), machine: "máy GPU" }));
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("waiting_approval");
+    const { approvalId, digest } = questionOn(home, taskId);
+    expect(await useTool(home, onHome, says(home, onHome, "Thôi, đừng chạy nữa"), "where_is_work", { stop: true })).toContain("Đã dừng");
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("cancelled");
+    expect((await home.ask("POST", `/tasks/${taskId}/approvals/${approvalId}/decide`, { decision: "granted", digest })).status).not.toBe(200);
+    expect(tasksOn(gpu)).toEqual([]);
+  });
+
+  it("says that nothing on another machine is running when there is nothing to stop", async () => {
+    const { home, onHome } = await twoMachines(nodes);
+    expect(await useTool(home, onHome, says(home, onHome, "Dừng việc trên máy GPU"), "where_is_work", { stop: true })).toContain("No task of this conversation");
   });
 });

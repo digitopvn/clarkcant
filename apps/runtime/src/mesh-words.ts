@@ -33,6 +33,8 @@ const THE_OTHER = /^(?:(?:tren |o )?may (?:kia|khac|con lai)|(?:on )?the other (
 export interface NamedMachine {
   nodeId: string;
   label: string;
+  /** The name it goes by, when another machine goes by it too and `label` tells them apart. */
+  called?: string;
   /** The machine the person is at. */
   here: boolean;
 }
@@ -49,8 +51,10 @@ export function machineNamed(name: string, machines: readonly NamedMachine[]): M
     found.length === 0 ? { kind: "none" } : found.length === 1 ? { kind: "one", machine: found[0]! } : { kind: "several", machines: [...found] };
   const byId = machines.filter((machine) => machine.nodeId === name.trim());
   if (byId.length > 0) return answer(byId);
-  const exact = machines.filter((machine) => said !== "" && foldWords(machine.label) === said);
-  if (exact.length > 0) return answer(exact);
+  for (const nameOf of [(machine: NamedMachine) => machine.called ?? machine.label, (machine: NamedMachine) => machine.label]) {
+    const exact = machines.filter((machine) => said !== "" && foldWords(nameOf(machine)) === said);
+    if (exact.length > 0) return answer(exact);
+  }
   if (THIS_MACHINE.test(said)) return answer(machines.filter((machine) => machine.here));
   if (THE_OTHER.test(said)) return answer(machines.filter((machine) => !machine.here));
   const telling = tellingWords(name);
