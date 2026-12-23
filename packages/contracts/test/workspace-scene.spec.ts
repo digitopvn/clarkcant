@@ -142,6 +142,19 @@ describe("edits made without seeing each other", () => {
     expect(alone.outcome.status).toBe("conflict");
   });
 
+  it("keeps two conflicts apart when the ids of the commands that made them run into each other", () => {
+    const start = scene(add("a"), add("b"), add("c"));
+    const ahead = apply(start, rename("c", "Desktop")).state;
+    const words = apply(ahead, rename("c", "Tablet"), { base: start.revision, clientId: tablet, commandId: "cmd_x-1" }).state;
+    const both = (groupId: string): SceneEdit => ({ type: "item.group", itemIds: [id("a"), id("b")], groupId: groupId as never });
+    const grouped = apply(words, both("sgrp_1")).state;
+    const held = apply(grouped, both("sgrp_2"), { base: start.revision, clientId: tablet, commandId: "cmd_x" });
+    expect([...held.state.conflicts.values()].map(({ field, subject }) => [field, subject.id])).toEqual([
+      ["title", "sitem_c"], ["group", "sitem_a"], ["group", "sitem_b"],
+    ]);
+    expect(held.outcome).toMatchObject({ status: "conflict", conflictIds: ["sconf_x", "sconf_x-2"] });
+  });
+
   it("refuses an edit made against a revision the scene never had", () => {
     const state = scene(add("a"));
     const ahead = apply(state, rename("a", "x"), { base: state.revision + 5 });
@@ -227,6 +240,56 @@ describe("taking an item away", () => {
     // Having been moved is not a reason to keep something nobody wants.
     const moved = apply(start, { type: "item.move", itemId: id("a"), position: { x: 5, y: 5 } }).state;
     expect(apply(moved, { type: "item.remove", itemId: id("a") }, { base: start.revision, clientId: tablet }).outcome).toMatchObject({ status: "applied", changed: true });
+  });
+
+  it("asks again when words were written after the question was shown", () => {
+    const start = scene(add("a"));
+    const written = apply(start, { type: "note.edit", itemId: id("a"), note: "important" }).state;
+    const held = apply(written, { type: "item.remove", itemId: id("a") }, { base: start.revision, clientId: tablet, commandId: "cmd_t" }).state;
+    const shown = held.conflicts.get("sconf_t")?.revision ?? -1;
+    const longer = apply(held, { type: "note.edit", itemId: id("a"), note: "important, and longer" }).state;
+    const remove = (expectedRevision: number) =>
+      resolveSceneConflict(
+        longer,
+        { conflictId: "sconf_t", expectedRevision, choice: { use: "draft", commandId: "cmd_t" as never }, commandId: "cmd_r" },
+        { clientId: tablet, at: AT },
+      );
+    expect(remove(shown)).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+    const again = remove(longer.conflicts.get("sconf_t")?.revision ?? -1);
+    expect(again.ok && again.state.items.size).toBe(0);
+    // Where it was put is still not a reason to ask.
+    const moved = apply(held, { type: "item.move", itemId: id("a"), position: { x: 5, y: 5 } }).state;
+    expect(moved.conflicts.get("sconf_t")?.revision).toBe(shown);
+  });
+
+  it("leaves another screen's draft open when the person choosing to remove was not shown it", () => {
+    const start = scene(add("a", { title: "Trip" }));
+    const ahead = apply(start, rename("a", "Desktop")).state;
+    const asked = apply(ahead, { type: "item.remove", itemId: id("a") }, { base: start.revision, clientId: tablet, commandId: "cmd_t" }).state;
+    const phone = apply(asked, rename("a", "Phone"), { base: start.revision, clientId: "client_phone" as never }).state;
+    const removed = resolveSceneConflict(
+      phone,
+      { conflictId: "sconf_t", expectedRevision: asked.revision, choice: { use: "draft", commandId: "cmd_t" as never }, commandId: "cmd_r" },
+      { clientId: tablet, at: AT },
+    );
+    if (!removed.ok) throw new Error(removed.code);
+    expect(removed.state.items.size).toBe(0);
+    expect([...removed.state.conflicts.values()]).toMatchObject([{ field: "title", subject: { removed: true }, drafts: [{ value: "Phone" }] }]);
+  });
+
+  it("leaves another screen's draft open when the same request wrote on the item first", () => {
+    const start = scene(add("a", { title: "Trip" }));
+    const ahead = apply(start, rename("a", "Desktop")).state;
+    const phone = apply(ahead, rename("a", "Phone"), { base: start.revision, clientId: "client_phone" as never }).state;
+    const own = new Set<number>();
+    const send = (state: SceneState, edit: SceneEdit) => {
+      const result = applySceneCommand(state, command(edit, ahead.revision), { clientId: tablet, at: AT, ownRevisions: own });
+      own.add(revisionMadeBy(result.outcome) ?? -1);
+      return result.state;
+    };
+    const removed = send(send(phone, rename("a", "Tablet")), { type: "item.remove", itemId: id("a") });
+    expect(removed.items.size).toBe(0);
+    expect([...removed.conflicts.values()]).toMatchObject([{ field: "title", subject: { removed: true }, drafts: [{ value: "Phone" }] }]);
   });
 
   it("answers a second removal as already done, and refuses to move or re-add what is gone", () => {

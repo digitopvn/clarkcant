@@ -1,4 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { noteStarted, stopTree } from "../process-tree.ts";
 import { workerEnvironment } from "../worker-process.ts";
@@ -17,6 +20,8 @@ const LINGER_MS = 10_000;
 /** How long output already written is still read after the exit, when something the agent started holds the pipe. */
 const DRAIN_MS = 1_000;
 const PROBE_MS = 10_000;
+/** What names the folder for temporary files, on this system. */
+const TEMPORARY = process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"];
 const PROBE_OUTPUT_CHARS = 64 * 1024;
 
 export interface AgentRunEnd {
@@ -94,7 +99,12 @@ export async function runAgentProcess(input: {
   lingerMs?: number;
 }): Promise<AgentRunEnd> {
   const { adapter, launch } = input;
-  const child = start(input.executable, adapter.argv(launch), launch.cwd, agentEnvironment(adapter, input.source));
+  // The run's own, so an agent held to its working copy needs no folder that anything else on the machine uses.
+  const temporary = await mkdtemp(join(tmpdir(), "clarkcant-agent-")).catch(() => undefined);
+  if (temporary === undefined) return { started: false, exitCode: null, signal: null, endedByHost: false };
+  const child = start(input.executable, adapter.argv(launch), launch.cwd, {
+    ...agentEnvironment(adapter, input.source), ...Object.fromEntries(TEMPORARY.map((name) => [name, temporary])),
+  });
   let endedByHost = false;
   let linger: NodeJS.Timeout | undefined;
   const channel = channelTo(child, () => {
@@ -137,6 +147,7 @@ export async function runAgentProcess(input: {
   // The agent has gone. Anything it left running in its group would go on writing in a working copy nobody owns.
   if (exit.started) await stopTree(child);
   child.stdout?.destroy();
+  await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
   const outcome = session.outcome();
   return { ...exit, endedByHost, ...(outcome === undefined ? {} : { outcome }) };
 }

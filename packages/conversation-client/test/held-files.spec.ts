@@ -210,6 +210,37 @@ describe("a file a reopened page remembers only by name", () => {
   });
 });
 
+describe("an upload whose answer never came back", () => {
+  /** The node may have stored the file before the connection dropped, and this page cannot tell. */
+  const lostOnce = () => {
+    let first = true;
+    return () => {
+      if (!first) return Promise.resolve({ attachmentId: "att_second" });
+      first = false;
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+  };
+
+  it("is taken back before the file is sent again, so the node never keeps two", async () => {
+    const { render, states, uploads, cancelled } = page({ upload: lostOnce() });
+    await render().addFiles([note()]);
+    await render().uploadHeld();
+    expect(states()).toEqual(["local"]);
+    await render().uploadHeld();
+    expect(states()).toEqual(["ready"]);
+    expect(uploads).toHaveLength(2);
+    expect(cancelled).toEqual([uploads[0]?.uploadId]);
+  });
+
+  it("is taken back when the file is taken off the message instead", async () => {
+    const { render, uploads, cancelled } = page({ upload: lostOnce() });
+    await render().addFiles([note()]);
+    await render().uploadHeld();
+    render().removeChip(render().chips[0]?.id ?? "");
+    expect(cancelled).toEqual([uploads[0]?.uploadId]);
+  });
+});
+
 describe("sending a message with files that are still only here", () => {
   it("uploads them first and then sends it once", async () => {
     const { render, sent, uploads, draft } = page();

@@ -1,7 +1,8 @@
 import type { PhotoEditIntent } from "./voice.ts";
 
 const brighten = /^(?:brighten (?:this|the) (?:photo|image)|(?:make (?:it|this photo|this image) )?brighter|làm sáng (?:ảnh|hình)(?: này)?)$/u;
-const remove = /^(?:remove (?:the |this )?(?:object|selected object|trash can|bin|blemish)|(?:xóa|xoá)(?: bỏ)? (?:vật thể|đồ vật|vết bẩn|thùng rác)(?: này| đã chọn| bên cạnh| bên trái| bên phải)?)$/u;
+const remove = /^(?:remove (?:the |this )?(?:object|selected object|trash can|bin|blemish)(?: (?:from|in) (?:this|the) (?:photo|image))?|(?:xóa|xoá)(?: bỏ)? (?:vật thể|đồ vật|vết bẩn|thùng rác)(?: này| đã chọn| bên cạnh| bên trái| bên phải)?(?: (?:khỏi|trong) (?:ảnh|hình)(?: này)?)?)$/u;
+const namesPhoto = /(?<!\p{L})(?:photo|image|ảnh|hình)(?!\p{L})/u;
 
 /** Only complete commands qualify. A removal request asks for a marked area, never guesses its coordinates. */
 export function photoEditIntent(text: string): PhotoEditIntent {
@@ -36,4 +37,17 @@ export function photoEditIntent(text: string): PhotoEditIntent {
     field: target === "brightness" || target === "độ sáng" ? "brightness" : "contrast",
     delta: verb === "increase" || verb === "tăng" ? step : -step,
   };
+}
+
+/**
+ * A message typed beside an attached picture, when it is a command to change that picture and nothing else.
+ *
+ * Spoken into the photo editor, "increase contrast" can only be about the photo. Typed to Clark beside a screenshot it
+ * is as likely a request about the thing in it: a page's contrast, a button with a trash can on it. So a typed command
+ * has to name the photo itself, and every other sentence reaches Clark.
+ */
+export function typedPhotoEditIntent(text: string): Extract<PhotoEditIntent, { kind: "adjust" | "select-removal" }> | undefined {
+  const intent = photoEditIntent(text);
+  if (intent.kind !== "adjust" && intent.kind !== "select-removal") return undefined;
+  return namesPhoto.test(text.normalize("NFC").toLowerCase()) ? intent : undefined;
 }

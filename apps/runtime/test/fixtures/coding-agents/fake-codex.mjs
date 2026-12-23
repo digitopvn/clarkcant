@@ -62,12 +62,12 @@ for await (const message of lines()) {
     case "thread/start": {
       const threadId = `thr_${randomUUID()}`;
       writeFileSync(join(threads, threadId), "");
-      note(home, "launches", { method, params });
+      note(home, "launches", { method, params, temp: process.env.TMPDIR });
       await answer({ thread: { id: threadId } });
       break;
     }
     case "thread/resume":
-      note(home, "launches", { method, params });
+      note(home, "launches", { method, params, temp: process.env.TMPDIR });
       await (existsSync(join(threads, params.threadId))
         ? answer({ thread: { id: params.threadId } }) : send({ id, error: { code: -32600, message: "thread not found" } }));
       break;

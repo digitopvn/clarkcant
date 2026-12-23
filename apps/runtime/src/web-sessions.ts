@@ -20,15 +20,18 @@ import {
   endWebSession,
   insertSignInCode,
   insertWebSession,
+  keepWebSessionSeal,
   openWebSessions,
   spendSignInCode,
   touchWebSession,
   webSessionById,
   webSessionBySecretHash,
+  webSessionSeal,
 } from "@clarkcant/storage";
 
 import { tokenMatches } from "./routes/http.ts";
 import { AttemptThrottle } from "./sign-in-throttle.ts";
+import { readWebSessionSeal, renewWebSessionSeal } from "./web-session-seal.ts";
 
 /**
  * Browsers signed in to this node.
@@ -63,6 +66,8 @@ export type SignInOutcome =
 export interface WebAccessOptions {
   db: Database;
   identity: { nodeId: string; ownerPrincipalId: string; localToken: string };
+  /** Where the node keeps its data. With it, a restored backup is noticed and lets nobody in who was signed out since. */
+  dataDir?: string;
   now: () => Instant;
   /** The one workspace this node has. A code or session for any other is refused. */
   workspaceId?: string;
@@ -82,6 +87,7 @@ export class WebAccess {
   constructor(options: WebAccessOptions) {
     this.#options = options;
     this.#throttle = options.throttle ?? new AttemptThrottle();
+    this.#signOutOfACopy();
   }
 
   get workspaceId(): string {
@@ -117,9 +123,9 @@ export class WebAccess {
     const code = normalizeSignInCode(input.typed);
     const spent = code === undefined ? ({ ok: false, reason: "unknown" } as const) : spendSignInCode(db, sha256(code), at);
     if (!spent.ok || spent.workspaceId !== this.workspaceId) {
-      this.#throttle.failed(input.client, Date.parse(at));
+      const recorded = this.#throttle.failed(input.client, Date.parse(at));
       const reason = spent.ok ? "unknown" : spent.reason;
-      this.#audit(`a browser's sign-in was refused: the code was ${reason === "unknown" ? "not one this node issued" : reason}`, "refused");
+      if (recorded) this.#audit(`a browser's sign-in was refused: the code was ${reason === "unknown" ? "not one this node issued" : reason}`, "refused");
       return { ok: false, reason };
     }
 
@@ -192,7 +198,10 @@ export class WebAccess {
   end(sessionId: string, reason: "revoked" | "signed-out"): boolean {
     const { db, identity, now } = this.#options;
     const ended = endWebSession(db, { sessionId, principalId: identity.ownerPrincipalId, reason, at: now() });
-    if (ended) this.#audit(reason === "revoked" ? "a browser's session was revoked" : "a browser signed out", "done", sessionId);
+    if (ended) {
+      this.#audit(reason === "revoked" ? "a browser's session was revoked" : "a browser signed out", "done", sessionId);
+      this.#renewSeal();
+    }
     this.#closeAll(sessionId, reason);
     return ended;
   }
@@ -232,6 +241,21 @@ export class WebAccess {
     this.#sweep = undefined;
   }
 
+  /** A database that was put back from a copy may hold browsers signed out since. Which ones is not known, so all go. */
+  #signOutOfACopy(): void {
+    const { db, identity, dataDir } = this.#options;
+    if (dataDir === undefined) return;
+    const kept = webSessionSeal(db, identity.ownerPrincipalId);
+    if (kept !== undefined && kept === readWebSessionSeal(dataDir)) return;
+    if (this.endAll() > 0) this.#audit("this node's data was restored from a copy, so every browser was signed out", "done");
+    this.#renewSeal();
+  }
+
+  #renewSeal(): void {
+    const { db, identity, dataDir } = this.#options;
+    if (dataDir !== undefined) keepWebSessionSeal(db, identity.ownerPrincipalId, renewWebSessionSeal(dataDir));
+  }
+
   #startSweep(): ReturnType<typeof setInterval> {
     const timer = setInterval(() => {
       for (const sessionId of [...this.#open.keys()]) {
@@ -251,9 +275,9 @@ export class WebAccess {
   }
 
   /**
-   * The page proof for a session, made with the node's own secret rather than with the cookie, so whoever is handed the
-   * cookie by the browser — any other server on the same host name receives it, because cookies ignore ports — cannot
-   * work the proof out from it.
+   * The page proof for a session, made with the node's own secret, so nobody can compute it. It does not protect a
+   * cookie that has leaked: any other server on the same host name is sent the cookie, because cookies ignore ports, and
+   * a program there can ask this node for the proof with it (`GET /web-session`), as a reloaded page does.
    */
   #proof(sessionId: string): string {
     return `wsp_${createHmac("sha256", this.#options.identity.localToken).update(`web-session-proof:${sessionId}`).digest("base64url")}`;
