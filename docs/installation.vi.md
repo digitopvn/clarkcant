@@ -26,7 +26,7 @@ Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho t�
 |---|---|---|---|
 | Node.js 22.19+ (khuyên dùng 24) | bắt buộc | cần để chạy onboarding | Runtime chạy TypeScript trực tiếp |
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
-| git | cần khi clone | cần khi clone | |
+| git | bắt buộc | cần khi clone; có sẵn trong image | Clark làm việc với dự án trong worktree và cho xem thay đổi dưới dạng diff |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
 | bubblewrap (Linux) | nên có | có sẵn trong image | Giữ các lệnh của Clark trong dự án của chúng. Trong Docker cần thêm [một overlay](#giữ-lệnh-trong-dự-án-khi-chạy-docker) |
 

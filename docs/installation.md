@@ -26,7 +26,7 @@ connections from the machine it runs on and nowhere else until you say otherwise
 |---|---|---|---|
 | Node.js 22.19+ (24 recommended) | required | needed to run onboarding | The runtime runs TypeScript directly |
 | pnpm 12 via Corepack | required | no | The installer runs `corepack enable` itself |
-| git | needed to clone | needed to clone | |
+| git | required | needed to clone; in the image | Clark works on a project in worktrees and shows its changes as diffs |
 | Docker + Compose plugin 2.24+ | no | required | |
 | bubblewrap (Linux) | recommended | in the image | Keeps Clark's commands inside their project. In Docker it also needs [an overlay](#keeping-commands-inside-their-project-in-docker) |
 
