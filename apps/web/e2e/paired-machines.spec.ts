@@ -85,8 +85,9 @@ test("two computers are paired with a code, once the person compared them on bot
   const own = async (section: Locator) => (await section.locator('[data-machine-print="self"]').textContent()) ?? "";
   await expect(studioHere.locator('[data-machine-print="other"]')).toHaveText(await own(there.section));
   await expect(deskThere.locator('[data-machine-print="other"]')).toHaveText(await own(here.section));
+  // The window behind draws its opening slowly, so the picture is taken with every animation at its end.
   await here.section.scrollIntoViewIfNeeded();
-  await here.section.screenshot({ path: join(EVIDENCE, "paired-machines-compare.png") });
+  await here.section.screenshot({ path: join(EVIDENCE, "paired-machines-compare.png"), animations: "disabled" });
 
   // Nothing a person reads names a node or shows its id.
   for (const { section } of [here, there]) expect(await section.innerText()).not.toMatch(/node_|\bnode\b|\bpeer\b/iu);
@@ -100,7 +101,7 @@ test("two computers are paired with a code, once the person compared them on bot
   // A phone's width fits it, code and fingerprints included.
   await there.page.setViewportSize({ width: 390, height: 844 });
   expect(await there.section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  await there.section.screenshot({ path: join(EVIDENCE, "paired-machines-narrow.png") });
+  await there.section.screenshot({ path: join(EVIDENCE, "paired-machines-narrow.png"), animations: "disabled" });
 
   // Used once: the same code says so when it is tried again.
   await there.section.locator("[data-machine-join-code]").fill(code);

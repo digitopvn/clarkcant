@@ -5,11 +5,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Grant, Instant } from "@clarkcant/contracts";
+import type { Instant } from "@clarkcant/contracts";
 import { insertTaskArtifact, putPeerAllowance, revokePeerAllowance } from "@clarkcant/storage";
 
 import { extensionForMimeType, fetchArtifactFromPeer } from "../src/artifact-transfer.ts";
 import { blobPathForDigest, digestPrefix, readBlob, writeBlob } from "../src/blobs.ts";
+import { taskGrant } from "../src/delegation.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { confirmPeer, outboundPeerToken, peerTokenHash, recordAcceptedClaim } from "../src/peers.ts";
@@ -301,20 +302,18 @@ describe("a node serving the bytes it holds", () => {
   function offerTo(holder: NodeServices, peer: NodeServices, digest: string): void {
     const { nodeId, ownerPrincipalId } = holder.runtime.identity;
     const at = new Date().toISOString() as Instant;
-    const grant: Grant = {
-      grantId: "alw_offered" as Grant["grantId"],
-      ownerPrincipalId: ownerPrincipalId as Grant["ownerPrincipalId"],
-      senderNodeId: peer.runtime.identity.nodeId as Grant["senderNodeId"],
-      receiverNodeId: nodeId as Grant["receiverNodeId"],
-      capabilityRefs: ["project.file.read@1" as Grant["capabilityRefs"][number]],
-      resources: [],
+    const built = taskGrant({
+      grantId: "alw_offered",
+      ownerPrincipalId,
+      senderNodeId: peer.runtime.identity.nodeId,
+      receiverNodeId: nodeId,
+      resources: [{ kind: "folder", path: holder.runtime.dataDir, access: "read" }],
       allowedCategories: ["read"],
-      allowedDataClasses: ["public", "internal"],
-      budget: { maxArtifactBytes: 1024 },
-      delegationDepth: 0,
       expiresAt: new Date(Date.now() + 3_600_000).toISOString() as Instant,
-      createdAt: at,
-    };
+      maxArtifactBytes: 1024,
+    });
+    if (!built.ok) throw new Error(built.message);
+    const { grant } = built;
     putPeerAllowance(holder.runtime.db, { peerNodeId: grant.senderNodeId, ownerPrincipalId, conversationId: "conv_1", grant, at });
     insertTaskArtifact(holder.runtime.db, {
       taskId: "task_offered",
