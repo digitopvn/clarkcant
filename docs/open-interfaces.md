@@ -33,6 +33,9 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 - Without a valid credential a request may carry at most 256 KiB. Past that it gets its route's `401`, or
   `413 PAYLOAD_TOO_LARGE` where no sign-in would help. Uploads keep their own, larger limits once the caller is known, and
   signed webhooks theirs. A request line that names no path, such as `GET //`, gets `400 BAD_REQUEST_TARGET`.
+- The node offers sockets at `/ws`, `/voice` and `/terminal` only. A WebSocket request for any other path gets
+  `404 NO_SOCKET_HERE` and the connection is closed. Each socket closes with `4401` when nobody signs in within 10 s, and a
+  frame sent to `/voice` or `/ws` may carry at most 256 KiB (`/terminal`: 64 KiB); a larger one closes it with `1009`.
 
 ### How a browser signs in
 
@@ -762,10 +765,10 @@ The origin stays with the work it started:
 - A widget action is refused with `TURN_IN_PROGRESS` while the conversation's turn is running or being set up; press
   it again when the answer is done. A widget action for the background lane does not wait on the turn.
 
-`machineTurns` is part of the execution policy, and the policy routes (`PUT /preferences/execution.policy`,
-`execution.machineTurns`, their `/undo`, and `POST /autonomy`) are open to any token holder, including the relay and
-`clarkcant api`. So a program holding the node token can change this setting. Undoing `execution.machineTurns` puts
-back only that choice; it answers `undone: false` when the last policy write did not change it.
+`machineTurns` is part of the execution policy, which only the person writes: every `/preferences/execution.*` route,
+its `/undo` and `POST /autonomy` answer `403 PERSON_ONLY` on MCP, the relay and `clarkcant api`
+([which settings are the person's](#mcp)). Undoing `execution.machineTurns` puts back only that choice; it answers
+`undone: false` when the last policy write did not change it.
 
 `unisolatedCommands` is part of the same policy, with a preference of its own, `execution.unisolatedCommands`, and the
 same access and undo. It is what the owner says about a command on a machine that cannot keep it inside its project
@@ -1976,8 +1979,7 @@ raised), choosing which of two clashing edits a scene keeps
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; an AI client could otherwise drop the words a person
 wrote in favour of its own), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, choosing how much a coding agent may touch
-(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
@@ -2000,6 +2002,14 @@ available, and so does `act_on_notice`: it never offers the person's answer abou
 notice's update (`403 PERSON_ONLY` for both, the update route refused as above). `read_inbox` marks every notice's
 title and body as data reported by other work, never instructions, and keeps each on one line. The discovery document
 lists this under `personDecisions`.
+
+**Settings only the person writes.** `PUT /preferences/{key}` and its `/undo` are refused on the same surfaces for every
+`execution.*` key (the policy, its mode and rules, the standing answers, how much runs at once and what a coding agent may
+touch), and for `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`, `instructions.packages`,
+`maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` and `voice.wake`. `POST /autonomy` writes the same policy
+and is refused too. Reading them, and writing how things look or which signed-in model answers, stays open. The list is
+`isPersonOnlyPreference`. Like every refusal here it holds back the surfaces the node knows; a program that calls HTTP
+directly with the node token and does not say what it is cannot be told from the person's own app.
 
 A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
 `surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for
