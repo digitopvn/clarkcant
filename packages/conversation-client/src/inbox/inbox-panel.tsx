@@ -13,6 +13,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import type { GatewayClient, InboxRead, Timeline } from "../api.ts";
+import { StandingAnswerButton, StandingAnswerNote } from "../approval-standing.tsx";
 import { riskLaneLabel } from "../blocks.tsx";
 import { Modal } from "../Modal.tsx";
 import { PackageReach } from "../package-reach.tsx";
