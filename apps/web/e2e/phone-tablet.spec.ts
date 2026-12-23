@@ -263,6 +263,18 @@ test("with the node away the phone shows what it last saw and how old it is, and
   await expect(dialog).toContainText("viết trên máy tính cùng lúc");
   await expect(dialog).toContainText("viết trên điện thoại khi mất mạng");
   await shoot(phone.page, "phone-both-kept");
+
+  // Loaded again while the node does not answer, the page has the copy to read and nothing to press in it.
+  await phone.page.route("**/web-session", (route) => route.abort());
+  await phone.page.reload();
+  const copy = phone.page.locator("[data-kept-copy]");
+  await expect(copy).toContainText("Kế hoạch mở quán", { timeout: 15_000 });
+  await expect(copy.locator("[data-kept-waiting='1']")).toBeVisible();
+  await expect(copy.locator("button, a, input, textarea")).toHaveCount(0);
+  await expect(copy, "a command line is not kept").not.toContainText("process.stdout");
+  await shoot(phone.page, "phone-copy");
+  await phone.page.unroute("**/web-session");
+  await expect(composer(phone.page)).toBeVisible({ timeout: 30_000 });
 });
 
 test("a phone shut out while it was away forgets what it kept and shows the sign-in page", async ({ browser }) => {
