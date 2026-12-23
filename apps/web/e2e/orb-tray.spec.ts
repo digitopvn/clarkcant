@@ -4,7 +4,8 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { GATEWAY, openApp, openDesktop as openDesktopIn, png, setNodeLanguage, token } from "./desktop-harness.ts";
+import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
+import { gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
 /**
  * The context tray on the Orb, with the chat closed.
@@ -23,61 +24,6 @@ test.afterEach(async ({ page }) => {
   await setNodeLanguage(page, "vi");
 });
 
-/** One second of 16 kHz PCM16, which the scripted recogniser hears as one sentence. */
-const ONE_SENTENCE = 32_000;
-
-interface Voice {
-  /** What the next session opened hears when its first sentence comes. The scripted recogniser takes its words as it opens. */
-  script: (words: string) => Promise<void>;
-  /** Let one sentence through. */
-  speak: () => void;
-  /** Close the Orb, open it again and say this: a sentence on its own, with whatever the tray holds now. */
-  sayOnTheOrb: (words: string) => Promise<void>;
-  /** Every control frame the page sent. */
-  frames: Record<string, unknown>[];
-  fromNode: (frame: string) => void;
-}
-
-/** The microphone's sound stops at a gate that opens for one sentence. Set before the page is opened, whose sockets it stands in. */
-async function gateVoice(page: Page): Promise<Voice> {
-  let left = 0;
-  const frames: Record<string, unknown>[] = [];
-  let toPage: ((frame: string) => void) | undefined;
-  await page.routeWebSocket((url) => url.pathname === "/voice", (socket) => {
-    const server = socket.connectToServer();
-    toPage = (frame) => socket.send(frame);
-    socket.onMessage((frame) => {
-      if (typeof frame === "string") {
-        frames.push(JSON.parse(frame) as Record<string, unknown>);
-        return server.send(frame);
-      }
-      if (left === 0) return;
-      const heard = frame.subarray(0, left);
-      left -= heard.byteLength;
-      server.send(heard);
-    });
-  });
-  const script = async (words: string): Promise<void> => {
-    const answer = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: { authorization: `Bearer ${token()}` }, data: { words } });
-    expect(answer.status()).toBe(200);
-  };
-  const speak = (): void => {
-    left = ONE_SENTENCE;
-  };
-  return {
-    frames,
-    fromNode: (frame) => toPage?.(frame),
-    script,
-    speak,
-    sayOnTheOrb: async (words) => {
-      await page.locator("[data-voice-end]").click();
-      await script(words);
-      await openOrb(page);
-      speak();
-    },
-  };
-}
-
 const openDesktop = (page: Page, options?: Parameters<typeof openDesktopIn>[2]) =>
   openDesktopIn(page, folder, { grants: ["read", "storage", "export"], locale: "vi", ...options });
 
@@ -89,17 +35,6 @@ function screenshots(): string[] {
     return path;
   });
 }
-
-async function openOrb(page: Page): Promise<void> {
-  await page.locator('button[data-voice-open="true"]').click();
-  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
-}
-
-const orb = (page: Page) => page.locator(".cc-voice-scrim");
-const tray = (page: Page) => page.locator("[data-orb-tray]");
-const rows = (page: Page, state?: "attached" | "suggested") => page.locator(state === undefined ? "[data-tray-row]" : `[data-tray-row="${state}"]`);
-const names = (page: Page) => rows(page).locator(".cc-desk-name > bdi");
-const said = (page: Page) => page.locator("[data-desk-status]");
 
 test("what was selected is on the Orb with its count and source, and one press and one sentence send it", async ({ page }) => {
   const voice = await gateVoice(page);
