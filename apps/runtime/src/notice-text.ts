@@ -86,6 +86,8 @@ export interface NoticeText {
     tokenRefused: (secretName: string, repository: string, status: number) => string;
     refused: (repository: string, status: number) => string;
   };
+  /** The owner of a paired machine ended the pairing there (`pairing-farewell.ts`). */
+  pairingEnded: { title: string; body: (name: string) => string };
   /** Messages between paired nodes that were given up on, and a pairing stuck on one (`peer-skip.ts`). */
   peerSkip: {
     /** Each kind of message, in words the owner reads. */
@@ -249,6 +251,12 @@ const VI: NoticeText = {
       `GitHub từ chối token “${secretName}” khi node đọc sự kiện của ${repository} (${String(status)}): token có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại token; node thử lại ngay khi có token mới.`,
     refused: (repository, status) =>
       `GitHub không cho node này đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu token GitHub cho việc theo dõi repository này; node thử lại ngay khi có token.`,
+  },
+  pairingEnded: {
+    title: "Một máy đã ngừng ghép với máy này",
+    body: (name) =>
+      `Có người đã ngừng ghép ở ${name}. Hai máy không giao việc cho nhau nữa: việc ${name} nhờ máy này đang được dừng, ` +
+      `và những gì bạn cho phép ${name} cũng hết hiệu lực. Muốn dùng tiếp, hãy ghép hai máy lần nữa trong Cài đặt.`,
   },
   peerSkip: {
     kindWords: {
@@ -436,6 +444,12 @@ const EN: NoticeText = {
       `GitHub refused the token “${secretName}” when the node read the events of ${repository} (${String(status)}): the token may have expired or may not be allowed to read this repository. Ask Clark to save the token again; the node tries again as soon as there is a new one.`,
     refused: (repository, status) =>
       `GitHub does not let this node read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub token for watching it; the node tries again as soon as there is one.`,
+  },
+  pairingEnded: {
+    title: "A machine ended its pairing with this one",
+    body: (name) =>
+      `Somebody ended the pairing on ${name}. The two machines no longer hand work to each other: what ${name} asked this machine to do is being stopped, ` +
+      `and what you allowed ${name} no longer counts. To go on using them together, pair them again in Settings.`,
   },
   peerSkip: {
     kindWords: {

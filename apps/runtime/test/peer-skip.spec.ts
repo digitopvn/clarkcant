@@ -539,6 +539,7 @@ describe("the receiving side of a skip", () => {
         newId: (prefix) => `${prefix}_test`,
       },
       runtime: { dataDir: b.services.runtime.dataDir },
+      onPairingEnded: () => false,
       request: {
         method: "POST",
         path: "/peers/messages",
