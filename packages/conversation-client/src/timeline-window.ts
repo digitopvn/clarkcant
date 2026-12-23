@@ -88,6 +88,8 @@ function withConversationFields(current: Timeline, incoming: Timeline, incomingI
     pins: newer.pins,
     metadata: newer.metadata,
     activeTaskIds: newer.activeTaskIds,
+    // Taken from the newer answer even when it says nothing: what an earlier one said about now is not about now.
+    replying: newer.replying,
     instances: [...instances.values()],
     snapshots: [...snapshots.values()],
   };

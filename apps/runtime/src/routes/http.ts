@@ -41,6 +41,14 @@ export interface GatewayRequest {
    * guaranteed to give the same bytes, and a signature is over bytes. Absent when a caller built the request in memory.
    */
   rawBody?: Uint8Array;
+  /** The address the connection came from, when the transport has one. Used to count failed sign-ins, and nothing else. */
+  remoteAddress?: string;
+  /**
+   * The browser session this request was made by. Set by the gateway once it has checked it, never read from what the
+   * caller sent; absent for the owner's own bearer. A route reads it to know the person is at a browser, whose files
+   * and paths are not this node's.
+   */
+  webSession?: { sessionId: string; workspaceId: string; label: string };
 }
 
 export interface GatewayResponse {
@@ -48,6 +56,8 @@ export interface GatewayResponse {
   body: unknown;
   /** A private JSON snapshot that must be obtained afresh on each request. */
   cache?: "no-store";
+  /** One `Set-Cookie` value. Only the browser sign-in route sets one. */
+  setCookie?: string;
   /**
    * A body written over time rather than returned at once.
    *

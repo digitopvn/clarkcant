@@ -5,7 +5,7 @@
 Actually you don't need to read this: once a node is running, ask Clark (`clarkcant ask "how do I connect Cursor to you?"`).
 
 ClarkCant is built on open standards so that any third-party app or AI tool can work with the same Clark a person
-talks to. Every surface below is served by the one runtime node, on the same origin and behind the same bearer token,
+talks to. Every surface below is served by the one runtime node, on the same origin and behind the same check of who is asking,
 and every one of them ends at the same gateway handler (`apps/runtime/src/gateway.ts`). There is no second
 business-logic stack: an MCP tool, a WebSocket frame and a CLI command are each a request to a route an HTTP caller
 could make, so the checks, refusals and audit trail are identical everywhere.
@@ -24,12 +24,51 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 
 ## Connecting
 
-- Default URL `http://127.0.0.1:8765`. A node binds loopback unless started with `--allow-public-bind`, which requires
-  TLS in front of it (see [installation](installation.md)).
-- Every route except `/health`, `/.well-known/clarkcant.json` and `/openapi.json` requires
-  `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
+- Default URL `http://127.0.0.1:8765`. A node binds loopback unless it is told how a network address is protected: TLS
+  in front of it, or a private network (see [installation](installation.md#headless-server-and-a-browser)).
+- Every route except `/health`, `/.well-known/clarkcant.json`, `/openapi.json`, the page itself and `/web-session`
+  requires `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
   Docker `/data/identity.json`). A missing and a wrong token get the same `401 UNAUTHENTICATED`.
 - Refusals are JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+
+### How a browser signs in
+
+A page in a browser never gets that token. It trades a single-use code from `clarkcant web code` for a session of its own
+([installation](installation.md#signing-browsers-in-and-out) is the guide for people).
+
+| Method | Path | |
+|---|---|---|
+| GET | `/web-session` | whether this browser is signed in: `{ signedIn: false, protocol, ended }` or `{ signedIn: true, protocol, proof, session }` |
+| POST | `/web-session` | `{ version, code, label? }` — trades a code for a session |
+| DELETE | `/web-session` | signs this browser out |
+| GET | `/web-sessions` | the browsers signed in |
+| DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | signs out every browser, every other one (`keep=current`), or one |
+| POST | `/web-sessions/codes` | `{ label? }` — a code and the links that carry it; the owner's token only |
+| GET | `/environment` | what this node has to work with: project folders, commands, terminals, model, voice, whether it has a display, and paired nodes |
+
+- **Two halves.** Signing in sets a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, and `Secure` with the
+  `__Host-` prefix at an HTTPS address) and answers with a `proof` that the page keeps in memory and sends as its bearer.
+  Neither works alone, so a request another site provokes carries the cookie and is still refused. A socket sends the
+  proof in its first frame.
+- **Where it works.** Only at an address the node answers browsers on, which is loopback, the declared public origin or
+  the trusted-network address, and only from the node's own page. Anything else is `403 HOST_REFUSED` or
+  `403 ORIGIN_REFUSED` when signing in, and `401` everywhere else.
+- **Codes.** Good once, for 10 minutes. Refusals are `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` and `WEB_CODE_EXPIRED` (`403`), and
+  `WEB_SIGN_IN_THROTTLED` (`429`, with `retryAfterSeconds`) after 5 failures in a minute from one client or 120 on the node.
+- **Sessions.** They end after 7 days unused, 30 days after signing in, or when they are signed out, and what they have open
+  ends with them: a streamed answer stops and a socket closes with `4401`. After that, requests get `401 SESSION_ENDED`
+  with a `reason`. The node stores only hashes of codes and cookies.
+- **What a browser cannot do.** Routes that belong to a program with the owner's token, to a paired node or to a signed
+  webhook answer a browser with `403 OWNER_TOKEN_REQUIRED`. `apps/runtime/src/routes/access.ts` lists each route family, and
+  one it does not list is closed to browsers.
+- **Versions.** `protocol` is the range of versions the node speaks. A page and a node with none in common each say which
+  one to bring up to date (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
+- **Paths.** A browser's request that names a path on the person's own device (`~/…`, `C:\…`, `/Users/…`) as a folder to
+  open, or in a one-line message, gets `422 LOCAL_PATH_NOT_ON_NODE`. The node does not look for it on its own disk. A
+  message that says the path is on the server is let through.
+- **Uploads.** `POST /attachments` takes an `uploadId` the client chose (8 to 80 letters, digits, dots, dashes or
+  underscores). `DELETE /attachments/uploads/{uploadId}` cancels that upload whether or not it has finished, and leaves
+  neither a record nor a file.
 
 ## REST
 
@@ -141,6 +180,81 @@ The app uses these two internal routes to inspect and stop work. Both are outsid
 | GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
+### Workspace, scenes and references
+
+A workspace holds scenes, and a scene arranges things that live elsewhere: a conversation, a task, background work, a
+widget, an exact version of an artifact, or a note. An item names what it shows by id and node, and adds only a place, a
+size, an order, a group, a pin and the words a person wrote on it. Taking an item off a scene, opening it again or
+replaying a scene's changes therefore never stops, starts or repeats any work.
+
+These routes store and answer scenes; no canvas in the app shows them yet. They are outside the stable API published in
+`/openapi.json`. Bodies and answers are the versioned schemas in `packages/contracts/src/workspace.ts` and
+`packages/contracts/src/resource-references.ts`. A body may be at most 512 KiB.
+
+| Method | Path | Body → result |
+|---|---|---|
+| GET | `/workspace` | – → `{ workspace, scene }`. The workspace and its empty default scene are made the first time this is asked, and nothing else changes for someone who never asks. |
+| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout` and the `revision` they stand at |
+| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → what is different now from that revision, as state and never as commands |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `delta` brings the client up to date from `after`, or is `null` when it needs a fresh snapshot. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. |
+| GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
+| GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
+| POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
+| DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+
+**Commands.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`,
+`item.remove`, `item.group`, `item.ungroup`, `group.rename`, `layout.apply` and `layout.undo`. Each carries a
+`commandId` the client chose and a `baseRevision`, the revision the person was looking at. Commands in one request run in
+order and succeed or fail one by one:
+
+- `applied`: done. `changed: false` means it was already so; `skippedItemIds` names items a layout or a group left alone.
+- `conflict`: part or all of it met a newer edit and is kept as a draft in the conflicts named. The rest was applied.
+- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED`, `TARGET_UNKNOWN` or `REVISION_AHEAD`.
+
+Sending a `commandId` again answers with its first outcome and changes nothing. The same id with different content is
+`IDEMPOTENCY_KEY_REUSED`.
+
+**Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
+part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
+holds both until a person chooses. A conflict is settled once, against the `revision` of the conflict the person was
+shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
+else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
+
+**Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
+changes since that revision are no longer kept, or that the node went back to an older backup; the refusal names the
+`snapshot` path to read instead. A command resent after its record is gone is judged by its `baseRevision` like any other,
+and an addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
+
+**Home.** One node is a workspace's home, and only it orders changes. A write anywhere else is
+`409 AUTHORITY_HELD_ELSEWHERE` with `homeNodeId`. An item may show something on a paired node; it keeps that node's id,
+and a node that is not paired is `TARGET_NODE_UNKNOWN`.
+
+**References.** A reference says what a person pointed at, on which node, from which screen, at which version, for how
+long, how sensitive it is and the most that may be done with it. Its `handle` is random and stands in place of the
+resource's own id. It lasts 10 minutes unless asked otherwise, at most 24 hours, and is gone with a restart; only one the
+person keeps is written down. A reference is not permission: the node looks up the resource, its version and what is
+allowed each time one is used. The kinds it reads are `conversation`, `task`, `background-work`, `widget-instance`,
+`artifact` and `attachment`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
+refused with one of these:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `REFERENCE_WRONG_NODE` | 409 | Another node issued it. Nothing here was looked up, even something with the same name. |
+| `REFERENCE_UNKNOWN` | 404 | This node never issued it to this person, or forgot it in a restart. |
+| `REFERENCE_REVOKED` | 410 | The person revoked it. |
+| `REFERENCE_EXPIRED` | 410 | Its time is over. |
+| `REFERENCE_NOT_ALLOWED` | 403 | That operation is not allowed on it now. |
+| `REFERENCE_GONE` | 410 | What it points at is no longer there. |
+| `REFERENCE_STALE` | 409 | What it points at has changed since. |
+| `REFERENCE_KIND_UNSUPPORTED` | 400 | The node cannot read that kind of thing. |
+
+**In a client.** `GatewayClient.workspace` makes these calls, and `createSceneStore` in
+`packages/conversation-client/src/workspace/` holds one scene for one screen: it shows an edit at once, sends edits in
+order, keeps them while the node cannot be reached and catches up before sending them on.
+
 ### Reading a long conversation
 
 A conversation can grow far past what one read should carry, so the timeline route answers one page of its messages,
@@ -169,6 +283,9 @@ Pages that do not meet cannot be stitched together, and a reader can tell that f
 
 The event `cursor` a timeline also carries is a different number. It says which events a reader has seen, not which
 messages it holds, and is never a page cursor.
+
+This route also answers `replying`: whether a reply is being written in the conversation right now. A reader that did not
+ask for that reply, such as a second browser, can say so and read again instead of sending the message twice.
 
 Every answer that carries the conversation answers with its newest page. This covers sending a message, the SSE
 `done` event, widget actions, pins, answered questions and cards, and approvals. A widget action's answer also
@@ -282,7 +399,9 @@ The origin stays with the work it started:
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
 - A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
-  type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
+  type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
+  opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
+  sent as a message. With more than one file, choose the photo explicitly.
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
@@ -302,6 +421,21 @@ The origin stays with the work it started:
   processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
   1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
   If full, export and open a copy to continue without losing the current history.
+- **Remove with an image service** is a second choice in the same place, for attached PNGs whose background is
+  too complex for the on-device fill. It needs a key saved in Settings → AI & Routing → Photo edits. Without one, everything
+  on the device still works and the panel says what is missing. Before the first send it names the picture and
+  version, the service, what leaves this machine and the listed price, or says the price is unknown. **Allow and
+  send** records that once for this service; later edits are one press. The key and the permission can be removed
+  in Settings. The edited version and a mask of the marked area leave; the file name, your words and the conversation
+  do not. Only the marked area of what comes back is used. The version it was made from stays as it is and the
+  original file never changes.
+  You can keep editing, close the editor or start other work meanwhile. A result that arrives later is its own
+  version, made from the one that was sent. Compare it, then **Use this version** or **Discard result**. Undo brings back the
+  edit that was open before, and refunds nothing. Results are kept on the node until discarded: after a reload or a
+  restart, the photo is listed above the message box until you export or drop it.
+  An answer that never arrives leaves the outcome unknown. Clark asks the service again by the service's own
+  request id when there is one, and never sends the edit again by itself. **Send again** is your decision and says it
+  may charge again. The [routes](#photo-edits-through-an-image-service) are the same for every service.
 - **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
   The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
@@ -620,6 +754,36 @@ There is no Undo copy: deletion releases retained files and quota. Saved memory,
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
+
+### Photo edits through an image service
+
+One typed request, `ImageEditRequest` in [image-edits.ts](../packages/contracts/src/image-edits.ts), whoever asked for
+it. It names the attached original and the edited version by digest, the marked region, the ordered steps that made
+that version and the size expected back, so nothing that happens later can point it at another picture. The service
+sits behind [`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts); the one adapter so far is
+[FLUX Erase by Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts). It has been tested against a local
+stand-in, not yet against the paid service.
+
+| Method | Path | Body and answer |
+|---|---|---|
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` holds the service, what it is sent, its price and its size limit. Never the key |
+| PUT, DELETE | `/image-edits/key` | `{ provider, value }` to save. A host-owned secret that only that service's adapter reads. **Person-only** |
+| POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, or `200 { edit }` for a `requestId` sent before, which is not sent again. **Person-only** |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, newest first |
+| GET | `/image-edits/{requestId}` | `{ edit }`: input, region, steps, state, charge and the service's own id |
+| GET | `/image-edits/{requestId}/result` | The finished PNG, checked against its digest |
+| POST | `/image-edits/{requestId}/check` | Asks what became of an unknown outcome and never sends. **Person-only** |
+| POST | `/image-edits/{requestId}/decision` | `{ decision: "adopted" \| "exported" \| "discarded" \| "open" }`. **Person-only** |
+
+Permission is the preference `images.editProvider`, `{ provider, boundary }`, which only a person can write. A service
+that starts sending something else publishes a new `boundary`, and the old permission no longer covers it. The
+execution policy still applies: an edit is a `financial` effect that also leaves the machine, and a prohibition refuses it.
+
+An edit is written down with its effect before anything leaves, and is `submitting`, `running`, `ready`, `failed` or
+`unknown`. A second edit of the same picture waits for the first to end. An edit whose outcome is unknown is sent again
+only under a new `requestId` with `retryOf`. After a restart the node asks about accepted edits by the service's id, and
+calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
+charged for it.
 
 ### Product reports
 
@@ -1566,6 +1730,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 | A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
 | A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
 | A widget dev session view | tolerant | `activation`, `latest`, `running`, `lastBuild` and `placed` (see [Reading a session view](#widget-dev-sessions)). |
+| The workspace, a scene and its changes, a kept reference | tolerant | Each target, conflict and `lastLayout`, and every `reference`. An item that does not read is left out and its id reported in `unreadableItemIds`, so the surface can say so; a conflict or reference that does not read is left out. |
 | `POST /conversations/{id}/delete` | strict | It may carry a decision the person confirms. |
 | `POST /app-intents/confirm` | strict | It is the decision. |
 | `POST /widget-dev/chosen-folders/forget` | strict | `stillCoveredBy` says what Clark can still reach. |
@@ -1632,7 +1797,8 @@ person's execution mode asked about, choosing how much a coding agent may touch
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
-their decision), storing or removing a stored credential (`POST /credentials` and `DELETE /credentials/{name}`, like
+their decision), sending a photo to an image service, asking about it, deciding on its result or changing its key (every write under
+`/image-edits`, and the `images.editProvider` preference; they decide what leaves the machine and what the person pays for), storing or removing a stored credential (`POST /credentials` and `DELETE /credentials/{name}`, like
 `PUT /decision-provider/credential` and its `DELETE`; a key decides whose account the node acts on, and the
 `typesafe` key the generic routes store is the decision provider's key, so they must not be a way around that route;
 removing a credential also forgets the description stored beside it; listing names stays reachable), and recording whether an action whose outcome nobody saw took effect
@@ -1723,12 +1889,15 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |
+| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
+| `clarkcant web sessions` | the browsers signed in |
+| `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
 | `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
 `CLARKCANT_DATA_DIR` (default `~/.clarkcant`). The identity file is only read for a node on this machine
-(`localhost`, `127.x`, `::1`); a remote `--url` needs `--token` or `CLARKCANT_TOKEN`, so the local token is never sent
-to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
+(`localhost`, `127.x`, `::1`, or an address one of this machine's own network interfaces has); a remote `--url` needs
+`--token` or `CLARKCANT_TOKEN`, so the local token is never sent to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
 `--json` prints raw JSON.
 
 ## Project instructions file

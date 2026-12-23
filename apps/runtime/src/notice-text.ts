@@ -59,6 +59,9 @@ export interface NoticeText {
     nextCommand: string;
     /** What starts the body of a browser press, which is worded as a phrase rather than quoted. */
     actionPrefix: string;
+    /** The same for a photo sent to an image service, which is answered beside the photo rather than in the inbox. */
+    photoTitle: string;
+    photo: (filename: string) => string;
   };
   /** What expired with nobody answering (`expiry-notices.ts`). The body is the request's own description or prompt. */
   expired: { install: string; approval: string; question: string };
@@ -207,6 +210,10 @@ const VI: NoticeText = {
       "Việc được giữ ở trạng thái chưa rõ kết quả; mọi lệnh ra bên ngoài mà nó nhận ra đều bị từ chối, vì chạy lại có thể làm nó hai lần. " +
       "Hãy kiểm tra ở nơi nhận (ví dụ remote Git) rồi ghi nhận kết quả, trước khi chạy lại.",
     actionPrefix: "Thao tác ",
+    photoTitle: "Chưa rõ kết quả một lần sửa ảnh",
+    photo: (filename) =>
+      `“${filename}” đã được gửi tới dịch vụ ảnh nhưng không có trả lời, nên chưa rõ ảnh đã được sửa hay đã bị tính phí chưa. ` +
+      "Ảnh gốc còn nguyên và Clark không tự gửi lại. Mở cuộc trò chuyện để xem lại, gửi lại hoặc bỏ yêu cầu.",
   },
   expired: {
     install: "Yêu cầu cài đặt đã hết hạn, chưa có gì được cài",
@@ -391,6 +398,10 @@ const EN: NoticeText = {
       "The work is kept with an unknown outcome; every outgoing command it recognises is refused, because running again could do it twice. " +
       "Check where it was sent (for example the Git remote), then record the outcome, before running it again.",
     actionPrefix: "The step to ",
+    photoTitle: "It is not known how a photo edit ended",
+    photo: (filename) =>
+      `“${filename}” was sent to the image service, but no result came back, so it is not known whether it was edited or charged for. ` +
+      "The original is intact and Clark will not send it again by itself. Open the conversation to look at it, send it again or drop it.",
   },
   expired: {
     install: "An install request expired; nothing was installed",

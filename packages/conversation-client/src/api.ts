@@ -19,6 +19,10 @@ import type {
   GitObservationBinding,
   GitObservationResponse,
   GraphSemanticState,
+  ImageEditDecision,
+  ImageEditRequest,
+  ImageEditSetup,
+  ImageEditView,
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
@@ -44,7 +48,11 @@ import type {
 import {
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
+  IMAGE_EDIT_ALLOWANCE_PREFERENCE,
   MAP_TILES_OFFLINE_REASONS,
+  imageEditListSchema,
+  imageEditResponseSchema,
+  imageEditSetupSchema,
   appIntentDecisionSchema,
   changelogViewSchema,
   WIDGET_PERFORM_HEADER,
@@ -118,13 +126,20 @@ import {
   suggestionSchema,
   taskIdSchema,
   unreadFieldsAcross,
+  WEB_SESSION_ERRORS,
+  environmentVersionFit,
+  nodeEnvironmentSchema,
+  webSessionListSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
+  type NodeEnvironment,
+  type WebSessionView,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { playVoicePreview } from "./voice-preview.ts";
+import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -164,6 +179,10 @@ export interface RecentEffectAction {
   page: string;
 }
 
+export interface BrowserSession {
+  onEnded: (why?: "signed-out") => void;
+}
+
 export interface GatewayClientOptions {
   baseUrl: string;
   token: string;
@@ -174,6 +193,12 @@ export interface GatewayClientOptions {
    * not read, so the app can say the node is newer than it rather than only that the answer did not read.
    */
   appVersion?: string;
+  /**
+   * Set when `token` is the page proof of a browser signed in to the node (`web-access.ts`) rather than the node's own
+   * token. `onEnded` is told when the node stops accepting it, so the page can ask why and offer to sign in again;
+   * `signed-out` is the one reason this client knows by itself.
+   */
+  session?: BrowserSession;
 }
 /** What a live composed surface resolves to right now. */
 /**
@@ -494,6 +519,11 @@ export interface Timeline {
   snapshots: TimelineSnapshotView[];
   metadata: { messageCount: number; taskCount: number; updatedAt: string };
   activeTaskIds: string[];
+  /**
+   * Whether the node is answering this conversation now, whoever asked. Only a read of the timeline says so; absent
+   * from any other answer that carries one, and from a node older than the field.
+   */
+  replying?: boolean | undefined;
   /**
    * Which part of the conversation `messages` is, by message sequence. Absent from a node older than windows, whose
    * every timeline is a whole page to be taken as it is (see `mergeTimeline`).
@@ -1064,6 +1094,19 @@ export const FIRST_RESPONSE_TIMEOUT_MS = 30_000;
 /** The code a read carries when the node did not start answering within `FIRST_RESPONSE_TIMEOUT_MS`. */
 export const NODE_NOT_ANSWERING = "NODE_NOT_ANSWERING";
 
+/**
+ * Whether a send failed after the node had taken the message: the reply was cut off on its way here, by a dropped
+ * connection or because this browser was signed out. The message is in the conversation and the answer goes on being
+ * written, so offering its text for another try would ask for the same thing twice.
+ */
+export function replyWasCutOff(cause: unknown): boolean {
+  return (
+    cause instanceof GatewayError &&
+    cause.status < 300 &&
+    (cause.code === "STREAM_INCOMPLETE" || cause.code === WEB_SESSION_ERRORS.ended)
+  );
+}
+
 export class GatewayClient {
   readonly #baseUrl: string;
   readonly #token: string;
@@ -1072,20 +1115,47 @@ export class GatewayClient {
   readonly #modelListeners = new Set<() => void>();
   readonly #credentialListeners = new Set<() => void>();
 
+  /**
+   * The workspace, its scenes and references to things on the node. Every write carries an id the node answers once, so
+   * a call given up on here is safe to make again.
+   */
+  readonly workspace: WorkspaceApi = createWorkspaceApi((method, path, body, init) =>
+    this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
+
   readonly #appVersion: string | undefined;
+  readonly #session: BrowserSession | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
   #nodeVersion: { answer: Promise<string | undefined>; settled: boolean } | undefined;
 
   constructor(options: GatewayClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
-    this.#fetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const send = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const session = options.session;
+    this.#session = session;
+    this.#fetch =
+      session === undefined
+        ? send
+        : async (input, init) => {
+            const response = await send(input, init);
+            if (response.status === 401) session.onEnded();
+            return response;
+          };
     this.#appVersion = options.appVersion;
   }
 
   /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */
   get hasToken(): boolean {
     return this.#token.trim().length > 0;
+  }
+
+  /**
+   * Whether this page is a browser signed in to the node, which may be on another computer. A file picked here is then
+   * not on the node, and nothing of it is sent before the person says so.
+   */
+  get isWebSession(): boolean {
+    return this.#session !== undefined;
   }
 
   /**
@@ -1479,7 +1549,11 @@ export class GatewayClient {
     let finished = false;
 
     for (;;) {
-      const chunk = await reader.read();
+      const chunk = await reader.read().catch((cause: unknown): never => {
+        if (listeners.signal?.aborted === true) throw cause;
+        // The node took the message before the connection dropped, which "it never reached the node" would deny.
+        throw new GatewayError(response.status, "STREAM_INCOMPLETE", "the connection dropped before the answer was finished");
+      });
       if (chunk.done) break;
       buffer += decoder.decode(chunk.value, { stream: true });
       const parsed = parseSseChunk(buffer);
@@ -1541,6 +1615,7 @@ export class GatewayClient {
             timeline: payload.timeline as Timeline,
           });
         } else if (frame.event === "error") {
+          if (payload.code === WEB_SESSION_ERRORS.ended) this.#session?.onEnded();
           throw new GatewayError(
             response.status,
             typeof payload.code === "string" ? payload.code : "TURN_FAILED",
@@ -2622,17 +2697,67 @@ export class GatewayClient {
     filename: string;
     mime: string;
     contentBase64: string;
-  }): Promise<{ attachmentId: string }> {
+    /** This page's own name for the upload, which `cancelUpload` cancels it by. A node older than that ignores it. */
+    uploadId?: string;
+  }, init: { signal?: AbortSignal } = {}): Promise<{ attachmentId: string }> {
     const response = await this.#call<{ attachmentRef?: { attachmentId?: unknown } }>(
       "POST",
       "/attachments",
       input,
+      init,
     );
     const attachmentId = response.attachmentRef?.attachmentId;
     if (typeof attachmentId !== "string") {
       throw new GatewayError(502, "MALFORMED_RESPONSE", "the node accepted the file but returned no attachment id");
     }
     return { attachmentId };
+  }
+
+  /**
+   * Cancel an upload by the name it was sent under. Whether the node had finished reading it or not, nothing of it is
+   * kept, unless a message already carries it.
+   */
+  async cancelUpload(uploadId: string): Promise<void> {
+    await this.#call("DELETE", `/attachments/uploads/${encodeURIComponent(uploadId)}`);
+  }
+
+  /** Whether the node still holds a file uploaded earlier. False is its answer; no answer is a rejection. */
+  async holdsAttachment(attachmentId: string): Promise<boolean> {
+    try {
+      await this.#call("GET", `/attachments/${encodeURIComponent(attachmentId)}`);
+      return true;
+    } catch (cause) {
+      if (cause instanceof GatewayError && cause.status === 404) return false;
+      throw cause;
+    }
+  }
+
+  /** Every browser signed in to this node. */
+  async webSessions(): Promise<WebSessionView[]> {
+    return webSessionListSchema.parse(await this.#call("GET", "/web-sessions")).sessions;
+  }
+
+  /** Sign one browser out, closing what it has open. */
+  async revokeWebSession(sessionId: string): Promise<void> {
+    await this.#call("DELETE", `/web-sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Sign every browser out; `keepThis` spares the one asking. */
+  async revokeWebSessions(options: { keepThis: boolean }): Promise<void> {
+    await this.#call("DELETE", options.keepThis ? "/web-sessions?keep=current" : "/web-sessions");
+  }
+
+  /** Sign this browser out. */
+  async signOut(): Promise<void> {
+    await this.#call("DELETE", "/web-session");
+    this.#session?.onEnded("signed-out");
+  }
+
+  /** What the node has to work with. `node-newer` when it describes itself in a version this page does not read. */
+  async environment(): Promise<{ kind: "known"; environment: NodeEnvironment } | { kind: "node-newer" }> {
+    const answer = await this.#call<{ version?: unknown }>("GET", "/environment");
+    if (typeof answer.version === "number" && environmentVersionFit(answer.version) !== "ok") return { kind: "node-newer" };
+    return { kind: "known", environment: nodeEnvironmentSchema.parse(answer) };
   }
 
   /**
@@ -2895,6 +3020,57 @@ export class GatewayClient {
     });
     if (!response.ok) throw await this.#binaryRefusal(response, "MAP_TILE_FAILED", "that map tile could not be read");
     return response.blob();
+  }
+
+  /** The image service this node offers for photo edits, and what stands before a send. Never anything of its key. */
+  async imageEditSetup(): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider", undefined, { cache: "no-store" }));
+  }
+
+  /** Save the image service's key. The value travels once, in this request. */
+  async putImageEditKey(input: { provider: string; value: string }): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("PUT", "/image-edits/key", input));
+  }
+
+  async deleteImageEditKey(): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("DELETE", "/image-edits/key"));
+  }
+
+  /** Record that the owner allows photos to be sent to this service, on the disclosure they were just shown. */
+  async allowImageEdits(offer: ImageEditSetup["offer"]): Promise<void> {
+    await this.writePreference(IMAGE_EDIT_ALLOWANCE_PREFERENCE, { provider: offer.id, boundary: offer.boundary });
+  }
+
+  /** Send one photo edit. The same request again answers with what became of it; the node never submits it twice. */
+  async sendImageEdit(request: ImageEditRequest): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", "/image-edits", request)).edit;
+  }
+
+  async imageEdit(requestId: string): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("GET", `/image-edits/${encodeURIComponent(requestId)}`, undefined, { cache: "no-store" })).edit;
+  }
+
+  /** The photo edits of a conversation or of one attached picture, newest first. */
+  async imageEdits(scope: { conversationId: string } | { attachmentId: string }): Promise<ImageEditView[]> {
+    const query = "conversationId" in scope ? { conversation: scope.conversationId } : { attachment: scope.attachmentId };
+    const path = `/image-edits?${new URLSearchParams(query).toString()}`;
+    return imageEditListSchema.parse(await this.#call("GET", path, undefined, { cache: "no-store" })).edits;
+  }
+
+  /** A finished edit's picture, as the service returned it. */
+  async imageEditResult(requestId: string): Promise<Blob> {
+    const response = await this.#readBytes(`/image-edits/${encodeURIComponent(requestId)}/result`);
+    if (!response.ok) throw await this.#binaryRefusal(response, "IMAGE_EDIT_NO_RESULT", "that result could not be read");
+    return response.blob();
+  }
+
+  /** Ask the service what became of an edit whose outcome is unknown. It is never sent again by this. */
+  async checkImageEdit(requestId: string): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", `/image-edits/${encodeURIComponent(requestId)}/check`)).edit;
+  }
+
+  async decideImageEdit(requestId: string, decision: ImageEditDecision): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", `/image-edits/${encodeURIComponent(requestId)}/decision`, { decision })).edit;
   }
 
   async #binaryRefusal(response: Response, fallbackCode: string, fallbackMessage: string): Promise<GatewayError> {

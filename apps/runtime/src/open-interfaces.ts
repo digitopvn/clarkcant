@@ -1,5 +1,7 @@
 import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT, websiteReviewSchema } from "@clarkcant/contracts";
 
+import { BROWSER_SESSIONS, browserAccessPaths } from "./open-interfaces-browser.ts";
+
 /**
  * The node's open interfaces, described in the formats other tools already read.
  *
@@ -31,6 +33,8 @@ export function discoveryDocument(): Record<string, unknown> {
       header: "Authorization",
       tokenSource: "localToken in <data-dir>/identity.json (default data dir ~/.clarkcant)",
     },
+    // A person's browser is let in without that token ever reaching it.
+    browserSessions: BROWSER_SESSIONS,
     surfaces: {
       api: { transport: "http", openapi: OPENAPI_PATH, health: "/health", streaming: "text/event-stream" },
       mcp: { endpoint: MCP_PATH, transport: "streamable-http", protocolVersions: MCP_PROTOCOL_VERSIONS },
@@ -118,6 +122,7 @@ const conversationId = { name: "conversationId", in: "path", required: true, sch
 const questionId = { name: "questionId", in: "path", required: true, schema: { type: "string" } };
 const instanceId = { name: "instanceId", in: "path", required: true, schema: { type: "string" } };
 const artifactId = { name: "artifactId", in: "path", required: true, schema: { type: "string" } };
+const imageEditId = { name: "requestId", in: "path", required: true, schema: { type: "string", format: "uuid" } };
 const jobId = { name: "jobId", in: "path", required: true, schema: { type: "string", pattern: "^job_[A-Za-z0-9_-]{1,120}$" } };
 const tokenSession = { name: "session", in: "path", required: true, schema: { type: "string", pattern: "^[A-Za-z0-9_-]{16,128}$" } };
 
@@ -172,6 +177,7 @@ export function openApiDocument(): Record<string, unknown> {
       [OPENAPI_PATH]: {
         get: { summary: "This document", security: [], responses: { "200": ok("OpenAPI 3.1") } },
       },
+      ...browserAccessPaths({ ok, refusal, refusals }),
       "/node": { get: { summary: "The node, its configured model and the Clark version it runs (clarkVersion)", responses: { "200": ok("Node"), ...refusals } } },
       "/changelog": {
         get: {
@@ -271,7 +277,8 @@ export function openApiDocument(): Record<string, unknown> {
           responses: {
             "200": ok(
               "Timeline: { conversationId, cursor, messages, pins, instances, snapshots, metadata, activeTaskIds, " +
-                "window: { version: 1, fromSequence, toSequence, hasOlder, hasNewer, sequences } }",
+                "window: { version: 1, fromSequence, toSequence, hasOlder, hasNewer, sequences }, replying: whether an " +
+                "answer is being written now, whoever asked for it }",
             ),
             ...refusals,
           },
@@ -450,6 +457,92 @@ export function openApiDocument(): Record<string, unknown> {
                 },
               },
             },
+          },
+        },
+      },
+      "/image-edits/provider": {
+        get: {
+          summary: "The image service this node offers for photo edits, and what stands before a send",
+          description:
+            "{ offer: { id, name, company, host, boundary, sends, price, maxPixels }, keySaved, allowed, refused }. price is " +
+            "{ kind: listed, … } or { kind: unknown }. allowed means the images.editProvider preference names this service on " +
+            "the disclosure it gives now; refused means the execution policy refuses paid or external effects. Never the key.",
+          responses: { "200": ok("{ offer, keySaved, allowed, refused }"), ...refusals },
+        },
+      },
+      "/image-edits/key": {
+        put: {
+          summary: "Save the image service's key",
+          description:
+            "{ provider, value }. Stored as the host's own secret images:edit:<provider>, which only that service's adapter " +
+            "reads. Answers what GET /image-edits/provider answers. Person-only: 403 PERSON_ONLY on machine surfaces.",
+          responses: { "200": ok("{ offer, keySaved, allowed, refused }"), "403": ok("PERSON_ONLY on a machine surface"), ...refusals },
+        },
+        delete: {
+          summary: "Remove the image service's key",
+          description: "Person-only: 403 PERSON_ONLY on machine surfaces.",
+          responses: { "200": ok("{ offer, keySaved, allowed, refused }"), "403": ok("PERSON_ONLY on a machine surface"), ...refusals },
+        },
+      },
+      "/image-edits": {
+        get: {
+          summary: "The photo edits sent from a conversation or for one attached picture, newest first",
+          parameters: ["conversation", "attachment"].map((name) => ({ name, in: "query", required: false, schema: { type: "string" } })),
+          responses: { "200": ok("{ edits: ImageEditView[] }"), ...refusals },
+        },
+        post: {
+          summary: "Send one photo edit to the image service, once",
+          description:
+            "An ImageEditRequest: the attached original and the edited version by digest, the marked region, the steps that made " +
+            "the version, and the size expected back. The caller makes requestId; the same request again answers 200 with what " +
+            "became of it and is never sent twice. A request whose outcome is unknown is only sent again under a new id with " +
+            "retryOf. Person-only: 403 PERSON_ONLY on machine surfaces; 403 POLICY_REFUSED when the execution policy refuses it.",
+          responses: {
+            "200": ok("{ edit } for a request sent before"),
+            "202": ok("{ edit } written down and being sent"),
+            ...refusals,
+            "403": refusal("PERSON_ONLY on a machine surface, or POLICY_REFUSED"),
+            "409": refusal(
+              "IMAGE_EDIT_NO_KEY, IMAGE_EDIT_NOT_ALLOWED, IMAGE_EDIT_BUSY, IMAGE_EDIT_TOO_LARGE, IMAGE_EDIT_SOURCE_MISMATCH, " +
+              "IMAGE_EDIT_OUTCOME_UNKNOWN, IMAGE_EDIT_RETRY_INVALID, IMAGE_EDIT_PROVIDER_CHANGED or IMAGE_EDIT_ID_REUSED: nothing was sent",
+            ),
+          },
+        },
+      },
+      "/image-edits/{requestId}": {
+        get: {
+          summary: "One photo edit: its input, region, steps, state, charge and the service's own id for it",
+          parameters: [imageEditId],
+          responses: { "200": ok("{ edit }"), ...refusals },
+        },
+      },
+      "/image-edits/{requestId}/result": {
+        get: {
+          summary: "The finished picture, checked against its digest",
+          parameters: [imageEditId],
+          responses: { "200": { description: "The result, as image/png" }, ...refusals },
+        },
+      },
+      "/image-edits/{requestId}/check": {
+        post: {
+          summary: "Ask the service what became of an edit whose outcome is unknown",
+          description: "Asks by the service's own id and never sends the edit again. Person-only: 403 PERSON_ONLY on machine surfaces.",
+          parameters: [imageEditId],
+          responses: {
+            "202": ok("{ edit }"), "403": ok("PERSON_ONLY on a machine surface"), ...refusals,
+            "409": refusal("IMAGE_EDIT_CANNOT_CHECK: the outcome is known, or the service gave no id to ask by"),
+          },
+        },
+      },
+      "/image-edits/{requestId}/decision": {
+        post: {
+          summary: "Record that the person adopted, exported or discarded an outcome, or took an adoption back",
+          description:
+            "{ decision }, one of adopted, exported, discarded and open. Discarding removes the kept result and gives no charge back. Person-only: 403 PERSON_ONLY on machine surfaces.",
+          parameters: [imageEditId],
+          responses: {
+            "200": ok("{ edit }"), "403": ok("PERSON_ONLY on a machine surface"), ...refusals,
+            "409": refusal("IMAGE_EDIT_NO_RESULT, IMAGE_EDIT_NOT_ADOPTED when there is no adoption to take back, or IMAGE_EDIT_IN_USE when a later edit is built on it"),
           },
         },
       },

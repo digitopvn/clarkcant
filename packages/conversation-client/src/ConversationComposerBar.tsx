@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
-import { referenceToken } from "@clarkcant/contracts";
+import { photoEditIntent, referenceToken } from "@clarkcant/contracts";
 
-import type { Timeline } from "./api.ts";
-import { formatFileSize, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
+import type { GatewayClient, Timeline } from "./api.ts";
+import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, canEditPhoto, type PhotoHistory } from "./LocalPhotoEditor.tsx";
+import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
@@ -22,7 +23,13 @@ export interface ConversationComposerBarProps {
   attachmentInput: RefObject<HTMLInputElement | null>;
   dragging: boolean;
   setDragging: (dragging: boolean) => void;
-  addFiles: (files: readonly File[]) => Promise<void>;
+  /** `replacing` is the chip whose file a reopened page asked for again. */
+  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string) => Promise<void>;
+  /**
+   * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
+   * picked file goes to the node at once, because this page has no other computer to tell apart.
+   */
+  destination?: { label: string; upload: () => void } | undefined;
   chips: readonly AttachmentChip[];
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
@@ -40,6 +47,8 @@ export interface ConversationComposerBarProps {
   onOpenVoice: () => void;
   voiceOpening?: boolean;
   photoVoiceClient?: PhotoVoiceClient | undefined;
+  /** The node's image service, for photos attached to this conversation. */
+  photoService?: (PhotoServiceAccess & { client: GatewayClient }) | undefined;
   onOpenVoiceWithProject?: (() => void) | undefined;
   onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
@@ -84,10 +93,11 @@ async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
 }
 
 function AttachmentList({
-  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit,
+  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
 }: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
   preview: (id: string) => string | undefined;
   onEdit: (chip: AttachmentChip) => void;
+  onPickAgain: (chip: AttachmentChip) => void;
 }): ReactElement {
   const t = useT();
   const [movedId, setMovedId] = useState<string>();
@@ -117,7 +127,19 @@ function AttachmentList({
                 <bdi className="cc-chip-name" title={chip.filename}>{chip.filename}</bdi>
                 <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
                 {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
+                {chip.state === "local" && <span className="cc-chip-size">{t("webAccess.files.local")}</span>}
               </span>
+              {chip.state === "again" && (
+                <button
+                  type="button"
+                  className="cc-chip-pick"
+                  data-attachment-pick-again={chip.id}
+                  aria-label={fillMessage(t("webAccess.files.pickAgain"), { name: chip.filename })}
+                  onClick={() => onPickAgain(chip)}
+                >
+                  {t("webAccess.files.pickAgainShort")}
+                </button>
+              )}
               {canEditPhoto(chip) && (
                 <button
                   type="button"
@@ -161,7 +183,7 @@ function AttachmentList({
               <button
                 type="button"
                 className="cc-chip-remove"
-                aria-label={fillMessage(t("composer.attachments.remove"), { name: chip.filename })}
+                aria-label={fillMessage(t(chip.state === "checking" ? "webAccess.files.cancelUpload" : "composer.attachments.remove"), { name: chip.filename })}
                 aria-description={chips.length > 1 ? position : undefined}
                 data-attachment-remove={chip.id}
                 onClick={(event) => {
@@ -174,7 +196,11 @@ function AttachmentList({
               >
                 <LineIcon name="remove"><path d="m6 6 12 12M18 6 6 18" /></LineIcon>
               </button>
-              {chip.state === "failed" && <span className="cc-chip-reason">{chip.reason}</span>}
+              {(chip.state === "failed" || chip.state === "local") && chip.reason !== undefined && <span className="cc-chip-reason">{chip.reason}</span>}
+              {chip.state === "again" && <span className="cc-chip-reason">{t("webAccess.files.again")}</span>}
+              {chip.state === "local" && chip.localText !== undefined && chip.localText !== "" && (
+                <pre className="cc-chip-text" data-attachment-peek="true">{chip.localText}</pre>
+              )}
             </li>
           );
         })}
@@ -187,6 +213,35 @@ function AttachmentList({
           </>
         )}
       </span>
+    </>
+  );
+}
+
+/**
+ * What becomes of files that have not left this browser, before any of them does.
+ *
+ * Three things a person cannot tell apart from a file's name: it is only on this screen, it would be sent to another
+ * computer, and the work asked for happens on that computer and not on this one.
+ */
+function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; destination: { label: string; upload: () => void } }): ReactElement | null {
+  const t = useT();
+  const held = heldFiles(chips);
+  if (held.ids.length === 0) return null;
+  const node = destination.label;
+  return (
+    <>
+      <p className="cc-transfer-title">{t("webAccess.files.title")}</p>
+      <dl className="cc-transfer" data-transfer-pending={held.ids.length}>
+        <dt>{t("webAccess.files.uploadLabel")}</dt>
+        <dd data-transfer-destination={node}>
+          {fillMessage(t("webAccess.files.uploadTo"), { size: formatFileSize(held.sizeBytes), node })}
+        </dd>
+        <dt>{t("webAccess.files.runLabel")}</dt>
+        <dd>{fillMessage(t("webAccess.files.runOn"), { node })}</dd>
+      </dl>
+      <button type="button" className="cc-action" data-transfer-upload="true" onClick={destination.upload}>
+        {fillMessage(t("webAccess.files.upload"), { node })}
+      </button>
     </>
   );
 }
@@ -205,6 +260,7 @@ export function ConversationComposerBar({
   dragging,
   setDragging,
   addFiles,
+  destination,
   chips,
   chipsKept = false,
   onMoveChip,
@@ -219,6 +275,7 @@ export function ConversationComposerBar({
   onOpenVoice,
   voiceOpening = false,
   photoVoiceClient,
+  photoService,
   onOpenVoiceWithProject,
   onOpenVoiceWithFiles,
   modelAlias,
@@ -229,19 +286,51 @@ export function ConversationComposerBar({
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
   const [editing, setEditing] = useState<AttachmentChip>();
+  const [command, setCommand] = useState<PhotoCommand>();
+  // A photo opened again from the node's own record of an edit. It is in no message, and stays one object so its
+  // versions stay with it.
+  const [reopened] = useState(() => new Map<string, AttachmentChip>());
+  const [editorCloses, setEditorCloses] = useState(0);
   // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
   const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
-  const selected = editing && chips.includes(editing) && canEditPhoto(editing) ? editing : undefined;
+  const stillHere = editing && (chips.includes(editing) || (photoService && reopened.get(editing.attachmentId ?? "") === editing));
+  const selected = editing && stillHere && canEditPhoto(editing) ? editing : undefined;
+  const closeEditor = () => {
+    setEditing(undefined);
+    setCommand(undefined);
+    setEditorCloses((count) => count + 1);
+  };
   useLayoutEffect(() => {
-    if (editing && !selected) setEditing(undefined);
+    if (editing && !selected) closeEditor();
   }, [editing, selected]);
+  const conversation = photoService?.conversationId;
+  useLayoutEffect(() => {
+    // Another conversation is another set of photos.
+    reopened.clear();
+  }, [conversation, reopened]);
   const [choosePhoto, setChoosePhoto] = useState(false);
-  const editPhoto = (chip: AttachmentChip) => {
+  const editPhoto = (chip: AttachmentChip, asked = pendingCommand()) => {
     setChoosePhoto(false);
+    if (asked) setDraft("");
+    setCommand(asked);
     setEditing(chip);
   };
+  /** The draft as one photo command, when that is all it says. The same grammar reads it as reads a spoken one. */
+  const photoCommand = (): PhotoCommand | undefined => {
+    const intent = photoEditIntent(draft);
+    return intent.kind === "adjust" || intent.kind === "select-removal" ? { intent, text: draft.trim() } : undefined;
+  };
+  /** A command that was sent before the photo was chosen waits for that choice. */
+  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? photoCommand() : undefined;
   const onSubmit = () => {
     const [only] = chips;
+    const editable = chips.filter(canEditPhoto);
+    const asked = editable.length > 0 && !references?.live.length ? photoCommand() : undefined;
+    if (asked) {
+      if (chips.length === 1) editPhoto(editable[0]!, asked);
+      else setChoosePhoto(true);
+      return;
+    }
     if (only && /^(?:chỉnh ảnh này|edit this photo)[.!]?$/iu.test(draft.normalize("NFC").trim())) {
       if (chips.length === 1 && canEditPhoto(only) && !references?.live.length) {
         setDraft("");
@@ -253,6 +342,11 @@ export function ConversationComposerBar({
     }
     send();
   };
+  /** The chip the file dialog was opened for, when it was opened to pick one file again. */
+  const pickingFor = useRef<string | undefined>(undefined);
+  const held = destination === undefined ? 0 : heldFiles(chips).ids.length;
+  const sendLabel =
+    held === 0 ? t("composer.send") : fillMessage(t("webAccess.files.sendWithUpload"), { count: held, node: destination?.label ?? "" });
   const files = voiceAttachments(chips);
   const fileCount = files?.attachmentIds.length ?? chips.length;
   // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
@@ -264,7 +358,8 @@ export function ConversationComposerBar({
   return (
     <>
     {selected && (
-      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient} onClose={() => setEditing(undefined)} />
+      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient}
+        service={photoService} command={command} onClose={closeEditor} />
     )}
     <div
       className="cc-composer-wrap"
@@ -336,10 +431,28 @@ export function ConversationComposerBar({
           ))}
         </ul>
       )}
+      {photoService && (
+        <PhotoEditRecovery key={photoService.conversationId} client={photoService.client} conversationId={photoService.conversationId}
+          tick={editorCloses}
+          held={({ requestId, source }) => chips.some((chip) => chip.attachmentId === source.attachmentId &&
+            histories.get(chip)?.edits.some(({ id }) => id === requestId))}
+          onOpen={(photo) => {
+            const { attachmentId } = photo;
+            const chip = chips.find((candidate) => candidate.attachmentId === attachmentId && canEditPhoto(candidate)) ?? reopened.get(attachmentId) ?? photo;
+            if (!chips.includes(chip)) reopened.set(attachmentId, chip);
+            editPhoto(chip, undefined);
+          }} />
+      )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
           {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
-          <AttachmentList chips={chips} onEdit={editPhoto} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview} />
+          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+            onPickAgain={(chip) => {
+              pickingFor.current = chip.id;
+              attachmentInput.current?.click();
+            }}
+          />
+          {destination !== undefined && <HeldFiles chips={chips} destination={destination} />}
           {onOpenVoiceWithFiles !== undefined && (
             <button
               type="button"
@@ -404,7 +517,8 @@ export function ConversationComposerBar({
               // Cleared so choosing the same file twice in a row still fires a change event, which is what
               // a person does after removing a chip by mistake.
               event.target.value = "";
-              void addFiles(chosen);
+              void addFiles(chosen, undefined, pickingFor.current);
+              pickingFor.current = undefined;
             }}
           />
           <button
@@ -413,7 +527,10 @@ export function ConversationComposerBar({
             aria-label={t("composer.attach")}
             title={t("composer.attach")}
             data-attachment-open="true"
-            onClick={() => attachmentInput.current?.click()}
+            onClick={() => {
+              pickingFor.current = undefined;
+              attachmentInput.current?.click();
+            }}
           >
             <LineIcon name="paperclip">
               <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
@@ -489,9 +606,9 @@ export function ConversationComposerBar({
             <button
               type="submit"
               className="cc-icon-btn"
-              aria-label={t("composer.send")}
-              title={t("composer.send")}
-              disabled={draft.trim() === "" || chips.some((chip) => chip.state === "checking")}
+              aria-label={sendLabel}
+              title={sendLabel}
+              disabled={draft.trim() === "" || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
               data-send="true"
             >
               <LineIcon name="arrow-up">

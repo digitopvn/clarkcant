@@ -1,4 +1,4 @@
-import type { PhotoEditIntent } from "@clarkcant/contracts";
+import type { PhotoEditIntent } from "./voice.ts";
 
 const brighten = /^(?:brighten (?:this|the) (?:photo|image)|(?:make (?:it|this photo|this image) )?brighter|làm sáng (?:ảnh|hình)(?: này)?)$/u;
 const remove = /^(?:remove (?:the |this )?(?:object|selected object|trash can|bin|blemish)|(?:xóa|xoá)(?: bỏ)? (?:vật thể|đồ vật|vết bẩn|thùng rác)(?: này| đã chọn| bên cạnh| bên trái| bên phải)?)$/u;

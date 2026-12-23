@@ -2,9 +2,13 @@ import {
   DECISION_CREDENTIAL_NAMES,
   type DecisionProviderId,
   HOST_OWNED_DECISION_CREDENTIALS,
+  type ImageEditProviderId,
   MAP_TILE_SECRET_CONSUMER,
   MAP_TILE_SECRET_NAME,
   decisionCredentialConsumer,
+  imageEditKeyConsumer,
+  imageEditSecretName,
+  isImageEditSecret,
   mapTileKeyConsumer,
   mapTileOriginSchema,
   nowInstant,
@@ -71,13 +75,13 @@ export function distinctConsumers(value: unknown): string[] {
  * the header the package declared to a request it makes on the service's behalf, so it is stored as `http-header`.
  * A secret asked for both a command and a package keeps `process-env`, and the package's service reads as not signed
  * in until it has one of its own. The map tile provider's key (`maps:tiles`) is the same kind of value: the node adds
- * it to a tile request it makes itself, so it is `http-header` too. Every other consumer is served by a callback that
+ * it to a tile request it makes itself, so it is `http-header` too, and so is an image service's key. Every other consumer is served by a callback that
  * runs and returns, which is `tool-only`. Nothing here can produce `agent-context`, the one exposure that puts a value
  * where it cannot be taken back from.
  */
 export function injectionPolicyFor(consumers: readonly string[]): "tool-only" | "process-env" | "http-header" {
   if (consumers.some((consumer) => consumer.startsWith("command:"))) return "process-env";
-  if (consumers.some((consumer) => consumer.startsWith("package:") || isMapTileConsumer(consumer))) return "http-header";
+  if (consumers.some((consumer) => consumer.startsWith("package:") || isMapTileConsumer(consumer) || isImageEditSecret(consumer))) return "http-header";
   return "tool-only";
 }
 
@@ -117,6 +121,10 @@ export function storeCredentialFields(
      */
     if (HOST_OWNED_DECISION_CREDENTIALS.includes(name)) {
       return { ok: false, code: "DECISION_KEY_IN_SETTINGS", message: DECISION_KEY_IN_SETTINGS };
+    }
+    // An image service's key decides whose account pays for a photo edit, so only its own card stores it (`storeImageEditKey`).
+    if (isImageEditSecret(name) || consumersOf(field.consumer).some(isImageEditSecret)) {
+      return { ok: false, code: "IMAGE_EDIT_KEY_IN_SETTINGS", message: IMAGE_EDIT_KEY_IN_SETTINGS };
     }
   }
   const at = nowInstant();
@@ -197,6 +205,50 @@ export function removeMapTileKey(deps: Pick<CredentialVaultDeps, "db" | "ownerPr
   return transaction(deps.db, () => {
     const value = deleteCredential(deps.db, deps.ownerPrincipalId, MAP_TILE_SECRET_NAME);
     const metadata = deleteSecretMetadata(deps.db, deps.ownerPrincipalId, MAP_TILE_SECRET_NAME);
+    return { removed: value || metadata };
+  });
+}
+
+const IMAGE_EDIT_KEY_IN_SETTINGS =
+  "an image service's key is entered in Settings → AI & Routing → Photo edits, which binds it to that service; it is not stored here";
+
+/**
+ * Store the key of an image service a person typed in Settings, for that service's adapter and nothing else on the node.
+ * The caller has checked the service is one this node offers. The answer names the service, never the value.
+ */
+export function storeImageEditKey(
+  deps: CredentialVaultDeps,
+  input: { provider: ImageEditProviderId; company: string; host: string; value: string },
+): void {
+  const at = nowInstant();
+  const name = imageEditSecretName(input.provider);
+  transaction(deps.db, () => {
+    putCredential(deps.db, { principalId: deps.ownerPrincipalId, name, value: input.value, at });
+    putSecretMetadata(deps.db, {
+      secretId: deps.newId("secret"),
+      principalId: deps.ownerPrincipalId,
+      name,
+      description: `${input.company} key for photo edits, sent only to ${input.host}`,
+      kind: "api-key",
+      backend: "node-store",
+      backendRef: name,
+      allowedConsumers: [imageEditKeyConsumer(input.provider)],
+      injectionPolicy: "http-header",
+      nodeId: deps.nodeId,
+      at,
+    });
+  });
+}
+
+/** Remove an image service's key, value and binding together. Whether there was one to remove is the answer. */
+export function removeImageEditKey(
+  deps: Pick<CredentialVaultDeps, "db" | "ownerPrincipalId">,
+  provider: ImageEditProviderId,
+): { removed: boolean } {
+  const name = imageEditSecretName(provider);
+  return transaction(deps.db, () => {
+    const value = deleteCredential(deps.db, deps.ownerPrincipalId, name);
+    const metadata = deleteSecretMetadata(deps.db, deps.ownerPrincipalId, name);
     return { removed: value || metadata };
   });
 }

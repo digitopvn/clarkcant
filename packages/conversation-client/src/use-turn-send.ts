@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   GatewayError,
+  replyWasCutOff,
   type GatewayClient,
   type ResolvedDataset,
   type SendMessageResult,
@@ -15,11 +16,13 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
+import { WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
 function sendFailure(cause: unknown, t: (key: MessageKey) => string): string {
+  // The path in the message is one on the person's own device, and what to do about it is theirs to read in their language.
+  if (cause instanceof GatewayError && cause.code === WEB_SESSION_ERRORS.localPath) return t("webAccess.path.notOnNode");
   if (cause instanceof GatewayError) return cause.reason;
   // fetch rejects with a TypeError when the request never reached the node ("Failed to fetch", "Load failed"): the
   // browser's own words, in English, say nothing about what was kept or what to do next.
@@ -79,6 +82,8 @@ export interface TurnSendState {
 export interface SendOptions {
   demo?: boolean;
   references?: readonly ComposerReference[];
+  /** The files on the composer stay there, wherever they are: a command carries none. */
+  leaveFiles?: boolean;
   /** Only the person's typed request or the review's Retake button may refer to an open screenshot pair. */
   readWebsiteReview?: () => WebsiteReview | undefined;
   editWebsiteReview?: (edit: WebsiteShotEdit) => boolean;
@@ -129,6 +134,8 @@ export interface TurnSendDeps {
   readDraft: () => string;
   /** A failed send restores the user's text to the composer draft, so nothing typed is lost. */
   onSendFailed: (originalText: string) => void;
+  /** The reply was cut off on its way here, after the node took the message: the page goes on looking for the answer. */
+  onCutOff?: () => void;
   /** The interface language, for a failure the node did not word itself. */
   t: (key: MessageKey) => string;
 }
@@ -167,6 +174,7 @@ export function useTurnSend({
   clearDraft,
   readDraft,
   onSendFailed,
+  onCutOff,
   t,
 }: TurnSendDeps): TurnSendState {
   const [busy, setBusy] = useState(false);
@@ -179,6 +187,14 @@ export function useTurnSend({
   }, [chips]);
   const [pendingUser, setPendingUser] = useState<{ text: string } | undefined>(undefined);
   const [live, setLive] = useState<LiveSegment[]>([]);
+  /** Set by a reply that was cut off, until the node's record of its message has been read again. */
+  const cutOff = useRef(false);
+  useEffect(() => {
+    if (!cutOff.current) return;
+    cutOff.current = false;
+    setPendingUser(undefined);
+    setError(undefined);
+  }, [timeline]);
   const scroller = useRef<HTMLDivElement>(null);
   /**
    * Whether the reader is at the bottom of the transcript.
@@ -341,7 +357,9 @@ export function useTurnSend({
       }
 
       // A selected file still uploading must remain with this draft, rather than being silently omitted from a turn.
-      if (!standalone && chips.some((chip) => chip.state === "checking")) return;
+      // The same for one that has not left this browser, which `useSendWithFiles` uploads first.
+      const carriesFiles = !standalone && options.leaveFiles !== true;
+      if (carriesFiles && chips.some((chip) => chip.state === "checking" || chip.state === "local" || chip.state === "again")) return;
 
       // Capture before clearing the draft or following the new message moves the review off screen.
       const websiteReview = options.readWebsiteReview && conversationId && (standalone || !chips.length)
@@ -368,8 +386,8 @@ export function useTurnSend({
       /** The node's answer, read once the stream has ended: it says whether a message was stored or a command answered. */
       let answered: SendMessageResult | undefined;
       try {
-        const attachmentIds = standalone ? [] : readyAttachmentIds(chips);
-        const sentChipIds = standalone ? [] : readyChipIds(chips);
+        const attachmentIds = carriesFiles ? readyAttachmentIds(chips) : [];
+        const sentChipIds = carriesFiles ? readyChipIds(chips) : [];
         const references = options.references ?? liveReferences(trimmed, chosenReferences).map((entry) => entry.ref);
         const target = conversationId ?? (await client.createConversation("Conversation")).conversationId;
         // The user may have restarted while the conversation was being created or the model was
@@ -437,6 +455,19 @@ export function useTurnSend({
         }
       } catch (cause) {
         if (sessionGeneration.current !== generation) return;
+        if (replyWasCutOff(cause)) {
+          // Taken, and being answered: the text and its files are the conversation's now. What stood in for the message
+          // stays until the node's record of it is read again, so nothing the person wrote leaves the screen meanwhile.
+          if (!standalone) {
+            dispatchChips({ type: "sent", chipIds: carriesFiles ? readyChipIds(chips) : [] });
+            onReferencesSent();
+          }
+          setLive([]);
+          cutOff.current = true;
+          setError(t("webAccess.reply.cutOff"));
+          onCutOff?.();
+          return;
+        }
         // The draft is restored so a failed send does not lose the user's text. A standalone message was never in it.
         if (!standalone) onSendFailed(trimmed);
         setPendingUser(undefined);
@@ -469,6 +500,7 @@ export function useTurnSend({
       conversationId,
       dispatchChips,
       onConversationReady,
+      onCutOff,
       onNotice,
       onReferencesSent,
       onSendFailed,

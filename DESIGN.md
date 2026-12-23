@@ -404,6 +404,19 @@ If a distributed build needs explicit legal acknowledgement, ask once with short
 
 Onboarding/setup checkpoints must be resumable. Closing the app mid-OAuth/key setup must not send the user back to the start.
 
+### 5.5 Signing in a browser
+
+A page opened from a node needs one thing first: a code from the computer Clark runs on.
+
+- One screen, one field, one button, on the same ground as the hero. It names the command that prints a code
+  (`clarkcant web code`). The link the command prints signs in by itself, and the code leaves the address before the page
+  asks the node for anything.
+- Each refusal says what to do next: unknown, already used, expired, too many attempts (with the wait), an address the
+  node does not take browsers at, a page or a node too old for the other. An attempt that never reached the node says the
+  code has not been used.
+- An ended sign-in says how it ended and what was kept. When it only expired, the message being written returns after
+  signing in again. When somebody signed the browser out, nothing of the conversation stays in it.
+
 ---
 
 ## 6. Chat view
@@ -469,6 +482,16 @@ Required:
 - focus is shown on the pill (accent edge and a soft halo), never as a second rectangle around the field inside it;
 - the composer is as wide as the conversation column (720px), and scrolls past five lines with a hairline thumb.
 
+In a signed-in browser, whose files are on one computer while Clark works on another:
+
+- a picked, pasted or dropped file stays in the browser and is shown there; nothing is sent yet, and the composer says so;
+- before anything is sent it says where the file would go (the computer's name), who can use it (this conversation), its
+  size, and that the work itself runs on that computer, not on this device. Send uploads first and says so on the button;
+- an upload can be cancelled while it runs, and nothing of it stays on the node;
+- after the page is reopened the text is back and each file is shown as one to pick again, never as attached;
+- a message that names a file by its path on this device is not carried out: the text stays in the field, with the ways
+  that do work.
+
 While a turn is running:
 
 - the send button morphs into Stop; Stop, Escape in the composer, and "dừng lại"/"stop" typed or spoken all reach the
@@ -509,6 +532,8 @@ A long conversation stays one continuous conversation:
 - a surface scrolled away and back keeps the view a person left it in for the session (an open fold, a draft, a search), never secrets typed into a credential card;
 - while the reader is more than a screen above the bottom and something new arrives there, a "Jump to latest" button floats over the foot of the transcript; it is never permanent chrome and goes away at the bottom;
 - a failed read of older history says so in place, keeps everything on screen and offers to try again;
+- a reply being written for another browser, or whose connection dropped here, shows one line saying Clark is still
+  answering and that nothing needs to be sent again; the reply takes its place when it is done, and Stop works meanwhile;
 - the browser's find-in-page sees only the rows in the document, which is every row of a conversation up to 60 messages. Searching further back is not shipped yet and is not done by keeping thousands of rows in the document.
 
 ### 6.6 Undo
@@ -1485,7 +1510,13 @@ Technical tool references live in expandable details, not the main list.
 - paired nodes/devices;
 - current device label;
 - voice credential status;
-- device pairing.
+- device pairing;
+- signed-in browsers: name, when it signed in and was last used, which one this is; sign out one, every other, or all.
+  A new browser is let in with the command shown there, never with a code made on this page;
+- what is on which computer, as two short lists: what this browser offers (microphone, camera, clipboard, file picker,
+  screen capture, notifications) and what the computer running Clark offers (project folders, commands, terminals,
+  model, voice), then paired computers. Anything missing says why and what to do instead. Something Clark does not use
+  yet is labelled so, not shown as available.
 
 Gemini Live currently supports choosing a preset voice via speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName; the implementation must keep the contract provider-neutral since another provider may not support voice selection.
 

@@ -62,6 +62,11 @@ export interface WorkRecoveryDeps {
   rerun: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
   /** A task moved to `uncertain`, for whoever else waits on it: the peer that handed it over, when one did. */
   onUncertain?: (taskId: string, message: string) => void;
+  /**
+   * Whether something else on this node already shows what became of a task and what can be done about it. Its state
+   * moves like any other's; only the line in the conversation, which would say less and could be wrong soon, is left out.
+   */
+  shownElsewhere?: (taskId: string) => boolean;
   /** Seams for a test: whether a pid is still the recorded process, and how a group is signalled. */
   isSameProcess?: (pid: number, procStartTime: string) => boolean;
   signalGroup?: (pgid: number) => void;
@@ -199,6 +204,7 @@ function interruptTasks(deps: WorkRecoveryDeps, at: Instant): number {
     } catch {
       // The task's state here says it; a peer that is not told still sees no answer rather than a wrong one.
     }
+    if (deps.shownElsewhere?.(row.task_id) === true) continue;
     const goal = row.goal.slice(0, 120);
     reportSafely(deps, row.conversation_id, deps.interruptedText?.(row.task_id, goal) ?? (deps.text ?? hostText()).tasks.taskInterrupted(goal));
   }

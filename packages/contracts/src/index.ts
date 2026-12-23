@@ -61,6 +61,8 @@ export * from "./period.ts";
 export * from "./automation.ts";
 export * from "./nodelink.ts";
 export * from "./voice.ts";
+export * from "./photo-edit-intent.ts";
+export * from "./image-edits.ts";
 export * from "./attachments.ts";
 export * from "./artifacts.ts";
 export * from "./jobs.ts";
@@ -100,3 +102,9 @@ export * from "./runtime-fabric.ts";
 export * from "./capability-discovery.ts";
 export * from "./reach-expansion.ts";
 export * from "./execution-envelope.ts";
+export * from "./web-session.ts";
+export * from "./client-environment.ts";
+
+export * from "./workspace.ts";
+export * from "./workspace-scene.ts";
+export * from "./resource-references.ts";

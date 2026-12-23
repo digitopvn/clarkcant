@@ -24,6 +24,9 @@ type Chip = ReturnType<typeof useAttachmentComposer>["chips"][number];
 
 const STORED: Chip = { id: "chip_1", filename: "bao-cao.txt", mime: "text/plain", sizeBytes: 5, state: "ready", attachmentId: "att_old" };
 
+/** Each transfer is named, so leaving one can be told to the node as well. */
+const UPLOAD_ID = expect.stringMatching(/^up_[0-9a-f]{32}$/) as unknown as string;
+
 /** A refusal as the client throws it: the node's code beside its English sentence. */
 function refusal(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -97,7 +100,7 @@ describe("carrying files into a new conversation", () => {
     await vi.waitFor(() => expect(render().chips.map((chip) => chip.state)).toEqual(["ready"]));
     expect(created).toEqual(["conv_new"]);
     expect(uploads).toEqual([
-      { conversationId: "conv_new", filename: "bao-cao.txt", mime: "text/plain", contentBase64: btoa(String.fromCharCode(...new TextEncoder().encode("xin chào"))) },
+      { conversationId: "conv_new", filename: "bao-cao.txt", mime: "text/plain", contentBase64: btoa(String.fromCharCode(...new TextEncoder().encode("xin chào"))), uploadId: UPLOAD_ID },
     ]);
     expect(render().chips[0]).toMatchObject({ filename: "bao-cao.txt", attachmentId: "att_new" });
   });
@@ -133,7 +136,7 @@ describe("carrying files into a new conversation", () => {
     await vi.waitFor(() => expect(render().chips.map((chip) => chip.state)).toEqual(["ready"]));
     expect(created).toEqual(["conv_new"]);
     const content = btoa(String.fromCharCode(...new TextEncoder().encode("đang tải lên")));
-    expect(uploads).toEqual([{ conversationId: "conv_new", filename: "ghi-chu.txt", mime: "text/plain", contentBase64: content }]);
+    expect(uploads).toEqual([{ conversationId: "conv_new", filename: "ghi-chu.txt", mime: "text/plain", contentBase64: content, uploadId: UPLOAD_ID }]);
     expect(render().chips[0]).toMatchObject({ filename: "ghi-chu.txt", attachmentId: "att_new" });
 
     // The upload into the conversation left behind ends there; it does not touch the carried chip.

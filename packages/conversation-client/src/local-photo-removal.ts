@@ -14,7 +14,9 @@ export interface RemovalInput {
 }
 
 export interface PhotoFill extends RemovalInput {
-  provider: "local-edge-fill@1";
+  provider: "local-edge-fill@1" | "image-service";
+  /** The request an image service made this patch for. Absent when this device filled the area itself. */
+  requestId?: string;
   inputSha256: string;
   outputSha256: string;
   patch: Pixels["data"];
@@ -110,17 +112,28 @@ function overlay(image: Pixels, region: PhotoRegion, patch: Uint8ClampedArray): 
   }
 }
 
-async function digest(image: Pixels): Promise<string> {
+/** SHA-256 over the pixels themselves, so two encodings of the same picture read as the same version. */
+export async function digestPixels(image: Pixels): Promise<string> {
   const result = await crypto.subtle.digest("SHA-256", image.data);
   return Array.from(new Uint8Array(result), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** One filled version: the marked pixels, laid over exactly the version they were made from. */
+export async function fillRevision(
+  source: Pixels, id: string, input: RemovalInput, made: Pick<PhotoFill, "provider" | "requestId" | "patch">,
+): Promise<PhotoRevision & { fill: PhotoFill }> {
+  const image = photoPixels(source, input.edit);
+  const inputSha256 = await digestPixels(image);
+  overlay(image, input.region, made.patch);
+  return { id, brightness: 0, contrast: 0, fill: { ...input, ...made, inputSha256, outputSha256: await digestPixels(image) } };
 }
 
 export async function removeMarkedObject(request: RemovalRequest): Promise<RemovalOutput> {
   const { id, source, adjustment, region } = request;
   if (!validRemoval(source, region)) throw new RangeError("Invalid removal area");
   const input = photoPixels(source, adjustment);
-  const inputSha256 = await digest(input);
+  const inputSha256 = await digestPixels(input);
   const patch = fillMarkedArea(input, region);
   overlay(input, region, patch);
-  return { id, inputSha256, outputSha256: await digest(input), patch };
+  return { id, inputSha256, outputSha256: await digestPixels(input), patch };
 }

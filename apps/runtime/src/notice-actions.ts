@@ -15,6 +15,7 @@ import {
   getConversation,
   getTask,
   getWorkRun,
+  imageEditOfTask,
   latestMessagesContaining,
   oneRow,
 } from "@clarkcant/storage";
@@ -202,6 +203,7 @@ function subjectOperations(
       // version to skip.
       return notice.sourceKind === "pi" && notice.category === "update" ? { ...NONE, askable: false } : NONE;
     case "task":
+      return imageEditOfTask(db, subject.taskId) === undefined ? NONE : { ...NONE, askable: false };
     case "peer":
     case "automation":
     case "signal-source":
@@ -250,6 +252,8 @@ export function questionBlocks(db: Database, conversationId: string, questionId:
  */
 function reconcilableEffect(db: Database, principalId: string, nodeId: string, notice: Notice): string | undefined {
   if (notice.originNodeId !== undefined || notice.subject?.kind !== "task") return undefined;
+  // A photo edit is checked, sent again or dropped beside the photo. Two buttons here would record an answer it ignores.
+  if (imageEditOfTask(db, notice.subject.taskId) !== undefined) return undefined;
   return answerableUnknownEffect({ db, nodeId, principalId }, notice.subject.taskId)?.effectId;
 }
 

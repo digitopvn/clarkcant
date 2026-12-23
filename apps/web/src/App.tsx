@@ -11,14 +11,21 @@ import {
   ORB_DRAW_SIZE,
   ORB_RADIUS,
   Orb,
+  WebConnecting,
+  WebSignIn,
+  desktopBridge,
+  forgetSavedDraft,
   installStyles,
   readStoredTheme,
   resolveTheme,
   sessionFromBridge,
   systemPrefersLight,
+  takeQueryToken,
+  takeSignInCode,
   useLocale,
   useLocalPhotos,
   useOrbProfile,
+  useWebAccess,
 } from "@clarkcant/conversation-client";
 
 // The Clark version this app was built as: a release stamps it into every app's manifest (`tools/release/clark-version.mjs`).
@@ -27,12 +34,21 @@ import webPackage from "../package.json" with { type: "json" };
 /**
  * Browser client entry.
  *
- * The runtime token is a development affordance read from the URL or session storage. It is
- * deliberately not a cookie: the gateway is token-authenticated, so a cookie would add a
- * CSRF surface for no benefit. A production deployment replaces this with a same-origin
- * session established by the operator's ingress, and the blueprint's requirement that the
- * web UI be served over HTTPS applies there rather than on loopback.
+ * There are three ways in, asked in this order:
+ *
+ *   1. the desktop shell hands its window the node's token over a private bridge;
+ *   2. a developer opens the page with the token in its address, against a node on their own machine;
+ *   3. any other browser is signed in by the node that served the page (`useWebAccess`), and never sees that token.
+ *
+ * What a page is opened with is taken out of its address before anything is drawn, so neither a token nor a sign-in
+ * code is left in history, in a bookmark or on a shared screen.
  */
+const pageAddress = {
+  href: window.location.href,
+  replace: (href: string): void => window.history.replaceState(window.history.state, "", href),
+};
+const signInCode = takeSignInCode(pageAddress);
+const queryToken = takeQueryToken({ ...pageAddress, href: window.location.href });
 
 /**
  * Install the stylesheet for the theme the user actually chose.
@@ -46,20 +62,20 @@ import webPackage from "../package.json" with { type: "json" };
 installStyles(resolveTheme(readStoredTheme(), systemPrefersLight()));
 
 function readToken(): string {
-  const params = new URLSearchParams(window.location.search);
-  const fromUrl = params.get("token");
-  if (fromUrl !== null && fromUrl !== "") {
+  if (queryToken !== undefined) {
     // Kept only for this tab: a bearer token does not belong in durable browser storage.
-    window.sessionStorage.setItem("cc_token", fromUrl);
-    return fromUrl;
+    window.sessionStorage.setItem("cc_token", queryToken);
+    return queryToken;
   }
   return window.sessionStorage.getItem("cc_token") ?? "";
 }
 
-function readGateway(): string {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("gateway") ?? "http://127.0.0.1:8765";
+function namedGateway(): string | null {
+  return new URLSearchParams(window.location.search).get("gateway");
 }
+
+/** The conversation this tab is on. An empty value is a start screen the person chose; null is a tab that never had one. */
+const CONVERSATION_KEY = "cc_conversation";
 
 export function App(): ReactElement {
   /*
@@ -91,10 +107,17 @@ export function App(): ReactElement {
    * moment it takes and is rebuilt when the token arrives; a browser has no bridge and answers nothing, which
    * leaves the URL and session storage exactly as they were.
    */
-  const [token, setToken] = useState(readToken);
-  const baseUrl = readGateway();
-  const { t } = useLocale();
-  const photos = useLocalPhotos();
+  const [bridgeOrUrlToken, setToken] = useState(readToken);
+  /*
+   * A browser that was given nothing asks the node that served this page whether it is signed in. A page that names a
+   * gateway or already holds a token has said where to go, and the desktop window waits for its bridge.
+   */
+  const [asksToSignIn] = useState(() => bridgeOrUrlToken === "" && namedGateway() === null && desktopBridge() === undefined);
+  const web = useWebAccess({ enabled: asksToSignIn, code: signInCode });
+  const signedIn = web.phase.kind === "signed-in" ? web.phase : undefined;
+  const isWebSession = signedIn !== undefined;
+  const token = signedIn?.proof ?? bridgeOrUrlToken;
+  const baseUrl = signedIn === undefined ? (namedGateway() ?? "http://127.0.0.1:8765") : window.location.origin;
 
   useEffect(() => {
     let cancelled = false;
@@ -110,7 +133,41 @@ export function App(): ReactElement {
 
   // Memoised: passing a fresh client into the conversation on every render would make its
   // load effect depend on a new object each time and re-run without end.
-  const client = useMemo(() => new GatewayClient({ baseUrl, token, appVersion: webPackage.version }), [baseUrl, token]);
+  const { ended: onEnded } = web;
+  const client = useMemo(
+    () => new GatewayClient({ baseUrl, token, appVersion: webPackage.version, ...(isWebSession ? { session: { onEnded } } : {}) }),
+    [baseUrl, isWebSession, onEnded, token],
+  );
+
+  /*
+   * Someone took this browser's access away, or its owner left: what it was writing does not stay behind on it. A
+   * session that only ran out leaves the draft for the person to come back to.
+   */
+  const endedBy = web.phase.kind === "signed-out" ? web.phase.ended : undefined;
+  useEffect(() => {
+    if (endedBy !== "revoked" && endedBy !== "signed-out") return;
+    forgetSavedDraft();
+    window.sessionStorage.removeItem(CONVERSATION_KEY);
+  }, [endedBy]);
+
+  // Nothing below is mounted before this browser is let in, so no request is made with nothing to show for itself.
+  if (web.phase.kind !== "signed-in" && web.phase.kind !== "absent") {
+    return <WebSignIn phase={web.phase} onSignIn={web.signIn} onRetry={web.recheck} onReload={() => window.location.reload()} />;
+  }
+  return <Workspace client={client} connected={token !== ""} isWebSession={isWebSession} />;
+}
+
+interface WorkspaceProps {
+  client: GatewayClient;
+  /** Whether there is anything to authenticate with. Without it the screen says how to connect. */
+  connected: boolean;
+  /** Whether this browser was signed in by the node that served the page, rather than handed the node's token. */
+  isWebSession: boolean;
+}
+
+function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactElement {
+  const { t } = useLocale();
+  const photos = useLocalPhotos();
 
   /*
    * Whether this browser has been through the first-run screen.
@@ -119,6 +176,39 @@ export function App(): ReactElement {
    * that answered would answer for every browser that ever connects to it.
    */
   const [onboarded, setOnboarded] = useState(() => window.localStorage.getItem("cc_onboarded") === "1");
+
+  /*
+   * A browser that has just been signed in opens what the workspace was last on.
+   *
+   * There is one workspace, and it carries on whichever screen it is seen from: work that was started in another browser
+   * is on this one's screen rather than behind a list the person has to know to open. Only a tab that has never been on
+   * a conversation looks; one that is on a conversation, or on a start screen the person asked for, stays there.
+   */
+  const [finding, setFinding] = useState(() => isWebSession && window.sessionStorage.getItem(CONVERSATION_KEY) === null);
+  useEffect(() => {
+    if (!finding) return;
+    let cancelled = false;
+    void client
+      .listConversations()
+      .then(({ conversations }) => {
+        if (cancelled) return;
+        const latest = conversations[0]?.conversationId;
+        // Kept either way: what is written next on a start screen is not replaced by a conversation begun elsewhere.
+        window.sessionStorage.setItem(CONVERSATION_KEY, latest ?? "");
+        if (latest === undefined) return;
+        // The introduction is for somebody who has not used Clark yet, and this workspace has been used.
+        window.localStorage.setItem("cc_onboarded", "1");
+        setOnboarded(true);
+      })
+      // A node that cannot say is no reason to keep somebody out: the start screen offers earlier work as well.
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setFinding(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, finding]);
 
   /**
    * The personalized orb, resolved from what this node stored.
@@ -199,6 +289,8 @@ export function App(): ReactElement {
    * provider to offer, which is the state a fresh install is most likely to be in. The steps are gone. What a
    * node still needs is asked for by the conversation, when a turn actually needs it.
    */
+  if (finding) return <WebConnecting />;
+
   if (!onboarded) {
     const start = (): void => {
       // Written before the state flips, so a reload during the transition does not show this screen again.
@@ -243,7 +335,7 @@ export function App(): ReactElement {
     );
   }
 
-  if (token === "") {
+  if (!connected) {
     return (
       // The same shape the start screen uses, so the two screens centre their content the same way:
       // `data-view="hero"` is what tells the layout to centre the group rather than stack it from the
@@ -280,7 +372,8 @@ export function App(): ReactElement {
 
   // The conversation id lives in session storage, so reopening the tab resumes the same
   // conversation without introducing a session picker the user would have to learn.
-  const existing = window.sessionStorage.getItem("cc_conversation") ?? undefined;
+  const remembered = window.sessionStorage.getItem(CONVERSATION_KEY);
+  const existing = remembered === null || remembered === "" ? undefined : remembered;
 
   return (
     <Conversation
@@ -290,12 +383,15 @@ export function App(): ReactElement {
       // Spread rather than passing undefined: with exactOptionalPropertyTypes an optional
       // prop may be absent, but may not be explicitly undefined.
       {...(existing === undefined ? {} : { conversationId: existing })}
-      onConversationReady={(conversationId) => window.sessionStorage.setItem("cc_conversation", conversationId)}
+      onConversationReady={(conversationId) => window.sessionStorage.setItem(CONVERSATION_KEY, conversationId)}
       // Remembering the conversation and forgetting it belong in the same place. Without this the
-      // start screen would appear and the next reload would pull the old conversation back.
-      onSessionReset={() => window.sessionStorage.removeItem("cc_conversation")}
+      // start screen would appear and the next reload would pull the old conversation back. A signed-in browser keeps
+      // that the start screen was chosen, because one that remembers nothing opens the latest conversation.
+      onSessionReset={() =>
+        isWebSession ? window.sessionStorage.setItem(CONVERSATION_KEY, "") : window.sessionStorage.removeItem(CONVERSATION_KEY)
+      }
       onOpenConversation={(conversationId) => {
-        window.sessionStorage.setItem("cc_conversation", conversationId);
+        window.sessionStorage.setItem(CONVERSATION_KEY, conversationId);
         setConversationKey((key) => key + 1);
       }}
       {...(orbProfile === undefined ? {} : { orbProfile })}

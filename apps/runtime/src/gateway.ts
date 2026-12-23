@@ -9,7 +9,13 @@ import { receivePeerNotice } from "./peer-notices.ts";
 import { receivePeerSkip } from "./peer-skip.ts";
 import { type PairingDeps } from "./peers.ts";
 import { type NodeServices } from "./services.ts";
-import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail, readJson, tokenMatches } from "./routes/http.ts";
+import { type Caller, identifyRequest, refusedToBrowsers, sessionEnded } from "./authorization.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, readJson } from "./routes/http.ts";
+import { handleEnvironmentRoute } from "./routes/environment.ts";
+import { handleWebSessionRoute, handleWebSessionsRoutes } from "./routes/web-session.ts";
+import { servesWebApp } from "./routes/web-app.ts";
+import { answerForWebSession } from "./web-session-answers.ts";
+import { refusedBrowserPath } from "./browser-paths.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
@@ -30,6 +36,7 @@ import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
 import { handleMemoryRoutes, handleSearchRoutes } from "./routes/search-memory.ts";
 import { handleWidgetServingRoutes } from "./routes/widget-serving.ts";
 import { handleArtifactRoutes } from "./routes/artifacts.ts";
+import { handleImageEditRoutes } from "./routes/image-edits.ts";
 import { handleJobRoutes } from "./routes/jobs.ts";
 import { handleMapTileRoutes } from "./routes/map-tiles.ts";
 import { handleAttachmentRoutes } from "./routes/attachments.ts";
@@ -47,6 +54,7 @@ import { handleSignalRoutes } from "./routes/signals.ts";
 import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
+import { handleWorkspaceRoutes } from "./routes/workspace.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
 import { handleConversationRoutes, handleRawCommand } from "./routes/conversations.ts";
 
@@ -65,12 +73,6 @@ export {
 
 export type { GatewayRequest, GatewayResponse } from "./routes/http.ts";
 /**
- * Re-exported so the voice socket keeps importing the one constant-time comparison from where it always
- * has: the check is the same decision, and a second copy of it is a second copy that can drift.
- */
-export { tokenMatches } from "./routes/http.ts";
-
-/**
  * Authenticated command gateway.
  *
  * The gateway's main job is to refuse things, and to build the caller's identity from the
@@ -87,6 +89,28 @@ export interface GatewayDeps {
   now?: () => string;
   /** Injected so conversation identifiers are deterministic in tests. */
   newConversationId?: () => string;
+  /**
+   * Who is calling, when that was already decided. Set only by `handleRequestAs`, whose callers made the credential
+   * check themselves: this function for a request, and a socket for the frames it carries.
+   */
+  caller?: Caller;
+}
+
+/**
+ * Handle a request from a caller whose credential was already checked.
+ *
+ * A browser session reaches only the routes that answer a person, and its answer passes one guard on the way out:
+ * nothing is cached past the session, and a stream ends when the session does.
+ */
+export async function handleRequestAs(deps: GatewayDeps, caller: Caller, request: GatewayRequest): Promise<GatewayResponse> {
+  if (caller.kind !== "web-session") return handleRequest({ ...deps, caller }, request);
+  const { session } = caller;
+  const { webAccess } = deps.services;
+  const over = webAccess.whyOver(session.sessionId);
+  if (over !== undefined) return sessionEnded(over);
+  const refused = refusedToBrowsers(request.path);
+  if (refused !== undefined) return refused;
+  return answerForWebSession(webAccess, session, request, () => handleRequest({ ...deps, caller }, { ...request, webSession: session }));
 }
 
 /**
@@ -219,11 +243,23 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   });
   if (connectionCallback !== undefined) return connectionCallback;
 
-  if (!grantCovers && !tokenMatches(runtime.identity.localToken, bearer(request.headers))) {
-    // Identical for a missing and a wrong token: distinguishing them would tell an
-    // attacker which half to work on.
-    return fail(401, "UNAUTHENTICATED", "a valid bearer token is required for every command");
+  // A browser signing in has nothing to present yet, and one asking whether it is signed in has only its cookie.
+  const webSessionResponse = handleWebSessionRoute({ services, request });
+  if (webSessionResponse !== undefined) return webSessionResponse;
+
+  /*
+   * The one check every route below stands behind: the owner's bearer, or a browser the owner signed in. A browser's
+   * request comes back here with its caller named, so what a browser may reach and keep is decided in one place.
+   */
+  if (!grantCovers && deps.caller === undefined) {
+    const who = identifyRequest(services, request);
+    if (!who.ok) return sessionEnded(who.ended);
+    if (who.caller.kind === "web-session") return handleRequestAs(deps, who.caller, request);
   }
+  const caller: Caller = deps.caller ?? { kind: "owner-token" };
+  // A path written in a browser means the person's own device, so nothing below is allowed to look for it here.
+  const pathRefusal = refusedBrowserPath(runtime.identity.label, request);
+  if (pathRefusal !== undefined) return pathRefusal;
 
   /*
    * The node as an MCP server, for any MCP client.
@@ -235,6 +271,12 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   if (mcpResponse !== undefined) return mcpResponse;
 
   const segments = request.path.split("/").filter((segment) => segment.length > 0);
+
+  // The browsers signed in to this node, and what this node has to offer one, kept apart from what the browser has.
+  const webSessionsResponse = handleWebSessionsRoutes({ services, request, segments, caller, servesPage: servesWebApp() });
+  if (webSessionsResponse !== undefined) return webSessionsResponse;
+  const environmentResponse = await handleEnvironmentRoute({ services, request, segments });
+  if (environmentResponse !== undefined) return environmentResponse;
 
   /*
    * Pairing, from the side a person drives.
@@ -318,6 +360,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // Map tiles from the provider the person's tile policy names, and only then (`map-tiles.ts`).
   const mapTileResponse = await handleMapTileRoutes({ services, request, segments, at });
   if (mapTileResponse !== undefined) return mapTileResponse;
+  // Photo edits an image service carries out. Every write is person-only: see `isPersonOnlyRoute`.
+  const imageEditResponse = handleImageEditRoutes({ services, request, segments });
+  if (imageEditResponse !== undefined) return imageEditResponse;
   const browserTokenResponse = await handleBrowserTokenRoutes({ services, request, segments });
   if (browserTokenResponse !== undefined) return browserTokenResponse;
 
@@ -354,6 +399,10 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
 
   const interactionResponse = await handleInteractionRoutes({ services, request, segments, at });
   if (interactionResponse !== undefined) return interactionResponse;
+
+  // What is on the person's workspace. It names conversations, tasks and widgets, and can change none of them.
+  const workspaceResponse = handleWorkspaceRoutes({ services, request, segments, at });
+  if (workspaceResponse !== undefined) return workspaceResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({

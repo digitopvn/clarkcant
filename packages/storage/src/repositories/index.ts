@@ -36,3 +36,7 @@ export * from "./conversation-deletion.ts";
 export * from "./package-connections.ts";
 export * from "./channels.ts";
 export * from "./feedback.ts";
+export * from "./image-edits.ts";
+export * from "./web-sessions.ts";
+export * from "./workspace.ts";
+export * from "./resource-references.ts";

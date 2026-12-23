@@ -21,12 +21,14 @@ import { MESSAGES_CREDENTIALS_EN, MESSAGES_CREDENTIALS_VI } from "./messages-cre
 import { MESSAGES_DECISION_PROVIDER_EN, MESSAGES_DECISION_PROVIDER_VI } from "./messages-decision-provider.ts";
 import { MESSAGES_INBOX_EN, MESSAGES_INBOX_VI } from "./messages-inbox.ts";
 import { MESSAGES_INTENTS_EN, MESSAGES_INTENTS_VI } from "./messages-intents.ts";
+import { MESSAGES_PHOTO_SERVICE_EN, MESSAGES_PHOTO_SERVICE_VI } from "./messages-photo-service.ts";
 import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-providers.ts";
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
 import { MESSAGES_TIMELINE_EN, MESSAGES_TIMELINE_VI } from "./messages-timeline.ts";
+import { MESSAGES_WEB_ACCESS_EN, MESSAGES_WEB_ACCESS_VI } from "./messages-web-access.ts";
 
 export const MESSAGES_VI = {
   ...MESSAGES_THEMES_VI,
@@ -35,12 +37,14 @@ export const MESSAGES_VI = {
   ...MESSAGES_DECISION_PROVIDER_VI,
   ...MESSAGES_INBOX_VI,
   ...MESSAGES_INTENTS_VI,
+  ...MESSAGES_PHOTO_SERVICE_VI,
   ...MESSAGES_PROVIDERS_VI,
   ...MESSAGES_MODEL_PICKER_VI,
   ...MESSAGES_SETTINGS_VI,
   ...MESSAGES_SHELL_VI,
   ...MESSAGES_TIMELINE_VI,
   ...MESSAGES_SURFACE_STATUS_VI,
+  ...MESSAGES_WEB_ACCESS_VI,
   "settings.title": "Cài đặt",
   "settings.description": "Vài tuỳ chọn. Mọi thứ khác nằm trong hội thoại.",
   "settings.done": "Xong",
@@ -85,12 +89,14 @@ export const MESSAGES_EN = {
   ...MESSAGES_DECISION_PROVIDER_EN,
   ...MESSAGES_INBOX_EN,
   ...MESSAGES_INTENTS_EN,
+  ...MESSAGES_PHOTO_SERVICE_EN,
   ...MESSAGES_PROVIDERS_EN,
   ...MESSAGES_MODEL_PICKER_EN,
   ...MESSAGES_SETTINGS_EN,
   ...MESSAGES_SHELL_EN,
   ...MESSAGES_TIMELINE_EN,
   ...MESSAGES_SURFACE_STATUS_EN,
+  ...MESSAGES_WEB_ACCESS_EN,
   "settings.title": "Settings",
   "settings.description": "A few preferences. Everything else lives in the conversation.",
   "settings.done": "Done",
