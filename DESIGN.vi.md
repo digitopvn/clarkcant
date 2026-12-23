@@ -483,11 +483,12 @@ Trong trình duyệt đã đăng nhập, khi tệp ở một máy còn Clark là
 
 - tệp được chọn, dán hay thả vào nằm lại trong trình duyệt và hiện ngay ở đó; chưa gửi gì đi, và composer nói rõ như vậy;
 - trước khi gửi, composer nói tệp sẽ tới đâu (tên của máy), ai dùng được (cuộc trò chuyện này), dung lượng, và rằng công
-  việc chạy trên máy đó chứ không phải trên thiết bị này. Nút gửi tải tệp lên trước và ghi rõ điều đó;
+  việc chạy trên máy đó. Chỉ thêm "không phải trên thiết bị này" khi trang không mở ở địa chỉ loopback, vì ở đó có thể
+  là cùng một máy. Nút gửi tải tệp lên trước và ghi rõ điều đó;
 - có thể huỷ khi đang tải lên, và node không giữ lại phần nào;
 - sau khi trang được mở lại, phần chữ trở về, còn mỗi tệp hiện là cần chọn lại, không bao giờ hiện như đã đính kèm;
-- tin nhắn gọi một tệp bằng đường dẫn trên thiết bị này thì không được thực hiện: phần chữ vẫn nằm trong ô nhập, kèm
-  những cách làm được.
+- tin nhắn một dòng gọi một tệp bằng đường dẫn có thể nằm trên thiết bị này thì không được thực hiện: phần chữ vẫn nằm
+  trong ô nhập, kèm những cách làm được. Trang không khẳng định đường dẫn đó ở máy nào.
 
 Khi turn đang chạy:
 

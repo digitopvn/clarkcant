@@ -17,6 +17,13 @@ import { modelSwitchShortcut } from "./use-model-alias.ts";
 import type { PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
 
+export interface UploadDestination {
+  label: string;
+  /** Whether this page may be open on the very computer Clark runs on, so it must not call that another one. */
+  maybeHere: boolean;
+  upload: () => void;
+}
+
 export interface ConversationComposerBarProps {
   composerWrap: RefObject<HTMLDivElement | null>;
   composerInput: RefObject<HTMLTextAreaElement | null>;
@@ -29,7 +36,7 @@ export interface ConversationComposerBarProps {
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.
    */
-  destination?: { label: string; upload: () => void } | undefined;
+  destination?: UploadDestination | undefined;
   chips: readonly AttachmentChip[];
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
@@ -220,10 +227,10 @@ function AttachmentList({
 /**
  * What becomes of files that have not left this browser, before any of them does.
  *
- * Three things a person cannot tell apart from a file's name: it is only on this screen, it would be sent to another
- * computer, and the work asked for happens on that computer and not on this one.
+ * Three things a person cannot tell apart from a file's name: it is only on this screen, which computer it would be sent
+ * to, and that the work asked for happens on that computer.
  */
-function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; destination: { label: string; upload: () => void } }): ReactElement | null {
+function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; destination: UploadDestination }): ReactElement | null {
   const t = useT();
   const held = heldFiles(chips);
   if (held.ids.length === 0) return null;
@@ -237,7 +244,7 @@ function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; d
           {fillMessage(t("webAccess.files.uploadTo"), { size: formatFileSize(held.sizeBytes), node })}
         </dd>
         <dt>{t("webAccess.files.runLabel")}</dt>
-        <dd>{fillMessage(t("webAccess.files.runOn"), { node })}</dd>
+        <dd>{fillMessage(t(destination.maybeHere ? "webAccess.files.runOnMaybeHere" : "webAccess.files.runOn"), { node })}</dd>
       </dl>
       <button type="button" className="cc-action" data-transfer-upload="true" onClick={destination.upload}>
         {fillMessage(t("webAccess.files.upload"), { node })}

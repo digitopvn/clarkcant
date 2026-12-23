@@ -218,15 +218,22 @@ const PROPERTY_OF = {
   pinned: "pinned",
 } as const satisfies Record<SceneItemField, keyof SceneItem>;
 
+/** The parts that say somebody wants the item: a removal made without having seen one of them asks first. */
+const REASONS_TO_KEEP = ["title", "note", "pinned"] as const satisfies readonly SceneItemField[];
+
 function writeItem(work: Work, item: SceneItem, field: SceneItemField, value: unknown): void {
-  work.items.set(item.itemId, {
+  const written: SceneItem = {
     ...item,
     [PROPERTY_OF[field]]: value,
     revision: work.next,
     fieldRevisions: { ...item.fieldRevisions, [field]: work.next },
     updatedAt: work.at,
-  });
+  };
+  work.items.set(item.itemId, written);
   work.changed = true;
+  // A removal already waiting for a choice would take this away too, so it is no longer the question anybody was shown.
+  const removal = REASONS_TO_KEEP.some((reason) => reason === field) ? openConflict(work, "item", item.itemId, "removed") : undefined;
+  if (removal !== undefined) putConflict(work, { ...removal, subject: itemSubject(written, false) });
 }
 
 function freshFieldRevisions(revision: number): SceneItem["fieldRevisions"] {
@@ -276,7 +283,10 @@ function hold(work: Work, subject: Subject, field: SceneConflictField, current: 
     if (work.conflicts.size >= WORKSPACE_LIMITS.openConflictsPerScene) {
       throw new Refusal("CONFLICTS_FULL", "this scene has too many open conflicts; resolve some first");
     }
-    const conflictId = sceneConflictIdFor(work.commandId, work.heldIn.size);
+    // `cmd_a` holding its second part and `cmd_a-1` holding its first would otherwise give two conflicts one id.
+    let ordinal = work.heldIn.size;
+    let conflictId = sceneConflictIdFor(work.commandId, ordinal);
+    while (work.conflicts.has(conflictId)) conflictId = sceneConflictIdFor(work.commandId, (ordinal += 1));
     putConflict(work, { conflictId, field, subject, current, drafts: [draft], openedAt: work.at });
     work.heldIn.add(conflictId);
     return;
@@ -394,9 +404,11 @@ function removeItem(work: Work, item: SceneItem): void {
   work.removedItems.set(item.itemId, { item, revision: work.next });
   work.changed = true;
   for (const conflict of conflictsAbout(work, "item", item.itemId)) {
-    // Words somebody wrote outlive the item, unless the person removing it had already seen them.
+    // Words somebody wrote outlive the item, unless the person removing it had already seen them. An earlier command of
+    // the same request may have moved the conflict to its own revision, which says nothing about another screen's draft.
     const words = conflict.field === "title" || conflict.field === "note";
-    if (words && isStale(work, conflict.revision)) putConflict(work, { ...conflict, subject: itemSubject(item, true) });
+    const others = conflict.revision > work.base && conflict.drafts.some((draft) => draft.clientId !== work.clientId);
+    if (words && (others || isStale(work, conflict.revision))) putConflict(work, { ...conflict, subject: itemSubject(item, true) });
     else closeConflict(work, conflict);
   }
   dropEmptyGroups(work);
@@ -542,8 +554,7 @@ function run(state: SceneState, work: Work, command: SceneCommand, context: Scen
       const item = work.items.get(command.itemId);
       // Already gone is what was asked for.
       if (item === undefined) return;
-      const { title, note, pinned } = item.fieldRevisions;
-      if ([title, note, pinned].some((revision) => isStale(work, revision))) {
+      if (REASONS_TO_KEEP.some((reason) => isStale(work, item.fieldRevisions[reason]))) {
         return hold(work, itemSubject(item, false), "removed", false, true);
       }
       return removeItem(work, item);
@@ -644,8 +655,8 @@ export function resolveSceneConflict(
   if (conflict.revision !== request.expectedRevision) {
     return { ok: false, code: "CONFLICT_CHANGED", message: "this conflict changed since it was shown; look at it again" };
   }
-  // Nothing the person chose from can be stale: the conflict's own revision has just been checked.
-  const work = begin(state, { base: state.revision, commandId: request.commandId, clientId: context.clientId, at: context.at });
+  // What the person chose from is not stale: the conflict's own revision has just been checked. Nothing newer was seen.
+  const work = begin(state, { base: conflict.revision, commandId: request.commandId, clientId: context.clientId, at: context.at });
   try {
     closeConflict(work, conflict);
     if (request.choice.use !== "current") writeChoice(work, conflict, chosenValue(conflict, request.choice));

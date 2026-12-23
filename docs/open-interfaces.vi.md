@@ -49,15 +49,17 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
 | GET | `/environment` | node này có gì để làm việc: thư mục dự án, lệnh, terminal, model, giọng nói, có màn hình hay không, và các node đã ghép đôi |
 
 - **Hai nửa.** Khi đăng nhập, node đặt một cookie mà script không đọc được (`HttpOnly`, `SameSite=Strict`, thêm `Secure` và
-  tiền tố `__Host-` ở địa chỉ HTTPS) và trả về một `proof` mà trang giữ trong bộ nhớ và gửi làm bearer. Riêng một nửa thì
-  không làm được gì, nên request do một trang khác kích hoạt dù mang theo cookie vẫn bị từ chối. Socket gửi proof trong
-  frame đầu tiên.
+  tiền tố `__Host-` ở địa chỉ HTTPS) và trả về một `proof` mà trang giữ trong bộ nhớ và gửi làm bearer. Mỗi request cần
+  cả hai, nên request do một trang khác kích hoạt dù mang theo cookie vẫn bị từ chối. Hãy giữ cookie kín như mật khẩu:
+  `GET /web-session` trả proof cho ai có cookie, nhờ vậy trang tải lại vẫn dùng tiếp được. Trình duyệt gửi cookie tới mọi
+  cổng của cùng một tên máy, nên ở địa chỉ `http://` (loopback hoặc mạng tin cậy), mọi server khác dưới cùng tên đó đều
+  nhận được cookie. Socket gửi proof trong frame đầu tiên.
 - **Dùng được ở đâu.** Chỉ ở địa chỉ mà node nhận trình duyệt, tức loopback, origin công khai đã khai báo hoặc địa chỉ trên
   mạng tin cậy, và chỉ từ trang do chính node phục vụ. Trường hợp khác nhận `403 HOST_REFUSED` hoặc `403 ORIGIN_REFUSED`
   khi đăng nhập, và `401` ở mọi nơi còn lại.
 - **Mã.** Dùng một lần, trong 10 phút. Các lời từ chối là `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` và `WEB_CODE_EXPIRED` (`403`),
-  và `WEB_SIGN_IN_THROTTLED` (`429`, kèm `retryAfterSeconds`) sau 5 lần sai trong một phút từ một client hoặc 120 lần trên
-  cả node.
+  và `WEB_SIGN_IN_THROTTLED` (`429`, kèm `retryAfterSeconds`) sau 5 lần sai trong một phút từ một client. Node phân
+  biệt client bằng địa chỉ, nên proxy phía trước phải thêm địa chỉ của trình duyệt vào `X-Forwarded-For`.
 - **Phiên.** Phiên kết thúc sau 7 ngày không dùng, 30 ngày sau khi đăng nhập, hoặc khi bị đăng xuất, và những gì nó đang mở
   kết thúc theo: câu trả lời đang stream dừng lại và socket đóng với `4401`. Sau đó các request nhận `401 SESSION_ENDED` kèm `reason`. Node chỉ lưu hash của mã và cookie.
 - **Trình duyệt không làm được gì.** Route dành cho chương trình giữ token của chủ máy, cho node đã ghép đôi hoặc cho webhook
@@ -67,7 +69,8 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
   cập nhật (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
 - **Đường dẫn.** Request của trình duyệt nêu một đường dẫn trên thiết bị của người dùng (`~/…`, `C:\…`, `/Users/…`) làm thư
   mục cần mở, hoặc trong một tin nhắn một dòng, nhận `422 LOCAL_PATH_NOT_ON_NODE`. Node không tìm nó trên ổ đĩa của mình.
-  Tin nhắn nói rõ đường dẫn nằm trên máy chủ thì được cho qua.
+  Tin nhắn nói rõ đường dẫn nằm trên máy chủ hoặc trên máy chạy Clark thì được cho qua, và mọi tin nhắn dài hơn một dòng
+  cũng vậy.
 - **Tải lên.** `POST /attachments` nhận `uploadId` do client chọn (8 đến 80 chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch
   dưới). `DELETE /attachments/uploads/{uploadId}` huỷ lần tải lên đó dù đã xong hay chưa, và không để lại bản ghi hay tệp.
 
@@ -224,7 +227,8 @@ Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và kh
 
 **Hai màn hình cùng lúc.** Chỉnh sửa ở những phần khác nhau của một mục, chẳng hạn tiêu đề và ghi chú, không bao giờ đụng
 nhau. Chỉnh sửa một phần đã thay đổi sau `baseRevision` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
-xung đột giữ cả hai cho tới khi có người chọn. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
+xung đột giữ cả hai cho tới khi có người chọn. Nó giữ một bản nháp cho mỗi `clientId`, là bản mới nhất, nên các trang hay
+trình soạn thảo mở cùng lúc cần mỗi nơi một `clientId` riêng. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
 người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
 người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
 

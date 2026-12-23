@@ -48,13 +48,16 @@ A page in a browser never gets that token. It trades a single-use code from `cla
 
 - **Two halves.** Signing in sets a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, and `Secure` with the
   `__Host-` prefix at an HTTPS address) and answers with a `proof` that the page keeps in memory and sends as its bearer.
-  Neither works alone, so a request another site provokes carries the cookie and is still refused. A socket sends the
-  proof in its first frame.
+  A request needs both, so one that another site provokes carries the cookie and is still refused. Keep the cookie as
+  secret as a password: `GET /web-session` answers it with the proof, which is how a reloaded page carries on. Browsers
+  send cookies to every port of a host name, so at an `http://` address (loopback or a trusted network) any other server
+  under the same name receives it. A socket sends the proof in its first frame.
 - **Where it works.** Only at an address the node answers browsers on, which is loopback, the declared public origin or
   the trusted-network address, and only from the node's own page. Anything else is `403 HOST_REFUSED` or
   `403 ORIGIN_REFUSED` when signing in, and `401` everywhere else.
 - **Codes.** Good once, for 10 minutes. Refusals are `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` and `WEB_CODE_EXPIRED` (`403`), and
-  `WEB_SIGN_IN_THROTTLED` (`429`, with `retryAfterSeconds`) after 5 failures in a minute from one client or 120 on the node.
+  `WEB_SIGN_IN_THROTTLED` (`429`, with `retryAfterSeconds`) after 5 failures in a minute from one client. Clients are
+  told apart by address, so a proxy in front has to add the browser's address to `X-Forwarded-For`.
 - **Sessions.** They end after 7 days unused, 30 days after signing in, or when they are signed out, and what they have open
   ends with them: a streamed answer stops and a socket closes with `4401`. After that, requests get `401 SESSION_ENDED`
   with a `reason`. The node stores only hashes of codes and cookies.
@@ -65,7 +68,8 @@ A page in a browser never gets that token. It trades a single-use code from `cla
   one to bring up to date (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
 - **Paths.** A browser's request that names a path on the person's own device (`~/…`, `C:\…`, `/Users/…`) as a folder to
   open, or in a one-line message, gets `422 LOCAL_PATH_NOT_ON_NODE`. The node does not look for it on its own disk. A
-  message that says the path is on the server is let through.
+  message that says the path is on the server, or on the computer running Clark, is let through, and so is every message
+  of more than one line.
 - **Uploads.** `POST /attachments` takes an `uploadId` the client chose (8 to 80 letters, digits, dots, dashes or
   underscores). `DELETE /attachments/uploads/{uploadId}` cancels that upload whether or not it has finished, and leaves
   neither a record nor a file.
@@ -219,7 +223,8 @@ Sending a `commandId` again answers with its first outcome and changes nothing. 
 
 **Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
 part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
-holds both until a person chooses. A conflict is settled once, against the `revision` of the conflict the person was
+holds both until a person chooses. It keeps one draft for each `clientId`, the newest, so pages or editors open at the
+same time each need a `clientId` of their own. A conflict is settled once, against the `revision` of the conflict the person was
 shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
 else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
 

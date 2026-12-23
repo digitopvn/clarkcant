@@ -146,7 +146,7 @@ describe("a node that will not read a request", () => {
 
 describe("drafts", () => {
   const draft = (edit: object, sent = false): SceneDraft =>
-    ({ command: { v: 1, commandId: "cmd_1", baseRevision: 0, ...edit }, seenFrom: 0, sent }) as unknown as SceneDraft;
+    ({ command: { v: 1, commandId: "cmd_1", baseRevision: 0, ...edit }, clientId: "client_1", seenFrom: 0, sent }) as unknown as SceneDraft;
   const move = (name: string) => ({ type: "item.move", itemId: `sitem_${name}`, position: { x: 1, y: 1 } });
   const edit = (value: object) => value as SceneEdit;
 
@@ -167,11 +167,11 @@ describe("drafts", () => {
     expect(holding("{not json")).toBeUndefined();
     const good = { v: 1, commandId: "cmd_1", baseRevision: 3, ...move("a") };
     const kept = holding(JSON.stringify({
-      drafts: [{ command: good, sent: true }, { command: { ...good, type: "item.explode" } }, null],
+      drafts: [{ command: good, clientId: "client_1", sent: true }, { command: { ...good, type: "item.explode" }, clientId: "client_1" }, null],
       refused: [{ commandId: "cmd_2", edit: move("b"), code: "ITEM_REMOVED", message: "gone" }, { commandId: "cmd_3" }],
     }));
     expect(kept).toEqual({
-      drafts: [{ command: good, sent: true }],
+      drafts: [{ command: good, clientId: "client_1", sent: true }],
       refused: [{ commandId: "cmd_2", edit: move("b"), code: "ITEM_REMOVED", message: "gone" }],
     });
   });

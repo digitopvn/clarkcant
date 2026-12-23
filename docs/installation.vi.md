@@ -124,7 +124,7 @@ công việc vẫn chạy tiếp, và một trình duyệt khác đã đăng nh�
    | Đường vào | Khởi động node với | Cần biết |
    |---|---|---|
    | Đường hầm SSH | không cần gì thêm | Trên máy của bạn: `ssh -L 8765:127.0.0.1:8765 you@server`. Mạng của máy chủ không có thêm cổng nào mở. |
-   | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
+   | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, thêm địa chỉ của trình duyệt vào `X-Forwarded-For`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Thiếu `X-Forwarded-For` thì chỉ vài mã sai của bất kỳ ai cũng làm mọi người tạm thời không đăng nhập được. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
    | Mạng riêng như VPN | `--host <địa chỉ của máy chủ trên mạng đó> --trusted-network` | Node không mã hoá; mạng phải làm việc đó. Trình duyệt chỉ cho dùng micro và nút sao chép qua HTTPS hoặc trên chính máy chạy Clark, nên muốn nói chuyện thì cần một trong hai cách trên. |
 
 3. Trên máy chủ, chạy `clarkcant web code` rồi mở liên kết nhận được trong trình duyệt của bạn. Nếu đường hầm dùng cổng
@@ -140,8 +140,9 @@ làm khác.
 
 Tệp trên máy của bạn chỉ nằm trong trình duyệt cho tới khi bạn gửi. Trước đó, Clark cho xem tệp, tên máy chủ mà tệp sẽ
 tới, rằng chỉ cuộc trò chuyện này dùng tệp, và dung lượng. Có thể huỷ khi đang tải lên giữa chừng, và máy chủ không giữ
-lại gì. Nếu trang bị mở lại trước khi gửi, phần chữ vẫn còn, còn tệp thì cần chọn lại. Đường dẫn bạn gõ, như
-`C:\Users\me\report.pdf`, không bị đem đi tìm trên máy chủ.
+lại gì. Nếu trang bị mở lại trước khi gửi, phần chữ vẫn còn, còn tệp thì cần chọn lại. Nếu tin nhắn
+một dòng nêu một đường dẫn như `C:\Users\me\report.pdf` hay `~/report.pdf`, Clark hỏi bạn muốn nói máy nào chứ không
+tìm trên máy chủ. Trong tin nhắn dài hơn, Clark hiểu đó là đường dẫn trên máy chủ.
 
 ## Cho trình duyệt đăng nhập và đăng xuất
 
@@ -160,6 +161,12 @@ Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant`. Thêm `--d
   vẫn còn trên node.
 - Cài đặt → Thiết bị & Giọng nói cũng liệt kê và đăng xuất được các trình duyệt này. Mã mới chỉ lấy được bằng lệnh.
 - Nếu mã bị từ chối vì đã được dùng mà không phải bạn dùng, hãy chạy `clarkcant web revoke --all`.
+- Trình duyệt đã đăng nhập làm được những gì bạn làm được trong Clark, kể cả terminal và lệnh, nên đọc được mọi tệp mà tài
+  khoản chạy node đọc được. Đăng xuất nó không lấy lại được những gì nó đã đọc. Nếu từng có người lạ đăng nhập, hãy dừng
+  node, thay giá trị `localToken` trong `<data-dir>/identity.json` bằng một chuỗi ngẫu nhiên dài khác, khởi động lại rồi
+  ghép đôi lại các máy khác của bạn. Sau đó thay cả những khoá khác được giữ trên máy đó.
+- Ở địa chỉ `http://`, trình duyệt gửi phiên đăng nhập tới mọi web server dưới cùng tên máy, bất kể cổng nào. Trong trình
+  duyệt đó, đừng mở phần mềm bạn không tin ở cùng `localhost`, `127.0.0.1` hay địa chỉ của máy chủ.
 
 Token trong `<data-dir>/identity.json` (trường `localToken`) là khoá riêng của chủ máy, dùng cho dòng lệnh và
 [API](open-interfaces.vi.md). Token này không hết hạn, nên đừng đưa cho trình duyệt hay đặt vào liên kết. Ai đọc được thư
@@ -300,8 +307,9 @@ docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clark
 docker compose up -d
 ```
 
-- **Đăng xuất mọi trình duyệt sau khi khôi phục:** `clarkcant web revoke --all`. Bản sao vẫn nhớ các phiên đăng nhập có
-  lúc nó được tạo, kể cả những trình duyệt bạn đã đăng xuất sau đó.
+- **Mọi trình duyệt phải đăng nhập lại** sau khi bản sao của thư mục dữ liệu được giải nén, vì bản sao vẫn nhớ các phiên
+  đăng nhập có lúc nó được tạo, kể cả những trình duyệt bạn đã đăng xuất sau đó. Quay lại bản chụp của cả ổ đĩa hay máy
+  ảo thì node không nhận ra được, nên sau đó hãy chạy `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
 

@@ -486,11 +486,12 @@ In a signed-in browser, whose files are on one computer while Clark works on ano
 
 - a picked, pasted or dropped file stays in the browser and is shown there; nothing is sent yet, and the composer says so;
 - before anything is sent it says where the file would go (the computer's name), who can use it (this conversation), its
-  size, and that the work itself runs on that computer, not on this device. Send uploads first and says so on the button;
+  size, and that the work itself runs on that computer. It adds "not on this device" only when the page is not at a
+  loopback address, where it may be the same computer. Send uploads first and says so on the button;
 - an upload can be cancelled while it runs, and nothing of it stays on the node;
 - after the page is reopened the text is back and each file is shown as one to pick again, never as attached;
-- a message that names a file by its path on this device is not carried out: the text stays in the field, with the ways
-  that do work.
+- a one-line message that names a file by a path which may be on this device is not carried out: the text stays in the
+  field, with the ways that do work. It does not claim to know which computer the path is on.
 
 While a turn is running:
 

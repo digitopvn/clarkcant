@@ -287,7 +287,7 @@ function saveState(db: Database, row: SceneRow, after: SceneState, at: Instant):
     `INSERT INTO scene_conflicts (scene_id, conflict_id, subject_id, field, document, revision, closed_revision)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(scene_id, conflict_id) DO UPDATE SET
-       document = excluded.document, revision = excluded.revision, closed_revision = excluded.closed_revision`,
+       subject_id = excluded.subject_id, field = excluded.field, document = excluded.document, revision = excluded.revision, closed_revision = excluded.closed_revision`,
   );
   const saveConflict = (conflict: SceneConflict, closedRevision: number | null) =>
     putConflict.run(row.scene_id, conflict.conflictId, conflict.subject.id, conflict.field, toJson(conflict), conflict.revision, closedRevision);
