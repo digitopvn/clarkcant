@@ -1083,6 +1083,8 @@ export interface MessageOptions {
   references?: readonly ComposerReference[];
   /** What was on the screen it was sent from, when its words point at something there. */
   turnScene?: TurnSceneSent;
+  /** The mini-app the person has open or selected, so "save this as a tool" is about that one. */
+  openMiniApp?: string | undefined;
 }
 
 /**
@@ -1105,6 +1107,7 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
       ? {}
       : { references: { version: 1, items: [...options.references] } }),
     ...(options.turnScene && { turnScene: options.turnScene }),
+    ...(options.openMiniApp === undefined ? {} : { openMiniApp: options.openMiniApp }),
   };
 }
 
@@ -2835,8 +2838,8 @@ export class GatewayClient {
   }
 
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
-  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
-    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {

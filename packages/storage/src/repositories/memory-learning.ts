@@ -46,6 +46,12 @@ export function setMemoryReadPosition(db: Database, principalId: string, at: str
       WHERE (excluded.read_at, excluded.read_id) > (memory_state.read_at, memory_state.read_id)`).run(principalId, at, messageId);
 }
 
+/** Whether something was said while keeping what the owner says was paused. The spans are read once, for many questions. */
+export function saidWhilePaused(db: Database, principalId: string): (at: string) => boolean {
+  const pauses = allRows<{ from_at: string; to_at: string | null }>(db, "SELECT from_at, to_at FROM memory_pauses WHERE principal_id = ?", principalId);
+  return (at) => pauses.some((pause) => pause.from_at <= at && (pause.to_at === null || at < pause.to_at));
+}
+
 /** The people's messages after a position, oldest first. The caller decides which of them are the owner's own words. */
 export function userMessagesAfter(db: Database, position: { at: string; messageId: string }, limit: number): MessageRecord[] {
   return allRows<{ document: string }>(

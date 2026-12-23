@@ -6,6 +6,7 @@ import { MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentCopiesResponseSche
 import { allRows } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
+import { cachesOfCopy, sweepCopyCaches } from "../src/coding-agents/copy-caches.ts";
 import { listKeptCopies, removeKeptCopy } from "../src/coding-agents/kept-copies.ts";
 import { openFolder } from "../src/open-folder.ts";
 import { handleCodingAgentRoutes } from "../src/routes/coding-agents.ts";
@@ -92,6 +93,34 @@ describe.skipIf(process.platform === "win32")("the copies coding agents leave", 
     await done("look around");
     expect(await remove(await only(), false)).toMatchObject({ status: 200, body: { removed: true } });
     expect(await copies()).toEqual([]);
+  });
+
+  it("are asked about when all they hold is a file Git ignores that no tool makes again", async () => {
+    writeFileSync(join(node.project, ".git", "info", "exclude"), "settings.local.json\nbuild/\n");
+    await done("[[write settings.local.json|here]] [[write build/out.js|x]]");
+    const copy = await only();
+    expect(copy.onlyHere).toEqual({ files: 0, commits: 0, ignored: true, ignoredWork: { count: 1, names: ["settings.local.json"] } });
+    expect(await remove(copy, false)).toMatchObject({ status: 409, body: { code: "COPY_HOLDS_WORK" } });
+    expect(existsSync(join(copy.path, "settings.local.json"))).toBe(true);
+    expect((await remove(copy, true)).status).toBe(200);
+  });
+
+  it("take their package caches with them, and those of a copy that went some other way are swept", async () => {
+    await done("nothing to change");
+    const worktrees = join(node.dir, "node", "worktrees");
+    const copy = await only();
+    const caches = cachesOfCopy(worktrees, copy.copyId);
+    mkdirSync(join(caches, "npm"), { recursive: true });
+    writeFileSync(join(caches, "npm", "package.tgz"), "x".repeat(5_000));
+    // They are part of what removing the copy frees, and no reason to ask.
+    const counted = await only();
+    expect(counted.bytes).toBeGreaterThanOrEqual(copy.bytes + 5_000);
+    const lost = cachesOfCopy(worktrees, "task_agent_gone");
+    mkdirSync(lost);
+    await sweepCopyCaches(worktrees);
+    expect([existsSync(lost), existsSync(caches)]).toEqual([false, true]);
+    expect((await remove(counted, false)).status).toBe(200);
+    expect(existsSync(caches)).toBe(false);
   });
 
   it("are the same copies on a node that was given its data folder relative to where it was started", async () => {

@@ -18,7 +18,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
  * widget or another machine is refused, whatever it asks. Reading and removing one note stay with `handleMemoryRoutes`.
  */
 export interface MemoryControlRouteDeps {
-  services: Pick<NodeServices, "runtime" | "projects" | "memoryLearning">;
+  services: Pick<NodeServices, "runtime" | "projects" | "memoryLearning" | "memorySessions">;
   request: GatewayRequest;
   segments: string[];
 }
@@ -32,6 +32,11 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
     return fail(403, refusal.code, refusal.message);
   }
   const deps = learnedNameDeps(services);
+  // How a note read before leaves the model's sessions as well.
+  const changed = (outcome: NoteOutcome): GatewayResponse => {
+    services.memorySessions.refresh();
+    return noteAnswer(outcome, 200);
+  };
 
   switch (segments[1]) {
     case "learning": return learning(services, request, segments);
@@ -39,6 +44,7 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
     case "versions": {
       if (method !== "POST" || segments.length !== 4 || segments[3] !== "restore" || !/^\d{1,9}$/u.test(segments[2] ?? "")) return notHere(request);
       const restored = restoreMemoryVersion(services.runtime.db, deps.principalId, Number(segments[2]), deps.projects.now());
+      services.memorySessions.refresh();
       if (restored.ok) return json(200, { version: restored.version });
       return restored.reason === "missing"
         ? fail(404, "MEMORY_VERSION_NOT_FOUND", "that version is no longer kept")
@@ -47,7 +53,7 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
     case "notes": {
       const earlier = earlierOf(segments);
       if (earlier !== undefined && method === "GET" && earlier.restore === undefined) return revisionsAnswer(noteRevisions(deps, earlier.itemId));
-      if (earlier?.restore !== undefined && method === "POST") return noteAnswer(restoreNote(deps, earlier.itemId, earlier.restore), 200);
+      if (earlier?.restore !== undefined && method === "POST") return changed(restoreNote(deps, earlier.itemId, earlier.restore));
       if (method !== "POST" || segments.length !== 2) return notHere(request);
       const body = parsed(request, memoryWriteRequestSchema);
       return body.ok ? noteAnswer(writeNote(deps, body.value), 201) : body.response;
@@ -64,12 +70,13 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
       const body = parsed(request, forgetProjectRequestSchema);
       if (!body.ok) return body.response;
       const forgotten = forgetProject(deps, body.value.projectId);
+      services.memorySessions.refresh();
       return forgotten === undefined ? fail(404, "MEMORY_PROJECT_NOT_FOUND", "nothing is remembered about that project") : json(200, forgotten);
     }
     default: {
       if (method !== "PUT" || segments.length !== 2) return notHere(request);
       const body = parsed(request, memoryEditRequestSchema);
-      return body.ok ? noteAnswer(editNote(deps, segments[1] ?? "", body.value), 200) : body.response;
+      return body.ok ? changed(editNote(deps, segments[1] ?? "", body.value)) : body.response;
     }
   }
 }

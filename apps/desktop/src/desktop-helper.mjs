@@ -16,13 +16,15 @@ const PASSED_ENV = ["SystemRoot", "windir", "TEMP", "TMP", "USERPROFILE", "LOCAL
 /**
  * @param {string} file an absolute path
  * @param {readonly string[]} args
- * @param {{ timeoutMs?: number, maxBytes?: number, signal?: AbortSignal | undefined }} [options]
+ * @param {{ timeoutMs?: number, maxBytes?: number, signal?: AbortSignal | undefined, told?: Record<string, string> }} [options]
+ *   `told` is what the program finds in its environment beside its script: data it reads, and never part of what it runs
  * @returns {Promise<{ ok: true, stdout: string } | { ok: false, reason: "spawn" | "timeout" | "too-large" | "exit", stderr: string }>}
  */
 export function runHelper(file, args, options = {}) {
   const maxBytes = options.maxBytes ?? HELPER_MAX_BYTES;
   return new Promise((resolve) => {
     const env = Object.fromEntries(PASSED_ENV.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+    Object.assign(env, options.told);
     const child = spawn(file, [...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
     const out = [];
     let size = 0;

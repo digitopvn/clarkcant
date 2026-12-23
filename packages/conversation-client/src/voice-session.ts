@@ -213,6 +213,8 @@ export interface VoiceSession {
    * changes rather than with every sentence, because the answer only changes when somebody navigates.
    */
   focus(instanceId: string | undefined): void;
+  /** Say which mini-app the person has open or selected, which is what "save this as a tool" means, or that none is. */
+  miniApp?(instanceId: string | undefined): void;
   end(): Promise<void>;
 }
 
@@ -882,6 +884,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       // surface must stop being able to drive it out loud, and the node cannot tell "closed it" from "has not said
       // anything yet" unless the frame arrives.
       socket.send(JSON.stringify(instanceId === undefined ? { type: "focus" } : { type: "focus", instanceId }));
+    },
+    miniApp(instanceId: string | undefined): void {
+      if (photoEdit || socket.readyState !== WebSocket.OPEN) return;
+      socket.send(JSON.stringify(instanceId === undefined ? { type: "mini-app" } : { type: "mini-app", instanceId }));
     },
     async end(): Promise<void> {
       if (closed) return closing;

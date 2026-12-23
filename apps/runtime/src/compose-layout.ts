@@ -55,6 +55,7 @@ import {
   rowsBySlotOf,
 } from "./compose-mini-app.ts";
 import { type CompiledTables, readPartRows, readTables } from "./compose-tables.ts";
+import { givenIn } from "./given-values.ts";
 import { hostText } from "./host-text.ts";
 import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
 import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
@@ -749,7 +750,7 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     input.statedDatasets?.map((dataset) => [dataset.name, { ...dataset, datasetId: deps.newId("stated") }]),
   );
 
-  const tables = readTables(input, statedDatasets, published.pictureRefs, locale);
+  const tables = readTables(input, statedDatasets, published.pictureRefs, locale, givenIn({ db: deps.db, nodeId: deps.nodeId, principalId: input.principalId, dataDir: deps.dataDir }, input.conversationId, locale));
   if (!tables.ok) {
     return { ok: false, code: "COMPILE_FAILED", message: "the tables did not compile", problems: tables.problems };
   }

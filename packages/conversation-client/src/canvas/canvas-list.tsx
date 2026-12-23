@@ -43,7 +43,7 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
     const chosen = selection.includes(itemId);
     const cursor = state.cursor === itemId;
     const tab = cursor ? 0 : -1;
-    const wrong = entry === undefined ? undefined : stateSentence(entry.state, t);
+    const wrong = entry === undefined ? undefined : stateSentence(entry, t);
     const looks = lookName(lookOf(item, entry), t);
     const going = activityOf(entry, t)?.words;
     return (

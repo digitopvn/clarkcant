@@ -27,6 +27,7 @@ import {
   type VisibleScene,
   type WorkspaceApi,
 } from "../workspace/index.ts";
+import { COMPOSED } from "../saved-tools/newest-composed.ts";
 import { freePlace, tidyLayout } from "./auto-layout.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
@@ -208,9 +209,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return (scene()?.items ?? []).filter((item) => wanted.has(item.itemId));
   };
 
-  function say(key: MessageKey, values: Readonly<Record<string, string | number>> = {}, undoable = false): string {
+  function say(key: MessageKey, values: Readonly<Record<string, string | number>> = {}, undoable = false, failed = false): string {
     const text = fill(t(key), values);
-    set({ said: { text, count: (state.said?.count ?? 0) + 1, undoable } });
+    set({ said: { text, count: (state.said?.count ?? 0) + 1, undoable, failed } });
     return text;
   }
 
@@ -623,7 +624,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (!isBeside(state) || state.inChat.has(instanceId)) return;
     const shownAlone = itemOf(state.store?.view.focusItemId)?.target;
     if (shownAlone?.kind === "widget" && shownAlone.instanceId === instanceId) store?.setView({ focusItemId: null });
-    set({ inChat: new Set(state.inChat).add(instanceId) });
+    set({ inChat: new Set(state.inChat).add(instanceId), ...(state.said?.failed === true ? { said: undefined } : {}) });
   }
 
   function bringBack(instanceId: string): void {
@@ -999,6 +1000,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       if (state.roomy !== roomy) set({ roomy });
     },
     showInChat,
+    /** The chat did not take this over, so it goes on here and the canvas says so. */
+    notMoved: (item: SceneItem): void => void say("canvas.problem.notMoved", { title: named(item) }, false, true),
     bringBack,
     beside: (): boolean => isBeside(state),
     /** To a widget of the chat's that is on the canvas already. */
@@ -1104,6 +1107,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     presents(conversationId: string | undefined): string | undefined {
       const target = state.open ? itemOf(state.store?.view.focusItemId)?.target : undefined;
       return target?.kind === "widget" && target.conversationId === conversationId ? target.instanceId : undefined;
+    },
+    /** The mini-app shown on its own, or the only thing chosen when that is one: what the person means by "this". */
+    miniApp(): string | undefined {
+      const { focusItemId = null, selection = [] } = state.store?.view ?? {};
+      const item = itemOf(focusItemId ?? (selection.length === 1 ? selection[0] : undefined));
+      const composed = item !== undefined && state.contents.get(item.itemId)?.definitionId === COMPOSED;
+      return state.open && composed && item.target.kind === "widget" ? item.target.instanceId : undefined;
     },
     dispose(): void {
       closed = true;

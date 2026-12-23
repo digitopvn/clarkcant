@@ -19,6 +19,7 @@ import {
   settleUndelivered,
   startHandedOver,
 } from "./delegation.ts";
+import { PEER_ANSWERS } from "./peer-answers.ts";
 import type { DeadLetter } from "./peer-transport.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { arrivalRefusal, meshReadinessDepsOf } from "./mesh-readiness.ts";
@@ -296,15 +297,13 @@ export function answerApprovalDecision(
     const deps: DelegationDeps = { db: runtime.db, identity: runtime.identity, now, newId: conductor.newId };
     const told =
       decision === "granted"
-        ? reportDelegatedStatus(deps, { taskId, state: "running", message: "chủ của node này đã duyệt" })
+        ? reportDelegatedStatus(deps, { taskId, state: "running", message: "the owner here allowed it" })
         : reportDelegatedOutcome(deps, {
             taskId,
             outcome: "failed",
             ran: false,
             message:
-              decision === "denied"
-                ? "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy"
-                : "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy",
+              decision === "denied" ? PEER_ANSWERS.declined : PEER_ANSWERS.undecided,
           });
     if (told) services.peerDelivery?.kick();
   };

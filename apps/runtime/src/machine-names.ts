@@ -20,11 +20,15 @@ function hostOf(endpoint: string | undefined): string | undefined {
   }
 }
 
-/** The name a machine goes by, or where it answers when it never said one. */
-export function machineName(peer: { label?: string | null; endpoint?: string } | undefined, say: HostText): string {
+/** What a machine is known by: the name it goes by, or where it answers. Undefined when this node knows neither. */
+export function knownMachineName(peer: { label?: string | null; endpoint?: string } | undefined): string | undefined {
   const label = peer?.label?.trim() ?? "";
-  return label === "" ? (hostOf(peer?.endpoint) ?? say.delegation.unnamedMachine) : label;
+  return label === "" ? hostOf(peer?.endpoint) : label;
 }
+
+/** The name a machine goes by, or where it answers when it never said one. */
+export const machineName = (peer: { label?: string | null; endpoint?: string } | undefined, say: HostText): string =>
+  knownMachineName(peer) ?? say.delegation.unnamedMachine;
 
 /** Two machines that go by one name are told apart by where they answer. */
 export function machineNameAt(peer: { label?: string | null; endpoint?: string }, say: HostText): string {

@@ -254,7 +254,7 @@ export function desktopRefExpiresAt(ref: { observedAt: string; ttlMs: number }):
 }
 
 /** Why something selected was left out. */
-export const desktopSkipReasonSchema = z.enum(["folder", "not-a-file", "sensitive", "too-many", "too-large"]);
+export const desktopSkipReasonSchema = z.enum(["folder", "not-a-file", "sensitive", "too-many", "too-large", "no-answer"]);
 export type DesktopSkipReason = z.infer<typeof desktopSkipReasonSchema>;
 
 export const desktopCollectionSchema = z.strictObject({
@@ -277,6 +277,8 @@ export const DESKTOP_REFUSALS = [
   "HANDLE_UNKNOWN",
   "HANDLE_EXPIRED",
   "SOURCE_CHANGED",
+  "SOURCE_SILENT",
+  "NO_FILE_BEHIND",
   "TOO_LARGE",
   "READ_FAILED",
   "WRITE_FAILED",

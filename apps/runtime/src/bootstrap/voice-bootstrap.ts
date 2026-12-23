@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
 import {
+  type AppIntentResolution,
   type MessageBlock,
   type VoiceCapabilities,
   type VoiceProgress,
@@ -20,7 +21,7 @@ import {
   recognizerRetry,
 } from "@clarkcant/voice-adapters";
 import type { RecognitionProvenance } from "@clarkcant/contracts";
-import { catalogFamilies, libraryEntries } from "@clarkcant/widget-catalog";
+import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
 import type { WidgetTarget } from "@clarkcant/core";
 
 import { grantConversationDeletion } from "../application/conversation-delete.ts";
@@ -60,13 +61,15 @@ import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
 import { learnedNameDeps, nameOfferTurn, noteHeardName } from "../heard-name-offer.ts";
 import { correctHeardName } from "../learned-names.ts";
+import { agentsNamedIn } from "../coding-agents/discovery.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
-import { spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
+import { bareStopQuestion, spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -148,8 +151,8 @@ function appIntentDepsFor(services: NodeServices): AppIntentDeps {
 function widgetTargetsFromCatalog(): WidgetTarget[] {
   const targets: WidgetTarget[] = [];
   for (const entry of libraryEntries()) {
-    targets.push({ phrase: entry.displayName, definitionId: entry.definition.id });
-    for (const alias of entry.aliases) targets.push({ phrase: alias, definitionId: entry.definition.id });
+    const names = new Set([catalogName(entry, "vi"), catalogName(entry, "en"), ...entry.aliases]);
+    for (const alias of names) targets.push({ phrase: alias, definitionId: entry.definition.id });
   }
   for (const family of catalogFamilies()) targets.push({ phrase: family, family });
   return targets;
@@ -246,15 +249,15 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * clicked or heard". `none` is returned unchanged and the session then treats the sentence as a question for the
      * agent, which is what keeps ordinary speech out of the app-control path.
      */
-    resolveAppIntent: ({ text, conversationId }) => {
+    resolveAppIntent: ({ text, conversationId, openMiniApp }) => {
       const intentDeps = appIntentDepsFor(deps.services);
       const principalId = deps.services.runtime.identity.ownerPrincipalId;
       const decision = decideAppIntent(
         intentDeps,
-        { principalId, request: { text, source: "voice" }, conversationId },
+        { principalId, request: { text, source: "voice", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId },
         (intent) => mintConfirmation(intentDeps, { principalId, intent, source: "voice" }),
       );
-      return carryOutSpokenStop(deps.services, decision, conversationId);
+      return spokenStop(deps.services, decision, conversationId);
     },
     /**
      * Turn a spoken confirmation into permission, once.
@@ -324,6 +327,17 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
   );
 
   return { capabilities: () => voice.capabilities(), close: () => voice.close() };
+}
+
+/** A spoken stop, carried out; with no reply to stop while this conversation's work goes on, asked about instead. */
+export function spokenStop(services: NodeServices, decision: AppIntentResolution, conversationId: string | undefined): AppIntentResolution {
+  const carried = carryOutSpokenStop(services, decision, conversationId);
+  if (carried === decision || conversationId === undefined) return carried;
+  const which = bareStopQuestion(services, conversationId);
+  if (which === undefined) return carried;
+  // Written to the conversation like any question, which is where the next sentence finds what it answers.
+  appendHostReply(services, { conversationId, at: services.conductor.now(), ...which });
+  return { kind: "refused", say: which.say };
 }
 
 export async function answerSpokenQuestion(
@@ -456,11 +470,12 @@ export async function answerSpokenSentence(
       ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),
     ...(clarification || voiceProject ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
-    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
+    // Work for an agent the person named is asked about once, by the call that starts it, with the same card.
+    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification && agentsNamedIn(services.codingAgents?.agents ?? [], text).length === 0)
       ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
-    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, conversationId, text) : {}),
     ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? nameOfferTurn(services, conversationId, text) : {}),
     ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
     onAccepted: (message) => {

@@ -21,7 +21,8 @@ export function normaliseQuery(input: string): string {
 
 function scoreEntry(entry: WidgetCatalogEntry, query: string): number {
   const id = normaliseQuery(entry.definition.id);
-  const name = normaliseQuery(entry.displayName);
+  // In either language, whichever the reader's: a name is typed as it is remembered.
+  const names = [entry.displayName, entry.englishName ?? ""].map(normaliseQuery);
   const family = normaliseQuery(entry.family);
   const description = normaliseQuery(entry.description);
   const tags = entry.tags.map(normaliseQuery);
@@ -35,8 +36,8 @@ function scoreEntry(entry: WidgetCatalogEntry, query: string): number {
   if (aliases.some((alias) => alias === query)) score += 80;
   else if (aliases.some((alias) => alias.includes(query))) score += 45;
 
-  if (name === query) score += 70;
-  else if (name.includes(query)) score += 40;
+  if (names.includes(query)) score += 70;
+  else if (names.some((name) => name.includes(query))) score += 40;
 
   if (family === query) score += 35;
   else if (family.includes(query)) score += 20;

@@ -164,8 +164,8 @@ export interface AppIntentHost {
    */
   openSavedTools?(target?: { toolId: string } | { choice: SavedToolChoice }): HostEffect;
   /**
-   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the newest. Saving is
-   * the person's press in it; throws the reason when there is no mini-app to save.
+   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the one open or
+   * selected, otherwise the newest. Saving is the person's press in it; throws the reason when there is none to save.
    */
   saveAsTool?(instanceId?: string): HostEffect;
   expandWindow?(): HostEffect;

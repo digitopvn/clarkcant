@@ -225,6 +225,8 @@ rules hold for anything added to it:
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
   words and stays where it was put.
 - Two edits that met are both kept, in the words that were written, until the person chooses.
+- A move that fails leaves everything where it was and says what failed, beside the thing. Work on another computer names
+  that computer. Words that could mean two things are asked about, never guessed.
 - What helps a person work on things (outlines, handles, numbers, toolbars) carries `data-canvas-chrome` and is left out of
   pictures, prints and exports.
 - It can be turned off in Settings › Experience, and then every journey goes through chat.
@@ -513,7 +515,9 @@ While a turn is running:
 - the send button morphs into Stop; Stop, Escape in the composer, and "dừng lại"/"stop" typed or spoken all reach the
   same per-conversation stop (`POST /conversations/{id}/stop`). It stops only this conversation's reply: what was
   already written stays, marked "stopped on request" rather than as an error, nothing arrives after it, and the stop is
-  audited with where it came from. Stopping when nothing is running is a quiet no-op;
+  audited with where it came from. Stopping when nothing is running is a quiet no-op. When no reply is being written but
+  work goes on in this conversation, a typed or spoken stop asks which work was meant, each with its agent's name, and
+  stops only the one chosen;
 - the user is still allowed to type the next turn;
 - if sent mid-task, Jev decides steer/interrupt/background per instruction;
 - the UI briefly states the decision outcome when it has significant impact.

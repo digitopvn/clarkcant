@@ -169,6 +169,8 @@ interface TaskShape {
   sendsFiles: boolean;
   keepHere: boolean;
   namedNodeId?: string;
+  /** Whether the node was settled on earlier, so the task goes there and waits its turn if that node is busy now. */
+  settledOn?: true;
 }
 
 interface Placement {
@@ -284,7 +286,7 @@ async function decide(services: MeshServices, now: () => Instant, shape: TaskSha
   const answers = await Promise.all(
     asked.map(async ({ nodeId }) => {
       const answer = await askPeerReadiness(clientOf(services, client), nodeId, question);
-      return { nodeId, answer, candidate: candidateFrom(shape, nodeId, answer, now()) };
+      return { nodeId, answer, candidate: { ...candidateFrom(shape, nodeId, answer, now()), ...(shape.settledOn === true && { atCapacity: false }) } };
     }),
   );
   const at = now();
@@ -576,6 +578,7 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
     keepHere: request.keepHere || filesKeptHere(services, getTask(db, taskId)?.conversationId ?? "", undefined),
     // The node was chosen, and an answer is about that node: any other would be a new decision.
     namedNodeId: route.nodeId,
+    settledOn: true,
   };
   const placed = decided ?? (await decide(services, now, shape, client));
   const state = getTask(db, taskId)?.state;

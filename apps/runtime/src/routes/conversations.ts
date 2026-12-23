@@ -32,6 +32,7 @@ import {
   commandEnvelopeSchema,
   graphSemanticState,
   nowInstant,
+  openMiniAppSchema,
   parseSlashCommand,
   parseTimelinePageQuery,
   semanticProposalSchema,
@@ -123,9 +124,10 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
-import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -748,7 +750,7 @@ export function interactionDepsFor(
  * answer's shape: an utterance has already been matched against the question's own options before it arrives here.
  */
 export async function answerQuestionForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>,
   input: {
     conversationId: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
@@ -767,6 +769,7 @@ export async function answerQuestionForNode(
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
+  if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
@@ -1150,6 +1153,7 @@ export function typedAppIntent(
   conversationId: string,
   text: string,
   at: () => string,
+  openMiniApp?: string,
 ): AppIntentResolution {
   const intentDeps: AppIntentDeps = {
     db: services.runtime.db,
@@ -1164,7 +1168,7 @@ export function typedAppIntent(
   const principalId = services.runtime.identity.ownerPrincipalId;
   return decideAppIntent(
     intentDeps,
-    { principalId, request: { text, source: "chat" }, conversationId: conversationId as never },
+    { principalId, request: { text, source: "chat", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId: conversationId as never },
     (intent: AppIntent) => mintConfirmation(intentDeps, { principalId, intent, source: "chat" }),
   );
 }
@@ -1227,7 +1231,7 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; origin: TurnOrigin; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; openMiniApp: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
@@ -1253,6 +1257,7 @@ async function readSentMessage(
   });
   if (!attachments.ok) return { kind: "refused", message: attachments.message };
   const attachedFiles = attachments.refs.length > 0;
+  const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
   const slash = parseSlashCommand(text);
@@ -1261,7 +1266,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -1286,11 +1291,13 @@ async function readSentMessage(
     return { kind: "intent", ...(meant.kind === "intent" && { asked: meant.decision }), said, messageId: appended.messageId, marks: meant.marks };
   }
   if (meant.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: meant };
-  const asked = typedAppIntent(services, conversationId, text, at);
+  const asked = typedAppIntent(services, conversationId, text, at, openMiniApp);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
-    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
-    return { kind: "intent", asked, said, messageId: appended.messageId };
+    // No reply was being written, but work may be: that could be what was meant.
+    const which = said === NOTHING_TO_STOP_SAY && input.origin === "person" ? bareStopQuestion(services, conversationId) : undefined;
+    const appended = appendHostReply(services, { conversationId, at: at() as never, ...(which ?? { text: said }) });
+    return { kind: "intent", asked, said: which?.say ?? said, messageId: appended.messageId };
   }
   // Capture the host reply before yielding to reference validation or a delayed stream.
   // A later attempt on the same question is still a different correction.
@@ -1443,6 +1450,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
       turnScene: parsed.value.turnScene,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1466,7 +1474,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
       ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
-        ? workCancellationTurn(services, text) : {}),
+        ? workCancellationTurn(services, conversationId, text) : {}),
     };
 
     /*
@@ -1653,6 +1661,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
       turnScene: parsed.value.turnScene,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1711,7 +1720,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
                 ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
                 ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
                 ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
-                  ? workCancellationTurn(services, text) : {}),
+                  ? workCancellationTurn(services, conversationId, text) : {}),
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),

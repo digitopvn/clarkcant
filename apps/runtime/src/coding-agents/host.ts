@@ -12,6 +12,7 @@ import { retainReviewedPatch } from "../reviewed-patches.ts";
 import { appendHostReply } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
 import { CODING_AGENTS, InstalledAgent } from "./discovery.ts";
+import { readInputs } from "./inputs.ts";
 import type { CodingAgentAdapter } from "./protocol.ts";
 import { REVIEW_PATCH_BYTES, type AgentReviews, type CodingAgentHost } from "./run.ts";
 import { agentTexts } from "./texts.ts";
@@ -45,6 +46,8 @@ export function createCodingAgentHost(
     reviews: agentReviews(services),
     reviewLanguage: () => agentTexts(ownerLocale(runtime)).reviewLanguage,
     source,
+    inputs: (wanted) => readInputs(runtime, runtime.identity.ownerPrincipalId, wanted, conductor.now()),
+    waiting: new Map(),
   };
 }
 

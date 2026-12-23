@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { type CompositionDocument, type CompositionEdit, type Instant, blueprintOf, checkCompositionRows, currentPart, deriveTables } from "@clarkcant/contracts";
-import { appendMessage, findBundleForMessage, findCompositionByMessage, insertLocalImage } from "@clarkcant/storage";
+import { appendMessage, findBundleForMessage, findCompositionByMessage, insertAttachment, insertLocalImage } from "@clarkcant/storage";
 
 import { invokeWidgetAction } from "../src/application/widget-actions.ts";
+import { writeBlob } from "../src/blobs.ts";
 import { composeLayout } from "../src/compose-layout.ts";
 import { createEditViewTool, EDIT_FORMS } from "../src/edit-view-tool.ts";
 import { handleRequest } from "../src/gateway.ts";
@@ -116,8 +117,27 @@ function tool() {
   return createEditViewTool({ services: () => services, conversationId: CONVERSATION });
 }
 
+/** What the person wrote in the conversation, or what somebody or something else did. */
+function said(content: string, about: Record<string, unknown> = {}, files: Record<string, unknown>[] = []): void {
+  const count = Number((services.runtime.db.prepare("SELECT COUNT(*) AS n FROM messages").get() as { n: number }).n);
+  appendMessage(services.runtime.db, {
+    messageId: `msg_said_${String(count + 1)}`, conversationId: CONVERSATION, role: "user", authorNodeId: services.runtime.identity.nodeId, delivery: "accepted", origin: "person", surface: "composer",
+    createdAt: AT, blocks: [{ type: "text", content }, ...files.map((attachment) => ({ type: "attachment", attachment }))], ...about,
+  } as never, count + 1);
+}
+
+/** A text file the person sent with a message. */
+function sent(filename: string, text: string): Record<string, unknown> {
+  const bytes = new TextEncoder().encode(text);
+  const { digest, blobPath, blobRef } = writeBlob({ dataDir: dir, bytes, extension: "csv" });
+  const file = { attachmentId: `att_${filename.replaceAll(/[^a-z]/gu, "")}`, filename, mime: "text/csv", kind: "text", sizeBytes: bytes.byteLength, sha256: digest };
+  insertAttachment(services.runtime.db, { ...file, principalId: owner(), conversationId: CONVERSATION, blobPath, createdAt: AT } as never);
+  return { ...file, blobRef };
+}
+
 describe("composing a surface over tables the person can change", () => {
   it("compiles the example the model is shown, with calculations, a relation and a saved transformation", async () => {
+    said("Shot plan: Opening is 8 s at 40 USD per second, Shop is 12 s at 55");
     const instanceId = place(TABLE_EXAMPLE);
     const shown = await live(instanceId);
     const document = shown.data?.document;
@@ -204,6 +224,16 @@ describe("refusing a surface that could not work or was not asked for", () => {
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", { op: "multiply", args: [{ field: "price" }, 2] }); }))).toMatch(/no field "price"; the fields are .*duration/u);
   });
 
+  it("refuses a formula that adds amounts in two units, naming both, and takes it with a rate", () => {
+    const paid = (rate: number | undefined) => changed((proposal) => {
+      proposal.data.scenes = { rows: [{ id: "s1", name: "Opening", start: 0, duration: 8, rate: 40, crew: 500000 }, { id: "s2", name: "Shop", start: 8, duration: 12, rate: 40, crew: 700000 }] };
+      (proposal.props.tables[0]?.columns as Record<string, unknown>[]).push({ key: "crew", label: "Crew", type: "number", unit: "VND" });
+      calculate(proposal, "paid", { op: "add", args: [rate === undefined ? { field: "cost" } : { op: "multiply", args: [{ field: "cost" }, rate] }, { field: "crew" }] });
+    });
+    expect(refusal(paid(undefined))).toMatch(/"cost" in USD and "crew" in VND; multiply one of them by a rate/u);
+    expect(compose(paid(26000))).toMatchObject({ ok: true });
+  });
+
   it("refuses code where a calculation belongs", () => {
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", "duration * 2"); }))).toContain("number column and its calculation gives text");
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", { op: "eval", args: ["process.exit()"] }); }))).toContain('"eval" is not an operation');
@@ -234,6 +264,62 @@ describe("refusing a surface that could not work or was not asked for", () => {
 
   it("refuses a row that follows one that is not there", () => {
     expect(refusal(changed((proposal) => { proposal.data.voice = { rows: [{ id: "v1", line: "Welcome", scene: "s9", start: 0, duration: 7 }] }; }))).toContain('follows "s9", which is no row of "scenes"');
+  });
+});
+
+describe("dates as people write them", () => {
+  const TRIPS = (dates: readonly (string | null)[], table: Record<string, unknown> = {}): Proposal => ({
+    data: { trips: { rows: dates.map((from, index) => ({ id: `t${String(index + 1)}`, from, nights: index + 1 })) } },
+    props: {
+      title: "Lịch đi",
+      layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "trips", props: { title: "Lịch đi" } }] },
+      tables: [{ key: "trips", label: "Chuyến đi", rank: { by: { field: "from" }, order: "asc", label: "Sớm nhất trước" }, ...table }],
+    },
+  });
+  const speak = (value: "en" | "vi") => handleRequest({ services, now: () => AT }, {
+    method: "PUT", path: "/preferences/experience.language", query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json" }, body: JSON.stringify({ value }),
+  });
+  const refused = (proposal: Proposal): string => {
+    const outcome = compose(proposal);
+    expect(outcome.ok).toBe(false);
+    return outcome.ok ? "" : outcome.problems?.join("; ") ?? "";
+  };
+
+  it("reads them once, keeps them year first, sorts by the day and says them in the person's language", async () => {
+    const instanceId = place(TRIPS(["3/4/2026", "28 tháng 2 năm 2026", null, "2026-03-15"]));
+    const { spec } = await live(instanceId);
+    expect(spec.data?.tables[0]?.columns.find((column) => column.key === "from")?.type).toBe("date");
+    const document = await documentOf(instanceId);
+    expect(document.tables.trips?.map((row) => row.cells.from)).toEqual(["2026-04-03", "2026-02-28", null, "2026-03-15"]);
+    if (spec.data === undefined) throw new Error("no tables");
+    expect(deriveTables(spec.data, document.tables)[0]?.ranked.map((row) => row.id)).toEqual(["t2", "t4", "t1", "t3"]);
+    expect((await tool().execute({ action: "read" })).text).toContain("2026-04-03");
+  });
+
+  it("asks which day is meant where a file or an English writer leaves two, unless the column settles it", async () => {
+    const either = /"3\/4\/2026" in "from" could be .*2026-04-03.*2026-03-04.*ask the person which they mean/u;
+    expect(refused(TRIPS(["3/4/2026"], { origin: "file" }))).toMatch(either);
+    expect((await speak("en")).status).toBe(200);
+    expect(refused(TRIPS(["3/4/2026"]))).toMatch(either);
+    const settled = place(TRIPS(["3/4/2026", "25/4/2026"], { origin: "file" }));
+    expect((await documentOf(settled)).tables.trips?.map((row) => row.cells.from)).toEqual(["2026-04-03", "2026-04-25"]);
+  });
+
+  it("does not let a choice go on comparing with the date as it was written", () => {
+    const proposal = TRIPS(["3/4/2026"]);
+    (proposal.props.layout as { children: unknown[] }).children.push({ kind: "widget", widget: "canvas.choice@1", props: { label: "Ngày", options: [{ value: "3/4/2026", label: "3/4" }, { value: "all", label: "Tất cả" }] } });
+    expect(refused(proposal)).toContain('give it "value":"2026-04-03"');
+  });
+
+  it("keeps a day said in a change as a day, and asks where it could be two", async () => {
+    const instanceId = place(TRIPS(["2026-04-10"]));
+    const change = { kind: "set", table: "trips", row: "t1", cells: { from: "3/4/2026" } };
+    expect((await tool().execute({ action: "edit", edit: change })).text).toContain("Done");
+    expect(cell(await documentOf(instanceId), "trips", "t1", "from")).toBe("2026-04-03");
+    await speak("en");
+    const asked = (await tool().execute({ action: "edit", edit: { ...change, cells: { from: "5/6/2026" } } })).text;
+    expect(asked).toMatch(/could be Jun 5, 2026 \(2026-06-05\) or May 6, 2026 \(2026-05-06\); ask the person/u);
+    expect(cell(await documentOf(instanceId), "trips", "t1", "from")).toBe("2026-04-03");
   });
 });
 
@@ -412,6 +498,80 @@ describe("changing a composed surface", () => {
       const kept = await documentOf(instanceId);
       expect([kept.past[0]?.by, kept.tables.scenes?.[0]?.origins?.rate]).toEqual(["agent", "assumed"]);
     }
+  });
+});
+
+describe("a value Clark says the person gave", () => {
+  const QUOTES = (rows: Record<string, unknown>[], about: Record<string, unknown> = {}): Proposal => ({
+    data: { quotes: { rows } },
+    props: {
+      title: "Báo giá", layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "quotes" }] },
+      tables: [{ key: "quotes", label: "Báo giá", origin: "user", rowId: "id", roles: { label: "name" }, columns: [
+        { key: "name", label: "Nơi ở", type: "text" }, { key: "price", label: "Giá một đêm", type: "number", unit: "VND" }, { key: "from", label: "Ngày đến", type: "date" },
+      ], ...about }],
+    },
+  });
+  const HOTELS = [
+    { id: "h1", name: "Khách sạn Sông Hương", price: 1_200_000, from: "2026-04-03" },
+    { id: "h2", name: "Khách sạn Bến Xuân", price: 950_000, from: "2026-04-03" },
+  ];
+  const originsOf = async (instanceId: string) => {
+    const { spec, data } = await live(instanceId);
+    if (spec.data === undefined || data?.document === undefined) throw new Error("no tables");
+    const [table] = deriveTables(spec.data, data.document.tables);
+    return { table: spec.data.tables[0]?.origin, rows: Object.fromEntries(table?.rows.map((row) => [row.id, { name: row.origins.name, price: row.origins.price, from: row.origins.from }]) ?? []) };
+  };
+
+  it("keeps the mark on what is in their words, however they wrote it, and calls the rest assumed", async () => {
+    said("So sánh khách sạn Sông Hương 1tr2 một đêm với khách sạn Bến Xuân, đến ngày 3/4");
+    expect(await originsOf(place(QUOTES(HOTELS)))).toEqual({
+      table: "user", rows: { h1: { name: "user", price: "user", from: "user" }, h2: { name: "user", price: "assumed", from: "user" } },
+    });
+    said("Bến Xuân là 950.000 nhé");
+    expect((await originsOf(place(QUOTES(HOTELS), "msg_after"))).rows.h2).toEqual({ name: "user", price: "user", from: "user" });
+  });
+
+  it("takes a file they sent as theirs, and nothing a reply, a program or the host wrote", async () => {
+    said("Khách sạn Sông Hương 1.200.000 và Bến Xuân 950.000, đến 3/4/2026", { role: "assistant" });
+    said("Khách sạn Sông Hương 1.200.000 và Bến Xuân 950.000, đến 3/4/2026", { origin: "mcp" });
+    said("Khách sạn Sông Hương 1.200.000 và Bến Xuân 950.000, đến 3/4/2026", { hostWritten: { kind: "host-continuation", version: 1 } });
+    // Clark cannot vouch for single values either.
+    expect(await originsOf(place(QUOTES(HOTELS, { assumed: { price: ["h2"] } })))).toEqual({
+      table: "assumed", rows: { h1: { name: "assumed", price: "assumed", from: "assumed" }, h2: { name: "assumed", price: "assumed", from: "assumed" } },
+    });
+    said("So sánh giúp tôi", {}, [sent("quotes.csv", `name,price,from\nKhách sạn Sông Hương,"1.200.000",2026-04-03\nKhách sạn Bến Xuân,950000,2026-04-03\n`)]);
+    expect(await originsOf(place(QUOTES(HOTELS), "msg_file"))).toEqual({
+      table: "user", rows: { h1: { name: "user", price: "user", from: "user" }, h2: { name: "user", price: "user", from: "user" } },
+    });
+  });
+
+  it("holds for a change too, value by value, and says which ones it marked", async () => {
+    said("So sánh khách sạn Sông Hương 1,2 triệu với khách sạn Bến Xuân");
+    const instanceId = place(QUOTES(HOTELS));
+    said("À Bến Xuân 980k");
+    const { text } = await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price: 980_000, from: "2026-05-01" }, origin: "user" } });
+    expect(text).toContain("Marked as assumed, because the person did not say it here or in a file they gave: Ngày đến.");
+    expect((await originsOf(instanceId)).rows.h2).toEqual({ name: "user", price: "user", from: "assumed" });
+    await tool().execute({ action: "propose", edit: { kind: "add", table: "quotes", cells: { name: "Khách sạn Vĩ Dạ", price: 980_000 }, origin: "user" } });
+    await tool().execute({ action: "apply" });
+    expect((await originsOf(instanceId)).rows.n1).toMatchObject({ name: "assumed", price: "user" });
+    // What the person typed into the table is theirs wherever Clark puts it next.
+    await edit(instanceId, { kind: "set", table: "quotes", row: "h1", cells: { price: 1_340_000 } });
+    expect((await originsOf(place(QUOTES([{ ...HOTELS[0], price: 1_340_000 }]), "msg_again"))).rows.h1?.price).toBe("user");
+  });
+
+  it("does not take a program's word for it either", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    const shown = await live(instanceId);
+    const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);
+    if (binding === undefined) throw new Error("no binding");
+    const response = await handleRequest({ services, now: () => AT }, {
+      method: "POST", path: `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json", "x-clarkcant-surface": "mcp" },
+      body: JSON.stringify({ actionBindingId: binding.actionBindingId, expectedRevision: shown.revision, expectedBindingDigest: binding.bindingDigest, invocationId: "inv_claimed", input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 41 }, origin: "user" } } }),
+    });
+    expect(response.status).toBe(200);
+    expect((await documentOf(instanceId)).tables.scenes?.[0]?.origins?.rate).toBe("assumed");
   });
 });
 

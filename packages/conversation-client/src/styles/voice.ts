@@ -383,6 +383,13 @@ export const VOICE_CSS = `
  */
 .cc-action[data-emphasis="primary"]:not(:disabled, [aria-disabled="true"]) { background: var(--cc-accent); border-color: var(--cc-accent); color: var(--cc-on-accent); font-weight: 600; }
 .cc-action[data-emphasis="primary"]:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklab, var(--cc-accent) 88%, var(--cc-text)); }
+/*
+ * An action that takes something away: a stored key, a kept copy, a project's memory. Said once, here, beside the rule
+ * it has to beat: a card's own colour for it lost to the plain one above, whose layer comes later, and removing a key
+ * looked like any other button. Disabled, it is as quiet as every disabled button.
+ */
+.cc-action[data-tone="danger"]:not(:disabled, [aria-disabled="true"]) { color: var(--cc-danger); border-color: color-mix(in oklab, var(--cc-danger) 55%, var(--cc-border)); }
+.cc-action[data-tone="danger"]:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--cc-danger); }
 
 /*
  * The choices a question offers.

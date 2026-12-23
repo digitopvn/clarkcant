@@ -872,6 +872,14 @@ operations, a `lookup` of one row in another table, or a `total` over rows. The 
 levels or larger than 64 nodes, that names an unknown field, that goes round in a circle, or that would need more work
 than a page can redo while a person drags.
 
+- **Units are not mixed.** Adding, subtracting, comparing or choosing between amounts in two different known units is
+  refused when the formula is written, in words that name both. Multiplying and dividing stay allowed, so a rate converts
+  one, and so does a unit beside a plain number. A surface or tool made before this check still opens.
+- **A `date` column holds a day.** A date written the way the person's language writes it ("3 tháng 4, 2026",
+  "April 3, 2026", "3/4/2026") is read once and kept as `YYYY-MM-DD`. It sorts by day and is shown in their language. A
+  date that could be two days is asked about, never guessed. `days-between` counts the days from one date to another, and
+  nothing else is worked out from dates.
+
 - **One kind of edit.** A drag, an arrow key, a typed value, a control and a sentence all become the same typed edit,
   sent through the surface's own view bindings (`data.edit`, `data.propose`, `data.apply`, `data.discard`, `data.undo`,
   `data.redo`). Clark changes a surface that is already shown with the `edit_view` tool, which presses the same
@@ -887,6 +895,10 @@ than a page can redo while a person drags.
 - **Where a value came from is said.** Each value is from the person, from a file, calculated, or assumed by Clark. A
   part drawn from assumed values says so in words, through its calculations too. A row without coordinates is listed as
   unmapped and gets no pin, and a missing `required` value is asked for on the surface.
+  "From the person" is checked on the node: Clark may say it only of a value that is in the person's own messages in the
+  conversation, in a text, CSV or PDF file they sent there, or that they typed into a surface. Numbers count in either
+  language's style ("1.200.000", "1,200,000", "1,2 triệu"). Any other value is kept and marked as assumed, value by value,
+  and `edit_view` says which. What a reply or a program wrote is no evidence, and a picture or recording cannot be read as one.
   The person can confirm an assumed value as it stands. A total added up while a value is empty names that value, and one
   labelled in another unit than what it adds up is refused.
 - **No part grants anything.** `canvas.action@1`, `canvas.form@1` and the host's own cards are refused inside the

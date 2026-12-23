@@ -32,7 +32,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactElement {
   const { target } = item;
   if (target.kind === "note") return <CanvasNote {...props} />;
 
-  const wrong = contents === undefined ? undefined : stateSentence(contents.state, t);
+  const wrong = contents === undefined ? undefined : stateSentence(contents, t);
   if (wrong !== undefined) {
     return (
       <Card summary={contents?.summary} said={wrong} tone="warning">

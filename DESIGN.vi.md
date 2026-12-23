@@ -224,6 +224,8 @@ canvas đều phải giữ các quy tắc sau:
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
   thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
 - Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Chuyển chỗ không được thì mọi thứ vẫn ở nguyên và có lời nói rõ điều gì hỏng. Việc chạy ở máy khác thì nêu tên máy đó. Lời
+  nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
 - Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
@@ -511,7 +513,9 @@ Khi turn đang chạy:
 - send button morph thành Stop; nút Stop, phím Escape trong composer, và câu "dừng lại"/"stop" gõ hoặc nói đều đi tới
   cùng một thao tác dừng theo cuộc trò chuyện (`POST /conversations/{id}/stop`). Nó chỉ dừng câu trả lời của cuộc trò
   chuyện này: phần đã viết được giữ lại, gắn nhãn "đã dừng theo yêu cầu" chứ không phải lỗi, không có gì đến thêm sau
-  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng;
+  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng. Khi không có câu trả lời
+  nào đang viết nhưng cuộc trò chuyện còn việc đang chạy, câu dừng gõ hoặc nói sẽ được hỏi lại là việc nào, kèm tên agent
+  của từng việc, và chỉ dừng việc được chọn;
 - user vẫn được phép gõ turn kế tiếp;
 - nếu gửi giữa task, Jev quyết định steer/interrupt/background theo instruction;
 - UI nói ngắn gọn kết quả quyết định khi nó có tác động lớn.
