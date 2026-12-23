@@ -24,7 +24,7 @@ import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
-import { newestComposed } from "./saved-tools/newest-composed.ts";
+import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
@@ -230,6 +230,12 @@ export function Conversation({
   const blocks = timeline?.messages ?? NO_MESSAGES;
   canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
+  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  // What is open on its own comes before what is only chosen on the canvas beside it.
+  const expandedMiniApp = canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
+  const miniAppNow = useRef<string | undefined>(undefined);
+  miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
+  const openMiniApp = useCallback(() => miniAppNow.current, []);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
@@ -356,6 +362,7 @@ export function Conversation({
     readChips: () => chipsNow.current,
     carryChips: carryOver,
     chosenReferences: references.chosen,
+    openMiniApp,
     onReferencesSent: references.clear,
     beginHeroExit,
     resetHero,
@@ -532,6 +539,7 @@ export function Conversation({
         t: localeState.t,
         applyColorScheme: applyThemeChoice,
       }),
+    openMiniApp,
     latestComposed: () => newestComposed(timeline),
   });
   const { clickIntent, setWidgetLibrary } = appIntents;
@@ -641,7 +649,6 @@ export function Conversation({
     [canvas.controller, renderSurface],
   );
 
-  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
   const shownInstanceId = canvas.presented ?? focusedInstanceId;
   const attachArtifact = useCallback(
     ({ attachmentId, filename, mime, sizeBytes }: AttachmentRef) => addStored({ attachmentId, filename, mime, sizeBytes }),
@@ -1075,6 +1082,7 @@ export function Conversation({
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           // What the person has in front of them is what a spoken action is about.
           {...(shownInstanceId === undefined ? {} : { focusedInstanceId: shownInstanceId })}
+          openMiniApp={miniAppNow.current}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);

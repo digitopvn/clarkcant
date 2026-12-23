@@ -224,6 +224,8 @@ canvas đều phải giữ các quy tắc sau:
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
   thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
 - Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Chuyển chỗ không được thì mọi thứ vẫn ở nguyên và có lời nói rõ điều gì hỏng. Việc chạy ở máy khác thì nêu tên máy đó. Lời
+  nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
 - Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.

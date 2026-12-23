@@ -28,6 +28,7 @@ export const MESSAGES_SAVED_TOOLS_VI = {
 
   "savedTools.intent.unavailable": "Bản dựng này không mở được công cụ đã lưu, nên tôi chưa làm gì cả.",
   "savedTools.intent.nothingToSave": "Cuộc trò chuyện này chưa có widget tổng hợp nào để lưu, nên tôi chưa mở gì cả.",
+  "savedTools.intent.savingOpen": "Tôi mở phần lưu widget bạn đang mở hoặc đang chọn thành công cụ. Chưa có gì được lưu cho đến khi bạn bấm Lưu.",
 
   // Saving
   "savedTools.save.title": "Lưu thành công cụ",
@@ -346,6 +347,7 @@ export const MESSAGES_SAVED_TOOLS_EN = {
 
   "savedTools.intent.unavailable": "This build cannot open saved tools, so I have not done anything.",
   "savedTools.intent.nothingToSave": "This conversation has no composed widget to save yet, so I have not opened anything.",
+  "savedTools.intent.savingOpen": "Opening the form that saves the widget you have open or selected as a tool. Nothing is saved until you press Save.",
 
   "savedTools.save.title": "Save as a tool",
   "savedTools.save.intro": "The tool keeps the layout and the columns it needs. Rows, state and permissions stay in this conversation.",

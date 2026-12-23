@@ -19,8 +19,9 @@ export function CanvasStatus({ state, controller }: { state: CanvasState; contro
   const { said, store } = state;
   const count = said?.count;
   const undoable = said?.undoable === true;
+  const failed = said?.failed === true;
   useEffect(() => {
-    if (count === undefined) return;
+    if (count === undefined || failed) return;
     const hide = (): void => {
       // Not from under a hand on its way to Undo.
       if (line.current?.matches(":hover, :focus-within") === true) timer = setTimeout(hide, 1_000);
@@ -28,7 +29,7 @@ export function CanvasStatus({ state, controller }: { state: CanvasState; contro
     };
     let timer = setTimeout(hide, undoable ? SHOWN_MS.undoable : SHOWN_MS.said);
     return () => clearTimeout(timer);
-  }, [controller, count, undoable]);
+  }, [controller, count, failed, undoable]);
 
   const review = (store?.scene?.conflicts.length ?? 0) + (store?.refused.length ?? 0);
   const waiting = store?.unsent ?? 0;
@@ -61,7 +62,7 @@ export function CanvasStatus({ state, controller }: { state: CanvasState; contro
       <div ref={line} role="status" aria-live="polite">
         {said !== undefined && (
           // Drawn again for every sentence: the same words twice are two things that happened.
-          <p key={said.count} className="cc-canvas-line" data-canvas-said="true">
+          <p key={said.count} className="cc-canvas-line" data-canvas-said="true" data-tone={said.failed ? "warning" : undefined}>
             <span>{said.text}</span>
             {said.undoable && state.undoable && (
               <button type="button" className="cc-action" data-canvas-undo="true" onClick={() => controller.undo()}>

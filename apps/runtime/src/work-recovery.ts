@@ -12,6 +12,7 @@ import {
 } from "@clarkcant/storage";
 
 import { type HostText, hostText } from "./host-text.ts";
+import { PEER_ANSWERS } from "./peer-answers.ts";
 import { isSameProcess, signalTree } from "./process-tree.ts";
 
 /**
@@ -200,7 +201,7 @@ function interruptTasks(deps: WorkRecoveryDeps, at: Instant): number {
     }
     moved += 1;
     try {
-      deps.onUncertain?.(row.task_id, "Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.");
+      deps.onUncertain?.(row.task_id, PEER_ANSWERS.restarted);
     } catch {
       // The task's state here says it; a peer that is not told still sees no answer rather than a wrong one.
     }

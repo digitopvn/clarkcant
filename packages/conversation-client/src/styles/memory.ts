@@ -48,7 +48,6 @@ export const MEMORY_CSS = `
 .cc-memory-more > summary:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; border-radius: var(--cc-radius-badge); }
 .cc-memory-project { margin-top: var(--cc-space-lg); }
 .cc-memory-project p { margin-top: 0; }
-.cc-memory-project .cc-action[data-tone="danger"]:not([aria-disabled="true"]) { border-color: var(--cc-danger); color: var(--cc-danger); }
 .cc-memory-project select { flex: 1 1 12rem; width: auto; }
 @media (pointer: coarse) { .cc-memory-more > summary { min-height: 44px; align-content: center; } }
 }

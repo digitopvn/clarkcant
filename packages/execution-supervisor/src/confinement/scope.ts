@@ -24,6 +24,11 @@ export interface ExecutionScope {
   /** A private folder on the host that the process sees as its temp directory. */
   tempDir: string;
   /**
+   * A folder for the package caches of this process alone. With one, it only reads the machine's. Absent, it shares them,
+   * as a person's own command does.
+   */
+  caches?: string;
+  /**
    * What the process may do to the Git data of its checkouts, wherever that is kept. Absent, it reads and writes it, as
    * a person's own command does. `read-only` is for a process that is not doing the person's bidding word by word: Git
    * runs what its hooks and settings name, so whoever can write them has something run later, outside.
@@ -83,6 +88,7 @@ export function createExecutionScope(input: {
   readable?: readonly string[];
   hidden?: readonly string[];
   tempDir: string;
+  caches?: string;
   git?: "read-only";
   /** May name something that is not there, which macOS then keeps from being made under that very spelling. */
   fixed?: readonly string[];
@@ -93,7 +99,8 @@ export function createExecutionScope(input: {
     if (dirname(real) === real) throw new Error("an execution scope cannot hold a whole file system");
     return real;
   };
-  const writable = distinct(input.writable.map(resolved));
+  const caches = input.caches === undefined ? undefined : resolved(input.caches);
+  const writable = distinct([...input.writable.map(resolved), ...(caches === undefined ? [] : [caches])]);
   // The name itself is kept and only its folder resolved: what stays is that name, even when it is a link.
   const fixed = distinct((input.fixed ?? []).map((path) => join(resolved(dirname(path)), basename(path))));
   // Any folder in between could be moved aside with everything in it, and another put in its place.
@@ -103,6 +110,7 @@ export function createExecutionScope(input: {
     readable: distinct((input.readable ?? []).map(resolved)),
     hidden: distinct((input.hidden ?? []).filter(isAbsolute).map(realPathOfIntended)),
     tempDir: resolved(input.tempDir),
+    ...(caches === undefined ? {} : { caches }),
     ...(input.git === undefined ? {} : { git: input.git }),
     ...(fixed.length === 0 ? {} : { fixed }),
   };

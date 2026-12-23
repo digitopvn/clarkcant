@@ -18,6 +18,7 @@ import { GeminiLiveAdapter, GeminiTranscribeLiveAdapter, type VoiceProviderAdapt
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
@@ -3106,6 +3107,45 @@ describe("opening a voice session", () => {
     await expect(client.closed).resolves.toMatchObject({ code: 1008 });
   });
 
+  it("holds a frame sent before signing in to the bound of a request body, and hears the next caller", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter);
+    for (const frame of [Buffer.alloc(UNKNOWN_CALLER_BODY_LIMIT + 1, 1), "x".repeat(UNKNOWN_CALLER_BODY_LIMIT + 1)]) {
+      const stranger = connect(context.url);
+      stranger.ws.on("error", () => undefined);
+      await stranger.opened;
+      stranger.ws.send(frame);
+      // Too big to be read at all: the node never answers it as a sign-in, wrong or right.
+      await expect(stranger.closed).resolves.toMatchObject({ code: 1009 });
+      expect(stranger.received).toEqual([]);
+    }
+    expect(adapter.connected).toBe(0);
+
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    client.ws.send(Buffer.alloc(4096, 1), { binary: true });
+    await vi.waitFor(() => expect(adapter.frames).toHaveLength(1));
+    client.send({ type: "end" });
+    await client.closed;
+  });
+
+  it("closes a socket that never signs in, and leaves one that did open", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter, { authTimeoutMs: 150 });
+    const silent = connect(context.url);
+    const client = connect(context.url);
+    await Promise.all([silent.opened, client.opened]);
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    await expect(silent.closed).resolves.toEqual({ code: 4401, reason: "unauthenticated" });
+    await new Promise<void>((resolve) => { setTimeout(resolve, 200); });
+    expect(client.ws.readyState).toBe(WebSocket.OPEN);
+    client.send({ type: "end" });
+    await client.closed;
+  });
+
   it("closes a signed-in browser's microphone when the owner revokes that browser", async () => {
     const adapter = new FakeAdapter();
     context = await startGateway(() => "credential", adapter);
@@ -4947,6 +4987,20 @@ describe("a spoken command to the application", () => {
         message.control["type"] === "app-intent" &&
         (message.control["decision"] as { kind?: string } | undefined)?.kind === "intent",
     );
+
+  it("hands a sentence the mini-app the page last said is open, and nothing once it says none is", async () => {
+    const adapter = new FakeAdapter();
+    const asked: unknown[] = [];
+    const client = await opened({ resolveAppIntent: ({ text, openMiniApp }) => { asked.push([text, openMiniApp]); return OPEN_SETTINGS; } }, adapter);
+    for (const [index, frame] of [{ instanceId: "inst_open" }, {}, { instanceId: 7 }, { instanceId: "x".repeat(200) }].entries()) {
+      client.send({ type: "mini-app", ...frame });
+      client.send({ type: "focus" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      say(adapter, `save this ${String(index)}`);
+      await expect.poll(() => asked.length).toBe(index + 1);
+    }
+    expect(asked).toEqual([["save this 0", "inst_open"], ["save this 1", undefined], ["save this 2", undefined], ["save this 3", undefined]]);
+  });
 
   for (const stop of ["close", "stop"] as const) it("keeps a queued Pi edit out of app actions and cancels it on " + stop, async () => {
     const adapter = new FakeAdapter();

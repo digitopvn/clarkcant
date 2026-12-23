@@ -32,6 +32,7 @@ import {
   commandEnvelopeSchema,
   graphSemanticState,
   nowInstant,
+  openMiniAppSchema,
   parseSlashCommand,
   parseTimelinePageQuery,
   semanticProposalSchema,
@@ -1150,6 +1151,7 @@ export function typedAppIntent(
   conversationId: string,
   text: string,
   at: () => string,
+  openMiniApp?: string,
 ): AppIntentResolution {
   const intentDeps: AppIntentDeps = {
     db: services.runtime.db,
@@ -1164,7 +1166,7 @@ export function typedAppIntent(
   const principalId = services.runtime.identity.ownerPrincipalId;
   return decideAppIntent(
     intentDeps,
-    { principalId, request: { text, source: "chat" }, conversationId: conversationId as never },
+    { principalId, request: { text, source: "chat", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId: conversationId as never },
     (intent: AppIntent) => mintConfirmation(intentDeps, { principalId, intent, source: "chat" }),
   );
 }
@@ -1227,7 +1229,7 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; openMiniApp: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
@@ -1250,6 +1252,7 @@ async function readSentMessage(
   });
   if (!attachments.ok) return { kind: "refused", message: attachments.message };
   const attachedFiles = attachments.refs.length > 0;
+  const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
   const slash = parseSlashCommand(text);
@@ -1258,7 +1261,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -1272,7 +1275,7 @@ async function readSentMessage(
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
-  const asked = typedAppIntent(services, conversationId, text, at);
+  const asked = typedAppIntent(services, conversationId, text, at, openMiniApp);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
     // No reply was being written, but work may be: that could be what was meant.
@@ -1430,6 +1433,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1638,6 +1642,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });

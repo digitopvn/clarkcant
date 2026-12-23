@@ -28,6 +28,8 @@ export interface PeerRecord {
   features?: PeerFeature[];
   /** What the peer last called itself, already cleaned and bounded; absent when it never said. */
   label?: string;
+  /** What the person compares with the other screen before trusting it; absent when that build does not take part. */
+  comparison?: string;
 }
 
 interface PeerRow {
@@ -41,6 +43,7 @@ interface PeerRow {
   revoked_at: string | null;
   features: string | null;
   label: string | null;
+  comparison: string | null;
 }
 
 /** Stored features, read back through the same closed list they were written through; anything else is none. */
@@ -67,6 +70,7 @@ function toPeerRecord(row: PeerRow): PeerRecord {
     revokedAt: row.revoked_at === null ? null : (row.revoked_at as Instant),
     ...(features === undefined ? {} : { features }),
     ...(label === undefined ? {} : { label }),
+    ...(row.comparison === null ? {} : { comparison: row.comparison }),
   };
 }
 
@@ -120,15 +124,16 @@ export function claimPairInvite(db: Database, inviteId: string, claimedBy: strin
 
 export function upsertPeer(db: Database, peer: PeerRecord): void {
   db.prepare(
-    `INSERT INTO peers (peer_node_id, endpoint, public_key, fingerprint, token_hash, paired_at, trusted_at, revoked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO peers (peer_node_id, endpoint, public_key, fingerprint, token_hash, paired_at, trusted_at, revoked_at, comparison)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(peer_node_id) DO UPDATE SET
        endpoint = excluded.endpoint,
        public_key = excluded.public_key,
        fingerprint = excluded.fingerprint,
        token_hash = excluded.token_hash,
        trusted_at = excluded.trusted_at,
-       revoked_at = excluded.revoked_at`,
+       revoked_at = excluded.revoked_at,
+       comparison = excluded.comparison`,
   ).run(
     peer.peerNodeId,
     peer.endpoint,
@@ -138,6 +143,7 @@ export function upsertPeer(db: Database, peer: PeerRecord): void {
     peer.pairedAt,
     peer.trustedAt,
     peer.revokedAt,
+    peer.comparison ?? null,
   );
 }
 

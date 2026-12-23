@@ -60,6 +60,11 @@ export const pairedMachineSchema = z.object({
   label: z.string().min(1).nullable(),
   endpoint: z.string(),
   fingerprint: z.string().min(1),
+  /**
+   * What the person compares with the other screen: made from everything the two machines sent each other, so it differs
+   * when anything was changed on the way. Null when the other one runs a version that does not take part in it.
+   */
+  comparison: z.string().regex(/^\d{4}(?: \d{4}){4}$/u).nullable(),
   pairedAt: z.string(),
   trustedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),

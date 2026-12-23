@@ -1,8 +1,11 @@
 import type { Timeline } from "../api.ts";
 
-/** The composed widget nearest the end of the conversation: the one a person means by "this" in "save this as a tool". */
+/** The definition every mini-app is an instance of. */
+export const COMPOSED = "canvas.overview@1";
+
+/** The composed widget nearest the end of the conversation: what "this" means in "save this as a tool" with none open. */
 export function newestComposed(timeline: Pick<Timeline, "messages" | "instances"> | undefined): string | undefined {
-  const composed = new Set(timeline?.instances.filter((instance) => instance.definitionId === "canvas.overview@1").map((instance) => instance.instanceId));
+  const composed = new Set(timeline?.instances.filter((instance) => instance.definitionId === COMPOSED).map((instance) => instance.instanceId));
   for (const message of [...(timeline?.messages ?? [])].reverse()) {
     for (const block of [...message.blocks].reverse()) {
       const instanceId = instanceOf(block);

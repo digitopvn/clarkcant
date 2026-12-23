@@ -10,6 +10,7 @@ import {
   formatAmount,
   formatCell,
   rowLabel,
+  writeDay,
 } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
@@ -38,7 +39,7 @@ export function PreviewTable({ preview, spec, locale }: { preview: EditPreview; 
     };
     return (
       <li key={`${row.table}.${row.row}`} data-preview-row={row.row} data-preview-change={row.change}>
-        <strong>{row.name}</strong> <small>{table?.label}</small>
+        <strong>{writeDay(row.name, locale)}</strong> <small>{table?.label}</small>
         {row.change !== "changed" && <span className="cc-badge">{t(row.change === "added" ? "composition.preview.added" : "composition.preview.removed")}</span>}
         <ul>
           {row.cells.map((cell) => (
@@ -126,7 +127,7 @@ function Unkept({ handle, locale }: { handle: CompositionHandle; locale: PartLoc
       <ul>
         {unkept.map((entry) => (
           <li key={entry.gesture} data-unkept-edit={entry.edit.kind}>
-            <strong>{entry.summary === undefined ? t("composition.unkept.change") : describeSummary(t, entry.summary, spec)}</strong>
+            <strong>{entry.summary === undefined ? t("composition.unkept.change") : describeSummary(t, entry.summary, spec, locale)}</strong>
             {unkeptValues(entry.edit, spec, derived, locale, words).map((value) => (
               <span key={value.label} data-unkept-value={value.label}>{fillMessage(t(value.now === undefined ? "composition.unkept.mine" : "composition.unkept.both"), { field: value.label, now: value.now ?? "", mine: value.mine })}</span>
             ))}
@@ -151,7 +152,7 @@ export function CompositionBar({ handle, host, history }: { handle: CompositionH
   const locale = host.locale;
   const undo = kept.past[kept.past.length - 1];
   const redo = kept.future[0];
-  const name = (summary: Parameters<typeof describeSummary>[1]) => describeSummary(t, summary, spec);
+  const name = (summary: Parameters<typeof describeSummary>[1]) => describeSummary(t, summary, spec, locale);
   const missing = handle.derived.flatMap((table) => table.rows.filter((row) => row.missing.length > 0).map((row) => ({ table, row })));
   const stale = handle.derived.flatMap((table) => table.rows.filter((row) => row.stale.length > 0).map((row) => ({ table, row })));
   const last = handle.last;
@@ -206,7 +207,7 @@ export function CompositionBar({ handle, host, history }: { handle: CompositionH
           <h4>{t("composition.missing.title")}</h4>
           {missing.slice(0, SHOWN_NEEDS).map(({ table, row }) => (
             <div key={`${table.key}.${row.id}`} className="cc-need">
-              <strong>{rowLabel(table.spec, row)}</strong>
+              <strong>{rowLabel(table.spec, row, undefined, host.locale)}</strong>
               {editable ? <RowFields host={host} table={table} row={row} only={row.missing} /> : <span>{row.missing.map((field) => table.spec.columns.find((column) => column.key === field)?.label ?? field).join(", ")}</span>}
             </div>
           ))}
@@ -217,7 +218,7 @@ export function CompositionBar({ handle, host, history }: { handle: CompositionH
         <details className="cc-needs" data-composition-stale={stale.length}>
           <summary>{fillMessage(t("composition.stale.title"), { count: stale.length })}</summary>
           {stale.slice(0, 20).map(({ table, row }) => (
-            <div key={`${table.key}.${row.id}`} className="cc-need"><strong>{rowLabel(table.spec, row)}</strong><StaleNotes host={host} table={table} row={row} /></div>
+            <div key={`${table.key}.${row.id}`} className="cc-need"><strong>{rowLabel(table.spec, row, undefined, host.locale)}</strong><StaleNotes host={host} table={table} row={row} /></div>
           ))}
           {stale.length > 20 && <p className="cc-field-help">{fillMessage(t("composition.more"), { count: stale.length - 20 })}</p>}
         </details>

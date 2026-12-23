@@ -1,7 +1,7 @@
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
-import { libraryEntries } from "@clarkcant/widget-catalog";
+import { catalogName, libraryEntries } from "@clarkcant/widget-catalog";
 import {
   applyPreviewAction,
   initialPreviewState,
@@ -11,7 +11,7 @@ import {
 } from "@clarkcant/widget-catalog";
 
 import type { GatewayClient } from "../api.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { builtInLabel } from "../package-provenance.ts";
 import { familyLabel } from "./family-labels.ts";
 import { resolveRenderer } from "../renderers.tsx";
@@ -81,6 +81,7 @@ export function WidgetLibrarySurface({
   onAction,
 }: WidgetLibrarySurfaceProps): ReactElement | null {
   const t = useT();
+  const locale = useLocale();
   const dialog = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   const open = state.open;
@@ -239,7 +240,7 @@ export function WidgetLibrarySurface({
               >
                 ←
               </button>
-              <h2 id="cc-widget-library-title">{selected.displayName}</h2>
+              <h2 id="cc-widget-library-title">{catalogName(selected, locale)}</h2>
             </div>
           )}
 

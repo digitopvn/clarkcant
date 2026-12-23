@@ -79,7 +79,7 @@ import { noticeActionsFor } from "./notice-actions.ts";
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
-import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
+import { checkedMiniApp, checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -358,12 +358,16 @@ export function decideAppIntent(
   if (themed.kind === "refused") return themed;
   if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {
     const found = resolveCanvasFocus(canvas, themed.intent, locale);
-    if (!found.ok) return { kind: "refused", say: found.say };
+    // Words that do not say which thing they mean are a sentence for Clark, who can see what is there and ask. A command
+    // or a press is answered where it stands: neither is a sentence.
+    if (!found.ok) return text !== undefined && found.unsettled === true ? { kind: "none" } : { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
   const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);
   if (tooled.kind === "refused") return tooled;
-  const effectAnswer = answerAboutEffect(deps, input, tooled, locale);
+  const sourced = checkedMiniApp(deps.db, input.principalId, tooled, input.request.openMiniApp, locale);
+  if (sourced.kind === "refused") return sourced;
+  const effectAnswer = answerAboutEffect(deps, input, sourced, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);
   if (answered.kind === "refused") return answered;

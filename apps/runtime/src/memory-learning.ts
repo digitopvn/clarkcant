@@ -6,7 +6,7 @@ import { readRegisteredPreference } from "@clarkcant/core";
 import {
   type Database, type MemoryRecordInput,
   closeInterruptedMemoryPasses, deleteMemoryRecord, endMemoryPass, forgottenAt, forgottenCount, getProject, insertMemoryRecord, latestMemoryPass, listLearnedNames,
-  listMemoryRecords, listMemoryVersions, memorySpentSince, memoryState, memoryVersionNotes, recentMemoryPassStates, recordMemoryPassCost, replaceMemoryRecords,
+  listMemoryRecords, listMemoryVersions, memorySpentSince, memoryState, memoryVersionNotes, outdateMemoryGiven, recentMemoryPassStates, recordMemoryPassCost, replaceMemoryRecords,
   saveMemoryVersion, setMemoryReadPosition, startMemoryPass, sweepExpiredNames, transaction,
 } from "@clarkcant/storage";
 
@@ -342,6 +342,9 @@ export function restoreMemoryVersion(db: Database, principalId: string, version:
     if (sameNotes(notes, current)) return { ok: false, reason: "current" };
     keepCurrentVersion(db, principalId, current, at);
     replaceMemoryRecords(db, principalId, notes, at);
+    // What it took away is as gone for the model as a note the owner removed.
+    const words = new Map(notes.map((note) => [note.memoryId, note.text]));
+    outdateMemoryGiven(db, current.filter((note) => words.get(note.memoryId) !== note.text).map((note) => note.memoryId));
     return { ok: true, version: saveMemoryVersion(db, principalId, { cause: "restored", at, keep: VERSIONS_KEPT }) };
   });
 }

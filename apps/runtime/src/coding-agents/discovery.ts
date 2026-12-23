@@ -114,7 +114,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   }
 
   /** Prepare to run it held to one folder. `strict` is for a run in which nobody is asked about its commands. */
-  hold(input: { folder: string; mode: "write" | "review"; tempDir: string; strict: boolean }): HoldAnswer {
+  hold(input: { folder: string; mode: "write" | "review"; tempDir: string; caches: string; strict: boolean }): HoldAnswer {
     if (this.#executable === undefined) return { ok: false, why: "not-held" };
     return holdAgent({ ...input, adapter: this.adapter, executable: this.#executable, source: this.#source(), hidden: this.#hidden(input.folder) });
   }
@@ -187,7 +187,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   async #checkHolds(source: NodeJS.ProcessEnv): Promise<AgentHolds> {
     const scratch = await mkdtemp(join(tmpdir(), "clarkcant-agent-check-"));
     try {
-      const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), mode: "write" } as const;
+      const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), caches: join(scratch, "caches"), mode: "write" } as const;
       for (const folder of [at.folder, at.tempDir]) mkdirSync(folder);
       const answer = this.hold({ ...at, strict: false });
       if (!answer.ok || this.#executable === undefined) return NO_HOLD;

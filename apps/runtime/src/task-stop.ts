@@ -10,7 +10,8 @@ import { stopTask } from "./task-dispatch.ts";
  *
  * One running here is stopped by the dispatcher that holds it; one on another machine by a message to it, sent now. What
  * the task was allowed there ends with it, so no more of its files are fetched from here. `confirmed` is not to be
- * rounded up: while a worker anywhere may still hold the task, it is asked to stop and has not said that it did.
+ * rounded up: while a worker anywhere may still hold the task, it is asked to stop and has not said that it did. A task
+ * whose hand-over is known never to have reached the other machine is taken back instead, and stops at once.
  */
 export function stopTaskForPerson(
   services: Pick<NodeServices, "runtime" | "conductor" | "taskDispatch" | "peerDelivery">,

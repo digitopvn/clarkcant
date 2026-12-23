@@ -65,7 +65,7 @@ export function handleVoiceRoutes(deps: VoiceRouteDeps): GatewayResponse | undef
     if (typeof words !== "string" || words.trim() === "") {
       return fail(400, "INVALID_SCHEMA", "words must be a non-empty string");
     }
-    fixture.setWords(words.trim());
+    fixture.setWords(words.trim(), parsed.value.once === true);
     return json(200, { ok: true, words: words.trim() });
   }
 

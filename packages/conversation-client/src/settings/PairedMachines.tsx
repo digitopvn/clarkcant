@@ -13,8 +13,9 @@ import { SettingsRow } from "./controls/primitives.tsx";
 /**
  * The person's other computers, and introducing one to this one.
  *
- * A code carried from one screen to the other only makes the introduction. Both screens then show a fingerprint, and
- * nothing passes between the two until a person has compared them and said so on each. A computer is always called by
+ * A code carried from one screen to the other only makes the introduction. Both screens then show one number, made from all
+ * that the two sent each other, and nothing passes between them until a person has seen the same one on both and said so on
+ * each. A computer running a version without the number is told apart, and trusted only by a choice of its own. A computer is always called by
  * its name or the address it answers at; the software's own id for it is never a thing to read or type.
  */
 
@@ -50,6 +51,16 @@ export function machineName(machine: Pick<PairedMachine, "label" | "endpoint">):
     return new URL(machine.endpoint).host;
   } catch {
     return machine.endpoint;
+  }
+}
+
+/** Whether others on the network can read what goes to an address: plain `http://`, and not this computer itself. */
+export function isPlainAddress(endpoint: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(endpoint);
+    return protocol === "http:" && !/^(?:localhost|127\.[\d.]+|\[::1\])$/u.test(hostname);
+  } catch {
+    return false;
   }
 }
 
@@ -168,14 +179,22 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
   }
   const { self } = reading.list;
   const machines = reading.list.peers.filter((machine) => machine.revokedAt === null);
+  const plain = (endpoint: string | undefined): ReactElement | null => endpoint === undefined || !isPlainAddress(endpoint) ? null : (
+    <p className="cc-panel-note" data-machine-plain="true">{fillMessage(t("machines.plain"), { address: endpoint })}</p>
+  );
+  // With an older version on the other side, fingerprints are all there is to look at.
+  const byFingerprint = machines.some((machine) => machine.trustedAt === null && machine.comparison === null);
   return (
     <>
       <p className="cc-panel-note">{t("machines.description")}</p>
       <SettingsRow label={t("machines.this")}><span className="cc-badge">{self.label}</span></SettingsRow>
-      <div className="cc-machine-print">
-        <span className="cc-panel-note">{t("machines.fingerprint")}</span>
-        <code data-machine-print="self">{self.fingerprint}</code>
-      </div>
+      {plain(self.endpoint)}
+      {byFingerprint && (
+        <div className="cc-machine-print">
+          <span className="cc-panel-note">{t("machines.fingerprint")}</span>
+          <code data-machine-print="self">{self.fingerprint}</code>
+        </div>
+      )}
 
       {machines.length === 0 ? (
         <p className="cc-panel-note" data-machines-none="true">{t("machines.none")}</p>
@@ -184,26 +203,38 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
           {machines.map((machine) => {
             const name = machineName(machine);
             const waiting = machine.trustedAt === null;
+            const uncompared = waiting && machine.comparison === null;
+            const words = {
+              state: uncompared ? "machines.uncompared" : "machines.waiting",
+              trust: uncompared ? "machines.trustUncompared" : "machines.confirm", trustNamed: uncompared ? "machines.trustUncomparedNamed" : "machines.confirmNamed",
+              end: uncompared ? "machines.remove" : waiting ? "machines.reject" : "machines.end",
+              endNamed: uncompared ? "machines.removeNamed" : waiting ? "machines.rejectNamed" : "machines.endNamed",
+            } as const;
             return (
-              <li key={machine.nodeId} data-machine={name} data-machine-state={waiting ? "waiting" : "trusted"}>
+              <li key={machine.nodeId} data-machine={name} data-machine-state={uncompared ? "uncompared" : waiting ? "waiting" : "trusted"}>
                 <SettingsRow
                   label={name}
                   description={
-                    waiting ? fillMessage(t("machines.waiting"), { name }) : fillMessage(t("machines.trusted"), { when: readableInstant(machine.trustedAt ?? machine.pairedAt, locale) })
+                    waiting ? fillMessage(t(words.state), { name }) : fillMessage(t("machines.trusted"), { when: readableInstant(machine.trustedAt ?? machine.pairedAt, locale) })
                   }
                 >
                   {waiting && (
                     <button type="button" className="cc-action" data-machine-confirm="true" aria-disabled={busy}
-                      aria-label={fillMessage(t("machines.confirmNamed"), { name })} onClick={() => onConfirm(machine)}>
-                      {t("machines.confirm")}
+                      aria-label={fillMessage(t(words.trustNamed), { name })} onClick={() => onConfirm(machine)}>
+                      {t(words.trust)}
                     </button>
                   )}
                   <button type="button" className="cc-action" data-machine-end="true" aria-disabled={busy}
-                    aria-label={fillMessage(t(waiting ? "machines.rejectNamed" : "machines.endNamed"), { name })} onClick={() => onEnd(machine)}>
-                    {t(waiting ? "machines.reject" : "machines.end")}
+                    aria-label={fillMessage(t(words.endNamed), { name })} onClick={() => onEnd(machine)}>
+                    {t(words.end)}
                   </button>
                 </SettingsRow>
-                {waiting && <div className="cc-machine-print"><code data-machine-print="other">{machine.fingerprint}</code></div>}
+                {waiting && (
+                  <div className="cc-machine-print">
+                    <code data-machine-print={uncompared ? "fingerprint" : "number"}>{machine.comparison ?? machine.fingerprint}</code>
+                  </div>
+                )}
+                {plain(machine.endpoint)}
               </li>
             );
           })}
@@ -218,6 +249,7 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
             placeholder="http://" aria-describedby={`${field}-hint`} data-machine-address="true" onChange={(event) => setAddress(event.target.value)}
           />
           <p id={`${field}-hint`} className="cc-panel-note">{t("machines.addressHint")}</p>
+          {plain(address.trim())}
         </div>
       )}
       <div className="cc-panel-row">
