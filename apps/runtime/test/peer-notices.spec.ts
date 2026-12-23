@@ -20,6 +20,7 @@ import {
   upsertTask,
 } from "@clarkcant/storage";
 
+import { endPairing } from "../src/pairing-end.ts";
 import { PEER_NOTICES_PER_MINUTE, tellNoticeTurnedDown } from "../src/peer-notices.ts";
 import { PEER_OFFLINE_NOTICE_AFTER_MS, type PeerOutageWatch, watchPeerOutages } from "../src/peer-outage.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
@@ -598,8 +599,9 @@ describe("a paired node that cannot be reached", () => {
     const b = await startClark("laptop");
     await pair(a, b);
     const peerB = identityOf(b).nodeId;
-    // B's owner revoked the pairing on B: B still answers A, with a refusal.
-    expect((await call(b, `/peers/${identityOf(a).nodeId}/revoke`, { token: b.token })).status).toBe(200);
+    // B's owner ended the pairing on B, and A never heard: B's version does not say so, or A was off. B still answers A,
+    // with a refusal.
+    expect(endPairing(b.services, () => new Date().toISOString() as Instant, identityOf(a).nodeId)).toBe(true);
     expect((await call(a, `/peers/${peerB}/signals`, { body: { id: "1", topic: "build.failed" }, token: a.token })).status).toBe(202);
     await waitUntil(() => failedAttempts(a)[0] === 1, "the refused attempt", () => outboxOf(a));
     expect(outboxOf(a)[0]?.last_error).toBe("the peer answered 401");
