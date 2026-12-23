@@ -14,9 +14,19 @@ const LEAD = /^(?:(?:ừ|ờ|à|vâng|dạ|ý tôi là|ý mình là|là|yes|yeah
 /** Words around a name that add nothing to it. */
 const AROUND = new Set("cai chiec tam buc muc mon the o nay do kia ay no day ne chu la a an one ones thing item card this that it".split(" "));
 
+/** "Ảnh số 2", "tấm ảnh thứ hai", "photo number 2", and "the second photo": what kind of thing it is, beside which one. */
+const KIND_FIRST = /^(.+?) ((?:so|number|thu) .+|dau tien|cuoi cung)$/;
+const KIND_LAST = /^((?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|last)) (.+)$/;
+const isKind = (words: string): boolean => {
+  const { terms } = readRecallQuery(words);
+  return terms.length > 0 && terms.every((term) => term.looks.length > 0);
+};
+
 export interface Answer {
   /** The words that say which, folded for reading numbers in. */
   which: string;
+  /** The kind of thing it was said to be, when that stood beside a number, or "". */
+  kind: string;
   /** Whether they are only a name of these, a place or a pointing word. */
   names: (said: readonly (string | null)[]) => boolean;
 }
@@ -26,8 +36,12 @@ export function readAnswer(text: string, verb: TurnVerb | null): Answer | undefi
   const bare = text.normalize("NFC").trim().replace(LEAD, "");
   const { verb: said, rest } = splitTurnVerb(bare);
   if (said !== null && said !== "select" && said !== verb) return undefined;
+  const [, before = "", numbered = ""] = KIND_FIRST.exec(rest) ?? [];
+  const [, ordinal = "", after = ""] = KIND_LAST.exec(rest) ?? [];
+  const [which, kind] = ([[numbered, before], [ordinal, after]] as const).map(([number, words]) => [number, withoutNumberMarks(words)] as const).find(([, words]) => isKind(words)) ?? [rest, ""];
   return {
-    which: rest,
+    which,
+    kind,
     names(known) {
       if (readTurnWords(said === null ? `chọn ${bare}` : bare)?.verb != null) return true;
       const words = new Set(known.flatMap((name) => foldRecallText(name ?? "").split(" ")));

@@ -1,6 +1,6 @@
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
-import { foldForNumbers, onlyNaming, readPlaces } from "./spoken-places.ts";
+import { foldForNumbers, onlyNaming, readPlaces, separateFives } from "./spoken-places.ts";
 
 /**
  * What a sentence points at: "xóa cái bên trái", "so sánh cái này với cái kia", "open the one before", "mấy ảnh vừa chụp".
@@ -262,7 +262,9 @@ export function readTurnWords(text: string): TurnWords | undefined {
  * A sentence as what to do and what to do it to, without the courtesies around it. `said` is the verb as it was heard,
  * because "bỏ" and "xóa" are one verb of the canvas and not always one meaning. `rest` is folded for reading numbers in.
  */
-export function splitTurnVerb(text: string): { verb: TurnVerb | null; said: string; rest: string } {
+export function splitTurnVerb(sentence: string): { verb: TurnVerb | null; said: string; rest: string } {
+  // First, so that the words read below and the numbers read in them stay one for one.
+  const text = separateFives(sentence);
   const tokens = tokensOf(text);
   let start = 0;
   for (let length = taken(tokens, start, POLITE_BEFORE); length > 0; length = taken(tokens, start, POLITE_BEFORE)) start += length;

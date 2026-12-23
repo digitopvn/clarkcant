@@ -123,6 +123,27 @@ describe("choosing by number", () => {
     expect(readLensTurn(text, lens(10), "vi")).toBeUndefined();
   });
 
+  it.each([
+    "Mục 3 của hợp đồng nói gì?", "mục 3 của hợp đồng", "xóa mục 3 của hợp đồng", "tóm tắt mục 3 trong hợp đồng này", "Trong hợp đồng, mục 3 ghi gì?", "mục 3 ở trong tài liệu này là gì", "theo hợp đồng thì mục 3 thế nào", "mục số 3 của nghị định 100",
+    "what does item 3 of the contract say", "explain item 3 in the contract", "in the contract, what does item 3 say", "delete item 3 of the contract",
+  ])("leaves a number inside a document to the document in “%s”", (text) => {
+    expect(readLensTurn(text, lens(10, { chosen: [1] }), "vi")).toBeUndefined();
+  });
+
+  it.each([["số 2 có trong hợp đồng không?", [2]], ["đưa số 2 vào hợp đồng", [2]], ["số 3 của màn hình là gì", [3]], ["so sánh số 2 với hợp đồng", [2]], ["giải thích số 3 trong danh sách này", [3]]])("still means the thing on the screen by “%s”", (text, numbers) => {
+    expect(readLensTurn(text, lens(10), "vi")).toEqual({ kind: "things", verb: null, numbers });
+  });
+
+  it.each(["hai năm", "2 năm", "mười năm", "hai mươi năm", "năm năm", "two years", "lấy hai năm", "xóa hai năm", "thêm hai năm nữa", "so sánh hai năm gần đây", "tóm tắt 2 năm qua", "compare two years"])("chooses nothing by a length of time: “%s”", (text) => {
+    expect(readLensTurn(text, lens(30, { chosen: [1] }), "vi")).toBeUndefined();
+  });
+
+  it("still hears a five after another number", () => {
+    for (const text of ["hai, năm", "hai và năm", "số hai, năm", "2, 5", "số 2 với số năm"]) expect(chosen(text), text).toEqual([2, 5]);
+    expect(chosen("ba bốn năm")).toEqual([3, 4, 5]);
+    expect(readLensTurn("so sánh hai với năm", lens(), "vi")).toEqual({ kind: "things", verb: null, numbers: [2, 5] });
+  });
+
   it("puts numbers up and away with whole sentences in both languages", () => {
     for (const text of ["Đánh số lên", "đánh số lại giúp tôi", "number everything please", "show số lên", "Clark ơi, đánh số lên nhé"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.open" } });
     for (const text of ["tắt số đi", "hide the numbers"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.close" } });

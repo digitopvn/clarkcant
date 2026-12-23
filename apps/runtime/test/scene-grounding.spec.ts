@@ -247,6 +247,24 @@ describe("asking which", () => {
     expect(say("cái phía dưới là ảnh chụp ở đâu?", seen(STACKED))).toMatchObject({ kind: "data", request: null });
   });
 
+  it.each([["ảnh số 2", "lake"], ["xóa ảnh số 2 nhé", "lake"], ["tấm ảnh thứ hai", "lake"], ["photo number 2", "lake"], ["the second photo please", "lake"], ["ảnh số 1", "sea"]])("takes “%s”, a kind of thing with its number, for that one", (answer, id) => {
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say(answer, seen(STACKED)))).toEqual(["canvas.remove", [`sitem_${id}`]]);
+  });
+
+  it("does not take a kind and a number that do not go together, or that name another one, for an answer", () => {
+    now = [STACKED[0]!, { id: "lake", title: "Kế hoạch", x: 10, y: 300, look: "document" }];
+    say("xóa cái bên trái", seen(now));
+    expect(say("ảnh số 2", seen(now)), "number two is no picture").toEqual({ kind: "none" });
+    now = [{ ...STACKED[0]!, title: "Ảnh số 2" }, { ...STACKED[1]!, title: "Ảnh số 1" }];
+    say("xóa cái bên trái", seen(now));
+    expect(did(say("ảnh số 2", seen(now))), "that is what it is called").toEqual(["canvas.remove", ["sitem_sea"]]);
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say("ảnh số 2 chụp ở đâu", seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say("hai năm", seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
+  });
+
   it("keeps a question for two minutes", () => {
     say("xóa cái bên trái", seen(STACKED));
     clock += 121_000;

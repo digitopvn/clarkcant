@@ -36,12 +36,15 @@ const WRITTEN: Readonly<Record<string, readonly string[]>> = {
 /** A letter no word ends in. It keeps a word that only looks like a number from being read as one. */
 const NOT_A_NUMBER = "\u02bc";
 
+/** "Hai, năm" is a list and "hai năm" is a length of time, which only the comma tells apart. */
+export const separateFives = (text: string): string => text.normalize("NFC").replace(/,\s*(?=n[ăa]m(?![\p{L}\p{N}\p{M}]))/giu, " va ");
+
 /**
  * A sentence without its marks, to look for numbers in. "Sau" is later and "bà" is a grandmother, though both fold to a
  * number: in a sentence that is written with its marks, a word is a number only when it is written as one.
  */
 export function foldForNumbers(text: string): string {
-  const words = text.normalize("NFC").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
+  const words = separateFives(text).toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
   const written = words.some(({ word, folded }) => word !== folded);
   return words
     .map(({ word, folded }) => (Object.hasOwn(WRITTEN, folded) && (written || word !== folded) && WRITTEN[folded]?.includes(word) !== true ? `${folded}${NOT_A_NUMBER}` : folded))
@@ -73,10 +76,16 @@ function numberAt(words: readonly string[], at: number): { value: number; length
   return Object.hasOwn(AFTER_TEN, third) ? { value: value * 10 + (AFTER_TEN[third] ?? 0), length: 3 } : { value: value * 10, length: 2 };
 }
 
+/** "Hai năm", "10 năm": one number and then "năm" straight after it is how long something lasts, and names nothing. */
+function lastsYears(folded: string): boolean {
+  const words = folded.trim().split(" ");
+  return words.length > 1 && words.at(-1) === "nam" && numberAt(words.slice(0, -1), 0)?.length === words.length - 1;
+}
+
 /** Folded words that are only numbers, in the order said, or `undefined` when anything else is among them. */
 export function readPlaces(folded: string): number[] | undefined {
   const words = folded.split(" ").filter((word, index, all) => word !== "" && (!NAMING.has(word) || (word === "tu" && all[index - 1] === "muoi")));
-  if (words.length === 0) return undefined;
+  if (words.length === 0 || lastsYears(folded)) return undefined;
   const numbers: number[] = [];
   for (let at = 0; at < words.length; ) {
     const ranged = UP_TO.has(words[at] ?? "");
@@ -103,7 +112,7 @@ export interface WordsWithExceptions {
 
 /** "tất cả ảnh trừ số 3" as what is wanted and what is not, both folded. */
 export function splitExceptions(words: string): WordsWithExceptions {
-  const folded = ` ${foldRecallText(words)} `;
+  const folded = ` ${foldRecallText(separateFives(words))} `;
   const split = EXCEPT.exec(folded);
   const asked = (split === null ? folded : folded.slice(0, split.index)).trim();
   const wanted = asked.replace(EVERYTHING, "").trim();

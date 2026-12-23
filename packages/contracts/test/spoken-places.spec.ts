@@ -31,6 +31,13 @@ describe("numbers as people say them", () => {
     expect(places("1 đến 900")).toBeUndefined();
     expect(places("")).toBeUndefined();
   });
+
+  it("is a length of time and not two numbers", () => {
+    for (const text of ["hai năm", "2 năm", "mười năm", "hai mươi năm", "năm năm"]) expect(places(text), text).toBeUndefined();
+    expect(places("số hai và năm")).toEqual([2, 5]);
+    expect(places("ba bốn năm")).toEqual([3, 4, 5]);
+    expect(places("số năm")).toEqual([5]);
+  });
 });
 
 describe("choosing exactly the numbers that were said", () => {

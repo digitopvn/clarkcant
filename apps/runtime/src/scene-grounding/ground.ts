@@ -149,8 +149,14 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   if (said === undefined) return undefined;
   const folded = said.which.replace(/\bdau tien\b/g, "1").replace(/\b(?:cuoi cung|last)\b/g, String(options.length)).replace(/ ones?$/, "");
   const places = options.length === 0 ? undefined : choosePlaces(folded, options.map((_, at) => at + 1));
-  if (places?.ok === true) return answered(places.places.flatMap((place) => options[place - 1] ?? []));
   const spokenOf = (option: TurnTarget): RecallCandidate => describe({ ref: option.ref, label: option.label, kind: option.ref.startsWith("item:") ? "item" : "widget", itemId: option.itemId as never });
+  const called = said.kind !== "" && options.map(spokenOf).some(({ title, name }) => [title, name].some((own) => own !== null && foldRecallText(own) === foldRecallText(text)));
+  if (places?.ok === true && !called) {
+    const chosen = places.places.flatMap((place) => options[place - 1] ?? []);
+    // "Ảnh số 2" is number two only when number two can be a picture.
+    const ofKind = said.kind === "" ? [] : recallSceneItems(said.kind, options.map((option) => ({ ...spokenOf(option), itemId: option.ref }))).map((match) => match.itemId);
+    return ofKind.length > 0 && !chosen.every((option) => ofKind.includes(option.ref)) ? undefined : answered(chosen);
+  }
   if (!said.names(options.map(spokenOf).flatMap(({ title, name, groupTitle, summary }) => [title, name, groupTitle, summary]))) return undefined;
   if (evidence !== undefined && !evidence.lost) {
     const pressed = [...new Set(evidence.pressed.map((press) => press.ref))];

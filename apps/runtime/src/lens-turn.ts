@@ -44,6 +44,11 @@ const NOT_A_MARK = new Set([
   "account", "bug", "chapter", "episode", "flight", "gate", "house", "invoice", "issue", "order", "page", "pr", "question", "request", "room", "step", "ticket", "track", "version",
 ]);
 const AFTER = /^(?:nghin|ngan|trieu|ty|ti|dong|do|thang|nam|tuan|ngay|gio|phut|giay|phan|lan|cai|tam|buc|nay|kia|ay|percent|days?|weeks?|months?|years?|hours?|minutes?|dollars?|times|ones?|things?|of)$/;
+const DOCUMENT = "(?:(?:the|this|that|our|my|your|an?|ban|cai|file|tep|cuon|quyen) ){0,2}(?:hop dong|tai lieu|van ban|bao cao|nghi dinh|thong tu|luat|quy dinh|quy che|dieu le|dieu khoan|bien ban|phu luc|hoa don|de xuat|ke hoach|chinh sach|noi quy|sach|giao trinh|huong dan|pdf|readme|email|contract|agreement|document|report|policy|proposal|plan|spec|invoice|appendix|law|book|paper|article|guide|manual|handbook|letter|terms)";
+/** "Mục 3 của hợp đồng", "item 3 in the contract": the number is one of the document's own and not of the screen. */
+const IN_A_DOCUMENT = new RegExp(`^(?:cua (?!(?:canvas|man hinh|bang|danh sach|toi|minh|may|nhung|cac|cai)(?: |$))|(?:o )?(?:trong|in|inside|from|under) ${DOCUMENT}(?: |$))`);
+/** The same said the other way round: "trong hợp đồng, mục 3", "theo hợp đồng thì mục 3". */
+const UNDER_A_DOCUMENT = new RegExp(`(?:^| )(?:trong|theo|o|in|from|under) ${DOCUMENT}(?: (?:nay|do|kia|ay|thi|co|what|does|is|says?|the)){0,3}$`);
 /** "Thêm" is more and "chung" is common, so these are read as they are written. "Chúng tôi" is us. */
 const THEM = /(?:^| )(?:chúng(?! (?:tôi|ta|mình|tớ|em|con|cháu)(?: |$))|cả hai|them|both)(?: |$)/;
 const THEM_UNMARKED = /(?:^| )(?:chung(?! (?:toi|ta|minh|to|em|con|chau|cu)(?: |$))|ca hai|them|both)(?: |$)/;
@@ -62,13 +67,13 @@ function numbersWithin(folded: string): string | undefined {
   for (let at = 0; at < words.length; at += 1) {
     const marked = MARK.has(words[at] ?? "") && !NOT_A_MARK.has(words[at - 1] ?? "");
     const told = !marked && TALK.some((verb) => at >= verb.length && verb.every((word, offset) => words[at - verb.length + offset] === word));
-    if (!marked && !told) continue;
+    if ((!marked && !told) || UNDER_A_DOCUMENT.test(withoutNumberMarks(words.slice(Math.max(0, at - 8), at).join(" ")))) continue;
     for (let end = Math.min(words.length, at + 30); end > at; end -= 1) {
       const said = words.slice(at, end).join(" ");
       const read = choosePlaces(said, []);
       if (read.ok || read.why === "not-numbers") continue;
       const several = read.why === "repeated" || read.places.length > 1;
-      if (AFTER.test(withoutNumberMarks(words[end] ?? "")) || (told && end < words.length && !several)) break;
+      if (AFTER.test(withoutNumberMarks(words[end] ?? "")) || (told && end < words.length && !several) || IN_A_DOCUMENT.test(withoutNumberMarks(words.slice(end, end + 6).join(" ")))) break;
       return said;
     }
   }
