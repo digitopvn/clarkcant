@@ -20,15 +20,18 @@ import {
   endWebSession,
   insertSignInCode,
   insertWebSession,
+  keepWebSessionSeal,
   openWebSessions,
   spendSignInCode,
   touchWebSession,
   webSessionById,
   webSessionBySecretHash,
+  webSessionSeal,
 } from "@clarkcant/storage";
 
 import { tokenMatches } from "./routes/http.ts";
 import { AttemptThrottle } from "./sign-in-throttle.ts";
+import { readWebSessionSeal, renewWebSessionSeal } from "./web-session-seal.ts";
 
 /**
  * Browsers signed in to this node.
@@ -63,6 +66,8 @@ export type SignInOutcome =
 export interface WebAccessOptions {
   db: Database;
   identity: { nodeId: string; ownerPrincipalId: string; localToken: string };
+  /** Where the node keeps its data. With it, a restored backup is noticed and lets nobody in who was signed out since. */
+  dataDir?: string;
   now: () => Instant;
   /** The one workspace this node has. A code or session for any other is refused. */
   workspaceId?: string;
@@ -82,6 +87,7 @@ export class WebAccess {
   constructor(options: WebAccessOptions) {
     this.#options = options;
     this.#throttle = options.throttle ?? new AttemptThrottle();
+    this.#signOutOfACopy();
   }
 
   get workspaceId(): string {
@@ -192,7 +198,10 @@ export class WebAccess {
   end(sessionId: string, reason: "revoked" | "signed-out"): boolean {
     const { db, identity, now } = this.#options;
     const ended = endWebSession(db, { sessionId, principalId: identity.ownerPrincipalId, reason, at: now() });
-    if (ended) this.#audit(reason === "revoked" ? "a browser's session was revoked" : "a browser signed out", "done", sessionId);
+    if (ended) {
+      this.#audit(reason === "revoked" ? "a browser's session was revoked" : "a browser signed out", "done", sessionId);
+      this.#renewSeal();
+    }
     this.#closeAll(sessionId, reason);
     return ended;
   }
@@ -230,6 +239,21 @@ export class WebAccess {
   stop(): void {
     clearInterval(this.#sweep);
     this.#sweep = undefined;
+  }
+
+  /** A database that was put back from a copy may hold browsers signed out since. Which ones is not known, so all go. */
+  #signOutOfACopy(): void {
+    const { db, identity, dataDir } = this.#options;
+    if (dataDir === undefined) return;
+    const kept = webSessionSeal(db, identity.ownerPrincipalId);
+    if (kept !== undefined && kept === readWebSessionSeal(dataDir)) return;
+    if (this.endAll() > 0) this.#audit("this node's data was restored from a copy, so every browser was signed out", "done");
+    this.#renewSeal();
+  }
+
+  #renewSeal(): void {
+    const { db, identity, dataDir } = this.#options;
+    if (dataDir !== undefined) keepWebSessionSeal(db, identity.ownerPrincipalId, renewWebSessionSeal(dataDir));
   }
 
   #startSweep(): ReturnType<typeof setInterval> {
