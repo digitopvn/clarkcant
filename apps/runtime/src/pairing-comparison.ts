@@ -24,6 +24,17 @@ export interface PairingSide {
 
 const DIGITS = 20;
 
+/**
+ * How the id of an invitation says that its maker shows a number. A person carries the code from one screen to the other,
+ * so nobody between the two machines can take this out of it as they can the random value out of an answer. It is part of
+ * the id because a build from before takes a code with anything more in it for no code at all.
+ */
+export const COMPARING_INVITE = "invite-number";
+
+export function invitesToCompare(inviteId: string): boolean {
+  return inviteId.startsWith(`${COMPARING_INVITE}_`);
+}
+
 export function newPairingSalt(): string {
   return randomBytes(16).toString("hex");
 }

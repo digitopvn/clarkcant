@@ -44,6 +44,8 @@ export const MESSAGES_MACHINES_VI = {
   "machines.refused.OWN_INVITE": "Mã này do chính máy này tạo. Hãy dùng nó trên máy kia.",
   "machines.refused.ENDPOINT_NEEDED": "Cần địa chỉ mà máy kia gọi tới được máy này. Địa chỉ như localhost hay 127.0.0.1 chỉ có nghĩa với chính máy này.",
   "machines.refused.FINGERPRINT_MISMATCH": "Máy trả lời không phải máy đã tạo mã, nên chưa ghép gì cả. Tạo mã mới và thử lại.",
+  "machines.refused.COMPARISON_MISSING":
+    "Câu trả lời của máy kia đã bị sửa ở giữa: thiếu phần để tạo con số mà bạn cần so. Ở đây chưa ghép gì cả. Nếu máy kia đang hiện máy này thì bỏ nó đi, đừng tin.",
   "machines.refused.COMPARISON_MISMATCH": "Con số đã đổi từ lúc bạn xem, nên chưa xác nhận gì. Hãy so lại hai màn hình.",
   "machines.refused.UNREACHABLE": "Máy kia không trả lời. Kiểm tra máy đó đang bật, Clark đang chạy và hai máy thấy nhau qua mạng, rồi thử lại.",
   "machines.refused.INVITE_UNKNOWN": "Máy kia không nhận ra mã này. Tạo mã mới trên máy đó.",
@@ -93,6 +95,8 @@ export const MESSAGES_MACHINES_EN: Record<keyof typeof MESSAGES_MACHINES_VI, str
   "machines.refused.OWN_INVITE": "This computer made that code. Use it on the other one.",
   "machines.refused.ENDPOINT_NEEDED": "An address is needed at which the other computer can reach this one. One like localhost or 127.0.0.1 only means this computer to itself.",
   "machines.refused.FINGERPRINT_MISMATCH": "A different computer answered than the one that made the code, so nothing was paired. Make a new code and try again.",
+  "machines.refused.COMPARISON_MISSING":
+    "The other computer's answer was changed on the way: what makes the number to compare is missing. Nothing was paired here. If the other computer lists this one, remove it there and do not trust it.",
   "machines.refused.COMPARISON_MISMATCH": "The number changed since you looked, so nothing was confirmed. Compare the two screens again.",
   "machines.refused.UNREACHABLE": "The other computer did not answer. Check that it is on, that Clark is running there and that the two can see each other on the network, then try again.",
   "machines.refused.INVITE_UNKNOWN": "The other computer does not know that code. Make a new one there.",

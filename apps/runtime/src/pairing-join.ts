@@ -9,7 +9,7 @@ import type { PeerRecord } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
-import { pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
+import { invitesToCompare, pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
 import { peerClaimUrl, peerOrigin, readAnswer, sanitizeDeliveryError } from "./peer-transport.ts";
 import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor } from "./peers.ts";
 
@@ -33,6 +33,8 @@ export type JoinRefusalCode =
   | "ENDPOINT_NEEDED"
   /** Something answered at that address, and it is not the machine that made the code. */
   | "FINGERPRINT_MISMATCH"
+  /** The code says that machine shows a number to compare, and the answer came without what it is made from. */
+  | "COMPARISON_MISSING"
   | "UNREACHABLE"
   | "INVITE_UNKNOWN"
   | "INVITE_EXPIRED"
@@ -102,6 +104,9 @@ export async function joinWithCode(
   const features = readPeerFeatures(issuer?.["features"]);
   // A build from before the number sends none back. Then there is nothing to compare, and the person is told so.
   const salt = readPairingSalt(answer?.["salt"]);
+  if (salt === undefined && invitesToCompare(invite.inviteId)) {
+    return refuse("COMPARISON_MISSING", "the machine that made the code shows a number to compare, and the answer came without it, so something in between changed it; nothing was paired here, and that machine must not be told to trust this one");
+  }
   recordAcceptedClaim(deps, {
     offer: {
       nodeId: invite.issuerNodeId,

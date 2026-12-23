@@ -1219,8 +1219,8 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
 - `GET /peers` answers `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   answers `{ invite, code }`, and `POST /peers/join` `{ code, endpoint? }` uses that code on the other node: `201`
   `{ self, peer }` with the peer still unconfirmed, `400` `CODE_UNREADABLE` or `ENDPOINT_NEEDED`, `409` `OWN_INVITE`,
-  `FINGERPRINT_MISMATCH`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` or
-  `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
+  `FINGERPRINT_MISMATCH`, `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502`
+  `UNREACHABLE` or `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
   `POST /peers/{nodeId}/confirm` takes the `comparison` the person saw (that `null` included) and the `fingerprint`; a
   value that is no longer the current one is `409` `COMPARISON_MISMATCH` or `FINGERPRINT_MISMATCH`. Between nodes,
   `POST /peers/claim` with `compares: true` is answered with a `salt` ([how the number is made](distributed-runtime.md#4-bootstrap-and-pairing)).
