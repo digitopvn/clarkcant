@@ -124,7 +124,7 @@ import { referenceIdentity, resolveComposerReferences } from "../composer-refere
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
-import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
 import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
@@ -1275,8 +1275,10 @@ async function readSentMessage(
   const asked = typedAppIntent(services, conversationId, text, at);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
-    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
-    return { kind: "intent", asked, said, messageId: appended.messageId };
+    // No reply was being written, but work may be: that could be what was meant.
+    const which = said === NOTHING_TO_STOP_SAY && input.origin === "person" ? bareStopQuestion(services, conversationId) : undefined;
+    const appended = appendHostReply(services, { conversationId, at: at() as never, ...(which ?? { text: said }) });
+    return { kind: "intent", asked, said: which?.say ?? said, messageId: appended.messageId };
   }
   // Capture the host reply before yielding to reference validation or a delayed stream.
   // A later attempt on the same question is still a different correction.
@@ -1451,7 +1453,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
       ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
-        ? workCancellationTurn(services, text) : {}),
+        ? workCancellationTurn(services, conversationId, text) : {}),
     };
 
     /*
@@ -1691,7 +1693,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
                 ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
                 ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
                 ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
-                  ? workCancellationTurn(services, text) : {}),
+                  ? workCancellationTurn(services, conversationId, text) : {}),
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),

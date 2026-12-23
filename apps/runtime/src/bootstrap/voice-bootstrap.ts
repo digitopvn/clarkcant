@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
 import {
+  type AppIntentResolution,
   type MessageBlock,
   type VoiceCapabilities,
   type VoiceProgress,
@@ -60,13 +61,14 @@ import { imageClarification } from "../voice-image-correction.ts";
 import { learnedNameDeps, nameOfferTurn, noteHeardName } from "../heard-name-offer.ts";
 import { correctHeardName } from "../learned-names.ts";
 import { agentsNamedIn } from "../coding-agents/discovery.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
-import { spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
+import { bareStopQuestion, spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
@@ -254,7 +256,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         { principalId, request: { text, source: "voice" }, conversationId },
         (intent) => mintConfirmation(intentDeps, { principalId, intent, source: "voice" }),
       );
-      return carryOutSpokenStop(deps.services, decision, conversationId);
+      return spokenStop(deps.services, decision, conversationId);
     },
     /**
      * Turn a spoken confirmation into permission, once.
@@ -323,6 +325,17 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
   );
 
   return { capabilities: () => voice.capabilities(), close: () => voice.close() };
+}
+
+/** A spoken stop, carried out; with no reply to stop while this conversation's work goes on, asked about instead. */
+export function spokenStop(services: NodeServices, decision: AppIntentResolution, conversationId: string | undefined): AppIntentResolution {
+  const carried = carryOutSpokenStop(services, decision, conversationId);
+  if (carried === decision || conversationId === undefined) return carried;
+  const which = bareStopQuestion(services, conversationId);
+  if (which === undefined) return carried;
+  // Written to the conversation like any question, which is where the next sentence finds what it answers.
+  appendHostReply(services, { conversationId, at: services.conductor.now(), ...which });
+  return { kind: "refused", say: which.say };
 }
 
 export async function answerSpokenQuestion(
@@ -460,7 +473,7 @@ export async function answerSpokenSentence(
       ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
-    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, conversationId, text) : {}),
     ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? nameOfferTurn(services, conversationId, text) : {}),
     ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
     onAccepted: (message) => {
