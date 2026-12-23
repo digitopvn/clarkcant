@@ -616,10 +616,7 @@ describe("what the person does with a result", () => {
     expect(refusal(await decide(requestId, "adopted"))).toBe("IMAGE_EDIT_NO_RESULT");
   });
 
-  it("goes with its conversation, result included", async () => {
-    const { requestId } = await sent(request());
-    const { result } = await outcome(requestId);
-    const file = join(dir, "blobs", `${result!.digest.slice(7, 39)}.png`);
+  const deleteTheConversation = async () => {
     const { deleteConversation } = await import("../src/application/conversation-delete.ts");
     writeRegisteredPreference({ db: services.runtime.db, now: () => new Date().toISOString() as never }, {
       principalId: services.runtime.identity.ownerPrincipalId,
@@ -627,13 +624,31 @@ describe("what the person does with a result", () => {
       value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" },
       source: "user",
     });
-    const deleted = deleteConversation({
+    return deleteConversation({
       db: services.runtime.db, nodeId: services.runtime.identity.nodeId, principalId: services.runtime.identity.ownerPrincipalId,
       dataDir: dir, now: () => new Date().toISOString() as never,
     }, { conversationId, locale: "en", mint: () => { throw new Error("no confirmation is expected"); } });
-    expect(deleted).toMatchObject({ deleted: true });
+  };
+
+  it("goes with its conversation, result included", async () => {
+    const { requestId } = await sent(request());
+    const { result } = await outcome(requestId);
+    const file = join(dir, "blobs", `${result!.digest.slice(7, 39)}.png`);
+    expect(await deleteTheConversation()).toMatchObject({ deleted: true });
     expect(getImageEdit(services.runtime.db, requestId)).toBeUndefined();
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("holds its conversation while its outcome is unknown, and lets it be deleted once the person drops the edit", async () => {
+    service.onSubmit = "drop";
+    const { requestId } = await sent(request());
+    expect((await outcome(requestId)).state).toBe("unknown");
+    expect(await deleteTheConversation()).not.toMatchObject({ deleted: true });
+    expect((await decide(requestId, "discarded")).status).toBe(200);
+    // Nothing will ever say how it ended. The photo must not stay on this node for that.
+    expect(await deleteTheConversation()).toMatchObject({ deleted: true });
+    expect(getImageEdit(services.runtime.db, requestId)).toBeUndefined();
+    expect((await call("GET", `/attachments/${attachmentId}/content`)).status).toBe(404);
   });
 });
 
