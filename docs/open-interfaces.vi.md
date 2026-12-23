@@ -599,6 +599,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `digest`, `width`, `height`, `expiresAt`). Mỗi lần gọi trả về `image/png` với `Cache-Control: no-store`,
   mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng.
   Trước khi tải tệp đính kèm lên, hãy đọc và kiểm tra lại từng ảnh PNG theo thứ tự người dùng đã chọn.
+- Khi yêu cầu có nêu cả dashboard, thẻ kết quả có thêm [`protectedShot`](../packages/contracts/src/surfaces.ts):
+  `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` và `expiresAt`. Trường này cho biết ảnh đó đang
+  chờ người dùng, chưa phải ảnh đã chụp. Ứng dụng máy tính chụp một vùng kèm `shotId` để tham chiếu mang theo mã này,
+  rồi gọi `POST /tasks/{taskId}/desktop-shot` với `version: 1`, `conversationId`, `shotId`, nguyên tham chiếu vùng chụp
+  trong `ref` và ảnh PNG trong `contentBase64` (tối đa 8 MiB). [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
+  kèm `card` xem trước riêng. Gửi lại đúng ảnh đó sẽ nhận lại đúng thẻ cũ. Các mã từ chối: `400 INVALID_SCHEMA`,
+  `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` khi máy yêu cầu, `409` với `SHOT_MISMATCH`, `CAPTURE_CHANGED`,
+  `SHOT_TAKEN` hoặc `SHOT_BUSY`, `410` với `SHOT_NOT_WAITING` hoặc `CAPTURE_EXPIRED` và `422 CAPTURE_REFUSED` khi ảnh
+  trống hoặc trùng.
 - Khi người dùng yêu cầu chụp lại ảnh theo số thứ tự, gửi yêu cầu kèm
   [`websiteReview`](../packages/contracts/src/website-review.ts) qua `/messages` hoặc `/messages/stream`.
   Không gửi kèm tệp hay tham chiếu. Chỉ được có một bản xem trước trên màn hình và cả hai ảnh phải sẵn sàng.

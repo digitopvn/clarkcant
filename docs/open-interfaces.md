@@ -586,6 +586,15 @@ The origin stays with the work it started:
   `digest`, `width`, `height`, `expiresAt`). Each response is `image/png` with `Cache-Control: no-store`,
   `403` for a machine surface or `410` for an expired, mismatched or unavailable preview.
   Before uploading attachments, fetch and verify each selected PNG again in the person’s chosen order.
+- When the request also named a dashboard, the card carries [`protectedShot`](../packages/contracts/src/surfaces.ts):
+  `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` and `expiresAt`. It says that this shot waits for
+  the person. It is not a captured image. A desktop client captures a region with that `shotId`, so the reference
+  carries it, and sends `POST /tasks/{taskId}/desktop-shot` with `version: 1`, `conversationId`, `shotId`, the unchanged
+  region reference as `ref` and the PNG as `contentBase64` (at most 8 MiB). The
+  [host](../apps/runtime/src/desktop-shot.ts) answers `200` with a separate preview `card`. Sending the same picture
+  again returns the same card. Refusals: `400 INVALID_SCHEMA`, `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` for a
+  machine surface, `409` `SHOT_MISMATCH`, `CAPTURE_CHANGED`, `SHOT_TAKEN` or `SHOT_BUSY`, `410` `SHOT_NOT_WAITING` or
+  `CAPTURE_EXPIRED`, and `422 CAPTURE_REFUSED` for a blank or repeated picture.
 - For a numbered retake, send the person’s request and [`websiteReview`](../packages/contracts/src/website-review.ts)
   on `/messages` or `/messages/stream`. Omit attachments and references. Only one preview may be visible,
   with both images ready. Include `version: 1`, `taskId`, `cardId`, `conversationId` and a fresh `revision`

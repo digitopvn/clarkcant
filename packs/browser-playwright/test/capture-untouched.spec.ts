@@ -62,7 +62,7 @@ it("takes the page as anyone else sees it, with nothing of the marks Clark reads
     const result = await driver.captureArtifact(step(observation.observationId, "screenshot", {}), { approvalGranted: false, captureAllowed: true });
     if (!result.ok) throw new Error(result.message);
 
-    const { width, height } = observation.viewport;
+    const { width, height } = observation.viewport!;
     const page = await browser.newPage({ viewport: { width, height } });
     await page.goto(`${origin}/`);
     const fixture = await page.screenshot({ caret: "initial" });
