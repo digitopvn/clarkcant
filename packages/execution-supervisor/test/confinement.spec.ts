@@ -386,6 +386,17 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect(held.some((entry) => entry.startsWith("(deny file-write*") && entry.includes(`"${join(linked, ".git")}"`))).toBe(true);
   });
 
+  it("leaves a process that may only read Git no socket of a program outside, and an ordinary command those it had", () => {
+    const project = folder("project");
+    const profileOf = (more: { git?: "read-only" }): string[] =>
+      seatbeltProfile({ scope: createExecutionScope({ writable: [project], tempDir: folder("temp"), ...more }), host: NOTHING, git: [] }).split("\n");
+    const held = profileOf({ git: "read-only" });
+    const denied = held.findIndex((line) => line.startsWith("(deny network-outbound (remote unix-socket"));
+    expect(denied).toBeGreaterThan(held.indexOf("(allow network* system-socket)"));
+    expect(held.findIndex((line) => line.startsWith("(allow network-outbound") && line.includes(`(subpath "${project}")`))).toBeGreaterThan(denied);
+    expect(profileOf({}).some((line) => line.includes("unix-socket"))).toBe(false);
+  });
+
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {
     const profileOf = (path: string): string =>
       seatbeltProfile({ scope: createExecutionScope({ writable: [path], tempDir: folder("temp") }), host: NOTHING, git: [] });

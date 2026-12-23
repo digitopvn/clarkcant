@@ -286,6 +286,34 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
       expect(existsSync(canary)).toBe(true);
     });
 
+    it("talks to no program that listens on a socket outside, and to its own and the network as before", async () => {
+      // Docker's works like this: whoever can connect has things started outside. Short names, because a socket's is limited.
+      const outside = createServer((_request, response) => void response.end("outside"));
+      const network = createServer((_request, response) => void response.end("network"));
+      await new Promise<void>((resolve) => void outside.listen(join(dir, "s"), resolve));
+      await new Promise<void>((resolve) => void network.listen(0, "127.0.0.1", resolve));
+      try {
+        writeFileSync(join(linked, "talk.cjs"), `
+          const http = require("node:http");
+          const ask = (options) => new Promise((resolve) => {
+            http.get(options, (answer) => { answer.setEncoding("utf8"); answer.on("data", resolve); }).on("error", () => resolve("refused"));
+          });
+          const own = http.createServer((_, response) => response.end("own")).listen("s", async () => {
+            console.log(await ask({ socketPath: ${JSON.stringify(join(dir, "s"))} }), await ask({ socketPath: "s" }), await ask("http://localhost:${String((network.address() as AddressInfo).port)}/"));
+            own.close();
+          });`);
+        const { file, args, cwd, env: variables } = startOf(launcher, "node talk.cjs", { scope });
+        const child = spawn(file, args, { cwd, env: variables, stdio: ["ignore", "pipe", "ignore"] });
+        let output = "";
+        child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+        await once(child, "close");
+        expect(output).toBe("refused own network\n");
+      } finally {
+        outside.close();
+        network.close();
+      }
+    }, 20_000);
+
     it("works in a checkout it may only read", () => {
       const own = join(dir, "own");
       mkdirSync(own);

@@ -56,6 +56,19 @@ function spellings(paths: readonly string[]): string[] {
   return [...new Set(paths.flatMap((path) => [path, realPath(path) ?? path]))].sort();
 }
 
+/**
+ * For a process that is not doing the person's bidding word by word, only sockets it can have made itself.
+ *
+ * A program that listens on a socket in the file system, such as Docker or a terminal multiplexer, starts what it is told
+ * to, outside. On Linux those sockets are not there to begin with. The one named here is how a host is found by its name.
+ */
+function socketRules(own: readonly string[]): string[] {
+  return [
+    '(deny network-outbound (remote unix-socket (path-regex #"^/")))',
+    `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${own.map((path) => `(remote unix-socket (subpath ${text(path)}))`).join(" ")})`,
+  ];
+}
+
 export function seatbeltProfile(input: {
   scope: ExecutionScope;
   host: HostPaths;
@@ -89,6 +102,7 @@ export function seatbeltProfile(input: {
     "(allow process-info* (target same-sandbox))",
     "(allow sysctl-read)",
     "(allow network* system-socket)",
+    ...(scope.git === "read-only" ? socketRules([...scope.writable, scope.tempDir]) : []),
     "(allow pseudo-tty)",
     "(allow ipc-posix-sem)",
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${text(name)})`).join(" ")})`,
