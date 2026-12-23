@@ -1,43 +1,52 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir, release } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launcherHolds, launchersOn, launchWith } from "../../packages/execution-supervisor/src/confinement/confine.ts";
 import { createExecutionScope } from "../../packages/execution-supervisor/src/confinement/scope.ts";
 
-console.log("darwin", release(), process.version, process.execPath, process.arch);
-console.log(spawnSync("sw_vers", { encoding: "utf8" }).stdout);
 const launchers = launchersOn(process.platform);
-console.log("launchers", launchers.map((entry) => entry.mechanism));
 for (const launcher of launchers) console.log("holds", JSON.stringify(launcherHolds(launcher)));
 const launcher = launchers[0]!;
 const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "probe-")));
-const inside = join(dir, "inside");
-const outside = join(dir, "outside");
-const temp = join(dir, "temp");
+const [inside, outside, temp] = ["inside", "outside", "temp"].map((name) => join(dir, name)) as [string, string, string];
 for (const path of [inside, outside, temp]) mkdirSync(path);
 writeFileSync(join(outside, "file"), "CANARY\n");
-const variables = { PATH: `${process.env.PATH ?? ""}`, HOME: homedir() };
-const answer = launchWith(launcher, { scope: createExecutionScope({ writable: [inside], tempDir: temp }), file: "/usr/bin/true", args: [], cwd: inside, env: variables });
-if (!answer.ok) throw new Error(JSON.stringify(answer));
-const profile = answer.launch.args[1]!;
-console.log(profile);
-const attempt = (name: string, text: string, file: string, args: string[]) => {
-  const ran = spawnSync("/usr/bin/sandbox-exec", ["-p", text, file, ...args], { cwd: inside, env: answer.launch.env, encoding: "utf8", timeout: 20_000 });
-  console.log(`--- ${name}: status=${String(ran.status)} signal=${String(ran.signal)} out=${JSON.stringify(ran.stdout?.slice(0, 300))} err=${JSON.stringify(ran.stderr?.slice(0, 500))}`);
+const attempt = async (name: string, command: string): Promise<void> => {
+  const answer = launchWith(launcher, {
+    scope: createExecutionScope({ writable: [inside], tempDir: temp }), file: "/bin/sh", args: ["-c", command], cwd: inside,
+    env: { PATH: process.env.PATH ?? "", HOME: homedir(), LANG: "en_US.UTF-8" },
+  });
+  if (!answer.ok) return console.log(name, JSON.stringify(answer));
+  const child = spawn(answer.launch.file, answer.launch.args, { cwd: answer.launch.cwd, env: answer.launch.env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (chunk) => (out += String(chunk)));
+  child.stderr.on("data", (chunk) => (err += String(chunk)));
+  const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+  const [code, signal] = await new Promise<[number | null, string | null]>((resolve) => child.on("close", (one, two) => resolve([one, two])));
+  clearTimeout(timer);
+  console.log(`--- ${name}: status=${String(code)} signal=${String(signal)} out=${JSON.stringify(out.slice(0, 400))} err=${JSON.stringify(err.slice(0, 700))}`);
 };
-const allow = "(version 1)\n(allow default)\n";
-const extra = (...rules: string[]) => `${profile}\n${rules.join("\n")}\n`;
-attempt("allow default true", allow, "/usr/bin/true", []);
-const variants: [string, string][] = [
-  ["as written", profile],
-  ["root listed", extra('(allow file-read* (literal "/"))')],
-  ["root, map", extra('(allow file-read* (literal "/"))', "(allow file-map-executable)")],
-  ["root, map, test-existence", extra('(allow file-read* (literal "/"))', "(allow file-map-executable)", "(allow file-test-existence)")],
-  ["all reads", extra("(allow file-read*)", "(allow file-map-executable)")],
-];
-for (const [name, text] of variants) {
-  attempt(`${name} · true`, text, "/usr/bin/true", []);
-  attempt(`${name} · sh`, text, "/bin/sh", ["-c", "echo hi; pwd; ls ..; cat ../outside/file"]);
-  attempt(`${name} · node`, text, process.execPath, ["-e", "process.stdout.write('held ' + process.cwd())"]);
-}
+const server = createServer((_request, response) => response.end("loopback answered"));
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const port = (server.address() as { port: number }).port;
+await attempt("loopback curl", `/usr/bin/curl -sS -m 10 http://127.0.0.1:${port}/`);
+await attempt("loopback node", `node -e "fetch('http://127.0.0.1:${port}/').then(r=>r.text()).then(console.log)"`);
+await attempt("outbound curl", "/usr/bin/curl -sS -m 20 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/-/ping");
+await attempt("outbound node", `node -e "fetch('https://registry.npmjs.org/-/ping').then(r=>console.log(r.status))"`);
+await attempt("listening", `node -e "require('http').createServer().listen(0,()=>{console.log('listens');process.exit()})"`);
+await attempt("npm", "npm --version && npm view is-odd version");
+await attempt("pnpm", "pnpm --version");
+await attempt("git first in PATH", "which git; git init -q . && git -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m one && git log --oneline | wc -l");
+await attempt("git clone", "git clone -q --depth 1 https://github.com/octocat/Hello-World.git hello && ls hello");
+await attempt("Apple git", "/usr/bin/git --version && /usr/bin/git status --short | head -3");
+await attempt("xcode-select", "xcode-select -p; xcrun --find clang");
+await attempt("clang", "printf 'int main(void){return 0;}' > a.c && /usr/bin/clang a.c -o a.out && ./a.out && echo compiled");
+await attempt("python", "/usr/bin/python3 -c 'print(1+1)'; which python3; python3 -m venv v && v/bin/python -c 'print(3)'");
+await attempt("process substitution", "bash -c 'cat <(echo sub)'; zsh -c 'print zsh; print -l =(echo x)'; mktemp; echo x > /dev/null; date; whoami; id -un; hostname");
+await attempt("tools", "ls -la . ; ps -o pid= -p $$; uname -a; sw_vers; top -l 1 -n 0 | head -2; open https://example.com; osascript -e 'return 1'");
+await attempt("outside", `cat ${outside}/file; ls ${dir}; ls ~ | head -3; ls /Users; ls / | head -3; echo x > ~/probe-left; stat ${outside}/file`);
+console.log("left in home", existsSync(join(homedir(), "probe-left")));
+server.close();
+void spawnSync;

@@ -7,12 +7,17 @@ permissions:
 jobs:
   probe:
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: corepack enable
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: node tools/probe/probe.mts
       - if: always()
-        run: sudo log show --last 5m --style compact --predicate 'eventMessage CONTAINS "Sandbox" AND eventMessage CONTAINS "deny"' | grep -v "sandboxd\|System Policy" | awk '{$1="";$2="";print}' | sort | uniq -c | sort -rn | head -120
+        run: pnpm exec vitest run packages/execution-supervisor/test/confinement-held.spec.ts packages/execution-supervisor/test/confinement.spec.ts apps/runtime/test/command-canary.spec.ts apps/runtime/test/execution-scope.spec.ts apps/runtime/test/command-policy.spec.ts --maxWorkers=2
+      - if: always()
+        run: sudo log show --last 6m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS "deny(1)"' | sed -E 's/^.*violation\] //' | grep -E "Sandbox: (sh|bash|zsh|node|git|ls|cat|true|xcrun|curl|npm|python3?|Python|clang|make|ssh|pnpm|find|env|sleep|git-[a-z-]+|sandbox-exec)\(" | sed -E 's/\([0-9]+\)/()/' | sort | uniq -c | sort -rn | head -100
