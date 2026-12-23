@@ -662,6 +662,7 @@ export interface SavedToolTarget {
 /** The openings after which the rest of a sentence is the name of a saved tool, in the bare spelling. */
 const SAVED_TOOL_OPENERS: readonly string[] = [
   "mo cong cu da luu ",
+  "mo lai cong cu da luu ",
   "xem cong cu da luu ",
   "open my saved tool ",
   "open the saved tool ",
@@ -669,26 +670,52 @@ const SAVED_TOOL_OPENERS: readonly string[] = [
   "show my saved tool ",
 ];
 
+/**
+ * Openings that say "tool" and not "saved". They mean a saved tool only when the person has one that fits: "open the
+ * tool for merging PDFs" is a request to Clark, and must not be answered with "you have no such tool".
+ */
+const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open the tool ", "open my tool ", "open tool "];
+/** "Open the site survey tool", where the name stands before the word. */
+const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
+
+/** How many tools a question offers. The rest are found by typing more of the name. */
+const MAX_TOOL_CHOICES = 50;
+
 /** A name as it is compared: bare spelling, without the quotes a person or a transcript may put around it. */
 function bareToolName(text: string): string {
   return normaliseIntentText(text.replace(/["'“”‘’«»]/gu, " ")).replace(/[.!?,;:]+$/gu, "").trim();
 }
 
-/**
- * The saved tool a name means: the one called exactly that, otherwise the only one whose name holds those words.
- *
- * Several that fit are a choice, so the list opens instead of one being guessed. None is refused by name, saying how to
- * see the ones there are.
- */
-export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch {
+/** The tools a name fits: those called exactly that, otherwise those whose name holds the words together, otherwise in any order. */
+function savedToolsFitting(asked: string, targets: readonly SavedToolTarget[]): readonly SavedToolTarget[] {
   const wanted = bareToolName(asked);
-  const exact = targets.filter((target) => bareToolName(target.name) === wanted);
-  const close = exact.length > 0 ? exact : targets.filter((target) => wanted !== "" && containsPhrase(bareToolName(target.name).split(" "), wanted));
-  const [first] = close;
-  if (first !== undefined && close.length === 1) {
-    return { kind: "intent", intent: { kind: "tools.open", savedToolId: first.toolId, savedToolName: first.name } };
+  if (wanted === "") return [];
+  const names = targets.map((target) => ({ target, words: bareToolName(target.name).split(" ") }));
+  const tiers: ((words: readonly string[]) => boolean)[] = [
+    (words) => words.join(" ") === wanted,
+    (words) => containsPhrase(words, wanted),
+    (words) => wanted.split(" ").every((word) => words.includes(word)),
+  ];
+  for (const fits of tiers) {
+    const found = names.filter(({ words }) => fits(words));
+    if (found.length > 0) return found.map(({ target }) => target);
   }
-  if (close.length > 1) return { kind: "intent", intent: { kind: "tools.open" } };
+  return [];
+}
+
+/** One tool opens. Several that fit are a question with those tools in it, because opening one of them would be a guess. */
+function openOrAsk(asked: string, fitting: readonly SavedToolTarget[]): AppIntentMatch | undefined {
+  const [first] = fitting;
+  if (first === undefined) return undefined;
+  if (fitting.length === 1) return { kind: "intent", intent: { kind: "tools.open", savedToolId: first.toolId, savedToolName: first.name } };
+  const tools = fitting.slice(0, MAX_TOOL_CHOICES).map(({ toolId, name }) => ({ savedToolId: toolId, name }));
+  return { kind: "intent", intent: { kind: "tools.open", savedToolChoice: { asked: asked.trim().slice(0, 80).trim(), tools } } };
+}
+
+/** The saved tool a name means, or a question when it fits several. None is refused by name, saying how to see the ones there are. */
+export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch {
+  const match = openOrAsk(asked, savedToolsFitting(asked, targets));
+  if (match !== undefined) return match;
   const named = asked.trim().slice(0, 80);
   return {
     kind: "refused",
@@ -701,14 +728,18 @@ export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[
 
 /** "Mở công cụ đã lưu <tên>", "open my saved tool <name>": the tool a sentence names, or `undefined` when it names none. */
 function matchSavedTool(text: string, targets: () => readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch | undefined {
-  const bare = normaliseIntentText(text);
-  const opener = SAVED_TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
+  const bare = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
+  if (wholeSentenceMatch(bare) !== undefined) return undefined;
   // The bare spelling has a word for every word that was typed, so the name is read from the words after the opening.
-  if (opener === undefined || wholeSentenceMatch(bare) !== undefined) return undefined;
-  const words = text.trim().split(/\s+/u).slice(opener.trim().split(" ").length);
+  const words = text.trim().split(/\s+/u);
+  const after = (opener: string): string[] => words.slice(opener.trim().split(" ").length);
+  const saved = SAVED_TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
+  const plain = TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
+  const named = saved !== undefined ? after(saved) : plain !== undefined ? after(plain) : NAME_BEFORE_TOOL.test(bare) ? words.slice(2, -1) : [];
   // A name is short. A longer rest is a request that happens to open the same way, and belongs to the agent.
-  if (words.length > 12) return undefined;
-  return savedToolNamed(words.join(" "), targets(), locale);
+  if (named.length === 0 || named.length > 12) return undefined;
+  const asked = named.join(" ").replace(/[.!?]+$/gu, "");
+  return saved === undefined ? openOrAsk(asked, savedToolsFitting(asked, targets())) : savedToolNamed(asked, targets(), locale);
 }
 
 function looksLikeTabRequest(normalised: string): boolean {
@@ -1069,6 +1100,8 @@ export function recordAppIntentEvent(
     ...(input.intent.themeRef === undefined ? {} : { themeRef: input.intent.themeRef }),
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
     ...(input.intent.savedToolId === undefined ? {} : { savedToolId: input.intent.savedToolId }),
+    ...(input.intent.savedToolChoice === undefined ? {} : { savedToolChoiceIds: input.intent.savedToolChoice.tools.map((tool) => tool.savedToolId) }),
+    ...(input.intent.savedToolSource === undefined ? {} : { savedToolSource: input.intent.savedToolSource }),
     source: input.source,
     confirmed: input.confirmed,
   };

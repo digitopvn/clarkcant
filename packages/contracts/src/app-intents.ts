@@ -140,6 +140,13 @@ export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
 export const savedToolIdSchema = z.string().min(1).max(160);
 export const appIntentSavedToolNameSchema = z.string().trim().min(1).max(200);
 
+/** Saved tools that fit the same words. The person picks one; none is opened for them. */
+export const savedToolChoiceSchema = z.strictObject({
+  asked: z.string().trim().min(1).max(200),
+  tools: z.array(z.strictObject({ savedToolId: savedToolIdSchema, name: appIntentSavedToolNameSchema })).min(2).max(50),
+});
+export type SavedToolChoice = z.infer<typeof savedToolChoiceSchema>;
+
 /** A theme's display name as a read-back carries it: the same bound a theme document's `displayName` has. */
 export const appIntentThemeNameSchema = z.string().trim().min(1).max(80);
 
@@ -210,10 +217,25 @@ export const appIntentSchema = z
      */
     savedToolId: savedToolIdSchema.optional(),
     savedToolName: appIntentSavedToolNameSchema.optional(),
+    /**
+     * Carried only by `tools.open`, in place of one tool: the words fit several, so the list opens on those and the
+     * read-back asks which one. Filled in by the node from the tools the person has.
+     */
+    savedToolChoice: savedToolChoiceSchema.optional(),
+    /** Carried only by `tools.save`: the mini-app a press was made under. Without it, the newest one is meant. */
+    savedToolSource: z.string().min(1).max(128).optional(),
   })
-  .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined), {
+  .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined && intent.savedToolChoice === undefined), {
     message: "only tools.open may name a saved tool",
     path: ["savedToolId"],
+  })
+  .refine((intent) => intent.savedToolId === undefined || intent.savedToolChoice === undefined, {
+    message: "tools.open names one saved tool or asks which of several, not both",
+    path: ["savedToolChoice"],
+  })
+  .refine((intent) => intent.kind === "tools.save" || intent.savedToolSource === undefined, {
+    message: "only tools.save may name the mini-app to save",
+    path: ["savedToolSource"],
   })
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
@@ -455,6 +477,13 @@ const COLOR_SCHEME_READ_BACK_EN: Record<ColorScheme, string> = {
   system: "Letting the system decide between light and dark.",
 };
 
+/** Up to three names, because the sentence is also read aloud, and how many more there are. The list on screen has them all. */
+function namedTools(tools: SavedToolChoice["tools"], and: string, more: string): string {
+  const names = tools.slice(0, 3).map(({ name }) => `“${name}”`);
+  if (tools.length > 3) names.push(`${String(tools.length - 3)} ${more}`);
+  return `${names.slice(0, -1).join(", ")} ${and} ${String(names.at(-1))}`;
+}
+
 /**
  * The sentence read back before the application acts, in Vietnamese.
  *
@@ -530,10 +559,15 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
     case "appearance.open-theme-gallery":
       return "Tôi mở danh sách chủ đề giao diện nhé.";
-    case "tools.open":
+    case "tools.open": {
+      if (intent.savedToolChoice !== undefined) {
+        const { asked, tools } = intent.savedToolChoice;
+        return `Có ${String(tools.length)} công cụ đã lưu hợp với “${asked}”: ${namedTools(tools, "và", "công cụ khác")}. Bạn muốn mở cái nào?`;
+      }
       return intent.savedToolName === undefined ? "Tôi mở các công cụ bạn đã lưu nhé." : `Tôi mở công cụ đã lưu “${intent.savedToolName}” nhé.`;
+    }
     case "tools.save":
-      return "Tôi mở phần lưu widget mới nhất ở đây thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.";
+      return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -609,10 +643,15 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Resetting the appearance: Clark Default, with light or dark following the system.";
     case "appearance.open-theme-gallery":
       return "Opening the list of themes.";
-    case "tools.open":
+    case "tools.open": {
+      if (intent.savedToolChoice !== undefined) {
+        const { asked, tools } = intent.savedToolChoice;
+        return `${String(tools.length)} of your saved tools fit “${asked}”: ${namedTools(tools, "and", "more")}. Which one should I open?`;
+      }
       return intent.savedToolName === undefined ? "Opening your saved tools." : `Opening your saved tool “${intent.savedToolName}”.`;
+    }
     case "tools.save":
-      return "Opening the form that saves the newest widget here as a tool. Nothing is saved until you press Save.";
+      return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
@@ -715,6 +754,8 @@ export const appIntentRequestSchema = z
     colorScheme: colorSchemeSchema.optional(),
     /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
     savedToolId: savedToolIdSchema.optional(),
+    /** Carried so the press under a mini-app can name it for `tools.save`. */
+    savedToolSource: z.string().min(1).max(128).optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
@@ -764,8 +805,11 @@ export const appIntentEventDocumentSchema = z.strictObject({
   themeRef: themeRefSchema.optional(),
   /** Recorded so the audit can answer which scheme an `appearance.set-color-scheme` chose. */
   colorScheme: colorSchemeSchema.optional(),
-  /** Recorded so the audit can answer which saved tool a `tools.open` showed. */
+  /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
   savedToolId: savedToolIdSchema.optional(),
+  savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),
+  /** Recorded so the audit can answer which mini-app a `tools.save` was about. */
+  savedToolSource: z.string().min(1).max(128).optional(),
   source: appIntentSourceSchema,
   confirmed: z.boolean(),
 });

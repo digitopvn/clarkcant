@@ -122,6 +122,12 @@ describe("saved tools in the library", () => {
     expect(act(CLOSED_LIBRARY, { kind: "open", tools: { view: "save", instanceId: "w1" } }, { kind: "back" })).toEqual(CLOSED_LIBRARY);
   });
 
+  it("keeps the tools on screen while their list is searched, and starts the next step with an empty search", () => {
+    const searched = act(list, { kind: "query", value: "kho" });
+    expect(searched).toMatchObject({ query: "kho", tools: { view: "list" } });
+    expect(act(searched, { kind: "tools", view: { view: "tool", toolId: "t1" } }).query).toBe("");
+  });
+
   it("shares the surface with the catalog: choosing a family leaves the tools, and opening the library starts without them", () => {
     expect(act(list, { kind: "family", value: "media" })).toMatchObject({ open: true, family: "media", tools: undefined });
     expect(act(list, { kind: "open", mode: "browse" }).tools).toBeUndefined();

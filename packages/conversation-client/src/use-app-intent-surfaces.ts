@@ -69,8 +69,6 @@ export interface AppIntentSurfacesState {
   widgetLibrary: WidgetLibraryState;
   setWidgetLibrary: React.Dispatch<React.SetStateAction<WidgetLibraryState>>;
   openWidgetLibrary: (mode: "browse" | "develop") => void;
-  /** Opens the library on the person's saved tools, or on the form that saves a composed widget as one. */
-  openSavedTools: (view: SavedToolsView) => void;
   /** Whether the inbox is open over the conversation. */
   inboxOpen: boolean;
   setInboxOpen: (open: boolean) => void;
@@ -94,9 +92,9 @@ export interface AppIntentSurfacesState {
   runIntent: (decision: AppIntentDecision) => void;
   /**
    * Ask the node what a click means, then do it; the logo goes home at once and tells the node at the same time
-   * (`clickAppIntent`). `inboxTarget` goes only with `inbox.open`.
+   * (`clickAppIntent`). `inboxTarget` goes only with `inbox.open`, `savedToolSource` only with `tools.save`.
    */
-  clickIntent: (kind: AppIntentKind, extra?: { inboxTarget?: string }) => void;
+  clickIntent: (kind: AppIntentKind, extra?: { inboxTarget?: string; savedToolSource?: string }) => void;
   /** A command a typed message resolved to, to be carried out once the send that produced it settles. */
   pendingIntent: AppIntentDecision | undefined;
   setPendingIntent: (decision: AppIntentDecision | undefined) => void;
@@ -431,10 +429,10 @@ export function useAppIntentSurfaces({
         }
       },
       openWidgetLibrary,
-      openSavedTools: (toolId?: string) => openSavedTools(toolId === undefined ? { view: "list" } : { view: "tool", toolId }),
+      openSavedTools: (target) => openSavedTools(target !== undefined && "toolId" in target ? { view: "tool", toolId: target.toolId } : { view: "list", ...target }),
       ...(latestComposed === undefined ? {} : {
-        saveAsTool: () => {
-          const instanceId = latestComposed();
+        saveAsTool: (named?: string) => {
+          const instanceId = named ?? latestComposed();
           if (instanceId === undefined) throw new Error(t("savedTools.intent.nothingToSave"));
           openSavedTools({ view: "save", instanceId });
         },
@@ -612,7 +610,7 @@ export function useAppIntentSurfaces({
   }, [conversationId]);
 
   const clickIntent = useCallback(
-    (kind: AppIntentKind, extra?: { inboxTarget?: string }): void => {
+    (kind: AppIntentKind, extra?: { inboxTarget?: string; savedToolSource?: string }): void => {
       if (client === undefined) return;
       // The conversation the click was made in, read now: the logo leaves it before the node has answered.
       const request = {
@@ -620,6 +618,7 @@ export function useAppIntentSurfaces({
         source: "click" as const,
         ...(conversationId === undefined ? {} : { conversationId }),
         ...(extra?.inboxTarget === undefined ? {} : { inboxTarget: extra.inboxTarget }),
+        ...(extra?.savedToolSource === undefined ? {} : { savedToolSource: extra.savedToolSource }),
       };
       // Only the logo is carried out before the node answers. Leaving the start screen for itself leaves nothing behind,
       // so there is nothing to say when the node could not be told.
@@ -671,7 +670,6 @@ export function useAppIntentSurfaces({
     widgetLibrary,
     setWidgetLibrary,
     openWidgetLibrary,
-    openSavedTools,
     inboxOpen,
     setInboxOpen,
     inboxTarget,

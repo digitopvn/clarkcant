@@ -519,8 +519,8 @@ export function Conversation({
       }),
     latestComposed: () => newestComposed(timeline),
   });
-  const { openSavedTools, setWidgetLibrary } = appIntents;
-  const saveAsTool = useCallback((instanceId: string) => openSavedTools({ view: "save", instanceId }), [openSavedTools]);
+  const { clickIntent, setWidgetLibrary } = appIntents;
+  const saveAsTool = useCallback((instanceId: string) => clickIntent("tools.save", { savedToolSource: instanceId }), [clickIntent]);
   const openSavedTool = useOpenSavedTool({
     client,
     conversationId,

@@ -31,6 +31,7 @@ import {
   type ColorScheme,
   type NoticeOperationId,
   type OrbProfileName,
+  type SavedToolChoice,
   type SettingsTab,
   type TypedSlashCommand,
   describeAppIntent,
@@ -147,13 +148,16 @@ export interface AppIntentHost {
    * be refused with a sentence that names the limitation rather than reported as having done it.
    */
   openWidgetLibrary?(mode: "browse" | "develop", target?: { definitionId?: string; family?: string }): HostEffect;
-  /** Opens the tools the person saved, on the one named when there is one. Optional for the reason the library is. */
-  openSavedTools?(toolId?: string): HostEffect;
   /**
-   * Opens the form that saves the newest mini-app in this conversation as a tool. Saving is the person's press in it;
-   * throws the reason when there is no mini-app to save.
+   * Opens the tools the person saved: on the one named, or on the several that fit what was asked for, so the person says
+   * which. Optional for the reason the library is.
    */
-  saveAsTool?(): HostEffect;
+  openSavedTools?(target?: { toolId: string } | { choice: SavedToolChoice }): HostEffect;
+  /**
+   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the newest. Saving is
+   * the person's press in it; throws the reason when there is no mini-app to save.
+   */
+  saveAsTool?(instanceId?: string): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -357,9 +361,12 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
         ...(intent.family === undefined ? {} : { family: intent.family }),
       });
     case "tools.open":
-      return host.openSavedTools?.(intent.savedToolId);
+      return host.openSavedTools?.(
+        intent.savedToolChoice !== undefined ? { choice: intent.savedToolChoice }
+          : intent.savedToolId === undefined ? undefined : { toolId: intent.savedToolId },
+      );
     case "tools.save":
-      return host.saveAsTool?.();
+      return host.saveAsTool?.(intent.savedToolSource);
     default: {
       // Every kind above returns. This keeps a tenth kind from being silently ignored by the executor.
       const unreachable: never = intent.kind;

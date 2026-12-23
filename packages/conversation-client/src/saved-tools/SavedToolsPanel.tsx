@@ -11,9 +11,11 @@ import { ToolHeading } from "./ToolHeading.tsx";
 import type { OpenSavedTool } from "./use-open-saved-tool.ts";
 
 /** The person's saved tools inside the widget library: the list, one tool, or a mini-app being saved as one. */
-export function SavedToolsPanel({ api, view, hasConversation, onView, onOpen, onClose }: {
+export function SavedToolsPanel({ api, view, query, hasConversation, onView, onOpen, onClose }: {
   api: SavedToolsApi;
   view: SavedToolsView;
+  /** What is typed in the library's search box. */
+  query: string;
   hasConversation: boolean;
   onView: (view: SavedToolsView) => void;
   onOpen: OpenSavedTool;
@@ -27,8 +29,11 @@ export function SavedToolsPanel({ api, view, hasConversation, onView, onOpen, on
       {view.view === "list" && (
         <SavedToolsList
           api={api}
+          query={query}
+          choice={view.choice}
           deleted={view.deleted}
           cameFrom={cameFrom.current}
+          onShowAll={() => onView({ view: "list" })}
           onOpen={(toolId, note) => onView({ view: "tool", toolId, ...(note === undefined ? {} : { note }) })}
         />
       )}

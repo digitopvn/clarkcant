@@ -17,6 +17,7 @@ import {
   normaliseIntentText,
   recordAppIntentEvent,
   resolveAppIntent,
+  savedToolNamed,
   settingsTabNamed,
   slashCommandAppIntent,
   type SavedToolTarget,
@@ -480,8 +481,20 @@ describe("the tools a person saved, by command", () => {
     expect(slash("budget", "en")).toMatchObject({ intent: { savedToolId: "tool-3" } });
   });
 
-  it("opens the list when a name fits several, and refuses by name when it fits none", () => {
-    expect(slash("khảo sát")).toEqual({ kind: "intent", intent: { kind: "tools.open" } });
+  it("asks which one when a name fits several instead of picking, and refuses by name when it fits none", () => {
+    const tools = [{ savedToolId: "tool-1", name: "Khảo sát hiện trường" }, { savedToolId: "tool-2", name: "Khảo sát hiện trường – Porto" }];
+    const asked = slash("khảo sát");
+    expect(asked).toEqual({ kind: "intent", intent: { kind: "tools.open", savedToolChoice: { asked: "khảo sát", tools } } });
+    if (asked?.kind !== "intent") throw new Error("no question was asked");
+    expect(describeAppIntent(asked.intent, "vi")).toBe(
+      "Có 2 công cụ đã lưu hợp với “khảo sát”: “Khảo sát hiện trường” và “Khảo sát hiện trường – Porto”. Bạn muốn mở cái nào?",
+    );
+    expect(describeAppIntent(asked.intent, "en")).toBe(
+      "2 of your saved tools fit “khảo sát”: “Khảo sát hiện trường” and “Khảo sát hiện trường – Porto”. Which one should I open?",
+    );
+    // Two tools with the same name fit it equally well.
+    const twins = [{ toolId: "a", name: "Budget" }, { toolId: "b", name: "budget" }];
+    expect(savedToolNamed("Budget", twins, "en")).toMatchObject({ intent: { savedToolChoice: { tools: [{ savedToolId: "a" }, { savedToolId: "b" }] } } });
     expect(slash("invoices", "en")).toEqual({
       kind: "refused",
       say: "You have no saved tool called “invoices”, so nothing was opened. Type /tools to see the ones you saved.",
@@ -493,6 +506,14 @@ describe("the tools a person saved, by command", () => {
     const match = (text: string) => matchAppIntent(text, { savedToolTargets });
     expect(match("mở công cụ đã lưu Weekly budget")).toMatchObject({ kind: "intent", intent: { kind: "tools.open", savedToolId: "tool-3" } });
     expect(match("open my saved tool weekly budget.")).toMatchObject({ kind: "intent", intent: { savedToolId: "tool-3" } });
+    expect(match("mở lại công cụ đã lưu trường khảo sát porto")).toMatchObject({ intent: { savedToolId: "tool-2" } });
+    // Without the word "saved" it is one of the person's tools only when one of them fits.
+    for (const text of ["mở công cụ weekly budget", "Open the weekly budget tool.", "open my tool budget"]) {
+      expect(match(text), text).toMatchObject({ kind: "intent", intent: { kind: "tools.open", savedToolId: "tool-3" } });
+    }
+    expect(match("mở công cụ khảo sát")).toMatchObject({ intent: { savedToolChoice: { asked: "khảo sát" } } });
+    expect(match("open the tool for merging PDFs")).toBeUndefined();
+    expect(match("mở công cụ nén ảnh giúp tôi")).toBeUndefined();
     expect(match("save this as a tool for the whole team and explain how it works")).toBeUndefined();
     expect(match("công cụ đã lưu nào dùng dữ liệu tháng trước")).toBeUndefined();
   });

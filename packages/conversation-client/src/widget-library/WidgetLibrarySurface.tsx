@@ -237,12 +237,12 @@ export function WidgetLibrarySurface({
             </div>
           )}
 
-          {selected === undefined && tools === undefined && (
+          {selected === undefined && (tools === undefined || tools.view === "list") && (
             <input
               type="search"
               className="cc-widget-library-search"
-              placeholder={t("widgets.library.searchPlaceholder")}
-              aria-label={t("widgets.library.searchAria")}
+              placeholder={t(tools === undefined ? "widgets.library.searchPlaceholder" : "savedTools.search")}
+              aria-label={t(tools === undefined ? "widgets.library.searchAria" : "savedTools.search")}
               value={state.query}
               onChange={(event) => onAction({ kind: "query", value: event.target.value })}
               data-widget-library-search="true"
@@ -307,6 +307,7 @@ export function WidgetLibrarySurface({
             <SavedToolsPanel
               api={client.savedTools}
               view={tools}
+              query={state.query}
               hasConversation={savedTools.hasConversation}
               onView={(view) => onAction({ kind: "tools", view })}
               onOpen={savedTools.onOpen}

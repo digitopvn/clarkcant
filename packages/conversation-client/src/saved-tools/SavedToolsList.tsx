@@ -1,14 +1,16 @@
-import type { SavedToolImportAnswer, SavedToolSummary } from "@clarkcant/contracts";
+import type { SavedToolChoice, SavedToolImportAnswer, SavedToolSummary } from "@clarkcant/contracts";
 import { MAX_SAVED_TOOL_FILE_BYTES } from "@clarkcant/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { SavedToolNote } from "../widget-library/widget-library-state.ts";
 import { blockerText, importRefusal } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import { FileButton, ToolButton } from "./ToolButton.tsx";
+import { ToolHeading } from "./ToolHeading.tsx";
 import { NEED_TEXT } from "./ToolInputs.tsx";
+import { toolsToShow } from "./tools-to-show.ts";
 import { useSavedToolWork } from "./use-saved-tool-work.ts";
 
 /**
@@ -17,15 +19,20 @@ import { useSavedToolWork } from "./use-saved-tool-work.ts";
  * A picked file is checked by the node and described here before anything is stored. Nothing in it is opened, fetched or
  * run by looking at it, and only the person's own press imports it.
  */
-export function SavedToolsList({ api, deleted, cameFrom, onOpen }: {
+export function SavedToolsList({ api, query, choice, deleted, cameFrom, onOpen, onShowAll }: {
   api: SavedToolsApi;
+  query: string;
+  /** Several tools fit what was asked for: only those are shown, under the question which one is meant. */
+  choice: SavedToolChoice | undefined;
   /** The tool just deleted, offered back until the person does something else. */
   deleted: { toolId: string; name: string } | undefined;
   /** The tool the person was looking at, whose row takes the focus back. */
   cameFrom: string | undefined;
   onOpen: (toolId: string, note?: SavedToolNote) => void;
+  onShowAll: () => void;
 }): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const reading = useSavedToolWork(t);
   const restoring = useSavedToolWork(t);
   const [tools, setTools] = useState<readonly SavedToolSummary[]>();
@@ -55,9 +62,17 @@ export function SavedToolsList({ api, deleted, cameFrom, onOpen }: {
     await load();
   };
 
+  const shown = tools === undefined ? [] : toolsToShow(tools, query, choice);
+  const asking = choice !== undefined && query.trim() === "";
+  const day = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   return (
-    <div className="cc-saved-tool" data-saved-tools-list="true">
-      <p className="cc-panel-note">{t("savedTools.intro")}</p>
+    <div className="cc-saved-tool" data-saved-tools-list={asking ? "choice" : "all"}>
+      {asking ? (
+        <>
+          <ToolHeading key={choice.asked}>{fillMessage(t("savedTools.choice.title"), { asked: choice.asked })}</ToolHeading>
+          <p className="cc-panel-note">{t("savedTools.choice.note")}</p>
+        </>
+      ) : <p className="cc-panel-note">{t("savedTools.intro")}</p>}
       {back !== undefined
         ? <p role="status">{fillMessage(t("savedTools.tool.restoredDeleted"), { name: back })}</p>
         : deleted !== undefined && (
@@ -76,21 +91,26 @@ export function SavedToolsList({ api, deleted, cameFrom, onOpen }: {
         </div>
       )}
       {tools?.length === 0 && <p data-saved-tools-empty="true">{t("savedTools.empty")}</p>}
-      {tools !== undefined && tools.length > 0 && (
+      {tools !== undefined && tools.length > 0 && shown.length === 0 && (
+        <p role="status" data-saved-tools-no-match="true">{t(asking ? "savedTools.choice.gone" : "savedTools.noMatch")}</p>
+      )}
+      {shown.length > 0 && (
         <ul className="cc-saved-tool-list" ref={list}>
-          {tools.map((tool) => (
+          {shown.map((tool) => (
             <li key={tool.toolId}>
               <button type="button" onClick={() => onOpen(tool.toolId)} data-saved-tool-open={tool.toolId} data-saved-tool-state={tool.state}>
                 <strong>{tool.name}</strong>
                 {tool.variantOf !== undefined && <span>{fillMessage(t("savedTools.variantOf"), { name: tool.variantOf.name })}</span>}
-                {tool.description !== undefined && <span>{tool.description}</span>}
+                {tool.description !== undefined && tool.description !== "" && <span>{tool.description}</span>}
+                <span>{fillMessage(t("savedTools.changedOn"), { date: day.format(new Date(tool.updatedAt)) })}</span>
                 {tool.state !== "ready" && <span className="cc-saved-tool-state">{t(`savedTools.state.${tool.state}`)}</span>}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <ImportTool api={api} onImported={(tool) => onOpen(tool.toolId, { kind: "imported", name: tool.name })} />
+      {asking && <div className="cc-saved-tool-actions"><ToolButton name="show-all" onPress={onShowAll}>{t("savedTools.choice.showAll")}</ToolButton></div>}
+      {!asking && <ImportTool api={api} onImported={(tool) => onOpen(tool.toolId, { kind: "imported", name: tool.name })} />}
     </div>
   );
 }

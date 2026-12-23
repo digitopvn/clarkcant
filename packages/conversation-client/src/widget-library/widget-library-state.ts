@@ -1,3 +1,4 @@
+import type { SavedToolChoice } from "@clarkcant/contracts";
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import { searchCatalog } from "@clarkcant/widget-catalog";
 
@@ -24,7 +25,8 @@ export interface WidgetLibraryTarget {
  * so that Escape and Back undo one step at a time.
  */
 export type SavedToolsView =
-  | { view: "list"; deleted?: { toolId: string; name: string } }
+  /** `choice`: the tools that fit what the person asked for, until they pick one or ask to see the rest. */
+  | { view: "list"; deleted?: { toolId: string; name: string }; choice?: SavedToolChoice }
   | { view: "tool"; toolId: string; note?: SavedToolNote; task?: "data" | "edit" }
   | { view: "save"; instanceId: string };
 

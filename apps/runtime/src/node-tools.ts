@@ -573,7 +573,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           type: "string",
           description:
             "Optional, only for kind \"tools.open\": the name of the saved tool to open, in the person's words. A name that " +
-            "fits none is refused; one that fits several opens the list.",
+            "fits none is refused; one that fits several opens nothing yet and asks the person which of them they mean.",
         },
       },
     },

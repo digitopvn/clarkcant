@@ -3160,6 +3160,8 @@ export class GatewayClient {
     noticeAction?: NoticeOperationId;
     /** Only with `inbox.open`: the notice or waiting item a notification pointed at. */
     inboxTarget?: string;
+    /** Only with `tools.save`: the mini-app the press was made under. */
+    savedToolSource?: string;
   }): Promise<AppIntentResolution> {
     const body = {
       ...(input.kind === undefined ? {} : { kind: input.kind }),
@@ -3167,6 +3169,7 @@ export class GatewayClient {
       ...(input.noticeId === undefined ? {} : { noticeId: input.noticeId }),
       ...(input.noticeAction === undefined ? {} : { noticeAction: input.noticeAction }),
       ...(input.inboxTarget === undefined ? {} : { inboxTarget: input.inboxTarget }),
+      ...(input.savedToolSource === undefined ? {} : { savedToolSource: input.savedToolSource }),
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       source: input.source,

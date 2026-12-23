@@ -276,6 +276,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.themeRef === undefined ? {} : { themeRef: request.themeRef }),
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
+    ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
