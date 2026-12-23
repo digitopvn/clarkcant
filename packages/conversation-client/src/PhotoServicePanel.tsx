@@ -162,9 +162,9 @@ export function PhotoServiceStatus({ state, version, onStop, onCheck, onSendAgai
   if (state.phase === "refused") {
     return (
       <div className="cc-photo-tools" data-photo-service-phase="refused" data-photo-service-code={state.code}>
-        <p role="alert">{t(REFUSED[state.code] ?? "photo.service.refused.other")}</p>
+        <p role="alert">{t(state.sent ? "photo.service.refused.sent" : REFUSED[state.code] ?? "photo.service.refused.other")}</p>
         <div className="cc-photo-actions">
-          <button type="button" className="cc-action" data-photo-service-mark onClick={onMarkAgain}>{t("photo.service.markAgain")}</button>
+          {!state.sent && <button type="button" className="cc-action" data-photo-service-mark onClick={onMarkAgain}>{t("photo.service.markAgain")}</button>}
           <button type="button" className="cc-action" data-photo-service-dismiss onClick={onDismiss}>{t("photo.dismiss")}</button>
         </div>
       </div>

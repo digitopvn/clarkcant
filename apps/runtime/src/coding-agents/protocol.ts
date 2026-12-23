@@ -24,7 +24,7 @@ export interface AgentLaunch {
 /** Something the agent asks before doing. `summary` is the agent's own description, quoted to the person as such. */
 export interface AgentQuestion {
   kind: "command" | "files" | "network";
-  /** The command line, the folder or the host it is about. */
+  /** The command line, the files or the host it is about. */
   target?: string;
   /** Where a command would run, when the agent said so. */
   cwd?: string;

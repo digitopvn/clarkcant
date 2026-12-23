@@ -13,7 +13,10 @@ import { z } from "zod";
  *   - a page proof, held only in the page's memory and sent as the bearer of each request, which shows the request was
  *     written by a page this node serves rather than provoked by another site.
  *
- * Neither half authorizes anything alone. The node stores only a hash of the cookie, and can list and end each session.
+ * A request needs both. The proof is worth nothing without the cookie. The cookie is the credential: whoever holds it can
+ * ask for the proof (`GET /web-session`), which is how a reloaded page gets it back. What the proof stops is another
+ * site, whose requests may carry the cookie but whose script cannot read that answer. The node stores only a hash of the
+ * cookie, and can list and end each session.
  */
 
 /**

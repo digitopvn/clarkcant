@@ -212,6 +212,26 @@ describe("two screens", () => {
   });
 });
 
+describe("a conflict that takes over the id of one that is settled", () => {
+  it("is found under what it is about now", () => {
+    for (const name of ["a", "b", "c"]) send(add(name));
+    const base = snapshot().revision;
+    send(rename("c", "Desktop"));
+    send(rename("c", "Tablet"), { base, clientId: tablet, commandId: "cmd_x-1" });
+    // Seen and written over: the first conflict is settled, and its id is free again.
+    send(rename("c", "Both"), { clientId: tablet });
+    expect(snapshot().conflicts).toEqual([]);
+    const both = (groupId: string): SceneEdit => ({ type: "item.group", itemIds: [id("a"), id("b")], groupId: groupId as never });
+    send(both("sgrp_1"));
+    send(both("sgrp_2"), { base, clientId: tablet, commandId: "cmd_x" });
+    const stored = allRows(db, "SELECT conflict_id, subject_id, field FROM scene_conflicts ORDER BY conflict_id");
+    expect(stored).toEqual([
+      { conflict_id: "sconf_x", subject_id: "sitem_a", field: "group" },
+      { conflict_id: "sconf_x-1", subject_id: "sitem_b", field: "group" },
+    ]);
+  });
+});
+
 describe("changes since a revision", () => {
   it("brings a screen from any retained revision to exactly what a snapshot holds", () => {
     send(add("a"));
