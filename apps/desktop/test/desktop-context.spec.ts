@@ -512,6 +512,21 @@ describe("saving a copy", () => {
 });
 
 describe("the newest screenshots", () => {
+  it.runIf(process.platform !== "win32")("are not taken from another folder that was put in the approved one's place", async () => {
+    const { context, world, allow } = start();
+    await allow("read");
+    const approved = join(folder, "shots");
+    const other = join(folder, "private");
+    await mkdir(approved);
+    await mkdir(other);
+    await writeFile(join(other, "diary.png"), "picture");
+    world.chosenFolder = approved;
+    await context.chooseScreenshotFolder();
+    await rename(approved, `${approved}-old`);
+    await symlink(other, approved);
+    expect(refused(await context.recentScreenshots(1))).toBe("NO_FOLDER");
+  });
+
   it.runIf(process.platform !== "win32")("come from the approved folder only, newest first, and nothing below it", async () => {
     const { context, world, allow } = start();
     await allow("read");

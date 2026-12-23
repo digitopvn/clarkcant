@@ -26,6 +26,8 @@ export async function latestPictures(folder, count, options = {}) {
   let seen = 0;
   let incomplete = false;
   try {
+    // A link put in the folder's place leads to a folder nobody approved.
+    if ((await approvedFolder(folder)) !== folder) return { ok: false, refused: "NO_FOLDER" };
     for await (const entry of await opendir(folder)) {
       seen += 1;
       if (seen > maxEntries) {
