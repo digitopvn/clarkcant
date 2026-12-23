@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { parseSlashCommand, SCENE_ORIGIN, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse } from "@clarkcant/contracts";
+import { parseSlashCommand, SCENE_ORIGIN, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse, type SceneItemContents } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { allRows, appendMessage, createConversation, createPin, recordWorkRun, setWorkRunState, upsertArtifact, upsertPeer, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
+import { allRows, appendMessage, createConversation, createPin, putTaskRoute, recordPeerAdvertisement, recordWorkRun, setWorkRunState, upsertArtifact, upsertPeer, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
+import { activityOf, stateSentence } from "../../../packages/conversation-client/src/canvas/item-names.ts";
+import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../../../packages/conversation-client/src/i18n/messages.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { decideControlApp } from "../src/node-tools.ts";
@@ -160,6 +162,36 @@ describe("what each thing on a canvas is showing", () => {
     expect(shown["newer"]).toMatchObject({ state: "incompatible", live: false, name: "Hologram" });
     expect(shown["photo"]).toMatchObject({ state: "missing", live: false });
     expect(shown["away"]).toMatchObject({ state: "elsewhere", look: "conversation", name: null });
+  });
+
+  it("names the other computer a task is on or was handed to, and says nothing about this one", async () => {
+    const { db, identity } = services.runtime;
+    const { nodeId } = identity;
+    for (const peerNodeId of ["node_studio", "node_attic"]) {
+      upsertPeer(db, { peerNodeId, endpoint: `http://${peerNodeId.replace("_", "-")}.test:8080`, publicKey: "key", fingerprint: "print", tokenHash: `hash_${peerNodeId}`, pairedAt: AT, trustedAt: AT, revokedAt: null } as never);
+    }
+    recordPeerAdvertisement(db, "node_studio", { features: [], label: "Mac mini" });
+    const task = (taskId: string, about: object = {}) =>
+      upsertTask(db, { taskId, conversationId: "conv_1", homeNodeId: nodeId, state: "running", revision: 1, goal: `Goal of ${taskId}`, createdAt: AT, updatedAt: AT, ...about } as never);
+    task("task_here", { executionNodeId: nodeId });
+    task("task_there", { executionNodeId: "node_studio" });
+    task("task_handed");
+    putTaskRoute(db, { taskId: "task_handed", role: "home", nodeId: "node_attic", document: {}, at: AT } as never);
+    const shown = await contents(await place([
+      { id: "here", target: { kind: "task", nodeId, taskId: "task_here" } },
+      { id: "there", target: { kind: "task", nodeId, taskId: "task_there" } },
+      { id: "handed", target: { kind: "task", nodeId, taskId: "task_handed" } },
+      { id: "theirs", target: { kind: "task", nodeId: "node_studio", taskId: "task_theirs" } },
+    ]));
+    expect(shown["here"]).not.toHaveProperty("computer");
+    expect(shown["there"]).toMatchObject({ activity: "running", computer: "Mac mini" });
+    // A computer that never said its name is known by where it answers.
+    expect(shown["handed"]).toMatchObject({ computer: "node-attic.test:8080" });
+    expect(shown["theirs"]).toMatchObject({ state: "elsewhere", computer: "Mac mini" });
+    const t = (key: MessageKey) => MESSAGES_EN[key];
+    expect(activityOf(shown["there"], t)?.words).toBe("Running · on Mac mini");
+    expect(activityOf(shown["here"], t)?.words).toBe("Running");
+    expect(stateSentence(shown["theirs"] as SceneItemContents, (key) => MESSAGES_VI[key])).toBe("Mục này nằm trên Mac mini nên chưa xem được ở đây.");
   });
 
   it("says how a task and background work are going, from their own records, and shows a file under its own kind", async () => {

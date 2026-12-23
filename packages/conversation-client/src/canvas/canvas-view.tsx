@@ -322,7 +322,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       lookName(lookOf(item, entry), t),
       activityOf(entry, t)?.words,
       group === undefined ? undefined : t("canvas.group.label").replace("{title}", groupTitle(group, t)),
-      entry === undefined ? undefined : stateSentence(entry.state, t),
+      entry === undefined ? undefined : stateSentence(entry, t),
       item.pinned ? t("canvas.item.pinned") : undefined,
       view.selection.includes(item.itemId) ? t("canvas.item.chosen") : undefined,
     ]

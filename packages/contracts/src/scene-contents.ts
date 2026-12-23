@@ -79,6 +79,8 @@ export const sceneItemContentsSchema = z.strictObject({
   /** The conversation it came from, where it came from one, so a screen can go back to it. */
   conversationId: conversationIdSchema.nullable(),
   conversationTitle: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
+  /** The other computer it is on, or that does its work, by the name the person knows it by. */
+  computer: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).optional(),
   /** When what it shows last changed, as far as this node knows. */
   changedAt: instantSchema,
 });

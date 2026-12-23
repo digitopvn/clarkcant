@@ -20,7 +20,9 @@ import {
   getArtifact,
   getBrokerArtifact,
   getConversation,
+  getPeer,
   getTask,
+  getTaskRoute,
   getWidgetInstance,
   getWorkRun,
   readWidgetGist,
@@ -28,6 +30,7 @@ import {
   type WorkRunState,
 } from "@clarkcant/storage";
 
+import { knownMachineName } from "../machine-names.ts";
 import { conversationTitles } from "../memory.ts";
 import { BUILT_IN_RESOURCE_READERS } from "../resource-readers.ts";
 
@@ -145,6 +148,19 @@ const gone = (look: SceneItemLook, changedAt: Instant, state: SceneItemState = "
   look, state, name: null, summary: null, definitionId: null, live: false, activity: null, conversationId: null, conversationTitle: null, changedAt,
 });
 
+/** The other computer something is on, by the name the person knows it by; nothing for this one or one it never met. */
+function computerOf({ db, nodeId }: Reading, on: string | undefined): Pick<SceneItemContents, "computer"> {
+  const computer = on === undefined || on === nodeId ? null : nameOf(knownMachineName(getPeer(db, on)));
+  return computer === null ? {} : { computer };
+}
+
+/** Where a task is worked on: where it runs, or where it was handed to before that computer has said it started. */
+function workplaceOf(db: Database, task: { taskId: string; executionNodeId?: string | undefined }): string | undefined {
+  if (task.executionNodeId !== undefined) return task.executionNodeId;
+  const route = getTaskRoute(db, task.taskId);
+  return route?.role === "home" ? route.nodeId : undefined;
+}
+
 /** The conversation something came from, or none when it has gone since. */
 function conversationOf({ db, titleOf }: Reading, conversationId: string | undefined): Pick<SceneItemContents, "conversationId" | "conversationTitle"> {
   const found = conversationId === undefined ? undefined : getConversation(db, conversationId);
@@ -190,7 +206,7 @@ function describe(deps: Reading, item: SceneItem): Described {
   if (target.kind === "note") return { ...bare, look: "note", name: null, summary: summaryOf(item.note), changedAt: item.updatedAt };
   if (target.nodeId !== deps.nodeId) {
     const look: SceneItemLook = { widget: "app", artifact: "file", conversation: "conversation", task: "task", "background-work": "work" }[target.kind] as SceneItemLook;
-    return gone(look, item.updatedAt, "elsewhere");
+    return { ...gone(look, item.updatedAt, "elsewhere"), ...computerOf(deps, target.nodeId) };
   }
   switch (target.kind) {
     case "widget":
@@ -203,7 +219,7 @@ function describe(deps: Reading, item: SceneItem): Described {
     case "task": {
       const found = getTask(db, target.taskId);
       if (found === undefined) return gone("task", item.updatedAt);
-      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.parkedReason), activity: TASK_ACTIVITY[found.state], ...conversationOf(deps, found.conversationId), changedAt: found.updatedAt };
+      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.parkedReason), activity: TASK_ACTIVITY[found.state], ...computerOf(deps, workplaceOf(db, found)), ...conversationOf(deps, found.conversationId), changedAt: found.updatedAt };
     }
     case "background-work": {
       const found = getWorkRun(db, target.workId);

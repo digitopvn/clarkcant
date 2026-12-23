@@ -1,5 +1,6 @@
-import type { RecallCandidate, SceneGroup, SceneItem, SceneItemActivity, SceneItemContents, SceneItemLook, SceneItemState } from "@clarkcant/contracts";
+import type { RecallCandidate, SceneGroup, SceneItem, SceneItemActivity, SceneItemContents, SceneItemLook } from "@clarkcant/contracts";
 
+import { fillMessage } from "../i18n/fill-message.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 
 type Translate = (key: MessageKey) => string;
@@ -40,16 +41,18 @@ export function itemTitle(item: SceneItem, contents: SceneItemContents | undefin
 export const groupTitle = (group: SceneGroup | undefined, t: Translate): string => group?.title ?? t("canvas.group.untitled");
 
 /** Why an item is a card instead of what it shows, in words, or `undefined` when nothing is wrong with it. */
-export function stateSentence(state: SceneItemState, t: Translate): string | undefined {
-  return state === "ready" ? undefined : t(`canvas.state.${state}`);
+export function stateSentence({ state, computer }: Pick<SceneItemContents, "state" | "computer">, t: Translate): string | undefined {
+  if (state === "ready") return undefined;
+  return state === "elsewhere" && computer !== undefined ? fillMessage(t("canvas.state.elsewhereOn"), { computer }) : t(`canvas.state.${state}`);
 }
 
-/** How a task or background work on the canvas is going, in words, and how much that asks of the person. */
+/** How a task or background work on the canvas is going, in words, and how much that asks of the person. Work on another computer names it. */
 export function activityOf(contents: SceneItemContents | undefined, t: Translate): { activity: SceneItemActivity; words: string; tone: "ok" | "warn" | "danger" | "calm" } | undefined {
   const activity = contents?.activity ?? undefined;
   if (activity === undefined) return undefined;
+  const words = t(`canvas.activity.${activity}`);
   const tone = activity === "done" ? "ok" : activity === "failed" ? "danger" : activity === "waiting" || activity === "interrupted" || activity === "unsure" ? "warn" : "calm";
-  return { activity, words: t(`canvas.activity.${activity}`), tone };
+  return { activity, words: contents?.computer === undefined ? words : fillMessage(t("canvas.activity.on"), { activity: words, computer: contents.computer }), tone };
 }
 
 /** Everything the search reads, with what this screen last had open taking the place of when a thing last changed. */
