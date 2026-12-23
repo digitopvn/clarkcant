@@ -20,4 +20,5 @@ jobs:
       - if: always()
         run: pnpm exec vitest run packages/execution-supervisor/test/confinement-held.spec.ts packages/execution-supervisor/test/confinement.spec.ts apps/runtime/test/command-canary.spec.ts apps/runtime/test/execution-scope.spec.ts apps/runtime/test/command-policy.spec.ts --maxWorkers=2
       - if: always()
-        run: sudo log show --last 6m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS "deny(1)"' | sed -E 's/^.*violation\] //' | grep -E "Sandbox: (sh|bash|zsh|node|git|ls|cat|true|xcrun|curl|npm|python3?|Python|clang|make|ssh|pnpm|find|env|sleep|git-[a-z-]+|sandbox-exec)\(" | sed -E 's/\([0-9]+\)/()/' | sort | uniq -c | sort -rn | head -100
+        run: |
+          sudo log show --last 6m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS "deny(1)"' | sed -E 's/^.*violation\] //' | grep -E "Sandbox: (sh|bash|zsh|node|git|ls|cat|true|xcrun|curl|npm|python3?|Python|clang|make|ssh|pnpm|find|env|sleep|git-[a-z-]+|sandbox-exec)\(" | sed -E 's/\([0-9]+\)/()/' | sort | uniq -c | sort -rn | head -100
