@@ -17,6 +17,18 @@ import { RowFields, StaleNotes } from "./row-fields.tsx";
  */
 const isItem = (value: unknown): value is PickItem => typeof value === "object" && value !== null && typeof (value as PickItem).id === "string" && typeof (value as PickItem).label === "string";
 
+/**
+ * The row to put this one before so it passes the card shown next to it: null for last, undefined when there is none.
+ *
+ * What is shown may be fewer rows than there are, and passing one nobody sees would look like a button that does nothing.
+ */
+export function placeBefore(all: readonly string[], shown: readonly string[], id: string, by: 1 | -1): string | null | undefined {
+  const at = shown.indexOf(id);
+  const beside = at === -1 ? undefined : shown[at + by];
+  if (beside === undefined) return undefined;
+  return by === -1 ? beside : all[all.indexOf(beside) + 1] ?? null;
+}
+
 export function PicksView({ props, state, imageUrl, onAction, onStateChange }: RendererProps): ReactElement {
   const t = useT();
   const host = usePartHost();
@@ -46,10 +58,9 @@ export function PicksView({ props, state, imageUrl, onAction, onStateChange }: R
   };
   const place = (item: PickItem, by: 1 | -1) => {
     if (table === undefined || host === undefined) return;
-    const order = table.rows.map((row) => row.id);
-    const at = order.indexOf(item.id);
-    if (at === -1 || (by === -1 ? at === 0 : at === order.length - 1)) return;
-    if (host.edit({ kind: "place", table: table.key, row: item.id, before: order[by === -1 ? at - 1 : at + 2] ?? null })) setMoved({ id: item.id, control: by === -1 ? "earlier" : "later" });
+    const before = placeBefore(table.rows.map((row) => row.id), items.map((entry) => entry.id), item.id, by);
+    if (before === undefined) return;
+    if (host.edit({ kind: "place", table: table.key, row: item.id, before })) setMoved({ id: item.id, control: by === -1 ? "earlier" : "later" });
   };
 
   return (
@@ -95,9 +106,15 @@ export function PicksView({ props, state, imageUrl, onAction, onStateChange }: R
                   <details className="cc-pick-more">
                     <summary>{fillMessage(t("composition.picks.edit"), { name: item.label })}</summary>
                     <StaleNotes host={host} table={found.table} row={found.row} />
-                    <div className="cc-row-actions">
-                      <button type="button" className="cc-action" data-pick-move="earlier" aria-disabled={index === 0} onClick={() => place(item, -1)}>{t("composition.row.earlier")}</button>
-                      <button type="button" className="cc-action" data-pick-move="later" aria-disabled={index === items.length - 1} onClick={() => place(item, 1)}>{t("composition.row.later")}</button>
+                    {/* A rule decides the order until it is taken away, so a move could not be seen. */}
+                    {found.table.spec.rank !== undefined && <p className="cc-field-help">{fillMessage(t("composition.row.ruled"), { rule: found.table.spec.rank.label })}</p>}
+                    <div className="cc-row-actions" role="group" aria-label={item.label}>
+                      {found.table.spec.rank === undefined && (
+                        <>
+                          <button type="button" className="cc-action" data-pick-move="earlier" aria-disabled={index === 0} onClick={() => place(item, -1)}>{t("composition.row.earlier")}</button>
+                          <button type="button" className="cc-action" data-pick-move="later" aria-disabled={index === items.length - 1} onClick={() => place(item, 1)}>{t("composition.row.later")}</button>
+                        </>
+                      )}
                       {canCrop && (item.crop === undefined
                         ? <button type="button" className="cc-action" data-crop-start={item.id} onClick={() => setCrop("0.1,0.1,0.8,0.8")}>{t("composition.crop.start")}</button>
                         : <button type="button" className="cc-action" data-crop-clear={item.id} onClick={() => setCrop(null)}>{t("composition.crop.clear")}</button>)}
