@@ -1273,8 +1273,8 @@ giao diện cho máy.
   `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
   Mỗi peer có `comparison`, con số mà cả hai màn hình hiện, hoặc `null` khi bản dựng của node kia không hiện số nào.
   `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
-  không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Giữa các node,
-  `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
+  không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Thiếu `comparison`
+  khi peer có con số thì nhận `400` `COMPARISON_NEEDED`. Giữa các node, `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
 - `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
   và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao
   hoặc chạy ở đây, `202` kèm `approvalId` khi nó chờ người dùng đồng ý với điều kiện, `409` kèm mã lý do khi nó không chạy

@@ -744,8 +744,12 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
     if (compared !== undefined && recorded !== undefined && compared !== recorded.fingerprint) {
       return fail(409, "FINGERPRINT_MISMATCH", "that is not the fingerprint this node holds for that peer now; compare the two again");
     }
-    // The same for the number, where null says that the person was told there was none to compare.
+    // The same for the number, where null says that the person was told there was none to compare. Where there is one it
+    // has to be sent: only the number shows that nobody stood between the two machines.
     const number = parsed.value["comparison"];
+    if (number === undefined && (recorded?.comparison ?? null) !== null) {
+      return fail(400, "COMPARISON_NEEDED", "this node shows a number for that peer; compare the two screens and send it as comparison");
+    }
     if (number !== undefined && recorded !== undefined && number !== (recorded.comparison ?? null)) {
       return fail(409, "COMPARISON_MISMATCH", "that is not the number this node shows for that peer now; compare the two screens again");
     }
