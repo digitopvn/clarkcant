@@ -1,0 +1,18 @@
+name: macOS probe
+on:
+  push:
+    branches: [claude/783-macos-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node tools/probe/probe.mts
+      - if: always()
+        run: sudo log show --last 5m --style compact --predicate 'eventMessage CONTAINS "Sandbox" AND eventMessage CONTAINS "deny"' | grep -v "sandboxd\|System Policy" | awk '{$1="";$2="";print}' | sort | uniq -c | sort -rn | head -120
