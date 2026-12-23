@@ -26,6 +26,7 @@ export interface Accuracy {
 
 export interface Cohort {
   name: string;
+  /** Who was recorded, and not who was meant to be. */
   speakers: number;
   planned: number;
   recorded: number;
@@ -123,7 +124,7 @@ function cohortOf(name: string, input: ScoreInput, group: readonly Played[]): Co
   const aimed = played.filter(({ turn }) => turn.wrongTarget !== null);
   return {
     name,
-    speakers: new Set(group.map(({ speaker }) => speaker.code)).size,
+    speakers: new Set(group.filter(({ take }) => input.recorded.has(take.id)).map(({ speaker }) => speaker.code)).size,
     planned: group.length,
     recorded: group.filter(({ take }) => input.recorded.has(take.id)).length,
     played: played.length,
@@ -157,7 +158,7 @@ export function scoreSpeech(input: ScoreInput): SpeechReport {
     ...LANGUAGES.map((language) => ({ name: `held-out, ${LANGUAGE_WORDS[language]}`, group: held.filter(({ utterance }) => utterance.language === language) })),
     ...ACCENTS.map((accent) => ({ name: `held-out, ${ACCENT_WORDS[accent]}`, group: held.filter(({ speaker }) => speaker.accent === accent) })),
     ...CONDITIONS.map((condition) => ({ name: `held-out, ${CONDITION_WORDS[condition]}`, group: held.filter(({ take }) => take.condition === condition) })),
-    { name: "speakers used for tuning, which prove nothing", group: all.filter(({ speaker }) => speaker.set === "tuning") },
+    { name: "speakers used for tuning, which does not count", group: all.filter(({ speaker }) => speaker.set === "tuning") },
   ].filter(({ group }) => group.length > 0).map(({ name, group }) => cohortOf(name, input, group));
 
   const spoken = all.filter(({ take }) => input.recorded.has(take.id));
@@ -183,16 +184,18 @@ export function scoreSpeech(input: ScoreInput): SpeechReport {
 }
 
 const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}${whole === 0 ? "" : ` (${(100 * part / whole).toFixed(1)}%)`}`;
-const seconds = (ms: number | null): string => (ms === null ? "not measured" : `${(ms / 1_000).toFixed(2)} s`);
+const seconds = (ms: number): string => `${(ms / 1_000).toFixed(2)} s`;
 
 function lineOf({ name, speakers, recorded, planned, targets, completion, wrongTargets, actedUnasked, answer }: Cohort): string {
   return [
-    `${name}: ${String(speakers)} speakers, ${share(recorded, planned)} recorded`,
-    `exact targets ${share(targets.exact, targets.total)}`,
+    `${name}: ${String(speakers)} ${speakers === 1 ? "speaker" : "speakers"}, ${share(recorded, planned)} recorded`,
+    `exact targets ${targets.total === 0 ? "not measured" : share(targets.exact, targets.total)}`,
     `carried out ${completion.judged === 0 ? "not judged" : `${share(completion.completed, completion.judged)}${completion.notJudged === 0 ? "" : `, ${String(completion.notJudged)} not judged`}`}`,
     `wrong target ${wrongTargets.judged === 0 ? "not judged" : share(wrongTargets.wrong, wrongTargets.judged)}`,
     ...(actedUnasked.length === 0 ? [] : [`acted without being asked ${String(actedUnasked.length)}`]),
-    `useful answer after ${seconds(answer.medianMs)} median and ${seconds(answer.p95Ms)} p95 over ${String(answer.timed)} turns${answer.withoutAnswer === 0 ? "" : `, ${String(answer.withoutAnswer)} without a timed answer`}`,
+    `useful answer ${answer.medianMs === null || answer.p95Ms === null ? "not measured"
+      : `after ${seconds(answer.medianMs)} median and ${seconds(answer.p95Ms)} p95 over ${String(answer.timed)} turns`}${
+      answer.withoutAnswer === 0 ? "" : `, ${String(answer.withoutAnswer)} without a timed answer`}`,
   ].join("; ");
 }
 
