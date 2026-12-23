@@ -800,6 +800,44 @@ only under a new `requestId` with `retryOf`, and once: a second repeat of the sa
 restart the node asks about accepted edits by the service's id, and calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
 charged for it.
 
+### What Clark remembers
+
+A note is something the owner told Clark to remember, wrote in Settings, or said while background learning was on. A
+corrected name is a spelling the owner put right and the one approved project it means. Their shapes are in
+[memory.ts](../packages/contracts/src/memory.ts) and [memory-learning.ts](../packages/contracts/src/memory-learning.ts).
+
+| Method | Path | Body and answer |
+|---|---|---|
+| GET | `/memory` | The notes, each with its words, scope, date, `origin`, the conversation it came from and `earlier`, the number of versions before this one |
+| DELETE | `/memory/{id}` | Removes one note and every version of it |
+| PUT | `/memory/{id}` | `{ text?, scope? }`. **Person-only** |
+| POST | `/memory/notes` | `{ kind, scope, text, conversationId?, projectId? }`. **Person-only** |
+| GET | `/memory/notes/{id}/revisions`, `/memory/names/{id}/revisions` | `{ revisions }`, newest first, at most 20. **Person-only** |
+| POST | `…/revisions/{n}/restore` | Goes back to that version by adding one. **Person-only** |
+| GET | `/memory/names` | The corrected names, and whether each still finds its project |
+| POST, PUT, DELETE | `/memory/names[/{id}]` | Adds, changes or forgets one. **Person-only** |
+| GET | `/memory/learning` | Whether learning is on, why nothing is being read right now, today's use, the last reading with its own cost, the earlier sets of notes, and how many things were removed |
+| POST | `/memory/learning/check`, `/memory/learning/stop` | Reads now, or stops the reading. **Person-only** |
+| POST | `/memory/versions/{n}/restore` | Goes back to an earlier set of notes. **Person-only** |
+| GET, POST | `/memory/export`, `/memory/import` | One JSON file. Projects are named, never located. **Person-only** |
+| POST | `/memory/forget-project` | `{ projectId }`: its notes, their earlier versions and its corrected names. **Person-only** |
+
+- **Only the owner's own words.** The `remember` tool keeps a note only when the owner's message says it, and refuses
+  one that rests on tool output, a page, a widget, another person in a channel, another machine or a reply of Clark's.
+- **A password or key is never kept.** `remember` cuts it out before anything is stored. Learning, Settings and an import
+  leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder.
+- **Learning is off until the owner turns it on**, with the preference `memory.learning`,
+  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. A reading then sends the owner's new sentences,
+  and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
+  The node checks each choice against the notes as they are at that moment, and a note the owner asked for, wrote or
+  changed is never replaced.
+- **A reading that fails, is stopped, or meets a change the owner made meanwhile changes nothing.** While nothing can
+  be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
+- **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
+  notes does not bring it back. The owner writing it again does.
+- **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
+  without asking is left out, and nothing here reads or changes a permission.
+
 ### Product reports
 
 A bug report or a feature request about ClarkCant itself is filed from the conversation, to the canonical repository

@@ -823,6 +823,44 @@ Yêu cầu và effect được ghi lại trước khi có dữ liệu rời máy
 cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
 `unknown`. Kết quả sai kích thước hoặc sai định dạng bị từ chối, dù dịch vụ có thể đã tính phí.
 
+### Clark nhớ những gì
+
+Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài đặt, hoặc nói ra khi đang bật tự học ở chế độ nền. Một tên
+đã sửa là cách viết mà chủ máy đã chỉnh lại, cùng một dự án được phép mà tên đó chỉ tới. Cấu trúc nằm trong
+[memory.ts](../packages/contracts/src/memory.ts) và [memory-learning.ts](../packages/contracts/src/memory-learning.ts).
+
+| Phương thức | Đường dẫn | Nội dung và câu trả lời |
+|---|---|---|
+| GET | `/memory` | Các ghi nhớ, mỗi mục có lời, phạm vi, ngày, `origin`, hội thoại nơi nó được nói ra và `earlier`, số bản trước bản này |
+| DELETE | `/memory/{id}` | Xoá một ghi nhớ cùng mọi bản của nó |
+| PUT | `/memory/{id}` | `{ text?, scope? }`. **Chỉ con người** |
+| POST | `/memory/notes` | `{ kind, scope, text, conversationId?, projectId? }`. **Chỉ con người** |
+| GET | `/memory/notes/{id}/revisions`, `/memory/names/{id}/revisions` | `{ revisions }`, mới nhất trước, tối đa 20 bản. **Chỉ con người** |
+| POST | `…/revisions/{n}/restore` | Quay lại bản đó bằng cách thêm một bản mới. **Chỉ con người** |
+| GET | `/memory/names` | Các tên đã sửa, và mỗi tên còn tìm ra dự án của nó hay không |
+| POST, PUT, DELETE | `/memory/names[/{id}]` | Thêm, sửa hoặc quên một tên. **Chỉ con người** |
+| GET | `/memory/learning` | Tự học đang bật hay không, vì sao lúc này chưa đọc, mức dùng hôm nay, lần đọc gần nhất kèm chi phí riêng, các bộ ghi nhớ trước đây, và số điều đã xoá |
+| POST | `/memory/learning/check`, `/memory/learning/stop` | Đọc ngay, hoặc dừng lần đọc. **Chỉ con người** |
+| POST | `/memory/versions/{n}/restore` | Quay lại một bộ ghi nhớ trước đây. **Chỉ con người** |
+| GET, POST | `/memory/export`, `/memory/import` | Một tệp JSON. Dự án chỉ có tên, không có vị trí. **Chỉ con người** |
+| POST | `/memory/forget-project` | `{ projectId }`: ghi nhớ về dự án, các bản trước của chúng và các tên đã sửa. **Chỉ con người** |
+
+- **Chỉ lời của chính chủ máy.** Công cụ `remember` chỉ giữ một ghi nhớ khi tin nhắn của chủ máy nói điều đó, và từ
+  chối nếu nó dựa vào kết quả công cụ, trang web, widget, người khác trong kênh, máy khác hoặc câu trả lời của Clark.
+- **Không bao giờ giữ mật khẩu hay khoá.** `remember` cắt bỏ chúng trước khi lưu. Tự học, Cài đặt và tệp nhập bỏ cả câu,
+  và cũng làm vậy với địa chỉ email, số điện thoại hoặc thư mục riêng.
+- **Tự học tắt cho tới khi chủ máy bật**, bằng tuỳ chọn `memory.learning`,
+  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. Khi đó mỗi lần đọc gửi những câu mới của chủ
+  máy, cùng các ghi nhớ liên quan, tới model chạy nền của node. Model không có công cụ nào và chỉ được chỉ vào một câu.
+  Node đối chiếu từng lựa chọn với các ghi nhớ đúng vào lúc đó, và không bao giờ thay ghi nhớ mà chủ máy đã yêu cầu,
+  tự viết hoặc đã sửa.
+- **Lần đọc bị lỗi, bị dừng, hoặc gặp thay đổi của chủ máy trong lúc đọc thì không đổi gì cả.** Nếu chưa đọc được, `now`
+  nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
+- **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều
+  không mang nó trở lại. Chủ máy viết lại thì được.
+- **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
+  không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
+
 ### Báo lỗi và đề xuất tính năng
 
 Báo lỗi hoặc đề xuất tính năng cho chính ClarkCant được gửi từ hội thoại, và chỉ tới repo chuẩn `digitopvn/clarkcant`:
