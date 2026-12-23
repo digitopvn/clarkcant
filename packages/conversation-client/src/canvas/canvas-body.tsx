@@ -8,7 +8,7 @@ import { useT } from "../i18n/locale-context.tsx";
 import type { CanvasController } from "./canvas-controller.ts";
 import type { NoteDraft } from "./canvas-state.ts";
 import { CanvasWidget, WidgetBoundary, useCanvasHome } from "./canvas-widget.tsx";
-import { stateSentence } from "./item-names.ts";
+import { activityOf, stateSentence } from "./item-names.ts";
 
 export interface CanvasBodyProps {
   item: SceneItem;
@@ -16,6 +16,8 @@ export interface CanvasBodyProps {
   contents: SceneItemContents | undefined;
   /** Its widget may run now (`chooseLive`). */
   running: boolean;
+  /** Its widget is being shown by the chat beside the canvas, so here is only the place it keeps. */
+  inChat: boolean;
   note: NoteDraft | undefined;
   controller: CanvasController;
   /** Show an item where it came from, or `undefined` when it did not come from a conversation this app can open. */
@@ -24,7 +26,7 @@ export interface CanvasBodyProps {
 
 /** What an item shows below its name: the thing itself, or a card saying what it is and why it is not drawn. */
 export function CanvasBody(props: CanvasBodyProps): ReactElement {
-  const { item, title, contents, running, controller } = props;
+  const { item, title, contents, running, inChat, controller } = props;
   const openInChat = props.openInChat(item);
   const t = useT();
   const { target } = item;
@@ -40,6 +42,13 @@ export function CanvasBody(props: CanvasBodyProps): ReactElement {
   }
   if (target.kind === "widget") {
     if (contents === undefined) return <Card said={t("canvas.card.opening")} />;
+    if (inChat) {
+      return (
+        <Card summary={contents.summary} said={t("canvas.away.there")}>
+          <CardButton label={t("canvas.away.take")} onClick={() => controller.bringBack(target.instanceId)} />
+        </Card>
+      );
+    }
     // Within what this screen runs at once, being chosen is what starts it: `chooseLive` puts what is selected first.
     if (!running) {
       return (
@@ -61,8 +70,14 @@ export function CanvasBody(props: CanvasBodyProps): ReactElement {
     );
   }
   if (target.kind === "artifact") return <CanvasFile artifactId={target.artifactId} title={title} contents={contents} />;
+  const going = activityOf(contents, t);
   return (
     <Card summary={contents?.summary}>
+      {going !== undefined && (
+        <span className="cc-badge" data-tone={going.tone === "calm" ? undefined : going.tone} data-canvas-activity={going.activity}>
+          {going.words}
+        </span>
+      )}
       {openInChat !== undefined && <CardButton label={t(target.kind === "conversation" ? "canvas.do.openConversation" : "canvas.do.openInChat")} onClick={openInChat} />}
     </Card>
   );

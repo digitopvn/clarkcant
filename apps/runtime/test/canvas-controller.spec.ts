@@ -1,0 +1,416 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SceneItem, WorkspaceClientId } from "@clarkcant/contracts";
+import { createConversation, createPin, recordWorkRun, upsertArtifact, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
+
+import { createCanvasController, type CanvasController } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
+import type { CanvasResult } from "../../../packages/conversation-client/src/canvas/canvas-results.ts";
+import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
+import { LIVE_LIMIT } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
+import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
+import { createWorkspaceApi, type TextStorage } from "../../../packages/conversation-client/src/workspace/index.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+
+/** What the canvas does when asked, against the node's real routes and database: one person, on one or two screens. */
+
+let dir: string;
+let services: NodeServices;
+let deps: GatewayDeps;
+let clock: number;
+const open: CanvasController[] = [];
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-canvas-"));
+  clock = Date.parse("2026-12-01T09:00:00.000Z");
+  services = bootNodeServices({ dataDir: dir, label: "canvas test node" });
+  deps = { services, now: () => new Date((clock += 1000)).toISOString() as never };
+  createConversation(services.runtime.db, { conversationId: "conv_1", homeNodeId: services.runtime.identity.nodeId, at: moment(), title: "Kế hoạch mở quán" });
+});
+afterEach(async () => {
+  for (const controller of open.splice(0)) controller.dispose();
+  services.runtime.close();
+  await removeTestDirectory(dir);
+});
+
+const moment = () => new Date(clock).toISOString() as never;
+const vi_ = MESSAGES_CANVAS_VI as Readonly<Record<string, string>>;
+
+interface Screen {
+  canvas: CanvasController;
+  wire: { online: boolean };
+  tab: TextStorage;
+  device: TextStorage;
+  latest: { result: CanvasResult | undefined };
+  items(): readonly SceneItem[];
+  titled(title: string): SceneItem;
+  synced(): Promise<void>;
+}
+
+function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage } = {}): Screen {
+  const wire = { online: true };
+  const latest: Screen["latest"] = { result: undefined };
+  const { tab = storageOr(() => undefined), device = storageOr(() => undefined) } = storage;
+  const api = createWorkspaceApi(async (method, path, body) => {
+    if (!wire.online) throw new TypeError("fetch failed");
+    const [pathname = "", search = ""] = path.split("?");
+    const response = await handleRequest(deps, {
+      method,
+      path: pathname,
+      query: Object.fromEntries(new URLSearchParams(search)),
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      body: body === undefined ? "" : JSON.stringify(body),
+    });
+    const answer = JSON.parse(JSON.stringify(response.body)) as { code?: string; message?: string };
+    if (response.status >= 400) throw Object.assign(new Error(answer.message), { status: response.status, code: answer.code });
+    return answer;
+  });
+  const canvas = createCanvasController({
+    api, clientId: `client_${name}` as WorkspaceClientId, tab, device, text: () => (key) => vi_[key] ?? key, latestResult: () => latest.result, now: () => new Date((clock += 1000)),
+  });
+  open.push(canvas);
+  const items = () => canvas.getState().store?.scene?.items ?? [];
+  return {
+    canvas, wire, tab, device, latest, items,
+    titled: (title) => {
+      const item = items().find((entry) => entry.title === title);
+      if (item === undefined) throw new Error(`${title} is not on the canvas`);
+      return item;
+    },
+    synced: () => vi.waitFor(() => expect(canvas.getState().store).toMatchObject({ status: "live", unsent: 0 })),
+  };
+}
+
+/** A screen with the canvas open, which has read the scene. */
+async function opened(name = "desktop", storage: Parameters<typeof screen>[1] = {}): Promise<Screen> {
+  const made = screen(name, storage);
+  made.canvas.setArea({ width: 1200, height: 800 });
+  made.canvas.open();
+  await made.synced();
+  return made;
+}
+
+let counter = 0;
+const DIGEST = `sha256:${"c".repeat(64)}`;
+function photo(title: string): CanvasResult {
+  const artifactId = `art_${String((counter += 1))}`;
+  upsertArtifact(services.runtime.db, {
+    artifactId, digest: DIGEST, sizeBytes: 12, mimeType: "image/png", classification: "internal", originNodeId: services.runtime.identity.nodeId, blobPath: `blobs/${artifactId}`, createdAt: moment(),
+  } as never);
+  return { thing: { kind: "artifact", artifactId, revision: DIGEST }, title };
+}
+
+function widget(title: string): CanvasResult {
+  const { db, identity } = services.runtime;
+  const instanceId = `winst_${String((counter += 1))}`;
+  upsertWidgetInstance(db, {
+    instanceId, definitionRef: { id: "canvas.table@1", version: "1.0.0", packageDigest: `sha256:${"b".repeat(64)}` }, ownerNodeId: identity.nodeId, ownerPrincipalId: identity.ownerPrincipalId,
+    revision: 1, presentationRevision: 1, dataRevision: 1, actionBindingRevision: 1, props: {}, dataRefs: [], connectionRefs: [], actionBindingIds: [], lifecycle: "active",
+  }, moment());
+  createPin(db, { pinId: `pin_${instanceId}`, conversationId: "conv_1", instanceId, displayMode: "compact", position: 0, refreshPolicy: "manual", createdAt: moment() });
+  return { thing: { kind: "widget", instanceId, conversationId: "conv_1" }, title };
+}
+
+async function withNotes(on: Screen, ...titles: string[]): Promise<void> {
+  for (const title of titles) {
+    on.canvas.addNote();
+    const added = on.items().at(-1)!;
+    on.canvas.writeNote(added.itemId, `lời của ${title}`);
+    on.canvas.keepNote(added.itemId);
+    on.canvas.rename("item", added.itemId, title, false);
+  }
+  await on.synced();
+}
+
+describe("putting things on the canvas", () => {
+  it("adds a result once, however often it is asked for, and says where it is", async () => {
+    const { canvas, items, latest, synced } = await opened();
+    latest.result = widget("Doanh thu");
+    expect(await canvas.run({ kind: "canvas.add" })).toBe(vi_["canvas.said.added"]);
+    expect(await canvas.run({ kind: "canvas.add" })).toBe("“Doanh thu” đã có trên canvas.");
+    await synced();
+    expect(items()).toHaveLength(1);
+    expect(canvas.holds(latest.result.thing)).toBe(true);
+  });
+
+  it("puts down files, tasks and background work under their own identity, and nothing over anything else", async () => {
+    const { db, identity } = services.runtime;
+    const { nodeId } = identity;
+    upsertTask(db, { taskId: "task_1", conversationId: "conv_1", homeNodeId: nodeId, state: "running", revision: 1, goal: "Tìm mặt bằng", createdAt: moment(), updatedAt: moment() } as never);
+    recordWorkRun(db, { workId: "work_1", nodeId, kind: "background", title: "Đọc báo cáo", requestText: "đọc báo cáo quý", nodeBootId: "boot_1", state: "running", effectful: false, attempt: 0, startedAt: moment() } as never);
+    const { canvas, items, synced } = await opened();
+    const things: CanvasResult[] = [
+      photo("Mặt tiền"),
+      { thing: { kind: "task", taskId: "task_1" } },
+      { thing: { kind: "background-work", workId: "work_1" } },
+      { thing: { kind: "conversation", conversationId: "conv_1" } },
+    ];
+    for (const thing of things) await canvas.put(thing);
+    await synced();
+    expect(items().map((item) => item.target.kind)).toEqual(["artifact", "task", "background-work", "conversation"]);
+    expect(canvas.getState().store?.refused).toEqual([]);
+    const boxes = items().map((item) => ({ ...item.position, ...item.size }));
+    for (const [index, a] of boxes.entries()) for (const b of boxes.slice(index + 1)) expect(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height).toBe(false);
+  });
+
+  it("answers in a sentence when there is nothing to add, and when the node cannot be reached", async () => {
+    const { canvas } = await opened();
+    await expect(canvas.run({ kind: "canvas.add" })).rejects.toThrow(vi_["canvas.problem.noResult"]);
+    const away = screen("away");
+    away.wire.online = false;
+    await expect(away.canvas.run({ kind: "canvas.overview" })).rejects.toThrow(vi_["canvas.problem.away"]);
+  });
+});
+
+describe("arranging and taking it back", () => {
+  it("undoes each move, arrangement, grouping and removal, newest first", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled, items, synced } = on;
+    const at = () => Object.fromEntries(items().map((item) => [item.title, item.position]));
+    const before = at();
+
+    canvas.move([titled("Một").itemId], 900, 40);
+    canvas.arrange();
+    canvas.group([titled("Hai").itemId, titled("Ba").itemId], { rename: false });
+    canvas.remove([titled("Hai").itemId]);
+    await synced();
+    expect(items().map((item) => item.title)).toEqual(["Một", "Ba"]);
+
+    expect(canvas.undo()).toBe(true);
+    expect(titled("Hai")).toMatchObject({ note: "lời của Hai", groupId: titled("Ba").groupId });
+    expect(canvas.undo()).toBe(true);
+    expect(items().every((item) => item.groupId === null)).toBe(true);
+    expect(canvas.undo()).toBe(true);
+    expect(at()["Một"]).toEqual({ x: before["Một"]!.x + 900, y: before["Một"]!.y + 40 });
+    expect(canvas.undo()).toBe(true);
+    expect(at()).toEqual(before);
+    for (const title of ["Một", "Hai", "Ba"]) expect(titled(title).note).toBe(`lời của ${title}`);
+    await synced();
+    expect(canvas.getState().store?.refused).toEqual([]);
+  });
+
+  it("does not take back what somebody changed since", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Chung");
+    const tablet = await opened("tablet");
+    const { itemId } = desktop.titled("Chung");
+    desktop.canvas.move([itemId], 100, 0);
+    await desktop.synced();
+    tablet.canvas.refresh();
+    await vi.waitFor(() => expect(tablet.titled("Chung").position).toEqual(desktop.titled("Chung").position));
+    tablet.canvas.move([itemId], 0, 300);
+    await tablet.synced();
+    desktop.canvas.refresh();
+    await vi.waitFor(() => expect(desktop.titled("Chung").position).toEqual(tablet.titled("Chung").position));
+    expect(desktop.canvas.undo()).toBe(false);
+    expect(desktop.canvas.getState().said?.text).toBe(vi_["canvas.said.changedSince"]);
+    expect(desktop.titled("Chung").position).toEqual(tablet.titled("Chung").position);
+  });
+
+  it("moves nothing that is pinned and says why", async () => {
+    const on = await opened();
+    await withNotes(on, "Ghim");
+    const { itemId, position } = on.titled("Ghim");
+    on.canvas.pin([itemId], true);
+    expect(on.canvas.move([itemId], 50, 50)).toBe(false);
+    expect(on.canvas.getState().said?.text).toBe(vi_["canvas.said.pinnedStays"]);
+    expect(on.titled("Ghim").position).toEqual(position);
+  });
+});
+
+describe("words", () => {
+  it("being written survive closing the canvas and coming back to the page", async () => {
+    const first = await opened();
+    first.canvas.addNote();
+    const { itemId } = first.items()[0]!;
+    await first.synced();
+    first.canvas.writeNote(itemId, "Gọi cho mẹ");
+    const again = await opened("desktop", first);
+    expect(again.canvas.getState().notes.get(itemId)?.text).toBe("Gọi cho mẹ");
+    again.canvas.close();
+    await vi.waitFor(() => expect(again.items()[0]?.note).toBe("Gọi cho mẹ"));
+    expect(again.canvas.getState().notes.size).toBe(0);
+  });
+
+  it("written here while another screen wrote too are both kept, for the person to choose", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Danh sách");
+    const { itemId } = desktop.titled("Danh sách");
+    const tablet = await opened("tablet");
+    desktop.canvas.writeNote(itemId, "sữa, trứng");
+    tablet.canvas.writeNote(itemId, "sữa, bánh mì");
+    tablet.canvas.keepNote(itemId);
+    await tablet.synced();
+    desktop.canvas.keepNote(itemId);
+    await desktop.synced();
+    const [conflict] = desktop.canvas.getState().store?.scene?.conflicts ?? [];
+    expect(conflict).toMatchObject({ field: "note", current: "sữa, bánh mì", drafts: [{ value: "sữa, trứng" }] });
+    const [mine] = conflict!.drafts;
+    expect(mine?.clientId.startsWith("client_desktop-"), "the review says whose words these are").toBe(true);
+    expect(await desktop.canvas.resolve(conflict!, { use: "draft", commandId: mine!.commandId })).toMatchObject({ ok: true });
+    expect(desktop.titled("Danh sách").note).toBe("sữa, trứng");
+  });
+
+  it("written while the node was away are sent once it is back", async () => {
+    const on = await opened();
+    await withNotes(on, "Xa");
+    const { itemId } = on.titled("Xa");
+    on.wire.online = false;
+    on.canvas.writeNote(itemId, "viết lúc mất mạng");
+    on.canvas.keepNote(itemId);
+    await vi.waitFor(() => expect(on.canvas.getState().store).toMatchObject({ status: "offline", unsent: 1 }));
+    expect(on.titled("Xa").note).toBe("viết lúc mất mạng");
+    on.wire.online = true;
+    on.canvas.refresh();
+    await on.synced();
+    const other = await opened("tablet");
+    expect(other.titled("Xa").note).toBe("viết lúc mất mạng");
+  });
+});
+
+describe("finding the way back", () => {
+  it("finds the photo from before among thirty things, goes back to where the person was, and folds what is idle", async () => {
+    const on = await opened();
+    const { canvas, items, synced } = on;
+    await withNotes(on, ...Array.from({ length: 28 }, (_, index) => `Ghi chú ${String(index + 1)}`));
+    for (const name of ["Đà Lạt", "Hội An"]) await canvas.put(photo(name));
+    await synced();
+    // Neither is called a photo: that they are photos is what the node says each of them shows.
+    await vi.waitFor(() => expect(canvas.getState().contents.size).toBe(30));
+    const [first, second] = [on.titled("Đà Lạt"), on.titled("Hội An")];
+    canvas.focus(first.itemId);
+    canvas.focus(second.itemId);
+    const notes = items().filter((item) => item.target.kind === "note").map((item) => item.itemId);
+    canvas.focus(notes[3]!);
+
+    // The last one they had open, and from it the one before that.
+    expect(await canvas.run({ kind: "canvas.focus", canvasQuery: "ảnh hồi nãy" })).toBe("Đang mở “Hội An”.");
+    expect(await canvas.run({ kind: "canvas.focus", canvasQuery: "ảnh hồi nãy" })).toBe("Đang mở “Đà Lạt”.");
+    expect(await canvas.run({ kind: "canvas.back" })).toBe("Đang mở “Hội An”.");
+    await expect(canvas.run({ kind: "canvas.focus", canvasQuery: "con khủng long" })).rejects.toThrow(vi_["canvas.problem.notFound"]);
+    expect(canvas.search("")[0]?.title).toBe("Hội An");
+    canvas.leaveFocus();
+
+    const pinned = notes[20]!;
+    canvas.pin([pinned], true);
+    canvas.group(notes.slice(18, 24), { rename: false });
+    canvas.group([first.itemId, second.itemId], { rename: false });
+    const place = items().find((item) => item.itemId === pinned)?.position;
+    canvas.foldInactive();
+    await synced();
+    const { view } = canvas.getState().store!;
+    expect(view.collapsedGroupIds).toEqual([items().find((item) => item.itemId === pinned)?.groupId]);
+    expect(canvas.order()).toContain(pinned);
+    expect(canvas.order()).not.toContain(notes[19]);
+    expect(items().find((item) => item.itemId === pinned)?.position).toEqual(place);
+  });
+
+  it("restores the view, the selection and the open item on the same screen", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    on.canvas.look({ x: 123, y: 45, zoom: 0.8 });
+    on.canvas.select([on.titled("Một").itemId, on.titled("Ba").itemId]);
+    on.canvas.focus(on.titled("Hai").itemId);
+    await on.synced();
+    on.canvas.close();
+    await vi.waitFor(async () => {
+      const again = await opened("desktop", on);
+      expect(again.canvas.getState().store?.view).toMatchObject({ camera: { x: 123, y: 45 }, zoom: 0.8, selection: [on.titled("Một").itemId, on.titled("Ba").itemId], focusItemId: on.titled("Hai").itemId });
+    });
+  });
+
+  it("chooses by number and by name, with an exception, and undoes the choice", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba", "Bốn", "Năm");
+    const order = on.canvas.order();
+    on.canvas.select([order[0]!]);
+    expect(await on.canvas.run({ kind: "canvas.select", canvasQuery: "2 đến 5 trừ 3" })).toBe("Đã chọn 3 mục.");
+    expect(on.canvas.getState().store?.view.selection).toEqual([order[1], order[3], order[4]]);
+    on.canvas.undo();
+    expect(on.canvas.getState().store?.view.selection).toEqual([order[0]]);
+  });
+});
+
+describe("widgets that run", () => {
+  it("stay within the limit with twenty on the canvas, and the one shown on its own is always among them", async () => {
+    const on = await opened();
+    for (let index = 0; index < 20; index += 1) await on.canvas.put(widget(`Khung ${String(index + 1)}`));
+    await on.synced();
+    on.canvas.look({ ...on.items()[0]!.position, zoom: 0.5 });
+    await vi.waitFor(() => expect(on.canvas.getState().contents.size).toBe(20));
+    expect(on.canvas.getState().live.size).toBeLessThanOrEqual(LIVE_LIMIT);
+    const last = on.titled("Khung 20").itemId;
+    on.canvas.focus(last);
+    expect(on.canvas.getState().live.has(last)).toBe(true);
+    expect(on.canvas.getState().live.size).toBeLessThanOrEqual(LIVE_LIMIT);
+    on.canvas.close();
+    expect(on.canvas.getState().live.size).toBe(0);
+  });
+
+  it("are drawn in one place: handed to the chat beside the canvas, and back", async () => {
+    const on = await opened();
+    const shared = widget("Doanh thu");
+    const { instanceId } = shared.thing as { instanceId: string };
+    await on.canvas.put(shared);
+    await on.synced();
+    await vi.waitFor(() => expect(on.canvas.getState().live.size).toBe(1));
+
+    on.canvas.showInChat(instanceId);
+    expect(on.canvas.getState().live.size, "over the chat there is nowhere else to show it").toBe(1);
+    on.canvas.setPlace("beside");
+    on.canvas.setRoomy(true);
+    on.canvas.showInChat(instanceId);
+    expect(on.canvas.widgetsOf("conv_1")).toEqual([]);
+    on.canvas.bringBack(instanceId);
+    expect(on.canvas.widgetsOf("conv_1")).toEqual([instanceId]);
+
+    on.canvas.showInChat(instanceId);
+    on.canvas.setRoomy(false);
+    expect(on.canvas.widgetsOf("conv_1"), "the chat went out of sight").toEqual([instanceId]);
+  });
+});
+
+describe("a canvas the person turned off", () => {
+  it("closes with everything kept, opens for nothing, and is as it was when it is turned on again", async () => {
+    const on = await opened();
+    await withNotes(on, "Giữ lại");
+    const { itemId } = on.titled("Giữ lại");
+    on.canvas.writeNote(itemId, "chưa viết xong");
+    on.canvas.setOffered(false);
+    expect(on.canvas.getState()).toMatchObject({ open: false, offered: false });
+    await vi.waitFor(() => expect(on.titled("Giữ lại").note).toBe("chưa viết xong"));
+
+    on.canvas.open();
+    await on.canvas.put(widget("Không được mở"));
+    await expect(on.canvas.run({ kind: "canvas.open" })).rejects.toThrow(vi_["canvas.problem.off"]);
+    expect(on.canvas.getState().open).toBe(false);
+    const reloaded = screen("desktop", on);
+    expect(reloaded.canvas.getState().offered, "before the node is asked").toBe(false);
+
+    on.canvas.setOffered(true);
+    on.canvas.open();
+    await on.synced();
+    expect(on.items().map((item) => item.title)).toEqual(["Giữ lại"]);
+  });
+
+  it("says so when the node will not take something, and does not go on showing it", async () => {
+    const on = await opened();
+    await on.canvas.put({ thing: { kind: "task", taskId: "task_that_is_gone" } });
+    await on.synced();
+    expect(on.items()).toEqual([]);
+    expect(on.canvas.getState().store?.refused).toMatchObject([{ code: "TARGET_UNKNOWN", edit: { type: "item.add" } }]);
+  });
+
+  it("says that beside the chat needs a wider window, and still opens", async () => {
+    const on = screen("narrow");
+    expect(await on.canvas.run({ kind: "canvas.open", canvasPlace: "beside" })).toBe(vi_["canvas.said.narrow"]);
+    expect(on.canvas.getState()).toMatchObject({ open: true, place: "beside" });
+    on.canvas.setRoomy(true);
+    expect(await on.canvas.run({ kind: "canvas.open", canvasPlace: "beside" })).toBeUndefined();
+  });
+});

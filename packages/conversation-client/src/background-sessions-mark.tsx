@@ -1,6 +1,7 @@
 import { type ReactElement, useEffect, useState } from "react";
 
 import type { GatewayClient } from "./api.ts";
+import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
 import { useT } from "./i18n/locale-context.tsx";
 
 interface BackgroundState {
@@ -85,6 +86,7 @@ export function BackgroundSessionsMark({
             <span className="cc-freshness">
               {t(session.status === "queued" ? "shell.background.queuedSuffix" : "shell.background.runningSuffix")}
             </span>
+            <PutOnCanvas result={{ thing: { kind: "background-work", workId: session.sessionId } }} />
           </li>
         ))}
       </ul>

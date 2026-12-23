@@ -41,6 +41,8 @@ import type { GatewayClient } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useSurfaceViewState } from "./surface-view-state.tsx";
+import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
+import { artifactThing } from "./canvas/canvas-results.ts";
 import { TerminalCardBlock, type TerminalFirstState } from "./terminal-card.tsx";
 import { CommandCardBlock } from "./command-card.tsx";
 import type { ModelPickerPort } from "./model-picker.tsx";
@@ -306,6 +308,7 @@ export function ArtifactBlock({
             >
               {state?.status === "pending" ? t("blocks.artifact.opening") : t("blocks.artifact.reopen")}
             </button>
+            <PutOnCanvas result={artifactThing(block)} />
           </div>
         ) : null}
         {state === undefined || state.status === "pending" ? null : state.status === "failed" ? (
@@ -1577,8 +1580,8 @@ export function TaskProgressCardBlock({
           The card used to say a task could be stopped and offer nothing that stopped it. The control appears
           exactly when the block says the task is cancellable, so the claim and the affordance cannot drift.
         */}
-        {cancellable && taskId !== "" && actions?.onTaskStop !== undefined ? (
-          <div className="cc-card-actions">
+        <div className="cc-card-actions">
+          {cancellable && taskId !== "" && actions?.onTaskStop !== undefined && (
             <button
               type="button"
               className="cc-action"
@@ -1588,8 +1591,9 @@ export function TaskProgressCardBlock({
             >
               {stopState?.status === "pending" ? t("blocks.task.stopSending") : t("blocks.task.stop")}
             </button>
-          </div>
-        ) : null}
+          )}
+          <PutOnCanvas result={taskId === "" ? undefined : { thing: { kind: "task", taskId } }} />
+        </div>
         {/*
           What the Stop press did, in a live region: a confirmed stop is an ending, a stop that is only requested is still
           on its way, and a refused one is an error the person can press again.
@@ -1711,6 +1715,9 @@ export function TaskSummaryCardBlock({
         {(block.websitePreview !== undefined || block.websiteShots !== undefined) && actions?.websitePreview && (
           <WebsitePreview block={block} actions={actions.websitePreview} t={t} locale={locale} />
         )}
+        <div className="cc-card-actions">
+          <PutOnCanvas result={typeof block.taskId === "string" && block.taskId !== "" ? { thing: { kind: "task", taskId: block.taskId } } : undefined} />
+        </div>
       </div>
     </section>
   );

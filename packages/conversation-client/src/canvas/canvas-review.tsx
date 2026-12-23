@@ -113,13 +113,14 @@ function Disagreement({ conflict, state, controller, ownClientId, named }: {
       <div className="cc-canvas-side">
         <span className="cc-canvas-side-by">{t("canvas.review.shown")}</span>
         <p>{valueText(field, conflict.current, false, groups, t)}</p>
+        {field === "removed" && item !== undefined && <Kept item={item} title={name} />}
         <button type="button" className="cc-action" disabled={asking} data-conflict-choice="current" onClick={() => choose({ use: "current" })}>
           {t("canvas.review.keepShown")}
         </button>
       </div>
       {conflict.drafts.map((draft) => (
         <div key={draft.commandId} className="cc-canvas-side">
-          <span className="cc-canvas-side-by">{t(draft.clientId === ownClientId ? "canvas.review.mine" : "canvas.review.theirs").replace("{time}", at(draft.at))}</span>
+          <span className="cc-canvas-side-by">{t(draft.clientId.startsWith(`${ownClientId}-`) ? "canvas.review.mine" : "canvas.review.theirs").replace("{time}", at(draft.at))}</span>
           <p>{valueText(field, draft.value, true, groups, t)}</p>
           <button type="button" className="cc-action" disabled={asking} data-conflict-choice="draft" onClick={() => choose({ use: "draft", commandId: draft.commandId })}>
             {t("canvas.review.useThis")}
@@ -149,6 +150,11 @@ function Disagreement({ conflict, state, controller, ownClientId, named }: {
       )}
     </section>
   );
+}
+
+/** What goes with an item that is removed: its name and, for a note, everything it says. The disagreement itself names neither. */
+function Kept({ item, title }: { item: SceneItem; title: string }): ReactElement {
+  return <blockquote data-conflict-keeps="true">{item.note ?? title}</blockquote>;
 }
 
 function Refused({ edit, state, controller, named }: { edit: RefusedEdit; state: CanvasState; controller: CanvasController; named: (item: SceneItem) => string }): ReactElement {

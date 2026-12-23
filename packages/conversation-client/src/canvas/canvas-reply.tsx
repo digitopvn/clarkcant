@@ -2,8 +2,9 @@ import { useRef, useState, type ReactElement } from "react";
 
 import type { Timeline } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
-import { firstWords } from "./item-names.ts";
 import { SignIcon } from "./canvas-icons.tsx";
+import { resultIn, type CanvasResult } from "./canvas-results.ts";
+import { firstWords } from "./item-names.ts";
 
 /** Cards a reply cannot go on without. They are answered in the conversation, where the whole of them is. */
 const ASKS = new Set(["approval-card", "question-card", "credential-card", "connection-card", "form-card", "project-picker-card", "reconnect-card"]);
@@ -20,26 +21,18 @@ export function replyWords(message: Message): string {
   return firstWords(String(text?.content ?? "").replace(/[*_`#>]+/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"), 140);
 }
 
-/** The newest widget a message shows. */
-export function widgetIn(message: Message): string | undefined {
-  for (const block of message.blocks.toReversed()) {
-    const instanceId = (block.snapshot as { instanceId?: unknown } | undefined)?.instanceId;
-    if (typeof instanceId === "string") return instanceId;
-  }
-  return undefined;
-}
-
 /**
  * What Clark answered while the canvas is over the conversation, in one line.
  *
  * It says that something arrived and offers the way to it. It moves nothing, takes no focus, and stays until it is
  * dismissed or the next reply takes its place.
  */
-export function CanvasReply({ messages, replying, onOpenChat, onAdd }: {
+export function CanvasReply({ messages, conversationId, replying, onOpenChat, onAdd }: {
   messages: readonly Message[];
+  conversationId: string | undefined;
   replying: boolean;
   onOpenChat: () => void;
-  onAdd: (instanceId: string) => void;
+  onAdd: (result: CanvasResult) => void;
 }): ReactElement | null {
   const t = useT();
   const newest = newestReply(messages);
@@ -48,10 +41,10 @@ export function CanvasReply({ messages, replying, onOpenChat, onAdd }: {
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const fresh = newest !== undefined && newest.messageId !== seen.current && newest.messageId !== dismissed ? newest : undefined;
   const asks = fresh?.blocks.some((block) => typeof block.type === "string" && ASKS.has(block.type)) === true;
-  const widget = fresh === undefined ? undefined : widgetIn(fresh);
+  const result = fresh === undefined || conversationId === undefined ? undefined : resultIn(fresh, conversationId);
   const words = fresh === undefined ? "" : replyWords(fresh);
   return (
-    <div className="cc-canvas-reply-place" role="status">
+    <div className="cc-canvas-reply-place" role="status" data-canvas-chrome="reply">
       {replying ? (
         <p className="cc-canvas-reply" data-canvas-reply="writing">
           <span className="cc-canvas-reply-words">{t("canvas.reply.writing")}</span>
@@ -60,12 +53,12 @@ export function CanvasReply({ messages, replying, onOpenChat, onAdd }: {
         fresh !== undefined && (
           <div className="cc-canvas-reply" data-canvas-reply="new" data-tone={asks ? "warning" : undefined}>
             <span className="cc-canvas-reply-words">{asks ? t("canvas.reply.needsYou") : words === "" ? t("canvas.reply.done") : words}</span>
-            {widget !== undefined && !asks && (
+            {result !== undefined && !asks && (
               <button
                 type="button"
                 className="cc-action"
                 onClick={() => {
-                  onAdd(widget);
+                  onAdd(result);
                   setDismissed(fresh.messageId);
                 }}
               >

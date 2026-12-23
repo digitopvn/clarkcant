@@ -4,7 +4,7 @@ import { useT } from "../i18n/locale-context.tsx";
 import type { CanvasController } from "./canvas-controller.ts";
 import { SignIcon, type CanvasSign } from "./canvas-icons.tsx";
 import type { CanvasMenuEntry, CanvasMenuRequest } from "./canvas-menu.tsx";
-import type { CanvasState } from "./canvas-state.ts";
+import { isBeside, type CanvasState } from "./canvas-state.ts";
 
 /** A row of controls that is one stop for Tab, with the arrow keys going along it. */
 export function ToolRow({ label, className, children }: { label: string; className?: string; children: ReactNode }): ReactElement {
@@ -74,6 +74,7 @@ export function CanvasToolbar({ state, controller, conversationId, onMenu, onClo
   const t = useT();
   const empty = (state.store?.scene?.items.length ?? 0) === 0;
   const ready = state.store?.scene != null;
+  const beside = isBeside(state);
   const adding: CanvasMenuEntry[] = [
     { id: "note", label: t("canvas.add.note"), run: () => controller.addNote() },
     ...(conversationId === undefined ? [] : [{ id: "conversation", label: t("canvas.add.conversation"), run: () => controller.addConversation(conversationId) }]),
@@ -81,7 +82,14 @@ export function CanvasToolbar({ state, controller, conversationId, onMenu, onClo
   ];
   return (
     <ToolRow label={t("canvas.tools.label")} className="cc-canvas-bar">
-      <Tool name="close" sign="back" label={t("canvas.tools.close")} text={t("canvas.tools.closeShort")} onClick={onClose} />
+      {beside ? (
+        <Tool name="close" sign="close" label={t("canvas.tools.closeBeside")} shortcut="Control+\\" onClick={onClose} />
+      ) : (
+        <Tool name="close" sign="back" label={t("canvas.tools.close")} text={t("canvas.tools.closeShort")} shortcut="Control+\\" onClick={onClose} />
+      )}
+      {state.roomy && (
+        <Tool name="beside" sign="beside" label={t("canvas.tools.beside")} shortcut="Control+Shift+\\" pressed={beside} onClick={() => controller.setPlace(beside ? "instead" : "beside")} />
+      )}
       <span className="cc-canvas-tools-gap" />
       <Tool name="map" sign="map" label={t("canvas.tools.map")} pressed={state.space === "map"} onClick={() => controller.setSpace("map")} />
       <Tool name="list" sign="list" label={t("canvas.tools.list")} pressed={state.space === "list"} onClick={() => controller.setSpace("list")} />

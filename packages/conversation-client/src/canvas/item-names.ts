@@ -1,4 +1,4 @@
-import type { RecallCandidate, SceneGroup, SceneItem, SceneItemContents, SceneItemLook, SceneItemState } from "@clarkcant/contracts";
+import type { RecallCandidate, SceneGroup, SceneItem, SceneItemActivity, SceneItemContents, SceneItemLook, SceneItemState } from "@clarkcant/contracts";
 
 import type { MessageKey } from "../i18n/messages.ts";
 
@@ -42,6 +42,14 @@ export const groupTitle = (group: SceneGroup | undefined, t: Translate): string 
 /** Why an item is a card instead of what it shows, in words, or `undefined` when nothing is wrong with it. */
 export function stateSentence(state: SceneItemState, t: Translate): string | undefined {
   return state === "ready" ? undefined : t(`canvas.state.${state}`);
+}
+
+/** How a task or background work on the canvas is going, in words, and how much that asks of the person. */
+export function activityOf(contents: SceneItemContents | undefined, t: Translate): { activity: SceneItemActivity; words: string; tone: "ok" | "warn" | "danger" | "calm" } | undefined {
+  const activity = contents?.activity ?? undefined;
+  if (activity === undefined) return undefined;
+  const tone = activity === "done" ? "ok" : activity === "failed" ? "danger" : activity === "waiting" || activity === "interrupted" || activity === "unsure" ? "warn" : "calm";
+  return { activity, words: t(`canvas.activity.${activity}`), tone };
 }
 
 /** Everything the search reads, with what this screen last had open taking the place of when a thing last changed. */

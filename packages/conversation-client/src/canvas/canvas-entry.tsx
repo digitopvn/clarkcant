@@ -1,7 +1,8 @@
-import { useCallback, useSyncExternalStore, type ReactElement } from "react";
+import { createContext, useCallback, useContext, useSyncExternalStore, type ReactElement } from "react";
 
 import { useT } from "../i18n/locale-context.tsx";
 import { SignIcon } from "./canvas-icons.tsx";
+import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import type { Canvas } from "./use-canvas.ts";
 
 /**
@@ -12,7 +13,7 @@ import type { Canvas } from "./use-canvas.ts";
  */
 export function CanvasMark({ canvas }: { canvas: Canvas }): ReactElement | null {
   const t = useT();
-  if (canvas.known === 0 && !canvas.open) return null;
+  if (!canvas.offered || (canvas.known === 0 && !canvas.open)) return null;
   const label = t(canvas.open ? "canvas.tools.close" : "canvas.do.openCanvas");
   return (
     <button
@@ -40,16 +41,35 @@ export function OrbCanvasButton({ onClick }: { onClick: () => void }): ReactElem
   );
 }
 
-/** Beside a result in the conversation. */
-export function PutOnCanvas({ canvas, instanceId }: { canvas: Canvas; instanceId: string }): ReactElement {
+/** What a card in the conversation needs to put itself on the canvas. */
+export interface CanvasPut {
+  put: (result: CanvasResult) => void;
+  subscribe: (listener: () => void) => () => void;
+  holds: (thing: CanvasThing) => boolean;
+}
+
+const CanvasPutContext = createContext<CanvasPut | undefined>(undefined);
+
+/** Around everything that shows results. Its value is `undefined` where there is no canvas, and then no card offers one. */
+export const CanvasPutProvider = CanvasPutContext.Provider;
+
+/** Beside a result in the conversation: put it on the canvas, or go to it there. Draws nothing where there is no canvas. */
+export function PutOnCanvas({ result }: { result: CanvasResult | undefined }): ReactElement | null {
+  const canvas = useContext(CanvasPutContext);
+  return canvas === undefined || result === undefined ? null : <PutButton canvas={canvas} result={result} />;
+}
+
+function PutButton({ canvas, result }: { canvas: CanvasPut; result: CanvasResult }): ReactElement {
   const t = useT();
-  const { controller, put } = canvas;
+  const key = thingKey(result.thing);
+  const { thing } = result;
   const there = useSyncExternalStore(
-    controller.subscribe,
-    useCallback(() => controller.holds(instanceId), [controller, instanceId]),
+    canvas.subscribe,
+    // The thing is made anew on every render of its card, and its key is what says whether it is another one.
+    useCallback(() => canvas.holds(thing), [canvas, key]),
   );
   return (
-    <button type="button" className="cc-action" style={{ marginTop: "var(--cc-space-xs)" }} data-put-on-canvas={instanceId} onClick={() => put(instanceId)}>
+    <button type="button" className="cc-action" data-put-on-canvas={key} onClick={() => canvas.put(result)}>
       {t(there ? "canvas.put.show" : "canvas.put.label")}
     </button>
   );

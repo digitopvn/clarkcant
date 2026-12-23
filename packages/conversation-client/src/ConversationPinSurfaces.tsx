@@ -3,6 +3,7 @@ import type { ReactElement, RefObject } from "react";
 import type { AttachmentRef } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
+import { AwayOnCanvas, type DrawnOnCanvas } from "./canvas/chat-surface.tsx";
 import { LiveSlot } from "./canvas/live-surfaces.tsx";
 import { useT } from "./i18n/locale-context.tsx";
 
@@ -20,6 +21,8 @@ export interface ConversationPinSurfacesProps {
   onAttachArtifact?: (attachment: AttachmentRef) => void;
   /** The canvas lies over the conversation: an Escape pressed there is not meant for a view that cannot be seen. */
   covered?: boolean;
+  /** The canvas, and the widgets it is running, while it stands beside the conversation: a pin whose widget is there says so. */
+  canvas?: (DrawnOnCanvas & { running: readonly string[]; bringBack: (instanceId: string) => void }) | undefined;
 }
 
 /**
@@ -56,6 +59,7 @@ export function ConversationPinSurfaces({
   scroller,
   onAttachArtifact,
   covered = false,
+  canvas,
 }: ConversationPinSurfacesProps): ReactElement {
   const t = useT();
   const shelf =
@@ -97,7 +101,8 @@ export function ConversationPinSurfaces({
         pins
           .filter((pin) => pin.displayMode === "expanded" && instanceById.get(pin.instanceId) !== undefined)
           .map((pin) => (
-          <div key={`live-${pin.pinId}`} className="cc-pin-expanded" data-pin-live={pin.pinId}>
+          <div key={`live-${pin.pinId}`} className="cc-pin-expanded" data-pin-live={pin.pinId} data-away={canvas?.running.includes(pin.instanceId) === true ? "true" : undefined}>
+            {canvas?.running.includes(pin.instanceId) === true && <AwayOnCanvas instanceId={pin.instanceId} canvas={canvas} />}
             <LiveSlot
               view="chat"
               client={client}
@@ -109,6 +114,8 @@ export function ConversationPinSurfaces({
               {...(onAttachArtifact === undefined ? {} : { onAttachArtifact })}
               onClose={() => {
                 if (covered) return;
+                // The canvas takes the widget over before this view of it goes, so it goes on instead of starting again.
+                canvas?.bringBack(pin.instanceId);
                 // Collapsing is an unpin: the expanded view exists because the pin says so, and
                 // leaving the pin behind would make the next render open it again.
                 void client

@@ -7,9 +7,22 @@
 export const CANVAS_CSS = `
 @layer panels {
 /* The conversation stays laid out under it, so its scroll position is still there when the canvas goes. */
-.cc-shell[data-canvas-open] .cc-body { position: relative; justify-content: flex-end; }
-.cc-shell[data-canvas-open] :is(.cc-scroll, .cc-pins, .cc-pin-expanded, .cc-dot-grid) { visibility: hidden; }
-.cc-shell[data-canvas-open] .cc-orb-stage { opacity: 0.28; transition: opacity var(--cc-motion-panel) var(--cc-motion-easing); }
+.cc-shell[data-canvas-open] .cc-body { position: relative; }
+.cc-shell[data-canvas-open="instead"] .cc-body { justify-content: flex-end; }
+.cc-shell[data-canvas-open="instead"] :is(.cc-scroll, .cc-pins, .cc-pin-expanded, .cc-dot-grid) { visibility: hidden; }
+/* Beside it, the chat keeps a column wide enough to read and to write in, and the canvas has the rest. */
+.cc-shell[data-canvas-open="beside"] { --cc-canvas-chat: clamp(380px, 36%, 560px); }
+.cc-shell[data-canvas-open="beside"] .cc-body { padding-inline-end: calc(100% - var(--cc-canvas-chat)); }
+.cc-shell[data-canvas-open="beside"] .cc-canvas {
+  inset-inline-start: var(--cc-canvas-chat); background: var(--cc-canvas); border-inline-start: var(--cc-line, 1px solid) var(--cc-border);
+}
+.cc-shell[data-canvas-open="beside"] .cc-pin-expanded[data-away] .cc-live-slot { display: none; }
+.cc-away {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xs); padding: var(--cc-space-sm) var(--cc-space-md);
+  font-size: var(--cc-text-label); color: var(--cc-text-muted); border: 1px dashed var(--cc-border); border-radius: var(--cc-radius-card);
+}
+.cc-away > span { margin-inline-end: auto; }
+.cc-shell[data-canvas-open="instead"] .cc-orb-stage { opacity: 0.28; transition: opacity var(--cc-motion-panel) var(--cc-motion-easing); }
 
 .cc-canvas {
   position: absolute; inset: 0; z-index: 2; overflow: clip; outline: none;
@@ -251,8 +264,21 @@ button.cc-canvas-line { cursor: pointer; }
 .cc-canvas-merge { width: 100%; font: inherit; color: var(--cc-text); background: var(--cc-canvas); border: 1px solid var(--cc-border); border-radius: var(--cc-radius-button); padding: var(--cc-space-xs); resize: vertical; }
 .cc-canvas-merge:focus-visible { outline: 2px solid var(--cc-focus); }
 
-[data-put-on-canvas] { margin-inline-start: var(--cc-space-xs); }
+[data-open-live] + [data-put-on-canvas], .cc-action + [data-put-on-canvas] { margin-block-start: var(--cc-space-xs); margin-inline-start: var(--cc-space-xs); }
+.cc-card-actions > [data-put-on-canvas] { margin: 0; }
+.cc-card-actions:empty { display: none; }
+.cc-canvas-dispute blockquote[data-conflict-keeps] { color: var(--cc-text); }
 [data-canvas-mark][aria-pressed="true"] { color: var(--cc-accent); }
+
+/* A picture or a print shows the things, not what is drawn over them to work on them. Each keeps its place meanwhile. */
+.cc-canvas[data-canvas-capturing] :is([data-canvas-chrome], [data-canvas-chrome] *, .cc-canvas-knob, .cc-canvas-mark) { visibility: hidden !important; }
+.cc-canvas[data-canvas-capturing]::after, .cc-canvas[data-canvas-capturing] .cc-canvas-item::after { display: none !important; }
+.cc-canvas[data-canvas-capturing] * { outline: none !important; caret-color: transparent; }
+.cc-canvas[data-canvas-capturing] .cc-canvas-note { box-shadow: none; }
+@media print {
+  .cc-canvas :is([data-canvas-chrome], [data-canvas-chrome] *, .cc-canvas-knob, .cc-canvas-mark) { visibility: hidden !important; }
+  .cc-canvas::after, .cc-canvas .cc-canvas-item::after { display: none !important; }
+}
 
 @media (max-width: 639px) {
   /* The bar takes the width, and the words beside its first sign go before any of its buttons does. */

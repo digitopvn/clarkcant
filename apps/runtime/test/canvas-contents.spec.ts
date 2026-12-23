@@ -165,10 +165,10 @@ describe("what each thing on a canvas is showing", () => {
       { id: "file", target: { kind: "artifact", nodeId, artifactId: "art_1", revision: digest } },
     ]);
     const shown = await contents(scene);
-    expect(shown["asks"]).toMatchObject({ look: "task", name: "Goal of task_asks", summary: "Chờ bạn duyệt chi phí", activity: "waiting" });
+    expect(shown["asks"]).toMatchObject({ look: "task", name: "Goal of task_asks", summary: "Chờ bạn duyệt chi phí", activity: "waiting", conversationId: "conv_1", conversationTitle: "Kế hoạch mở quán" });
     // An effect nobody has confirmed is never drawn as done or as failed.
     expect(shown["unsure"]).toMatchObject({ activity: "unsure" });
-    expect(shown["work"]).toMatchObject({ look: "work", name: "Đọc báo cáo", activity: "running" });
+    expect(shown["work"]).toMatchObject({ look: "work", name: "Đọc báo cáo", activity: "running", conversationId: null });
     expect(shown["file"]).toMatchObject({ look: "document", state: "ready", name: null, activity: null });
     setWorkRunState(db, "work_1", "failed", AT as never);
     expect((await contents(scene))["work"]).toMatchObject({ activity: "failed" });

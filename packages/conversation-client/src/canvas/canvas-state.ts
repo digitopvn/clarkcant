@@ -1,4 +1,4 @@
-import type { SceneItem, SceneItemContents, SceneSize } from "@clarkcant/contracts";
+import type { CanvasPlace, SceneItem, SceneItemContents, SceneSize } from "@clarkcant/contracts";
 
 import type { SceneStoreState, TextStorage } from "../workspace/index.ts";
 import type { CanvasVisit } from "./canvas-recents.ts";
@@ -13,7 +13,15 @@ export type CanvasSpace = "map" | "list";
 export type CanvasSheet = "search" | "review";
 
 export interface CanvasState {
+  /** Whether the person has the canvas on (`experience.canvas`). Off, nothing opens it and nothing offers to. */
+  offered: boolean;
   open: boolean;
+  /** Where the person wants it: beside the chat, or in its place. */
+  place: CanvasPlace;
+  /** Whether the window has room for both. Without it the canvas takes the chat's place, whatever was asked. */
+  roomy: boolean;
+  /** Widgets that are on the canvas and that the chat beside it is showing just now: each is drawn in one place only. */
+  inChat: ReadonlySet<string>;
   /** The canvas laid out in space, or the same items one under another. */
   space: CanvasSpace;
   /** What dragging the empty canvas does: move it, or choose what is dragged over. */
@@ -45,6 +53,9 @@ export interface CanvasState {
   /** How many items the canvas held when this screen last saw it, known before it is opened. */
   known: number;
 }
+
+/** Whether the canvas and the chat are on screen together. */
+export const isBeside = (state: Pick<CanvasState, "open" | "place" | "roomy">): boolean => state.open && state.place === "beside" && state.roomy;
 
 /** Items drawn on their own: everything but the members of a folded group, whose pinned ones stay where they are. */
 export function shownItems(items: readonly SceneItem[], collapsed: readonly string[]): SceneItem[] {

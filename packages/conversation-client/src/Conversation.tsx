@@ -69,7 +69,7 @@ import { useBlockActions } from "./use-block-actions.ts";
 import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
-import { CanvasMark, OrbCanvasButton, PutOnCanvas } from "./canvas/canvas-entry.tsx";
+import { CanvasMark, CanvasPutProvider, OrbCanvasButton } from "./canvas/canvas-entry.tsx";
 import { CanvasView } from "./canvas/canvas-view.tsx";
 import type { CanvasHome } from "./canvas/canvas-widget.tsx";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
@@ -613,7 +613,6 @@ export function Conversation({
     setError,
     liveTrigger,
     onActionsRunningChange: setActionRunning,
-    beside: useCallback((instanceId: string) => <PutOnCanvas canvas={canvas} instanceId={instanceId} />, [canvas.controller, canvas.put]),
   });
   /** The same renderer, making way in the transcript for a widget the canvas is drawing. */
   const renderChatSurface = useCallback(
@@ -645,6 +644,10 @@ export function Conversation({
       onAttachArtifact: attachArtifact,
     }),
     [client, conversationId, renderSurface, instanceById, blocks, surfaceViews, applyTimeline, refreshTimeline, appIntents.liveRefresh, attachArtifact],
+  );
+  const pinnedBeside = useMemo(
+    () => (canvas.place === "beside" ? { ...canvas.controller, running: canvas.running } : undefined),
+    [canvas.controller, canvas.place, canvas.running],
   );
   const wasCollapsed = useRef(false);
   const wasDesktopSettings = useRef(false);
@@ -698,6 +701,7 @@ export function Conversation({
     <LocaleProvider value={localeState}>
     <AgentAvatarProvider profile={orbProfile}>
     <LiveSurfacesProvider>
+    <CanvasPutProvider value={canvas.puts}>
     <div
       className="cc-shell"
       data-view={heroPhase === "shown" ? "hero" : "conversation"}
@@ -711,7 +715,7 @@ export function Conversation({
       data-agent-state={agentState}
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
-      data-canvas-open={canvas.open || undefined}
+      data-canvas-open={canvas.open ? canvas.place : undefined}
       {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
@@ -818,7 +822,8 @@ export function Conversation({
           liveTrigger={liveTrigger}
           scroller={scroller}
           onAttachArtifact={attachArtifact}
-          covered={canvas.open}
+          covered={canvas.open && canvas.place === "instead"}
+          canvas={pinnedBeside}
         />
         <CanvasView
           controller={canvas.controller}
@@ -827,6 +832,7 @@ export function Conversation({
           composerWrap={composerWrap}
           voiceOpen={voiceOpen}
           replying={busy || awaited}
+          beside={canvas.place === "beside"}
           onOpenConversation={onOpenConversation}
           onClose={canvas.controller.close}
         />
@@ -900,7 +906,7 @@ export function Conversation({
         recovery={localPhotos?.recovery}
         settingsButton={
           <>
-            <OrbCanvasButton onClick={() => appIntents.clickIntent("canvas.open")} />
+            {canvas.offered && <OrbCanvasButton onClick={() => appIntents.clickIntent("canvas.open")} />}
             <SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />
           </>
         }
@@ -981,6 +987,7 @@ export function Conversation({
         {...(onOrbChange === undefined ? {} : { onOrbChange })}
         orbProfileKey={orbProfile?.key}
         onPolicyChange={refreshPolicyMode}
+        onCanvasChange={() => void canvas.refreshOffered().catch(() => undefined)}
         onOpenWidgetLibrary={appIntents.openWidgetLibrary}
       />
 
@@ -1032,7 +1039,7 @@ export function Conversation({
           client={client}
           settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
-          aside={canvas.open}
+          aside={canvas.open && canvas.place === "instead"}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
@@ -1063,6 +1070,7 @@ export function Conversation({
         />
       )}
     </div>
+    </CanvasPutProvider>
     </LiveSurfacesProvider>
     </AgentAvatarProvider>
     </LocaleProvider>

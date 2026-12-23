@@ -1,21 +1,25 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
-import type { SceneSize, WorkspaceClientId } from "@clarkcant/contracts";
+import type { CanvasPlace, SceneSize, WorkspaceClientId } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { workspaceClientId } from "../workspace/index.ts";
-import { createCanvasController, type CanvasController, type CanvasResult } from "./canvas-controller.ts";
+import { createCanvasController, type CanvasController } from "./canvas-controller.ts";
+import type { CanvasPut } from "./canvas-entry.tsx";
 import type { CanvasIntent } from "./canvas-intent.ts";
-import { isCanvasShortcut } from "./canvas-keys.ts";
-import { widgetIn } from "./canvas-reply.tsx";
-import { storageOr } from "./canvas-state.ts";
+import { canvasShortcut } from "./canvas-keys.ts";
+import { resultIn, type CanvasResult } from "./canvas-results.ts";
+import { isBeside, storageOr } from "./canvas-state.ts";
 
 /** How often another screen's edits are looked for while the canvas is on screen. The node does not push yet. */
 const LOOK_MS = { scene: 4_000, contents: 20_000 } as const;
 /** The room an item's name takes above the widget. */
 const HEAD = 40;
 const ITEM_SIZE = { least: { width: 300, height: 180 }, most: { width: 720, height: 640 } } as const;
+
+/** From here the window has room for a readable column of chat and a canvas that is still worth arranging on. */
+const ROOMY = "(min-width: 1080px)";
 
 /** The conversation the canvas lies over, as it is now. */
 export interface CanvasChat {
@@ -26,7 +30,13 @@ export interface CanvasChat {
 export interface Canvas {
   controller: CanvasController;
   clientId: WorkspaceClientId;
+  /** Whether the person has it on. Nothing of it is drawn or answered while it is off. */
+  offered: boolean;
+  /** Read that choice again, after it was changed. */
+  refreshOffered: () => Promise<void>;
   open: boolean;
+  /** Where it is drawn while it is open: beside the chat, or in its place. */
+  place: CanvasPlace;
   /** How many items were on it when this device last looked. */
   known: number;
   /** This conversation's widgets that are running on it. */
@@ -37,8 +47,8 @@ export interface Canvas {
   chat: RefObject<CanvasChat>;
   /** The canvas's part in `useAppIntentSurfaces`. */
   intents: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void };
-  /** Put one of this conversation's widgets on it. */
-  put: (instanceId: string) => void;
+  /** For the cards of the conversation (`CanvasPutProvider`). `undefined` while the canvas is off. */
+  puts: CanvasPut | undefined;
 }
 
 /** The size a widget has in the conversation, within what makes a comfortable item. */
@@ -52,9 +62,9 @@ function sizeInChat(instanceId: string): SceneSize | undefined {
   };
 }
 
-function resultIn(conversationId: string, instanceId: string): CanvasResult {
-  const size = sizeInChat(instanceId);
-  return { conversationId, instanceId, ...(size === undefined ? {} : { size }) };
+function sized(result: CanvasResult): CanvasResult {
+  const size = result.thing.kind === "widget" ? sizeInChat(result.thing.instanceId) : undefined;
+  return size === undefined ? result : { ...result, size };
 }
 
 /** The canvas of the node this client talks to, for the conversation on screen. It starts closed and asks for nothing. */
@@ -62,21 +72,24 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   const chat = useRef<CanvasChat>({ conversationId, messages: [] });
   const words = useRef(t);
   words.current = t;
+  // The app makes another client once it knows its token. The canvas is one for the page and asks through the latest.
+  const latest = useRef(client);
+  latest.current = client;
   const [{ controller, clientId }] = useState(() => {
     const tab = storageOr(() => window.sessionStorage);
     const id = workspaceClientId(tab);
     return {
       clientId: id,
       controller: createCanvasController({
-        api: client.workspace,
+        api: new Proxy(client.workspace, { get: (_, name) => Reflect.get(latest.current.workspace, name) as unknown }),
         clientId: id,
         tab,
         device: storageOr(() => window.localStorage),
         text: () => words.current,
         latestResult: () => {
           const { conversationId: here, messages } = chat.current;
-          const instanceId = messages.toReversed().map(widgetIn).find((found) => found !== undefined);
-          return here === undefined || instanceId === undefined ? undefined : resultIn(here, instanceId);
+          const result = here === undefined ? undefined : messages.toReversed().map((message) => resultIn(message, here)).find((found) => found !== undefined);
+          return result === undefined ? undefined : sized(result);
         },
       }),
     };
@@ -94,7 +107,9 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   }, [controller]);
 
   const { subscribe } = controller;
+  const offered = useSyncExternalStore(subscribe, () => controller.getState().offered);
   const open = useSyncExternalStore(subscribe, () => controller.getState().open);
+  const place = useSyncExternalStore(subscribe, () => (isBeside(controller.getState()) ? "beside" : "instead"));
   const known = useSyncExternalStore(subscribe, () => controller.getState().known);
   const running = useSyncExternalStore(subscribe, () => controller.widgetsOf(chat.current.conversationId));
   const presented = useSyncExternalStore(subscribe, () => controller.presents(chat.current.conversationId));
@@ -120,26 +135,57 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
     };
   }, [controller, open]);
 
+  /* A layout effect: the first drawing of a canvas that was left open is already in the right place. */
+  useLayoutEffect(() => {
+    const room = window.matchMedia(ROOMY);
+    const measure = (): void => controller.setRoomy(room.matches);
+    measure();
+    room.addEventListener("change", measure);
+    return () => room.removeEventListener("change", measure);
+  }, [controller]);
+
+  const refreshOffered = useCallback(async (): Promise<void> => {
+    const { preferences } = await client.preferences();
+    // A node that does not know the choice has no canvas to offer.
+    controller.setOffered(preferences.find((entry) => entry.key === "experience.canvas")?.value === true);
+  }, [client, controller]);
   useEffect(() => {
+    if (controller.getState().open) controller.refresh();
+    refreshOffered().catch(() => {
+      // Until the node answers, this screen goes by what it last said.
+    });
+  }, [controller, refreshOffered]);
+
+  /* A tab that is closed or put away takes no unfinished words with it. */
+  useEffect(() => {
+    window.addEventListener("pagehide", controller.keepNotes);
+    return () => window.removeEventListener("pagehide", controller.keepNotes);
+  }, [controller]);
+
+  useEffect(() => {
+    if (!offered) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || !isCanvasShortcut(event) || document.querySelector('[data-modal="true"]') !== null) return;
+      const asked = event.defaultPrevented ? undefined : canvasShortcut(event);
+      if (asked === undefined || document.querySelector('[data-modal="true"]') !== null) return;
       event.preventDefault();
-      if (controller.getState().open) controller.close();
+      const state = controller.getState();
+      if (asked === "beside") {
+        const shown = isBeside(state);
+        controller.setPlace(shown ? "instead" : "beside");
+        controller.open();
+      } else if (state.open) controller.close();
       else controller.open();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller]);
+  }, [controller, offered]);
 
   const calls = useMemo(
     () => ({
       intents: { run: controller.run, close: controller.close },
-      put: (instanceId: string): void => {
-        const { conversationId: here } = chat.current;
-        if (here !== undefined) void controller.put(resultIn(here, instanceId));
-      },
+      puts: { put: (result: CanvasResult): void => void controller.put(sized(result)), subscribe: controller.subscribe, holds: controller.holds },
     }),
     [controller],
   );
-  return { controller, clientId, open, known, running, presented, chat, ...calls };
+  return { controller, clientId, offered, refreshOffered, open, place, known, running, presented, chat, intents: calls.intents, puts: offered ? calls.puts : undefined };
 }

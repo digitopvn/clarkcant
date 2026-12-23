@@ -2,6 +2,7 @@ import {
   DEFAULT_SCENE_VIEW,
   WORKSPACE_LIMITS,
   recallSceneItems,
+  type CanvasPlace,
   type SceneConflict,
   type SceneConflictChoice,
   type SceneEdit,
@@ -29,7 +30,8 @@ import {
 import { freePlace, tidyLayout } from "./auto-layout.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
-import { readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
+import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
+import { isBeside, readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
 import { boundsOf, clampZoom, fitCamera, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
 import { groupBoxes } from "./group-boxes.ts";
 import { groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
@@ -44,29 +46,32 @@ const KEY = {
   drafts: "clarkcant.canvas.drafts",
   visits: "clarkcant.canvas.visits",
   known: "clarkcant.canvas.known",
+  off: "clarkcant.canvas.off",
+  place: "clarkcant.canvas.place",
 } as const;
 
 /** Small enough to still be itself, on any item. */
 export const SMALLEST_ITEM: SceneSize = { width: 180, height: 96 };
 const NOTE_SIZE: SceneSize = { width: 280, height: 200 };
 const CARD_SIZE: SceneSize = { width: 320, height: 160 };
+/** How large something is put down when where it came from says nothing about its size. */
+const SIZES: Readonly<Record<CanvasThing["kind"], SceneSize>> = {
+  widget: { width: 480, height: 360 },
+  artifact: { width: 320, height: 240 },
+  task: CARD_SIZE,
+  "background-work": CARD_SIZE,
+  conversation: CARD_SIZE,
+};
 const UNDO_MAX = 50;
 /** Room kept free above a fitted view, where the toolbar floats. */
 const FIT_MARGIN = 72;
 
-/** A result in a conversation that can be put on the canvas, with the size it is drawn at there. */
-export interface CanvasResult {
-  conversationId: string;
-  instanceId: string;
-  size?: SceneSize;
-}
-
 export interface CanvasControllerDeps {
   api: WorkspaceApi;
   clientId: WorkspaceClientId;
-  /** This tab's storage: whether the canvas is open, and words not yet kept. */
+  /** This tab's storage: whether the canvas is open, and words still being written. */
   tab: TextStorage;
-  /** This device's storage: what was in front of the person lately. */
+  /** This device's storage: changes not yet sent, what was in front of the person lately, and where the canvas opens. */
   device: TextStorage;
   /** The words of the person's language now; it can change while the canvas is open. */
   text: () => (key: MessageKey) => string;
@@ -111,7 +116,12 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   let closed = false;
   const kept = Number(read(device, KEY.known) ?? 0);
   let state: CanvasState = {
+    // What the node last said, so a canvas that is off is not offered for a moment on every load.
+    offered: read(device, KEY.off) !== "true",
     open: false,
+    place: read(device, KEY.place) === "beside" ? "beside" : "instead",
+    roomy: false,
+    inChat: new Set(),
     space: read(tab, KEY.space) === "list" ? "list" : "map",
     tool: "move",
     area: { width: 0, height: 0 },
@@ -155,7 +165,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const { scene, view } = next.store ?? {};
     if (!next.open || !scene || view === undefined) return next.live.size === 0 ? next.live : new Set();
     const candidates = shownItems(scene.items, view.collapsedGroupIds).filter(
-      (item) => item.target.kind === "widget" && next.contents.get(item.itemId)?.state === "ready",
+      (item) => item.target.kind === "widget" && next.contents.get(item.itemId)?.state === "ready" && !(isBeside(next) && next.inChat.has(item.target.instanceId)),
     );
     const chosen = chooseLive({
       // A list draws no widget of its own; what was running goes on, so changing the view and back does not restart it.
@@ -174,6 +184,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   function set(patch: Partial<CanvasState>): void {
     const next = { ...state, ...patch };
+    // With the chat out of sight there is nothing it could be showing.
+    if (next.inChat.size > 0 && !isBeside(next)) next.inChat = new Set();
     state = { ...next, live: liveIn(next) };
     for (const listener of [...listeners]) listener();
   }
@@ -217,7 +229,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     store = createSceneStore({
       api,
       clientId: deps.clientId,
-      drafts: webSceneDraftStorage(tab, KEY.drafts),
+      drafts: webSceneDraftStorage(device, KEY.drafts),
       now,
     });
     store.subscribe(onScene);
@@ -308,6 +320,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       ...(item.groupId !== null && collapsed.includes(item.groupId) ? { collapsedGroupIds: collapsed.filter((groupId) => groupId !== item.groupId) } : {}),
     });
     set({ sheet: undefined });
+    if (item.target.kind === "widget") bringBack(item.target.instanceId);
     visit(itemId);
     return true;
   }
@@ -337,6 +350,17 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   }
 
   /* ---------------------------------- undo ---------------------------------- */
+
+  /**
+   * What was removed and put back has a new id. Older steps still name the old one, and undoing them has to reach the
+   * thing it is now.
+   */
+  const renewed = new Map<string, string>();
+  function nowId<T extends string>(id: T): T {
+    let now: string = id;
+    for (let next = renewed.get(now); next !== undefined; next = renewed.get(now)) now = next;
+    return now as T;
+  }
 
   function canUndo(entry: Undo): void {
     undos = [...undos, entry].slice(-UNDO_MAX);
@@ -399,10 +423,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       canUndo({
         kind: "layout",
         run: () => {
-          const current = itemOf(item.itemId);
+          const itemId = nowId(item.itemId);
+          const current = itemOf(itemId);
           // Moved by somebody since: putting it back would undo their work, not this one's.
           if (current === undefined || (position !== undefined && !samePoint(current.position, position)) || (size !== undefined && !sameSize(current.size, size))) return false;
-          return edit(position !== undefined ? { type: "item.move", itemId: item.itemId, position: item.position } : { type: "item.resize", itemId: item.itemId, size: item.size }).ok;
+          return edit(position !== undefined ? { type: "item.move", itemId, position: item.position } : { type: "item.resize", itemId, size: item.size }).ok;
         },
       });
     } else {
@@ -418,10 +443,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       canUndo({
         kind: "layout",
         run: () => {
-          if (scene()?.lastLayout?.commandId === sent.commandId) return edit({ type: "layout.undo", layoutCommandId: scene()!.lastLayout!.commandId }).ok;
+          const same = changes.every(({ item }) => nowId(item.itemId) === item.itemId);
+          if (same && scene()?.lastLayout?.commandId === sent.commandId) return edit({ type: "layout.undo", layoutCommandId: scene()!.lastLayout!.commandId }).ok;
           const back = changes.flatMap(({ item, position }) => {
-            const current = itemOf(item.itemId);
-            return position !== undefined && current !== undefined && samePoint(current.position, position) ? [{ itemId: item.itemId, position: item.position }] : [];
+            const current = itemOf(nowId(item.itemId));
+            return position !== undefined && current !== undefined && samePoint(current.position, position) ? [{ itemId: current.itemId, position: item.position }] : [];
           });
           return back.length > 0 && edit({ type: "layout.apply", placements: back }).ok;
         },
@@ -508,7 +534,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const as = sizeAt(size);
     const spot = placeAt(freePlace(as, camera(), current.items));
     if (!edit({ type: "item.add", itemId, target, position: spot, size: as, ...extra }).ok) return undefined;
-    canUndo({ kind: "edit", run: () => itemOf(itemId) !== undefined && edit({ type: "item.remove", itemId }).ok });
+    canUndo({ kind: "edit", run: () => itemOf(nowId(itemId)) !== undefined && edit({ type: "item.remove", itemId: nowId(itemId) }).ok });
     visit(itemId);
     reveal(itemId);
     return itemId;
@@ -516,10 +542,12 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   const homeNode = () => state.store?.workspace?.homeNodeId;
 
-  /** Put a widget on the canvas, or go to it when it is there already: one widget is never on it twice by accident. */
-  function addResult(result: CanvasResult): SceneItem | undefined {
+  /** Put something on the canvas, or go to it when it is there already: nothing is on it twice by accident. */
+  function addResult({ thing, size, title }: CanvasResult): SceneItem | undefined {
     if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
-    const there = scene()?.items.find((item) => item.target.kind === "widget" && item.target.instanceId === result.instanceId);
+    const key = thingKey(thing);
+    const there = scene()?.items.find((item) => thingKey(item.target) === key);
+    if (thing.kind === "widget") bringBack(thing.instanceId);
     if (there !== undefined) {
       visit(there.itemId);
       reveal(there.itemId);
@@ -529,9 +557,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const nodeId = homeNode();
     if (nodeId === undefined) return undefined;
     const itemId = add(
-      // SAFETY: both ids are the node's own, read from its timeline; the edit is checked against the contract as it leaves.
-      { kind: "widget", nodeId, instanceId: result.instanceId, conversationId: result.conversationId } as SceneTarget,
-      result.size ?? { width: 480, height: 360 },
+      // SAFETY: the ids are the node's own, read from its answers; the edit is checked against the contract as it leaves.
+      { ...thing, nodeId } as SceneTarget,
+      size ?? SIZES[thing.kind],
+      title === undefined ? {} : { title },
     );
     if (itemId === undefined) return undefined;
     say("canvas.said.added", {}, true);
@@ -558,17 +587,27 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   }
 
   function addConversation(conversationId: string): void {
-    const there = scene()?.items.find((item) => item.target.kind === "conversation" && item.target.conversationId === conversationId);
-    if (there !== undefined) {
-      reveal(there.itemId);
-      askFocus(there.itemId);
-      return;
-    }
-    const nodeId = homeNode();
-    if (nodeId === undefined) return;
-    // SAFETY: as in `addResult`.
-    const itemId = add({ kind: "conversation", nodeId, conversationId } as SceneTarget, CARD_SIZE);
-    if (itemId !== undefined) askFocus(itemId);
+    const item = addResult({ thing: { kind: "conversation", conversationId } });
+    if (item !== undefined) askFocus(item.itemId);
+  }
+
+  /* ---------------------------------- beside the chat ---------------------------------- */
+
+  function setPlace(place: CanvasPlace): void {
+    write(device, KEY.place, place);
+    if (state.place !== place) set({ place });
+  }
+
+  /** The chat shows this widget now, so the canvas beside it makes way. Its item stays where it is. */
+  function showInChat(instanceId: string): void {
+    if (!isBeside(state) || state.inChat.has(instanceId)) return;
+    const shownAlone = itemOf(state.store?.view.focusItemId)?.target;
+    if (shownAlone?.kind === "widget" && shownAlone.instanceId === instanceId) store?.setView({ focusItemId: null });
+    set({ inChat: new Set(state.inChat).add(instanceId) });
+  }
+
+  function bringBack(instanceId: string): void {
+    if (state.inChat.has(instanceId)) set({ inChat: new Set([...state.inChat].filter((other) => other !== instanceId)) });
   }
 
   /** Put things back as they were, under new ids: the scene never uses the id of a removed item again. */
@@ -588,14 +627,24 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       });
       if (!sent.ok) return done;
       done = true;
+      renewed.set(item.itemId, itemId);
       if (item.pinned) edit({ type: "item.pin", itemId, pinned: true });
       if (item.groupId !== null) groups.set(item.groupId, [...(groups.get(item.groupId) ?? []), itemId]);
     }
-    for (const [groupId, itemIds] of groups) {
-      const still = scene()?.groups.find((group) => group.groupId === groupId);
-      const title = titles.get(groupId);
-      edit({ type: "item.group", groupId: still?.groupId ?? newSceneGroupId(), itemIds, ...(still !== undefined || title == null ? {} : { title }) });
-    }
+    for (const [groupId, itemIds] of groups) groupAgain(groupId, itemIds, titles);
+    // They were in front of the person before they were removed, and "back" still leads to them.
+    trail = trail.map(nowId);
+    set({ visits: state.visits.map((visit) => ({ ...visit, itemId: nowId(visit.itemId) })) });
+    return done;
+  }
+
+  /** In the group they were in; one that has gone since is made again under its name. */
+  function groupAgain(groupId: string, itemIds: SceneItemId[], titles: ReadonlyMap<string, string | null>): boolean {
+    const still = scene()?.groups.find((entry) => entry.groupId === nowId(groupId))?.groupId;
+    const title = titles.get(groupId);
+    const next = still ?? newSceneGroupId();
+    const done = edit({ type: "item.group", groupId: next, itemIds, ...(still !== undefined || title == null ? {} : { title }) }).ok;
+    if (done && still === undefined) renewed.set(nowId(groupId), next);
     return done;
   }
 
@@ -633,9 +682,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     canUndo({
       kind: "edit",
       run: () => {
-        const members = before.filter((entry) => itemOf(entry.itemId)?.groupId === groupId);
-        if (members.length === 0) return false;
-        return regroup(members, titles);
+        const members = before.map((entry) => ({ ...entry, itemId: nowId(entry.itemId) })).filter((entry) => itemOf(entry.itemId)?.groupId === nowId(groupId));
+        return members.length > 0 && regroup(members, titles);
       },
     });
     say("canvas.said.grouped", { count: items.length }, true);
@@ -643,15 +691,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return true;
   }
 
-  /** Each item back in the group it was in, or in none. A group that has gone since is made again under its name. */
+  /** Each item back in the group it was in, or in none. */
   function regroup(members: readonly { itemId: SceneItemId; groupId: SceneItem["groupId"] }[], titles: ReadonlyMap<string, string | null>): boolean {
     const alone = members.filter((entry) => entry.groupId === null).map((entry) => entry.itemId);
     let done = alone.length > 0 && edit({ type: "item.ungroup", itemIds: alone }).ok;
     for (const groupId of new Set(members.flatMap((entry) => entry.groupId ?? []))) {
-      const still = scene()?.groups.some((entry) => entry.groupId === groupId) === true;
-      const title = titles.get(groupId);
       const itemIds = members.filter((entry) => entry.groupId === groupId).map((entry) => entry.itemId);
-      done = edit({ type: "item.group", groupId: still ? groupId : newSceneGroupId(), itemIds, ...(still || title == null ? {} : { title }) }).ok || done;
+      done = groupAgain(groupId, itemIds, titles) || done;
     }
     return done;
   }
@@ -662,7 +708,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const before = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
     const titles = new Map((scene()?.groups ?? []).map((entry) => [entry.groupId as string, entry.title]));
     if (!edit({ type: "item.ungroup", itemIds: items.map((item) => item.itemId) }).ok) return false;
-    canUndo({ kind: "edit", run: () => regroup(before.filter((entry) => itemOf(entry.itemId)?.groupId === null), titles) });
+    canUndo({ kind: "edit", run: () => regroup(before.map((entry) => ({ ...entry, itemId: nowId(entry.itemId) })).filter((entry) => itemOf(entry.itemId)?.groupId === null), titles) });
     say("canvas.said.ungrouped", { count: items.length }, true);
     return true;
   }
@@ -678,13 +724,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const before = item?.title ?? held?.title ?? null;
     if ((item === undefined && held === undefined) || before === title) return;
     const change = (to: string | null): SceneEdit | undefined =>
-      item !== undefined ? { type: "item.rename", itemId: item.itemId, title: to } : held !== undefined ? { type: "group.rename", groupId: held.groupId, title: to } : undefined;
+      item !== undefined ? { type: "item.rename", itemId: nowId(item.itemId), title: to } : held !== undefined ? { type: "group.rename", groupId: nowId(held.groupId), title: to } : undefined;
     const forth = change(title);
     if (forth === undefined || !edit(forth).ok) return;
     canUndo({
       kind: "edit",
       run: () => {
-        const current = kind === "item" ? itemOf(id)?.title : scene()?.groups.find((entry) => entry.groupId === id)?.title;
+        const current = kind === "item" ? itemOf(nowId(id))?.title : scene()?.groups.find((entry) => entry.groupId === nowId(id))?.title;
         const undone = change(before);
         return current === title && undone !== undefined && edit(undone).ok;
       },
@@ -697,7 +743,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const [first] = items;
     if (first === undefined) return;
     for (const item of items) edit({ type: "item.pin", itemId: item.itemId, pinned });
-    canUndo({ kind: "edit", run: () => items.map((item) => edit({ type: "item.pin", itemId: item.itemId, pinned: !pinned }).ok).some(Boolean) });
+    canUndo({ kind: "edit", run: () => items.map((item) => itemOf(nowId(item.itemId))?.pinned === pinned && edit({ type: "item.pin", itemId: nowId(item.itemId), pinned: !pinned }).ok).some(Boolean) });
     say(pinned ? "canvas.said.pinned" : "canvas.said.unpinned", { title: named(first) }, true);
   }
 
@@ -715,7 +761,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const next = inOrder(order(), itemIds) as SceneItemId[];
     if (before.length === next.length && before.every((id) => next.includes(id))) return;
     store?.setView({ selection: next });
-    if (bulk) canUndo({ kind: "selection", run: () => (store?.setView({ selection: [...before] }), true) });
+    if (bulk) canUndo({ kind: "selection", run: () => (store?.setView({ selection: before.map(nowId) }), true) });
     if (next.length > 1 || bulk) say("canvas.said.selected", { count: next.length }, bulk && next.length > 0);
   }
 
@@ -782,15 +828,28 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const note = draft.text.trim() === "" ? null : draft.text;
     if (note !== before) {
       if (!edit({ type: "note.edit", itemId: item.itemId, note }, { baseRevision: draft.baseRevision }).ok) return;
-      canUndo({ kind: "edit", run: () => itemOf(itemId)?.note === note && edit({ type: "note.edit", itemId: item.itemId, note: before }).ok });
+      canUndo({ kind: "edit", run: () => itemOf(nowId(itemId))?.note === note && edit({ type: "note.edit", itemId: nowId(item.itemId), note: before }).ok });
     }
     dropNotes([itemId]);
   }
 
+  /** Every note being written, kept as it is: the page or the canvas is about to go. */
+  function keepNotes(): void {
+    for (const itemId of [...state.notes.keys()]) keepNote(itemId);
+  }
+
   /* ---------------------------------- open, close, and what is asked in words ---------------------------------- */
 
+  /** What the person chose in Settings. Turned off while it is open it closes, with everything on it kept. */
+  function setOffered(offered: boolean): void {
+    write(device, KEY.off, offered ? undefined : "true");
+    if (state.offered === offered) return;
+    if (!offered) close();
+    set({ offered });
+  }
+
   function open(): void {
-    if (state.open) return;
+    if (state.open || !state.offered) return;
     ensureStore();
     write(tab, KEY.open, "true");
     set({ open: true, sheet: undefined, renaming: undefined, said: undefined });
@@ -799,7 +858,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   function close(): void {
     if (!state.open) return;
-    for (const itemId of state.notes.keys()) keepNote(itemId);
+    keepNotes();
     write(tab, KEY.open, undefined);
     set({ open: false, sheet: undefined, renaming: undefined, said: undefined, attention: undefined });
   }
@@ -809,8 +868,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
    * the action's own name says; rejects with a sentence when nothing did.
    */
   async function run(intent: CanvasIntent): Promise<string | void> {
+    if (!state.offered) throw new Error(t("canvas.problem.off"));
+    if (intent.canvasPlace !== undefined) setPlace(intent.canvasPlace);
     open();
-    if (intent.kind === "canvas.open") return;
+    if (intent.kind === "canvas.open") return intent.canvasPlace === "beside" && !state.roomy ? t("canvas.said.narrow") : undefined;
     // Read before anything is waited for: a reply that lands meanwhile must not change what "this" was.
     const result = intent.kind === "canvas.add" ? deps.latestResult() : undefined;
     await ready();
@@ -862,8 +923,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
   }
 
-  /** One result of the conversation, put on the canvas and shown there: what the button beside it does. */
+  /** Something in the conversation, put on the canvas and shown there: what the button beside it does. */
   async function put(result: CanvasResult): Promise<void> {
+    if (!state.offered) return;
     open();
     try {
       await ready();
@@ -894,6 +956,22 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     close,
     run,
     put,
+    setOffered,
+    setPlace,
+    setRoomy: (roomy: boolean): void => {
+      if (state.roomy !== roomy) set({ roomy });
+    },
+    showInChat,
+    bringBack,
+    beside: (): boolean => isBeside(state),
+    /** To a widget of the chat's that is on the canvas already. */
+    goTo(instanceId: string): void {
+      const item = scene()?.items.find((entry) => entry.target.kind === "widget" && entry.target.instanceId === instanceId);
+      if (item === undefined) return;
+      bringBack(instanceId);
+      reveal(item.itemId);
+      askFocus(item.itemId);
+    },
     refresh: (): void => void store?.refresh(),
     describe: (): void => void describe(),
     setArea(area: SceneSize): void {
@@ -961,6 +1039,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
     writeNote,
     keepNote,
+    keepNotes,
 
     resolve(shownConflict: SceneConflict, choice: SceneConflictChoice): Promise<SceneResolutionResult> {
       return store?.resolve(shownConflict, choice) ?? Promise.resolve({ ok: false, code: "OFFLINE", message: "" });
@@ -977,8 +1056,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
     /** The widgets of one conversation that are running here. The same array until that changes. */
     widgetsOf: widgetsOf(),
-    /** Whether an item shows this widget, as far as this screen has seen. */
-    holds: (instanceId: string): boolean => (scene()?.items ?? []).some((item) => item.target.kind === "widget" && item.target.instanceId === instanceId),
+    /** Whether an item shows this, as far as this screen has seen. */
+    holds: (thing: CanvasThing): boolean => {
+      const key = thingKey(thing);
+      return (scene()?.items ?? []).some((item) => thingKey(item.target) === key);
+    },
     /** The widget shown on its own now, which is what a spoken action is about. */
     presents(conversationId: string | undefined): string | undefined {
       const target = state.open ? itemOf(state.store?.view.focusItemId)?.target : undefined;

@@ -1,5 +1,5 @@
 import type { MessageKey } from "./i18n/messages.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 
 import {
   CALENDAR_ID,
@@ -34,6 +34,7 @@ import {
 } from "./api.ts";
 import { actionRefusalMessage, actionResultMessage, bindingUnavailableMessage, pressMayHaveRun } from "./action-messages.ts";
 import { type SurfaceBlockRef } from "./blocks.tsx";
+import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
 import { type ArtifactFileHost, type MapTileHost, resolveRenderer, toRendererDataset } from "./renderers.tsx";
 import { createStateOnlyWriter, type StateOnlyWriter } from "./state-only-writes.ts";
 import { tableExportRequestFrom } from "./table-model.ts";
@@ -205,8 +206,6 @@ export interface SurfaceRendererDeps {
   liveTrigger: RefObject<HTMLElement | null>;
   /** Told whenever a press starts or stops waiting on the node, so the conversation can offer Stop meanwhile. */
   onActionsRunningChange?: (running: boolean) => void;
-  /** More of what can be done with a widget from the conversation, after its own button. */
-  beside?: (instanceId: string) => ReactNode;
 }
 
 /**
@@ -233,7 +232,6 @@ export function useSurfaceRenderer({
   liveTrigger,
   t,
   onActionsRunningChange,
-  beside,
 }: SurfaceRendererDeps): (input: SurfaceBlockRef) => ReactElement {
   /*
    * A standalone widget's view (a table's sort, search, page and selection; a form's draft; a list's page and
@@ -594,7 +592,9 @@ export function useSurfaceRenderer({
                 {t("widgets.surface.openCurrent")}
               </button>
             )}
-            {input.bare !== true && beside?.(instance.instanceId)}
+            {input.bare !== true && conversationId !== undefined && (
+              <PutOnCanvas result={{ thing: { kind: "widget", instanceId: instance.instanceId, conversationId } }} />
+            )}
           </div>
         );
       }
@@ -839,14 +839,15 @@ export function useSurfaceRenderer({
               {Renderer === undefined ? t("widgets.surface.openCurrent") : t("widgets.surface.pin")}
             </button>
           )}
-          {input.bare !== true && beside?.(instance.instanceId)}
+          {input.bare !== true && conversationId !== undefined && (
+            <PutOnCanvas result={{ thing: { kind: "widget", instanceId: instance.instanceId, conversationId } }} />
+          )}
         </div>
       );
     },
     [
       actionRuns,
       applyTimeline,
-      beside,
       client,
       conversationId,
       datasets,

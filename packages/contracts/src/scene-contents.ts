@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { instantSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
+import { conversationIdSchema, instantSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
 
 /**
  * What each item on a scene is showing now, as the node that holds it describes it.
@@ -74,6 +74,8 @@ export const sceneItemContentsSchema = z.strictObject({
   live: z.boolean(),
   /** For a task or background work: how it is going. `null` for everything else. */
   activity: sceneItemActivitySchema.nullable(),
+  /** The conversation it came from, where it came from one, so a screen can go back to it. */
+  conversationId: conversationIdSchema.nullable(),
   conversationTitle: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
   /** When what it shows last changed, as far as this node knows. */
   changedAt: instantSchema,

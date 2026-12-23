@@ -8,7 +8,7 @@ import { LookIcon, SignIcon } from "./canvas-icons.tsx";
 import { NameField } from "./canvas-item.tsx";
 import type { CanvasState } from "./canvas-state.ts";
 import type { GroupBox } from "./group-boxes.ts";
-import { groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
+import { activityOf, groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
 import { readingRuns } from "./reading-runs.ts";
 import { toggleSelected } from "./selection.ts";
 
@@ -45,6 +45,7 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
     const tab = cursor ? 0 : -1;
     const wrong = entry === undefined ? undefined : stateSentence(entry.state, t);
     const looks = lookName(lookOf(item, entry), t);
+    const going = activityOf(entry, t)?.words;
     return (
       <li
         key={itemId}
@@ -52,7 +53,7 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
         data-canvas-row={itemId}
         data-chosen={chosen ? "true" : undefined}
         tabIndex={tab}
-        aria-label={[title, looks, wrong, item.pinned ? t("canvas.item.pinned") : undefined, chosen ? t("canvas.item.chosen") : undefined].filter(Boolean).join(", ")}
+        aria-label={[title, looks, going, wrong, item.pinned ? t("canvas.item.pinned") : undefined, chosen ? t("canvas.item.chosen") : undefined].filter(Boolean).join(", ")}
         onFocus={(event) => {
           if (event.target === event.currentTarget) controller.setCursor(itemId);
         }}
@@ -77,7 +78,7 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
             <span className="cc-canvas-row-title">{title}</span>
           )}
           <span className="cc-canvas-row-about" data-tone={wrong === undefined ? undefined : "warning"}>
-            {wrong ?? [looks, entry?.conversationTitle ?? undefined].filter(Boolean).join(" · ")}
+            {wrong ?? [looks, going, entry?.conversationTitle ?? undefined].filter(Boolean).join(" · ")}
           </span>
         </span>
         {item.pinned && (

@@ -29,6 +29,7 @@ const LOOKS: Readonly<Record<SceneItemLook, string>> = {
 const SIGNS = {
   add: "M12 5v14M5 12h14",
   back: "M14.5 6l-6 6 6 6",
+  beside: "M4 5h16v14H4zM10 5v14",
   close: "M6 6l12 12M18 6L6 18",
   expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",

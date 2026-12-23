@@ -49,9 +49,15 @@ const OFFSETS: Readonly<Record<Direction, readonly [number, number]>> = {
   down: [0, KEY_STEP],
 };
 
-/** The opening and closing of the canvas, from anywhere in the app. Read by its place too: on many layouts the sign needs AltGr. */
-export const isCanvasShortcut = (press: CanvasKeyPress & { code?: string }): boolean =>
-  (press.ctrlKey || press.metaKey) && !press.altKey && !press.shiftKey && (press.key === "\\" || press.code === "Backslash");
+/**
+ * What the canvas's own shortcut asks for, from anywhere in the app: Ctrl or Command with `\` opens and closes it, and
+ * with Shift as well moves it beside the chat or back over it. Read by the key's place too: on many layouts the sign
+ * needs AltGr.
+ */
+export function canvasShortcut(press: CanvasKeyPress & { code?: string }): "toggle" | "beside" | undefined {
+  if (!(press.ctrlKey || press.metaKey) || press.altKey || !(press.key === "\\" || press.key === "|" || press.code === "Backslash")) return undefined;
+  return press.shiftKey ? "beside" : "toggle";
+}
 
 export function canvasKey(press: CanvasKeyPress, place: CanvasKeyPlace, space: "map" | "list"): CanvasKeyAction | undefined {
   const { key, shiftKey, altKey } = press;

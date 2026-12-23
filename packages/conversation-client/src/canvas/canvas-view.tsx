@@ -24,6 +24,7 @@ import { CanvasItem, type ItemDetail } from "./canvas-item.tsx";
 import { CanvasList } from "./canvas-list.tsx";
 import { CanvasMenu, type CanvasMenuRequest } from "./canvas-menu.tsx";
 import { CanvasReply } from "./canvas-reply.tsx";
+import { resultIn } from "./canvas-results.ts";
 import { CanvasReview } from "./canvas-review.tsx";
 import { shownItems } from "./canvas-state.ts";
 import { CanvasStatus } from "./canvas-status.tsx";
@@ -31,7 +32,7 @@ import { CanvasSelection, CanvasToolbar, CanvasZoom } from "./canvas-toolbar.tsx
 import { CanvasHomeProvider, type CanvasHome } from "./canvas-widget.tsx";
 import { toScene, type Camera, type Rect } from "./geometry.ts";
 import { groupBoxes, type GroupBox } from "./group-boxes.ts";
-import { groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
+import { activityOf, groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
 import { LIVE_ZOOM } from "./live-budget.ts";
 import { useCanvasKeys } from "./use-canvas-keys.ts";
 
@@ -45,6 +46,8 @@ export interface CanvasViewProps {
   voiceOpen: boolean;
   /** Clark is answering in the conversation under the canvas. */
   replying: boolean;
+  /** The chat stands beside it, whole: it says itself what Clark answered, and stays when something is opened there. */
+  beside: boolean;
   /** Another conversation can be opened, by a host that has more than one. */
   onOpenConversation?: ((conversationId: string) => void) | undefined;
   onClose: () => void;
@@ -63,8 +66,9 @@ const unfocused = (): boolean => document.activeElement === null || document.act
 /**
  * The canvas: what Clark made, kept in one place that a person arranges.
  *
- * It lies over the conversation and is not a place of its own: the composer stays below it, Stop stays where it is, and
- * leaving it shows the conversation exactly as it was. Both draw a widget with the same renderer and share a live one.
+ * It lies over the conversation, or beside it where there is room, and is not a place of its own: the composer and Stop
+ * stay where they are, and leaving it shows the conversation exactly as it was. Both draw a widget with the same renderer
+ * and share a live one.
  */
 export function CanvasView(props: CanvasViewProps): ReactElement | null {
   const { controller, composerWrap } = props;
@@ -85,7 +89,7 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
   return open ? <OpenCanvas {...props} /> : null;
 }
 
-function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, onOpenConversation, onClose }: CanvasViewProps): ReactElement {
+function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose }: CanvasViewProps): ReactElement {
   const t = useT();
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const root = useRef<HTMLElement>(null);
@@ -120,11 +124,15 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
 
   /* ---------------------------------- where it is drawn ---------------------------------- */
 
-  /* It ends where the composer and the trays above it begin, however tall the message being written is. */
+  /* Over the chat it ends where the composer and the trays above it begin, however tall the message being written is. */
   useLayoutEffect(() => {
     const frame = root.current;
     const body = frame?.parentElement;
     if (frame == null || body == null) return;
+    if (beside) {
+      frame.style.bottom = "";
+      return;
+    }
     const measure = (): void => {
       const below = [...body.children].filter((element) => element.matches(".cc-composer-wrap, .cc-desk, .cc-local-photos"));
       const tops = below.map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0).map((box) => box.top);
@@ -136,7 +144,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
     for (const element of body.children) if (element !== frame) watching.observe(element);
     watching.observe(body);
     return () => watching.disconnect();
-  }, []);
+  }, [beside]);
 
   useLayoutEffect(() => {
     const element = stage.current;
@@ -258,14 +266,22 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
   const goToChat = useRef<(item: SceneItem) => (() => void) | undefined>(() => undefined);
   goToChat.current = (item) => {
     const { target } = item;
-    if (target.kind !== "widget" && target.kind !== "conversation") return undefined;
-    if (target.conversationId !== conversationId) {
+    const from = "conversationId" in target ? target.conversationId : contents.get(item.itemId)?.conversationId;
+    if (from == null) return undefined;
+    /** Beside the chat the canvas stays, and only the widget goes over. */
+    const leave = (): void => {
+      if (!beside) onClose();
+      else if (target.kind === "widget") controller.showInChat(target.instanceId);
+    };
+    if (from !== conversationId) {
       if (onOpenConversation === undefined) return undefined;
       return () => {
-        onClose();
-        onOpenConversation(target.conversationId);
+        if (!beside) onClose();
+        onOpenConversation(from);
       };
     }
+    // The conversation is on screen already.
+    if (beside && target.kind !== "widget") return undefined;
     return () => {
       if (target.kind === "widget" && contents.get(item.itemId)?.live === true) {
         // The conversation's open view of it is there before the canvas goes, so the widget moves across instead of ending.
@@ -273,11 +289,16 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
           .pin(target.conversationId, target.instanceId, "expanded")
           .then((result) => flushSync(() => applyTimeline(result.timeline)))
           .catch(() => undefined)
-          .finally(onClose);
+          .finally(leave);
         return;
       }
-      onClose();
-      if (target.kind === "widget") document.querySelector(`.cc-timeline [data-widget-instance="${CSS.escape(target.instanceId)}"]`)?.scrollIntoView({ block: "center" });
+      leave();
+      if (target.kind !== "widget") return;
+      // It is only drawn there again once the canvas has let go of it.
+      requestAnimationFrame(() => {
+        const id = CSS.escape(target.instanceId);
+        document.querySelector(`.cc-timeline :is([data-widget-instance="${id}"], [data-on-canvas="${id}"])`)?.scrollIntoView({ block: "center" });
+      });
     };
   };
   const openInChat = useCallback((item: SceneItem) => goToChat.current(item), []);
@@ -294,6 +315,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
     return [
       controller.named(item),
       lookName(lookOf(item, entry), t),
+      activityOf(entry, t)?.words,
       group === undefined ? undefined : t("canvas.group.label").replace("{title}", groupTitle(group, t)),
       entry === undefined ? undefined : stateSentence(entry.state, t),
       item.pinned ? t("canvas.item.pinned") : undefined,
@@ -315,6 +337,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       tabIndex={-1}
       data-canvas="true"
       data-space={state.space}
+      data-place={beside ? "beside" : "instead"}
       data-canvas-status={store?.status ?? "loading"}
       data-live-count={state.live.size}
     >
@@ -361,6 +384,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
                 spoken={spoken(item)}
                 contents={contents.get(item.itemId)}
                 running={state.live.has(item.itemId)}
+                inChat={item.target.kind === "widget" && state.inChat.has(item.target.instanceId)}
                 note={state.notes.get(item.itemId)}
                 detail={detailOf(item)}
                 layer={layers.get(item.itemId) ?? 1}
@@ -388,19 +412,12 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
           {store?.status === "offline" ? t("canvas.problem.away") : store?.status === "refused" ? t("canvas.problem.refused") : t("canvas.blank.loading")}
         </p>
       )}
-      {empty && <EmptyCanvas controller={controller} canAdd={home.messages.some((message) => message.blocks.some((block) => block.snapshot !== undefined))} />}
+      {empty && <EmptyCanvas controller={controller} canAdd={conversationId !== undefined && home.messages.some((message) => resultIn(message, conversationId) !== undefined)} />}
 
       <div className="cc-canvas-foot">
         <div className="cc-canvas-foot-start">
           <CanvasStatus state={state} controller={controller} />
-          <CanvasReply
-            messages={home.messages}
-            replying={replying}
-            onOpenChat={onClose}
-            onAdd={(instanceId) => {
-              if (conversationId !== undefined) controller.addResult({ conversationId, instanceId });
-            }}
-          />
+          {!beside && <CanvasReply messages={home.messages} conversationId={conversationId} replying={replying} onOpenChat={onClose} onAdd={controller.addResult} />}
         </div>
         {focused === undefined && <CanvasSelection state={state} controller={controller} />}
         {map && focused === undefined && !empty && scene !== null && <CanvasZoom zoom={zoom} controller={controller} />}
