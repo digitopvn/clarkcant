@@ -54,6 +54,8 @@ export const SCENARIOS: readonly Scenario[] = [
       chromium("apps/web/e2e/orb-local-photos.spec.ts",
         "with no account and microphone permission denied, a dropped photo exports from the welcome Orb",
         "a private region fill and its undo stay with one of two identical drafts through setup"),
+      chromium("apps/web/e2e/journeys/first-success.spec.ts",
+        "a new profile reaches its first real answer, timed apart from the sample"),
     ],
     openGates: ["people", "windows"],
   },
