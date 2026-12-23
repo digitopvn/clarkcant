@@ -154,7 +154,7 @@ const EN: AgentTexts = {
       : `${agent} left no session to go back to; ask me to start again from the files as they are.`),
   copiesStay: (count) =>
     `${count === 1 ? "One copy of a project that a coding agent worked in stays" : `${String(count)} copies of projects that coding agents worked in stay`} ` +
-    "on this machine, with anything only kept there. See or remove them in Settings → Control, under Coding agents.",
+    "on this machine, with anything only kept there. See or remove them in Settings → Control, under “Copies agents worked in”.",
   carryOn: (goal) => `Carry on with: ${goal}`,
   reviewGoal: (author, goal) => `Review ${author}'s changes for: ${goal}`,
   reviewTitle: (agent) => `${agent}'s review`,
@@ -243,7 +243,7 @@ const VI: AgentTexts = {
       : `${agent} không để lại phiên nào để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
   copiesStay: (count) =>
     `${String(count)} bản sao dự án mà agent lập trình đã làm việc vẫn ở lại trên máy này, cùng những gì chỉ có trong đó. ` +
-    "Bạn xem hoặc xoá chúng ở Settings → Control, mục Agent lập trình.",
+    "Bạn xem hoặc xoá chúng ở Settings → Control, mục “Bản sao agent đã làm việc”.",
   carryOn: (goal) => `Làm tiếp: ${goal}`,
   reviewGoal: (author, goal) => `Nhận xét các thay đổi của ${author} cho việc: ${goal}`,
   reviewTitle: (agent) => `Nhận xét của ${agent}`,

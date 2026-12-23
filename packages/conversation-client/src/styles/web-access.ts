@@ -21,6 +21,7 @@ export const WEB_ACCESS_CSS = `
 .cc-web-access form [role="alert"] { color: var(--cc-warning); text-align: start; }
 
 .cc-browser-list { list-style: none; margin: 0; padding: 0; }
+.cc-browser-list .cc-panel-row { margin-top: var(--cc-space-sm); }
 .cc-place + .cc-place { margin-top: var(--cc-space-lg); }
 .cc-place h4 { margin: 0 0 var(--cc-space-xs); font-size: var(--cc-text-body-sm); font-weight: 600; }
 

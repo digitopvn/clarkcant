@@ -1,11 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 import { MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentCopiesResponseSchema, type CodingAgentCopy } from "@clarkcant/contracts";
 import { allRows } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
+import { listKeptCopies, removeKeptCopy } from "../src/coding-agents/kept-copies.ts";
 import { openFolder } from "../src/open-folder.ts";
 import { handleCodingAgentRoutes } from "../src/routes/coding-agents.ts";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
@@ -90,6 +91,16 @@ describe.skipIf(process.platform === "win32")("the copies coding agents leave", 
   it("go at once when they hold nothing the project does not have", async () => {
     await done("look around");
     expect(await remove(await only(), false)).toMatchObject({ status: 200, body: { removed: true } });
+    expect(await copies()).toEqual([]);
+  });
+
+  it("are the same copies on a node that was given its data folder relative to where it was started", async () => {
+    await done("[[write made.txt|one]]");
+    const copy = await only();
+    const { services } = node;
+    const moved = { ...services, runtime: { ...services.runtime, dataDir: relative(process.cwd(), services.runtime.dataDir) } };
+    expect((await listKeptCopies(moved)).copies).toEqual([copy]);
+    expect(await removeKeptCopy(moved, copy.copyId, { digest: copy.digest, discard: true })).toMatchObject({ ok: true });
     expect(await copies()).toEqual([]);
   });
 

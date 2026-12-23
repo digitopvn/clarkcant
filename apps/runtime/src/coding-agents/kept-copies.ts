@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import {
   codingAgentCopyHoldsWork, runIdSchema, taskIdSchema,
@@ -33,7 +33,8 @@ const MAX_COUNTED = 40_000;
 const REMOVE_MS = 60_000;
 
 const TASK_FOLDER = new RegExp(`^${CODING_AGENT_TASK_PREFIX}[0-9a-f]{64}$`, "u");
-const worktreesOf = (dataDir: string): string => join(dataDir, "worktrees");
+/** Absolute even where the node was given its data folder relative to where it was started: it is shown, opened and handed to Git. */
+const worktreesOf = (dataDir: string): string => resolve(dataDir, "worktrees");
 
 /** Where the copy of one task is, when it is there. A link is not followed: nothing this node made is one. */
 function copyAt(dataDir: string, copyId: string): string | undefined {

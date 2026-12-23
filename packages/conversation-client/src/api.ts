@@ -11,6 +11,8 @@ import type {
   AutonomySettings,
   ChangelogView,
   CommandIsolation,
+  CodingAgentCopiesResponse,
+  CodingAgentCopy,
   CodingAgentsResponse,
   CompositionGraph,
   ConnectionStatus,
@@ -47,6 +49,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
   IMAGE_EDIT_ALLOWANCE_PREFERENCE,
@@ -1916,6 +1919,23 @@ export class GatewayClient {
   /** The coding agents the node finds installed now, and whether each can be handed work. Starts none of them. */
   async codingAgents(signal: AbortSignal): Promise<CodingAgentsResponse> {
     return codingAgentsResponseSchema.parse(await this.#call("GET", "/coding-agents", undefined, { cache: "no-store", signal }));
+  }
+
+  /** The copies of projects that coding agents worked in and that are still on the node's machine, read there now. */
+  async codingAgentCopies(signal?: AbortSignal): Promise<CodingAgentCopiesResponse> {
+    return codingAgentCopiesResponseSchema.parse(
+      await this.#call("GET", "/coding-agents/copies", undefined, { cache: "no-store", ...(signal === undefined ? {} : { signal }) }),
+    );
+  }
+
+  /** Show one in the file manager of the machine the node runs on. */
+  async openCodingAgentCopy(copyId: string): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/open`, {});
+  }
+
+  /** Remove one, as it was listed. `discard`: the person was told what is only there and chose to lose it. */
+  async removeCodingAgentCopy({ copyId, digest }: Pick<CodingAgentCopy, "copyId" | "digest">, discard: boolean): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/remove`, { digest, discard });
   }
 
   /** The person's choice of decision provider, or `null` to follow the node's environment. Applies from the next decision. */
