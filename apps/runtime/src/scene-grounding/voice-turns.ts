@@ -12,6 +12,7 @@ import {
 } from "@clarkcant/contracts";
 import type { VoiceActivity } from "@clarkcant/voice-adapters";
 
+import { mayNameNumbers } from "../lens-turn.ts";
 import { PressTimeline, SAMPLES_PER_MS } from "../press-timeline.ts";
 import { targetAsked } from "./questions.ts";
 import type { TurnEvidence } from "./resolve.ts";
@@ -285,7 +286,8 @@ export interface SpokenTurn {
 export async function settleSpokenTurn(scene: VoiceTurnScene, spoken: SpokenTurn, about: { text: string; conversationId: string; files: boolean }): Promise<string[] | undefined> {
   const { moment } = spoken;
   const { text, conversationId } = about;
-  if (readTurnWords(text) !== undefined || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
+  const numbered = moment.snapshot === undefined ? mayNameNumbers(text) : moment.snapshot?.lens !== undefined;
+  if (numbered || readTurnWords(text) !== undefined || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
   else scene.release(moment);
   const pictures = about.files ? readCaptureWords(text) : undefined;
   if (pictures === undefined) return undefined;

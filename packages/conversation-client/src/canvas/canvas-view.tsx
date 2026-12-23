@@ -51,6 +51,8 @@ export interface CanvasViewProps {
   /** Another conversation can be opened, by a host that has more than one. */
   onOpenConversation?: ((conversationId: string) => void) | undefined;
   onClose: () => void;
+  /** Puts numbers on what is shown, to choose by. */
+  onNumber: () => void;
 }
 
 /** On screen, the least width a name can be read in. */
@@ -89,7 +91,7 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
   return open ? <OpenCanvas {...props} /> : null;
 }
 
-function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose }: CanvasViewProps): ReactElement {
+function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose, onNumber }: CanvasViewProps): ReactElement {
   const t = useT();
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const root = useRef<HTMLElement>(null);
@@ -342,7 +344,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         data-canvas-status={store?.status ?? "loading"}
         data-live-count={state.live.size}
       >
-        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onClose={onClose} />}
+        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onNumber={onNumber} onClose={onClose} />}
         <CanvasHomeProvider value={home}>
           <div
             ref={stage}

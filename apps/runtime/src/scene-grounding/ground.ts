@@ -8,10 +8,13 @@ import {
   type RecallCandidate,
   type SceneSnapshot,
   type TurnCaptureRefusal,
+  type TurnLens,
   type TurnTargets,
   type TurnVerb,
+  type TurnWords,
 } from "@clarkcant/contracts";
 
+import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";
 import { askTarget, takeTargetQuestion, type TargetQuestion } from "./questions.ts";
 import { OPTIONS_MAX, resolveReferences, type Describe, type TurnEvidence, type TurnTarget } from "./resolve.ts";
@@ -61,6 +64,9 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   // Taken before anything is read, so whatever comes next, the same answer cannot count twice.
   const question = takeTargetQuestion(conversationId, deps.now);
   const describe = describer(deps);
+  // Numbers on the screen were put there after whatever was asked before them, so a number is one of these.
+  const numbered = evidence?.snapshot.lens === undefined || deps.isCommand(text) ? undefined : byNumber(deps, conversationId, text, evidence, evidence.snapshot.lens);
+  if (numbered !== undefined) return numbered;
   if (question !== undefined) {
     const answered = answerTo(question, text, evidence, describe);
     if (answered === "off") return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
@@ -80,6 +86,27 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const settled = outcomes.map((outcome) => ("found" in outcome ? outcome.found : undefined));
   const options = outcomes.map((outcome) => ("options" in outcome ? outcome.options : []));
   return proceed(deps, conversationId, { sentence: text, words: read, evidence, settled, at: 0, kind: "which", options: [], asked: [] }, null, options);
+}
+
+/** What is said to the numbers on the screen, or `undefined` when it is about something else. */
+function byNumber(deps: GroundingDeps, conversationId: string, text: string, evidence: TurnEvidence, lens: TurnLens): Grounded | undefined {
+  const turn = readLensTurn(text, lens, deps.locale);
+  if (turn === undefined) return undefined;
+  if (turn.kind === "say") return { kind: "say", say: turn.say, marks: NOTHING };
+  if (turn.kind === "intent") return { kind: "intent", intent: turn.intent, marks: NOTHING };
+  const things = new Map(evidence.snapshot.things.map((thing) => [thing.ref as string, thing]));
+  const describe = describer(deps);
+  const targets = turn.numbers.map((number): TurnTarget => {
+    const ref = lens.entries.find((entry) => entry.number === number)?.ref ?? "";
+    const thing = things.get(ref);
+    const described = thing === undefined ? undefined : describe(thing);
+    return { ref, label: (described?.title ?? described?.name ?? thing?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60), itemId: thing?.itemId ?? null, why: "numbered", number };
+  });
+  // Seen as the sentence began and not there now: the numbers that still stand stay up to choose from.
+  const gone = targets.filter((target) => standing(deps, target, evidence) !== "there").flatMap((target) => target.number ?? []);
+  if (gone.length > 0) return { kind: "say", say: numbersGone(lens, gone, deps.locale), marks: NOTHING };
+  const words: TurnWords = { verb: turn.verb, references: [{ by: "this", place: null, count: targets.length, named: "", part: null }] };
+  return proceed(deps, conversationId, { sentence: text, words, evidence, settled: [targets], at: 0, kind: "which", options: [], asked: [] }, null);
 }
 
 /** "Quay lại ảnh hồi nãy" is the canvas's own action, and the screen knows better which one the person had open. */
@@ -182,7 +209,7 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
     if (!evidence.snapshot.settled && targets.some((target) => target.why === "place" || target.why === "before")) return ask(at, "changed", targets, say.moved(targets, verb));
   }
   const targets = settled.flatMap((found) => found ?? []).map((target) => (read.verb === null ? target : wholeOf(deps, target)));
-  const itemIds = targets.flatMap((target) => target.itemId ?? []);
+  const itemIds = targets.flatMap((target) => (target.ref === `item:${target.itemId ?? ""}` ? (target.itemId ?? []) : []));
   const marks = marked("found", targets);
   if (read.verb !== null && itemIds.length === targets.length) {
     // SAFETY: each was found on the node's own canvas just now, and the action is checked against the contract again.
@@ -195,9 +222,12 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
   return { kind: "data", request, targets, evidence, marks };
 }
 
-/** A press on a table lands on one of its rows. "Xóa cái này" is still about the item it is on; "xóa dòng này" is not said this way. */
+/**
+ * A press on a table lands on one of its rows. "Xóa cái này" is still about the item it is on; "xóa dòng này" is not said
+ * this way. A row that was chosen by its own number is that row, and the item around it is never taken instead.
+ */
 function wholeOf(deps: GroundingDeps, target: TurnTarget): TurnTarget {
-  if (target.itemId === null || target.ref === `item:${target.itemId}`) return target;
+  if (target.itemId === null || target.ref === `item:${target.itemId}` || target.why === "numbered" || target.why === "selected") return target;
   const item = deps.candidates.find((candidate) => candidate.itemId === target.itemId);
   return { ...target, ref: `item:${target.itemId}`, label: (item?.title ?? item?.name ?? target.label).slice(0, 60) };
 }
@@ -221,7 +251,8 @@ export function targetsForClark(deps: GroundingDeps, { request, targets, evidenc
   return JSON.stringify({
     ...(request === null ? {} : { request }),
     pointedAt: targets.map((target, index) => ({
-      number: index + 1,
+      // The number it had on the screen, when it was chosen by one: that is how the person speaks of it.
+      number: target.number ?? index + 1,
       name: target.label,
       ref: target.ref,
       ...(target.ref.startsWith("widget:") ? { widgetInstanceId: target.ref.slice("widget:".length).split("/")[0] } : {}),

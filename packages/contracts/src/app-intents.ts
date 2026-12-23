@@ -25,6 +25,7 @@
 
 import { z } from "zod";
 
+import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
 import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
@@ -84,6 +85,10 @@ export const APP_INTENT_KINDS = [
   "canvas.remove",
   "canvas.undo-layout",
   "canvas.back",
+  "lens.open",
+  "lens.choose",
+  "lens.undo",
+  "lens.close",
   "tools.open",
   "tools.save",
 ] as const;
@@ -92,15 +97,15 @@ export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, or taking something
- * off their canvas.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, taking something off
+ * their canvas, or choosing by the numbers on their screen, since what is chosen is what "these" means next.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
  */
-export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete", "canvas.remove"];
+export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete", "canvas.remove", "lens.open", "lens.choose", "lens.undo", "lens.close"];
 
 export function isPersonOnlyAppIntent(kind: AppIntentKind): boolean {
   return PERSON_ONLY_APP_INTENT_KINDS.includes(kind);
@@ -267,6 +272,12 @@ export const appIntentSchema = z
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
     /**
+     * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
+     * page takes it only while that set is up and every one of these still stands.
+     */
+    lensId: lensIdSchema.optional(),
+    lensNumbers: lensNumbersSchema.optional(),
+    /**
      * Carried only by `tools.open`, and only optionally: the saved tool to open the list on. The node checks it is one the
      * person has, and fills in the name beside it, so a read-back never names a tool that is not there. Opening one shows
      * it; it reads no data and allows nothing.
@@ -296,6 +307,10 @@ export const appIntentSchema = z
   .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
+  })
+  .refine((intent) => (intent.kind === "lens.choose") === (intent.lensId !== undefined && intent.lensNumbers !== undefined) && (intent.kind === "lens.choose" || (intent.lensId === undefined && intent.lensNumbers === undefined)), {
+    message: "lens.choose says which numbers of which set, and nothing else can",
+    path: ["lensNumbers"],
   })
   .refine((intent) => canvasTargetFits(intent), {
     message: "canvas.focus may name one item, canvas.select items or words for them, canvas.remove items, canvas.group items, and nothing else can",
@@ -644,6 +659,14 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
       return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
+    case "lens.open":
+      return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
+    case "lens.choose":
+      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Tôi bỏ chọn hết nhé." : `Tôi chọn số ${sayNumbers(intent.lensNumbers, "vi")} nhé.`;
+    case "lens.undo":
+      return "Tôi quay lại lựa chọn ngay trước đó nhé.";
+    case "lens.close":
+      return "Tôi cất các số đi nhé.";
     case "tools.open": {
       if (intent.savedToolChoice !== undefined) {
         const { asked, tools } = intent.savedToolChoice;
@@ -749,6 +772,14 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Undoing the last canvas layout.";
     case "canvas.back":
       return "Going back to the item you had open before on the canvas.";
+    case "lens.open":
+      return "Numbering what is on the screen.";
+    case "lens.choose":
+      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Clearing the choice." : `Choosing ${intent.lensNumbers.length === 1 ? "number" : "numbers"} ${sayNumbers(intent.lensNumbers, "en")}.`;
+    case "lens.undo":
+      return "Going back to the choice before this one.";
+    case "lens.close":
+      return "Putting the numbers away.";
     case "tools.open": {
       if (intent.savedToolChoice !== undefined) {
         const { asked, tools } = intent.savedToolChoice;

@@ -1,8 +1,6 @@
-import { join } from "node:path";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
-
-import { startOwnNode, type OwnNode } from "./own-node.ts";
+import { card, composer, elsewhere, items, note, openCanvas, scene, send, speak, test } from "./canvas-bench.ts";
 
 /**
  * Pointing at things on the canvas in a real browser: by voice with presses, by where they stand, and by typing.
@@ -11,88 +9,7 @@ import { startOwnNode, type OwnNode } from "./own-node.ts";
  * the way from the page's audio, screen and presses to the canvas. How well real speech is recognised is not.
  */
 
-interface Bench {
-  node: OwnNode;
-  page: Page;
-  api: <T>(method: string, path: string, body?: unknown) => Promise<T>;
-}
-
-const test = base.extend<{ bench: Bench }>({
-  bench: async ({ page }, use, info) => {
-    const node = await startOwnNode(`pointing ${String(info.workerIndex)}`, { CC_DIRECTORY_INDEX: join(process.cwd(), "apps", "web", "e2e", "fixtures", "directory.json") });
-    const api: Bench["api"] = async (method, path, body) => {
-      const response = await fetch(`${node.origin}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${node.localToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      const text = await response.text();
-      if (!response.ok) throw new Error(`${method} ${path} failed: ${String(response.status)} ${text}`);
-      return JSON.parse(text) as never;
-    };
-    try {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await use({ node, page, api });
-    } finally {
-      await page.close();
-      await node.stop();
-    }
-  },
-});
-
-interface Scene {
-  sceneId: string;
-  cursor: string;
-  items: { itemId: string; groupId: string | null }[];
-}
-const scene = async ({ api }: Bench): Promise<Scene> => (await api<{ scene: Scene }>("GET", "/workspace")).scene;
-const items = async (bench: Bench): Promise<string[]> => (await scene(bench)).items.map((item) => item.itemId).toSorted();
-
-let commands = 0;
-/** What another screen of the same person does to the canvas. */
-async function elsewhere(bench: Bench, ...changes: object[]): Promise<void> {
-  const { sceneId, cursor } = await scene(bench);
-  const { outcomes } = await bench.api<{ outcomes: { status: string }[] }>("POST", `/workspace/scenes/${sceneId}/commands`, {
-    v: 1, clientId: "client_elsewhere", after: cursor,
-    commands: changes.map((change) => ({ v: 1, commandId: `cmd_pointing${String((commands += 1))}`, base: cursor, ...change })),
-  });
-  expect(outcomes.map((outcome) => outcome.status)).toEqual(changes.map(() => "applied"));
-}
-const note = (id: string, title: string, x: number, y = 0): object => ({ type: "item.add", itemId: `sitem_${id}`, target: { kind: "note" }, title, note: title, position: { x, y }, size: { width: 240, height: 160 } });
-
-const composer = (page: Page): Locator => page.locator("[data-composer='true']");
-const card = (page: Page, id: string): Locator => page.locator(`[data-canvas-item="sitem_${id}"]`);
 const marks = (page: Page): Locator => page.locator("[data-turn-target]");
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-async function openCanvas(bench: Bench, ...notes: object[]): Promise<void> {
-  const { page, node, api } = bench;
-  const { conversationId } = await api<{ conversationId: string }>("POST", "/conversations", { title: "Kế hoạch mở quán" });
-  await elsewhere(bench, ...notes);
-  await page.addInitScript((id) => {
-    localStorage.setItem("cc_onboarded", "1");
-    sessionStorage.setItem("cc_conversation", id);
-  }, conversationId);
-  await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
-  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
-  await send(page, "mở canvas");
-  // Nobody points at something before it can be seen, and the canvas fades in from nothing.
-  await expect(page.locator("[data-canvas-item]")).toHaveCount(notes.length);
-  await expect(page.locator(".cc-canvas")).toHaveCSS("opacity", "1");
-}
-
-/** Opens the microphone on a sentence that takes this long to say. Comes back once the node has heard it begin. */
-async function speak({ page, api }: Bench, words: string, seconds: number): Promise<void> {
-  await api("POST", "/voice-fixture/words", { words, seconds });
-  const opened = page.waitForEvent("websocket", { predicate: (socket) => socket.url().endsWith("/voice"), timeout: 20_000 });
-  await page.locator('[data-voice-open="true"]').click();
-  const socket = await opened;
-  // Then it asks what was on the screen at that moment.
-  await socket.waitForEvent("framereceived", { predicate: ({ payload }) => String(payload).includes('"turn-scene-ask"'), timeout: 20_000 });
-}
 
 test("two things pressed while speaking are the two that are meant, wherever the pointer comes to rest", async ({ bench }) => {
   const { page } = bench;

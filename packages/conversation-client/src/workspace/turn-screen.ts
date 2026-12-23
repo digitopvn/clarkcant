@@ -37,6 +37,8 @@ export interface TurnScreen {
 export interface TurnScreenDeps {
   clientId: string;
   read: () => TurnSnapshot | null;
+  /** Whether numbers are up. Then a sentence can be about them without a word that points. */
+  numbered?: () => boolean;
   /** Calls back whenever the canvas has changed. */
   onChange: (changed: () => void) => () => void;
   watchPresses: (heard: (press: Press) => void) => () => void;
@@ -45,7 +47,7 @@ export interface TurnScreenDeps {
   now?: () => number;
 }
 
-export function createTurnScreen({ clientId, read, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
+export function createTurnScreen({ clientId, read, numbered = () => false, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
   const memory = createScreenMemory();
   const look = (since?: number): void => {
     const snapshot = read();
@@ -77,7 +79,7 @@ export function createTurnScreen({ clientId, read, onChange, watchPresses, captu
     at: memory.at,
     forMessage(text) {
       const pictures = readCaptureWords(text);
-      if (pictures === undefined && readTurnWords(text) === undefined) return undefined;
+      if (pictures === undefined && !numbered() && readTurnWords(text) === undefined) return undefined;
       const snapshot = read();
       return snapshot === null ? undefined : { snapshot, captures: pictures?.count };
     },

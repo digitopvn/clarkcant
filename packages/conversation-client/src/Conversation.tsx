@@ -75,11 +75,13 @@ import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
 import { CanvasMark, CanvasPutProvider, OrbCanvasButton } from "./canvas/canvas-entry.tsx";
 import { CanvasView } from "./canvas/canvas-view.tsx";
 import type { CanvasHome } from "./canvas/canvas-widget.tsx";
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
 import { readyAttachmentIds } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
+import { LensOverlay } from "./lens/lens-overlay.tsx";
 import { TurnMarksView } from "./workspace/turn-marks.tsx";
 
 /**
@@ -190,7 +192,7 @@ export function Conversation({
   const waitingForNode = active === undefined;
 
   const canvas = useCanvas(client, initialConversationId, localeState.t);
-  const turnScreen = useTurnScreen(client, canvas);
+  const turnScreen = useTurnScreen(client, canvas, localeState);
   const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
     conversationId,
@@ -470,6 +472,7 @@ export function Conversation({
     t: localeState.t,
     client,
     canvas: canvas.intents,
+    lens: turnScreen.lens,
     conversationId,
     replying: busy,
     restartSession,
@@ -645,6 +648,22 @@ export function Conversation({
       </ChatSurface>
     ),
     [canvas.controller, renderSurface],
+  );
+
+  // The button does what "đánh số lên" does.
+  const numberScreen = useCallback(() => {
+    try {
+      turnScreen.lens.run({ kind: "lens.open" });
+    } catch (cause) {
+      appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [appIntents.setIntentNotice, turnScreen.lens]);
+  const keepNumbered = useCallback(
+    (itemIds: string[]) => {
+      turnScreen.lens.close();
+      void canvas.controller.run({ kind: "canvas.select", canvasItemIds: itemIds as NonNullable<CanvasIntent["canvasItemIds"]> }).catch((cause: unknown) => appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause)));
+    },
+    [appIntents.setIntentNotice, canvas.controller, turnScreen.lens],
   );
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
@@ -859,7 +878,9 @@ export function Conversation({
           beside={canvas.place === "beside"}
           onOpenConversation={onOpenConversation}
           onClose={canvas.controller.close}
+          onNumber={numberScreen}
         />
+        <LensOverlay lens={turnScreen.lens} onUse={canvas.open ? keepNumbered : undefined} />
 
         <TurnMarksView
           store={turnScreen.marks}

@@ -161,6 +161,16 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "go back to the previous item",
   },
   {
+    kind: "lens.open",
+    vietnamese: ["đánh số lên", "đánh số lại giúp tôi", "hiện số lên"],
+    english: "number everything",
+  },
+  {
+    kind: "lens.close",
+    vietnamese: ["tắt số đi", "bỏ đánh số"],
+    english: "hide the numbers",
+  },
+  {
     kind: "app.quit",
     vietnamese: ["thoát ứng dụng", "thoát app", "đóng ứng dụng"],
     english: "quit the app",
@@ -269,9 +279,10 @@ describe("every documented way of asking maps to one intent", () => {
     // which the Settings control and `control_app` carry, and a phrase table naming every style in two
     // languages would be a second copy of the preset list to keep in step. `appearance.set-theme` needs the installed
     // themes, which the node injects; it is covered below with a target table. `canvas.remove` needs the items it is
-    // about, which only the screen can say; the node reads those sentences against what was shown.
+    // about, which only the screen can say; the node reads those sentences against what was shown. Choosing by number and
+    // going back to the choice before are read beside the numbers that are up, in the same place.
     const coverableKinds = APP_INTENT_KINDS.filter(
-      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove",
+      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove" && kind !== "lens.choose" && kind !== "lens.undo",
     );
     expect(DOCUMENTED.map((entry) => entry.kind).sort()).toEqual([...coverableKinds].sort());
   });

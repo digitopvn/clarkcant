@@ -1,4 +1,4 @@
-import { TURN_SCENE_LIMITS, TURN_SCENE_VERSION, turnSnapshotSchema, turnThingRefSchema, type TurnSnapshot, type TurnThing } from "@clarkcant/contracts";
+import { TURN_SCENE_LIMITS, TURN_SCENE_VERSION, turnSnapshotSchema, turnThingRefSchema, type TurnLens, type TurnSnapshot, type TurnThing } from "@clarkcant/contracts";
 
 import type { CanvasState } from "../canvas/canvas-state.ts";
 import { visibleBounds, type SemanticBounds } from "../canvas/semantic-bounds.ts";
@@ -26,16 +26,20 @@ export interface ScreenFacts {
   focus: string | null;
   recent: readonly string[];
   pinned: readonly string[];
+  /** The numbers that are up. */
+  lens?: TurnLens | undefined;
 }
 
 const isRef = (ref: string): boolean => turnThingRefSchema.safeParse(ref).success;
-const WHOLE = new Set(["item", "group", "widget"]);
+const WHOLE = new Set(["item", "group", "widget", "artifact"]);
 
-/** A screen as it is sent. A crowded one keeps its things and leaves out rows of them. */
+/** A screen as it is sent. A crowded one keeps its things, and what has a number, and leaves out rows of them. */
 export function snapshotOf(facts: ScreenFacts): TurnSnapshot | null {
-  const { things, selection, focus, recent, pinned, ...where } = facts;
+  const { things, selection, focus, recent, pinned, lens, ...where } = facts;
+  const numbered = new Set(lens?.entries.map((entry) => entry.ref as string));
   const named = things.filter(({ ref }) => isRef(ref));
-  const kept = new Set([...named.filter(({ kind }) => WHOLE.has(kind)), ...named.filter(({ kind }) => !WHOLE.has(kind))].slice(0, TURN_SCENE_LIMITS.things));
+  const first = ({ ref, kind }: SemanticBounds): number => (numbered.has(ref) ? 0 : WHOLE.has(kind) ? 1 : 2);
+  const kept = new Set([...named].sort((a, b) => first(a) - first(b)).slice(0, TURN_SCENE_LIMITS.things));
   const parsed = turnSnapshotSchema.safeParse({
     v: TURN_SCENE_VERSION,
     ...where,
@@ -52,6 +56,7 @@ export function snapshotOf(facts: ScreenFacts): TurnSnapshot | null {
     focus: focus !== null && isRef(focus) ? focus : null,
     recent: recent.filter(isRef).slice(0, TURN_SCENE_LIMITS.recent),
     pinned: pinned.filter(isRef).slice(0, TURN_SCENE_LIMITS.recent),
+    ...(lens && { lens }),
   });
   return parsed.success ? parsed.data : null;
 }
@@ -62,19 +67,24 @@ export function canvasRoot(state: Pick<CanvasState, "space" | "store">): Element
   return document.querySelector(list ? "[data-canvas-list]" : "[data-canvas-stage]");
 }
 
+/** The conversation as it is looked at: what has been said, and below it the widgets that are opened. */
+export const chatRoot = (scroller: Element | null): Element | null => scroller?.closest(".cc-body") ?? scroller;
+
 export interface ScreenSources {
   clientId: string;
   /** The canvas as it stands, or `undefined` while it is closed. */
   canvas: CanvasState | undefined;
-  /** The conversation's scroller, which is what is looked at without the canvas. */
+  /** The conversation (`chatRoot`), which is what is looked at without the canvas. */
   chat: Element | null;
   /** The widget open on its own in the conversation. */
   shownInstanceId: string | undefined;
   /** Files on the message that is being written, by their stored ids. */
   attachmentIds: readonly string[];
+  /** The numbers that are up, and what was chosen by them. */
+  numbered?: { lens: TurnLens; chosen: readonly string[] } | undefined;
 }
 
-export function readScreen({ clientId, canvas, chat, shownInstanceId, attachmentIds }: ScreenSources): TurnSnapshot | null {
+export function readScreen({ clientId, canvas, chat, shownInstanceId, attachmentIds, numbered }: ScreenSources): TurnSnapshot | null {
   const root = canvas === undefined ? chat : canvasRoot(canvas);
   const view = canvas?.store?.view;
   const scene = canvas?.store?.scene;
@@ -86,10 +96,12 @@ export function readScreen({ clientId, canvas, chat, shownInstanceId, attachment
     sceneId: scene?.sceneId ?? null,
     sceneRevision: scene?.revision ?? null,
     things: root === null ? [] : visibleBounds(root),
-    selection: items(view?.selection ?? []),
+    // What was chosen by number is what "these" means while the numbers are up.
+    selection: numbered !== undefined && numbered.chosen.length > 0 ? numbered.chosen : items(view?.selection ?? []),
     focus: view?.focusItemId === null || view?.focusItemId === undefined ? shown : `item:${view.focusItemId}`,
     recent: items((canvas?.visits ?? []).map((visit) => visit.itemId)),
     pinned: attachmentIds.map((id) => `attachment:${id}`),
+    lens: numbered?.lens,
   });
 }
 

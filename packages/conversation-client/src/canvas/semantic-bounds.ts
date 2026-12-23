@@ -22,7 +22,7 @@ export type BoundsSpace = "viewport" | "canvas" | "scene";
 
 export interface SemanticBounds {
   ref: string;
-  /** `item`, `group`, `widget`, or a widget's own part: `section`, `row`, `video`, `node`, or a name it declares. */
+  /** `item`, `group`, `widget`, `artifact`, or a widget's own part: `section`, `row`, `video`, `node`, or a name it declares. */
   kind: string;
   /** The id within its kind. */
   id: string;
@@ -63,7 +63,9 @@ const PART_SELECTOR = ["[data-semantic-node]", ...PARTS.map((part) => `[${part.a
 const WIDGET_SELECTOR = "[data-widget-instance],[data-live-instance]";
 /** An item is drawn as a card in the space, or as a row of the list. Either way it is the same item. */
 const ITEM_SELECTOR = "[data-canvas-item],[data-canvas-row]";
-const THING_SELECTOR = `${ITEM_SELECTOR},[data-canvas-group],${WIDGET_SELECTOR}`;
+/** A file in the conversation. On the canvas its item is the thing. */
+const ARTIFACT_SELECTOR = "[data-artifact-id]";
+const THING_SELECTOR = `${ITEM_SELECTOR},[data-canvas-group],${WIDGET_SELECTOR},${ARTIFACT_SELECTOR}`;
 
 const LABEL_MAX = 120;
 
@@ -89,6 +91,9 @@ function identify(element: Element): Pick<SemanticBounds, "ref" | "kind" | "id" 
   }
   const groupId = element.getAttribute("data-canvas-group");
   if (groupId !== null) return { ref: `group:${groupId}`, kind: "group", id: groupId, itemId: null, revision: numbered(element, "data-group-revision") };
+
+  const artifactId = element.getAttribute("data-artifact-id");
+  if (artifactId !== null) return artifactId === "" || itemId !== null ? undefined : { ref: `artifact:${artifactId}`, kind: "artifact", id: artifactId, itemId: null, revision: null };
 
   const widget = element.closest(WIDGET_SELECTOR);
   const instanceId = widget?.getAttribute("data-widget-instance") ?? widget?.getAttribute("data-live-instance") ?? null;
@@ -156,21 +161,26 @@ function read(element: Element, root: Element, options: BoundsOptions, clips: Ma
 }
 
 /**
- * Everything that can be seen under `root` now, in the page's own order: the canvas's area, or the conversation's
- * scroller, which holds the same widgets.
+ * Everything that can be seen under `root` now, in the page's own order: the canvas's area, or the conversation with the
+ * widgets opened in it.
  */
 export function visibleBounds(root: Element, options: BoundsOptions = {}): SemanticBounds[] {
   const clips = new Map<Element, Edges>();
   const selector = options.parts === false ? THING_SELECTOR : `${THING_SELECTOR},${PART_SELECTOR}`;
-  const seen = new Set<string>();
-  return [...root.querySelectorAll(selector)].flatMap((element) => {
-    if (element.closest(`[${CANVAS_CHROME}]`) !== null) return [];
+  const seen = new Map<string, { bounds: SemanticBounds; live: boolean }>();
+  for (const element of root.querySelectorAll(selector)) {
+    if (element.closest(`[${CANVAS_CHROME}]`) !== null) continue;
     const bounds = read(element, root, options, clips);
+    if (bounds === undefined) continue;
+    const known = seen.get(bounds.ref);
+    const live = element.closest("[data-live-instance]") !== null;
     // A live widget is marked by its frame and by what is in it. The outer one is the thing.
-    if (bounds === undefined || seen.has(bounds.ref)) return [];
-    seen.add(bounds.ref);
-    return [bounds];
-  });
+    // Opened, a widget is also still in the message it came with. The one that can be worked with is the thing.
+    if (known !== undefined && (known.live || !live)) continue;
+    seen.delete(bounds.ref);
+    seen.set(bounds.ref, { bounds, live });
+  }
+  return [...seen.values()].map(({ bounds }) => bounds);
 }
 
 /** Where one thing is now, or `undefined` while it is not drawn or not in view. Its ref stays good either way. */

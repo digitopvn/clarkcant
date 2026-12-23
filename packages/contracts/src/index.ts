@@ -122,6 +122,7 @@ export * from "./scene-contents.ts";
 export * from "./scene-recall.ts";
 export * from "./spoken-places.ts";
 export * from "./turn-words.ts";
+export * from "./context-lens.ts";
 export * from "./turn-snapshot.ts";
 export * from "./resource-references.ts";
 export * from "./saved-tools.ts";

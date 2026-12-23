@@ -34,6 +34,7 @@ import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
 import { MESSAGES_TIMELINE_EN, MESSAGES_TIMELINE_VI } from "./messages-timeline.ts";
+import { MESSAGES_LENS_EN, MESSAGES_LENS_VI } from "./messages-lens.ts";
 import { MESSAGES_TURN_TARGETS_EN, MESSAGES_TURN_TARGETS_VI } from "./messages-turn-targets.ts";
 import { MESSAGES_WEB_ACCESS_EN, MESSAGES_WEB_ACCESS_VI } from "./messages-web-access.ts";
 
@@ -57,6 +58,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_TIMELINE_VI,
   ...MESSAGES_SURFACE_STATUS_VI,
   ...MESSAGES_TURN_TARGETS_VI,
+  ...MESSAGES_LENS_VI,
   ...MESSAGES_WEB_ACCESS_VI,
   ...MESSAGES_MACHINES_VI,
   "settings.title": "Cài đặt",
@@ -116,6 +118,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_TIMELINE_EN,
   ...MESSAGES_SURFACE_STATUS_EN,
   ...MESSAGES_TURN_TARGETS_EN,
+  ...MESSAGES_LENS_EN,
   ...MESSAGES_WEB_ACCESS_EN,
   ...MESSAGES_MACHINES_EN,
   "settings.title": "Settings",

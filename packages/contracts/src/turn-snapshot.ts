@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
+import { LENS_NUMBER_MAX, lensIdSchema, lensNumberSchema, lensNumbersSchema } from "./context-lens.ts";
 import { attachmentIdSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
 
 /**
@@ -48,6 +49,18 @@ export type TurnThing = z.infer<typeof turnThingSchema>;
 
 const refsSchema = (max: number) => z.array(turnThingRefSchema).max(max);
 
+/** The numbers that were up on the screen, each on the thing it was given to. */
+export const turnLensSchema = z.strictObject({
+  lensId: lensIdSchema,
+  /** `stands`: it is in sight and says what it said when it got its number. One that does not is never given to another. */
+  entries: z.array(z.strictObject({ number: lensNumberSchema, ref: turnThingRefSchema, stands: z.boolean() })).min(1).max(LENS_NUMBER_MAX),
+  /** The numbers chosen so far. */
+  chosen: lensNumbersSchema,
+  /** Whether there is a choice before this one to go back to. */
+  undoable: z.boolean(),
+});
+export type TurnLens = z.infer<typeof turnLensSchema>;
+
 export const turnSnapshotSchema = z.strictObject({
   v: z.literal(TURN_SCENE_VERSION),
   /** The page it was taken on. A press from any other page is never joined to it. */
@@ -65,6 +78,8 @@ export const turnSnapshotSchema = z.strictObject({
   recent: refsSchema(TURN_SCENE_LIMITS.recent),
   /** What they had pinned to what they are writing. */
   pinned: refsSchema(TURN_SCENE_LIMITS.recent),
+  /** Left out while nothing is numbered. */
+  lens: turnLensSchema.optional(),
 });
 export type TurnSnapshot = z.infer<typeof turnSnapshotSchema>;
 
@@ -114,7 +129,7 @@ export const turnSceneSentSchema = z.strictObject({ version, snapshot: turnSnaps
 export type TurnSceneSent = z.infer<typeof turnSceneSentSchema>;
 
 /** Why a thing was taken to be the one that was meant, strongest first. */
-export const TURN_TARGET_REASONS = ["named", "pressed", "pinned", "selected", "open", "place", "before", "answered"] as const;
+export const TURN_TARGET_REASONS = ["named", "numbered", "pressed", "pinned", "selected", "open", "place", "before", "answered"] as const;
 export type TurnTargetReason = (typeof TURN_TARGET_REASONS)[number];
 
 /** From the node. */

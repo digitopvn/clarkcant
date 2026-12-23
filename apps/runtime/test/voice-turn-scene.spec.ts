@@ -335,6 +335,45 @@ describe("a sentence spoken about what is on the screen", () => {
   });
 });
 
+const NUMBERS = { lensId: "lens_0123456789", undoable: false, chosen: [], entries: ITEMS.map(([id], index) => ({ number: index + 1, ref: `item:sitem_${id}`, stands: id !== "hill" })) };
+const numbered = (more: Partial<TurnSnapshot> = {}): TurnSnapshot => snapshot(ITEMS, { lens: NUMBERS as unknown as NonNullable<TurnSnapshot["lens"]>, ...more });
+
+describe("a sentence spoken while there are numbers on the screen", () => {
+  it("chooses by the numbers that were up when it began", async () => {
+    const on = await open(numbered());
+    await begin(on);
+    on.shown = snapshot();
+    await finish(on, "số 1 với số 3");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "lens.choose", lensId: "lens_0123456789", lensNumbers: [1, 3] }]));
+    expect(on.marks(), "nothing was done with them, so nothing is marked").toEqual([]);
+    expect(answered).toEqual([]);
+  });
+
+  it("does nothing while the numbers are still being said, and asks about one that no longer stands", async () => {
+    const on = await open(numbered());
+    await begin(on);
+    speech.words("xóa số 2");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect([on.intents(), on.said()]).toEqual([[], []]);
+    speech.edge("end");
+    speech.words("", true);
+    await vi.waitFor(() => expect(on.said().join(" ")).toContain("Số 2 không còn chỉ đúng mục lúc đầu nữa"));
+    expect(on.intents()).toEqual([]);
+    await begin(on);
+    await finish(on, "xóa số 3");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_plan"] }]));
+    expect(on.marks()).toMatchObject([{ state: "found", targets: [{ ref: "item:sitem_plan", why: "numbered" }] }]);
+  });
+
+  it("leaves a number to Clark when there are none on the screen", async () => {
+    const on = await open();
+    await begin(on);
+    await finish(on, "số 1 với số 3");
+    await vi.waitFor(() => expect(answered.map((input) => input.text)).toEqual(["số 1 với số 3"]));
+    expect(on.intents()).toEqual([]);
+  });
+});
+
 describe("the same sentence typed", () => {
   const type = async (text: string, shown: TurnSnapshot | undefined): Promise<Frame> => {
     const response = await call("POST", `/conversations/${TALK}/messages`, { text, ...(shown && { turnScene: { version: 1, snapshot: shown, captures: null } }) }, { [COMPOSER_SURFACE_HEADER]: "composer" });
@@ -348,5 +387,12 @@ describe("the same sentence typed", () => {
     expect(asked).toMatchObject({ turnTargets: { state: "asking", targets: [{ ref: "item:sitem_sea" }, { ref: "item:sitem_hill" }] } });
     expect(asked["appIntent"]).toBeUndefined();
     expect(await type("số 2", undefined)).toMatchObject({ appIntent: { intent: { kind: "canvas.remove", canvasItemIds: ["sitem_hill"] } } });
+  });
+
+  it("chooses by the numbers that are up, and a program that says a number chooses nothing", async () => {
+    expect(await type("đánh số lên", undefined)).toMatchObject({ appIntent: { intent: { kind: "lens.open" } } });
+    expect(await type("tất cả trừ số 3", numbered())).toMatchObject({ appIntent: { intent: { kind: "lens.choose", lensNumbers: [1] } } });
+    const response = await call("POST", `/conversations/${TALK}/messages`, { text: "số 1", turnScene: { version: 1, snapshot: numbered(), captures: null } });
+    expect((response.body as Frame)["appIntent"]).toBeUndefined();
   });
 });

@@ -53,6 +53,7 @@ export function createTurnMarks(): TurnMarksStore {
 
 const WHY: Readonly<Record<TurnTargetReason, MessageKey>> = {
   named: "turn.why.named",
+  numbered: "turn.why.numbered",
   pressed: "turn.why.pressed",
   pinned: "turn.why.pinned",
   selected: "turn.why.selected",

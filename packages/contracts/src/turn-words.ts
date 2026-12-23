@@ -258,6 +258,31 @@ export function readTurnWords(text: string): TurnWords | undefined {
   };
 }
 
+/**
+ * A sentence as what to do and what to do it to, without the courtesies around it. `said` is the verb as it was heard,
+ * because "bỏ" and "xóa" are one verb of the canvas and not always one meaning.
+ */
+export function splitTurnVerb(text: string): { verb: TurnVerb | null; said: string; rest: string } {
+  const tokens = tokensOf(text);
+  let start = 0;
+  for (let length = taken(tokens, start, POLITE_BEFORE); length > 0; length = taken(tokens, start, POLITE_BEFORE)) start += length;
+  let verb: TurnVerb | null = null;
+  let from = start;
+  for (const [name, among] of VERBS) {
+    const length = taken(tokens, start, among);
+    if (length > from - start) [verb, from] = [name, start + length];
+  }
+  let end = tokens.length;
+  for (let at = from; at < end; at += 1) {
+    let to = at;
+    for (let length = taken(tokens, to, POLITE_AFTER); length > 0; length = taken(tokens, to, POLITE_AFTER)) to += length;
+    // Only at the very end: "với" also joins two numbers.
+    if (to === tokens.length) end = at;
+  }
+  const folded = (some: readonly Token[]): string => some.map((token) => token.folded).join(" ");
+  return { verb, said: folded(tokens.slice(start, from)), rest: folded(tokens.slice(from, end)) };
+}
+
 /** Ways to call off a question that was asked: nothing is done, and it is not asked again. */
 const CALLED_OFF = /^(?:thoi|bo qua|huy|huy bo|khong|khong can|dung|cancel|never mind|nevermind|skip|no|none|forget it)(?: (?:di|nhe|nha|cam on|thanks|thank you|it|that))*$/;
 export const callsOff = (text: string): boolean => CALLED_OFF.test(foldRecallText(text));

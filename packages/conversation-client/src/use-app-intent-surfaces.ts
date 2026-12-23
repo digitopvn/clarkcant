@@ -13,6 +13,7 @@ import {
 } from "./desktop-compact.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
+import type { LensIntent } from "./lens/lens-controller.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -178,6 +179,8 @@ export interface AppIntentSurfacesDeps {
   resetAppearance?: () => Promise<void>;
   /** The canvas's own actions (`useCanvasSurface`), and how it is left. Absent where there is no canvas to open. */
   canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
+  /** The numbers on what is shown (`useTurnScreen`). */
+  lens?: { run: (intent: LensIntent) => string } | undefined;
   /** The newest composed widget in the conversation, which "save this as a tool" is about. */
   latestComposed?: () => string | undefined;
 }
@@ -215,6 +218,7 @@ export function useAppIntentSurfaces({
   setColorScheme,
   resetAppearance,
   canvas,
+  lens,
   latestComposed,
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
@@ -464,6 +468,21 @@ export function useAppIntentSurfaces({
               setWidgetLibrary(CLOSED_LIBRARY);
               setInboxOpen(false);
               return canvas.run(intent);
+            },
+          }),
+      ...(lens === undefined
+        ? {}
+        : {
+            lens: async (intent: LensIntent) => {
+              // Numbers go on what is under the panels, so those are out of the way first. Nothing else about them moves anything.
+              if (intent.kind === "lens.open") {
+                if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
+                cancelPendingSettings();
+                setUiCheckOpen(false);
+                setWidgetLibrary(CLOSED_LIBRARY);
+                setInboxOpen(false);
+              }
+              return lens.run(intent);
             },
           }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.

@@ -21,6 +21,8 @@ export interface TurnTarget {
   label: string;
   itemId: string | null;
   why: TurnTargetReason;
+  /** The number it had on the screen when it was chosen by one. */
+  number?: number;
 }
 
 export type ReferenceOutcome =
