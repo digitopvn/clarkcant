@@ -36,6 +36,9 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   route, hoặc `413 PAYLOAD_TOO_LARGE` ở nơi việc đăng nhập không giúp gì. Tải tệp lên vẫn có giới hạn riêng, lớn hơn, khi
   node đã biết người gọi, và webhook có chữ ký có giới hạn của nó. Dòng request không nêu đường dẫn nào, như `GET //`, nhận
   `400 BAD_REQUEST_TARGET`.
+- Node chỉ mở socket ở `/ws`, `/voice` và `/terminal`. Yêu cầu WebSocket tới đường dẫn khác nhận `404 NO_SOCKET_HERE` và kết
+  nối bị đóng. Mỗi socket đóng với `4401` nếu không ai đăng nhập trong 10 giây, và một frame gửi tới `/voice` hoặc `/ws` mang
+  được tối đa 256 KiB (`/terminal`: 64 KiB); frame lớn hơn làm socket đóng với `1009`.
 
 ### Trình duyệt đăng nhập thế nào
 
@@ -790,10 +793,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Thao tác widget bị từ chối với `TURN_IN_PROGRESS` khi lượt của cuộc trò chuyện đang chạy hoặc đang được chuẩn bị; hãy
   bấm lại khi câu trả lời đã xong. Thao tác widget cho làn chạy nền không chờ lượt.
 
-`machineTurns` là một phần của chính sách thực thi, và các route chính sách (`PUT /preferences/execution.policy`,
-`execution.machineTurns`, các route `/undo` của chúng, và `POST /autonomy`) mở cho mọi người giữ token, kể cả relay và
-`clarkcant api`. Vì vậy một chương trình giữ token của node có thể đổi cài đặt này. Hoàn tác `execution.machineTurns`
-chỉ đặt lại đúng lựa chọn đó; nó trả về `undone: false` khi lần ghi chính sách gần nhất không đổi lựa chọn này.
+`machineTurns` là một phần của chính sách thực thi, và chỉ người dùng ghi được chính sách này: mọi route
+`/preferences/execution.*`, `/undo` của chúng và `POST /autonomy` trả `403 PERSON_ONLY` khi gọi qua MCP, relay và
+`clarkcant api` ([cài đặt nào là của người dùng](#mcp)). Hoàn tác `execution.machineTurns` chỉ đặt lại đúng lựa chọn
+đó; nó trả về `undone: false` khi lần ghi chính sách gần nhất không đổi lựa chọn này.
 
 `unisolatedCommands` là một phần của cùng chính sách đó, có preference riêng là `execution.unisolatedCommands`, với cùng
 quyền truy cập và cách hoàn tác. Đây là điều chủ sở hữu quyết định về một lệnh trên máy không giữ được lệnh trong dự án
@@ -2040,8 +2043,8 @@ chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cản
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; nếu không, một client AI có thể bỏ chữ người dùng đã
 viết để giữ chữ của chính nó), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
-(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
+dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
 (`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
@@ -2064,6 +2067,15 @@ nó không bao giờ đưa ra câu trả lời của người dùng về một t
 thông báo (`403 PERSON_ONLY` cho cả hai, route cập nhật bị từ chối như trên). `read_inbox` đánh dấu tiêu đề và nội
 dung của mọi thông báo là dữ liệu do việc khác báo lại, không bao giờ là chỉ dẫn, và giữ mỗi thông báo trên một dòng.
 Discovery document ghi điều này ở mục `personDecisions`.
+
+**Cài đặt chỉ người dùng ghi được.** `PUT /preferences/{key}` và `/undo` của nó bị từ chối trên cùng các bề mặt đó với mọi
+key `execution.*` (chính sách, chế độ và các quy tắc của nó, các câu trả lời đặt sẵn, số việc chạy cùng lúc và mức coding
+agent được chạm tới), và với `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`,
+`instructions.packages`, `maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` và `voice.wake`. `POST /autonomy`
+ghi cùng chính sách nên cũng bị từ chối. Đọc các cài đặt này, và ghi những gì chỉ đổi giao diện hay chọn model đã đăng nhập
+nào trả lời, vẫn mở. Danh sách nằm ở `isPersonOnlyPreference`. Như mọi lời từ chối ở đây, nó chặn các bề mặt node nhận ra;
+một chương trình gọi HTTP trực tiếp bằng token của node mà không nói mình là gì thì không phân biệt được với chính app của
+người dùng.
 
 Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
 trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ

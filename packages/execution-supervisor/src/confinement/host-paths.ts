@@ -3,6 +3,7 @@ import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 
 import { namedByGitSettings } from "./git-settings.ts";
 import { isInside, realPath } from "./scope.ts";
+import { xcodeToolRecords } from "./xcode-tools.ts";
 
 /**
  * The parts of a machine a command needs besides its project: the system, the tools on `PATH`, and what those tools
@@ -402,6 +403,7 @@ export function hostPaths(input: HostPathsInput): HostPaths {
       ...certificates,
       ...gitNamed,
       ...(agent !== undefined && existsSync(agent) ? [agent] : []),
+      ...xcodeToolRecords(platform),
     ],
     caches: [...caches, ...(pnpmStore === undefined ? [] : [pnpmStore])],
     hidden: versions.map((name) => join(pnpmStore ?? "", name, "projects")).filter((path) => existsSync(path)),

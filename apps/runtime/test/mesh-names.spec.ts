@@ -59,6 +59,24 @@ describe("what the person hears about work on another machine", { timeout: 60_00
     for (const text of all) expect(text.replaceAll(home.root, "").replaceAll(gpu.root, "")).not.toMatch(RUNTIME_TERM);
   });
 
+  it("says on both machines that a task waits its turn behind another, and stops it there without running it", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { language: "en" }, other: { language: "en", cost: "metered", hang: true } });
+    await allow(gpu, onGpu, home);
+    // Both asked about while the other machine is free, and both agreed to.
+    const first = String((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).body["taskId"]);
+    const second = String((await home.ask("POST", "/mesh/tasks", { ...there(gpu, onHome), goal: "Render the second scene." })).body["taskId"]);
+    await answer(home, first, "granted");
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the first to run there");
+    await answer(home, second, "granted");
+    const waits = '"Render the second scene" is waiting its turn because another task is using what it needs. It starts by itself when that one ends; you can still stop it.';
+    await waitUntil(() => heard(gpu).includes(waits), "the other machine to say that it waits");
+    await waitUntil(() => said(home, onHome).some((text) => text.includes("Render the second scene") && text.includes("reached Máy GPU but has not run")), "this machine to hear it");
+    expect((await home.ask("POST", `/tasks/${second}/cancel`)).status).toBe(200);
+    await waitUntil(() => getTask(home.services.runtime.db, second)?.state === "cancelled", "the stop to be confirmed");
+    expect(tasksOn(gpu).map((task) => task.state).sort()).toEqual(["cancelled", "running"]);
+    for (const text of [...heard(home), ...heard(gpu)]) expect(text.replaceAll(home.root, "").replaceAll(gpu.root, "")).not.toMatch(RUNTIME_TERM);
+  });
+
   it("tells two machines of one name apart by where they answer, and one with no name by that alone", async () => {
     const home = await nodes.start("MacBook");
     const twin = await nodes.start("MacBook");

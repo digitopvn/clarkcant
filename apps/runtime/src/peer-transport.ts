@@ -212,6 +212,11 @@ export function peerSceneItemUrl(endpoint: string, itemId: string): string {
   return new URL(`/peers/scene-items/${encodeURIComponent(itemId)}`, peerOrigin(endpoint)).toString();
 }
 
+/** Where a peer hears that this node ended their pairing. */
+export function peerEndedUrl(endpoint: string): string {
+  return new URL("/peers/ended", peerOrigin(endpoint)).toString();
+}
+
 /** Where a peer takes a claim to an invitation it issued. */
 export function peerClaimUrl(endpoint: string): string {
   return new URL("/peers/claim", peerOrigin(endpoint)).toString();

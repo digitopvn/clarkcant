@@ -63,6 +63,8 @@ export interface PeerUplinkDeps {
   request: GatewayRequest;
   /** A peer's signal was recorded for the first time: the standing requests can look at it now. */
   onSignal?: () => void;
+  /** A peer ended the pairing on its side: end it here too. Whether there was still one to end. */
+  onPairingEnded: (peerNodeId: string) => boolean;
   /** Work handed over between paired nodes: absent on a node that takes none, which refuses it. */
   delegation?: DelegationHandlers;
   /** A peer's notice for this node's inbox: absent on a node that records none, which refuses it. */
@@ -442,6 +444,13 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
       tokenHash: outcome.issuerTokenHash,
       ...(outcome.salt === undefined ? {} : { salt: outcome.salt }),
     });
+  }
+
+  if (request.method === "POST" && request.path === "/peers/ended") {
+    // The peer ended the pairing on its side. Only the one the token names, and there is nothing in it to read.
+    const peer = authenticatePeer(pairing, bearer(request.headers));
+    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a confirmed peer token is required to end a pairing with this node");
+    return json(200, { ended: input.onPairingEnded(peer.peerNodeId) });
   }
 
   if (request.method === "POST" && request.path === "/peers/messages") {
