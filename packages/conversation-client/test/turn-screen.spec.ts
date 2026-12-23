@@ -165,11 +165,11 @@ describe("pictures that were just taken", () => {
   };
   const store = async (file: File): Promise<string> => `att_${file.name}`;
 
-  it("are the newest so many, or the ones of the last quarter of an hour, in that order", async () => {
+  it("are the newest so many of the last day, or all of the last quarter of an hour, in that order", async () => {
     const both = desktop({ ok: true, collection: { items: [picture("one"), picture("two")], skipped: [], incomplete: false } });
     expect(await newCaptures(both, 2, store)).toEqual({ attachmentIds: ["att_h_one", "att_h_two"], refused: null });
     await newCaptures(both, null, store);
-    expect(both.calls).toEqual([[2, undefined], [8, 900_000]]);
+    expect(both.calls).toEqual([[2, 86_400_000], [8, 900_000]]);
     expect(both.released).toEqual(["h_one", "h_two", "h_one", "h_two"]);
   });
 
