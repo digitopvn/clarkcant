@@ -800,6 +800,35 @@ only under a new `requestId` with `retryOf`, and once: a second repeat of the sa
 restart the node asks about accepted edits by the service's id, and calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
 charged for it.
 
+### Saved tools
+
+A saved tool is a mini-app's layout, wiring and typed inputs without the data it showed, kept so a person can open it on
+other data. Bodies and answers are the schemas in [saved-tools.ts](../packages/contracts/src/saved-tools.ts); the exported
+file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Every tool belongs to the node's owner.
+
+| Method | Path | Body and answer |
+|---|---|---|
+| GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, or one tool with its versions and whether this node can draw it |
+| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; stores nothing |
+| POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
+| POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
+| GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
+| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing |
+| POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
+| POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
+| GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |
+| POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
+
+Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
+gave, and two columns that fit equally well are a question (`several`). A part this node no longer has makes the tool
+`needs-replacement`: `versions` takes `replace` for a part that can stand in, or `leaveOut` to go on without it. What a tool
+may read of the node (tasks, calendar, pictures) is off for every opening until `allow` names it, and is never saved.
+
+The app intents are `tools.open` and `tools.save`. A sentence ("open my saved tool …"), `/tools`, `/tools <name>`,
+`/tools save`, a press and `control_app` reach the same decision. A name that fits one tool opens its page; one that fits
+several answers with `savedToolChoice` and a question, and opens none. `tools.save` opens the form for the mini-app named
+in `savedToolSource`, or the newest one, and saves nothing by itself.
+
 ### Product reports
 
 A bug report or a feature request about ClarkCant itself is filed from the conversation, to the canonical repository
@@ -1825,7 +1854,8 @@ the person who is looking at the table, not handed to a machine client. Saving a
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) are refused the same way. What is held back is the
 act, not the data: saving is the person choosing to keep a file, and a machine client can still read a finalized
 artifact's bytes through `GET /artifacts/{artifactId}/content`. Picking grants a widget bytes only the person's choice
-may give it. Stop, answering a question and reading stay
+may give it. Every write under `/saved-tools`, and the file a tool is exported to, is refused too: what a tool keeps, which
+data it is fitted to and what it may read are the person's choices. Stop, answering a question and reading stay
 available, and so does `act_on_notice`: it never offers the person's answer about an unknown outcome or installing a
 notice's update (`403 PERSON_ONLY` for both, the update route refused as above). `read_inbox` marks every notice's
 title and body as data reported by other work, never instructions, and keeps each on one line. The discovery document

@@ -53,6 +53,13 @@ speech, corrected targets, interruption and cancellation. See ADR-005 for the re
 mappings. Scripted provider, native device, real speech and independent-host results must
 remain distinct. No existing status or external gate changes with this decision.
 
+UX-09 (reuse a personal tool) has fixture evidence only. Two nodes in one test process, and two started from the real
+entry point in a browser, move a survey to a second client with renamed columns and another currency:
+`apps/runtime/test/saved-tools.spec.ts` — "proposes the renamed columns, asks where two would do, stops at the other currency, and opens once answered", "carries no row, sample, path, id or permission of the first project", "saves the corrected fit as a variant, without its data and without touching the first tool" and "goes on without the missing part when told to, keeps what still works, and gives the part back on undo";
+`apps/web/e2e/saved-tools.spec.ts` — "a survey made for one client is opened for another by keyboard, with its columns matched, its currency asked about and nothing of the first client carried over".
+The layout comes from the fixture model and spoken requests are checked as text. A person's own run of the scenario, on
+real devices and with real speech, is still open.
+
 ## Acceptance tests
 
 | ID | Status | Scenario | Evidence |
