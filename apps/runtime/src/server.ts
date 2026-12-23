@@ -8,6 +8,8 @@ import {
   type ServerResponse,
 } from "node:http";
 
+import { WORKSPACE_LIMITS } from "@clarkcant/contracts";
+
 import { handleRequest, type GatewayResponse } from "./gateway.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -53,6 +55,8 @@ export const ARTIFACT_CHUNK_BODY_LIMIT = 512 * 1024;
 
 const ARTIFACT_PICK_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts\/pick$/;
 const ARTIFACT_WIDGET_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts(\/|$)/;
+/** Leading slashes are dropped before a route is chosen, so they may not lift the ceiling either. */
+const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 
 /** The paths with a body ceiling, and each ceiling. Everything else is read as it always was. */
 export function bodyLimitForPath(path: string): number | undefined {
@@ -62,6 +66,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (ARTIFACT_WIDGET_PATH.test(path)) return ARTIFACT_CHUNK_BODY_LIMIT;
   if (path === "/signals/github") return GITHUB_WEBHOOK_BODY_LIMIT;
   if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
+  if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   return undefined;
 }
 

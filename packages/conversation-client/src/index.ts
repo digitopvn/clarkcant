@@ -172,6 +172,7 @@ export {
   type TimelineInstance,
   type TimelineMessage,
 } from "./api.ts";
+export * from "./workspace/index.ts";
 
 let installed = false;
 

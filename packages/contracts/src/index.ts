@@ -101,3 +101,7 @@ export * from "./reach-expansion.ts";
 export * from "./execution-envelope.ts";
 export * from "./web-session.ts";
 export * from "./client-environment.ts";
+
+export * from "./workspace.ts";
+export * from "./workspace-scene.ts";
+export * from "./resource-references.ts";

@@ -1,0 +1,430 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { newSceneItemId, webSceneDraftStorage, createSceneStore, createWorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
+import type { SceneStore, SceneStoreOptions, SceneStoreState, TextStorage } from "../../../packages/conversation-client/src/workspace/index.ts";
+import type { SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
+import { allRows } from "@clarkcant/storage";
+
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+
+/**
+ * The client's scene store against the real node routes and database, with only the wire between them made to fail: two
+ * screens of one person, one of them often out of reach.
+ */
+
+let dir: string;
+let services: NodeServices;
+let deps: GatewayDeps;
+let clock: string;
+const open: SceneStore[] = [];
+
+function boot(): void {
+  services = bootNodeServices({ dataDir: dir, label: "workspace client test node" });
+  deps = { services, now: () => clock as never };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-workspace-client-"));
+  clock = "2026-12-01T09:00:00.000Z";
+  boot();
+});
+afterEach(async () => {
+  for (const store of open.splice(0)) store.close();
+  vi.useRealTimers();
+  services.runtime.close();
+  await removeTestDirectory(dir);
+});
+
+interface Screen {
+  store: SceneStore;
+  /** The network between this screen and the node. */
+  wire: { online: boolean; loseReplies: boolean; token: string; sent: string[]; held: Promise<void> | undefined };
+  scene(): NonNullable<SceneStoreState["scene"]>;
+  item(itemId: string): SceneItem;
+}
+
+function screen(name: string, options: Partial<SceneStoreOptions> = {}): Screen {
+  const wire: Screen["wire"] = { online: true, loseReplies: false, token: services.runtime.identity.localToken, sent: [], held: undefined };
+  const api = createWorkspaceApi(async (method, path, body) => {
+    if (!wire.online) throw new TypeError("fetch failed");
+    wire.sent.push(`${method} ${path}`);
+    const [pathname = "", search = ""] = path.split("?");
+    const response = await handleRequest(deps, {
+      method,
+      path: pathname,
+      query: Object.fromEntries(new URLSearchParams(search)),
+      headers: { authorization: `Bearer ${wire.token}` },
+      body: body === undefined ? "" : JSON.stringify(body),
+    });
+    await wire.held;
+    if (wire.loseReplies) throw new TypeError("the connection was reset");
+    const answer = JSON.parse(JSON.stringify(response.body)) as { code?: string; message?: string };
+    if (response.status >= 400) throw Object.assign(new Error(answer.message), { status: response.status, code: answer.code });
+    return answer;
+  });
+  const store = createSceneStore({ api, clientId: `client_${name}` as WorkspaceClientId, now: () => new Date(clock), ...options });
+  open.push(store);
+  const scene = () => {
+    const shown = store.getState().scene;
+    if (shown === null) throw new Error("the scene has not been read");
+    return shown;
+  };
+  return {
+    store,
+    wire,
+    scene,
+    item: (itemId) => {
+      const item = scene().items.find((entry) => entry.itemId === itemId);
+      if (item === undefined) throw new Error(`${itemId} is not on the scene`);
+      return item;
+    },
+  };
+}
+
+const place = { target: { kind: "note" }, position: { x: 0, y: 0 }, size: { width: 200, height: 100 } } as const;
+
+/** Two screens that both show one note. */
+async function twoScreens(): Promise<{ desktop: Screen; tablet: Screen; itemId: SceneItemId }> {
+  const desktop = screen("desktop");
+  const tablet = screen("tablet");
+  const itemId = newSceneItemId();
+  await desktop.store.refresh();
+  desktop.store.dispatch({ type: "item.add", itemId, ...place, title: "Trip", note: "Book the train" });
+  await desktop.store.flush();
+  await tablet.store.refresh();
+  return { desktop, tablet, itemId };
+}
+
+function memoryStorage(): TextStorage & { kept: Map<string, string> } {
+  const kept = new Map<string, string>();
+  return {
+    kept,
+    getItem: (key) => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, value),
+    removeItem: (key) => void kept.delete(key),
+  };
+}
+
+describe("an edit made on a screen", () => {
+  it("shows at once, and is on the other screen after it catches up", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const before = desktop.scene().revision;
+    expect(desktop.store.dispatch({ type: "item.move", itemId, position: { x: 40, y: 50 } })).toMatchObject({ ok: true });
+    expect(desktop.item(itemId).position).toEqual({ x: 40, y: 50 });
+    expect(desktop.store.getState()).toMatchObject({ unsent: 1, scene: { revision: before } });
+    await desktop.store.flush();
+    expect(desktop.store.getState()).toMatchObject({ unsent: 0, status: "live", scene: { revision: before + 1 } });
+    expect(tablet.item(itemId).position).toEqual({ x: 0, y: 0 });
+    await tablet.store.refresh();
+    expect(tablet.scene()).toEqual(desktop.scene());
+    expect(tablet.wire.sent.at(-1)).toContain("/changes?after=");
+  });
+
+  it("is refused before it leaves when it is not one, or the scene has not been read", async () => {
+    const early = screen("early");
+    expect(early.store.dispatch({ type: "item.add", itemId: newSceneItemId(), ...place })).toMatchObject({ ok: false, code: "NOT_READY" });
+    const { desktop, itemId } = await twoScreens();
+    expect(desktop.store.dispatch({ type: "item.rename", itemId, title: "two\nlines" })).toMatchObject({ ok: false, code: "INVALID_EDIT" });
+    expect(desktop.store.getState().unsent).toBe(0);
+  });
+
+  it("follows this screen's own earlier edits without meeting them as somebody else's", async () => {
+    const { desktop, itemId } = await twoScreens();
+    let reply = (): void => undefined;
+    desktop.wire.held = new Promise<void>((resolve) => { reply = resolve; });
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "One" });
+    const flushed = desktop.store.flush();
+    await vi.waitFor(() => expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands")).toHaveLength(2));
+    // The node has the first, and the second is made before its revision is known here.
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Two" });
+    expect(desktop.store.getState().unsent).toBe(2);
+    reply();
+    await flushed;
+    expect(desktop.item(itemId).title).toBe("Two");
+    expect(desktop.scene().conflicts).toEqual([]);
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Three" });
+    await desktop.store.flush();
+    expect(desktop.item(itemId).title).toBe("Three");
+    expect(desktop.scene().conflicts).toEqual([]);
+    expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands")).toHaveLength(4);
+  });
+
+  it("from an editor left open keeps what arrived meanwhile", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const opened = tablet.scene().revision;
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Trip to Huế" });
+    await desktop.store.flush();
+    await tablet.store.refresh();
+    expect(tablet.item(itemId).title).toBe("Trip to Huế");
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Trip by train" }, { baseRevision: opened });
+    expect(tablet.item(itemId).title).toBe("Trip to Huế");
+    // The conflict is on screen before the node has answered, and the answer is the same conflict.
+    const guessed = tablet.scene().conflicts;
+    expect(guessed).toMatchObject([{ field: "title", current: "Trip to Huế", drafts: [{ value: "Trip by train" }] }]);
+    await tablet.store.flush();
+    expect(tablet.scene().conflicts.map(({ conflictId, drafts }) => [conflictId, drafts[0]?.commandId])).toEqual(
+      guessed.map(({ conflictId, drafts }) => [conflictId, drafts[0]?.commandId]),
+    );
+  });
+});
+
+describe("a tablet edits offline while a desktop goes on", () => {
+  it("merges the note, keeps both titles, and settles them once without repeating anything", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+
+    tablet.wire.online = false;
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Book the night train" });
+    await tablet.store.flush();
+    expect(tablet.store.getState()).toMatchObject({ status: "offline", unsent: 1, problem: { code: "UNREACHABLE" } });
+    expect(tablet.item(itemId).note).toBe("Book the night train");
+    desktop.store.dispatch({ type: "item.pin", itemId, pinned: true });
+
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Trip to Huế" });
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Trip to Hội An" });
+    await desktop.store.flush();
+
+    tablet.wire.online = true;
+    await tablet.store.refresh();
+    await desktop.store.refresh();
+    for (const each of [desktop, tablet]) {
+      expect(each.item(itemId)).toMatchObject({ note: "Book the night train", pinned: true, title: "Trip to Hội An" });
+      expect(each.scene().conflicts).toMatchObject([
+        { field: "title", current: "Trip to Hội An", drafts: [{ clientId: "client_tablet", value: "Trip to Huế" }] },
+      ]);
+    }
+
+    const [onDesktop] = desktop.scene().conflicts;
+    const [onTablet] = tablet.scene().conflicts;
+    if (onDesktop === undefined || onTablet === undefined) throw new Error("no conflict");
+    const draft = onTablet.drafts[0]?.commandId ?? "";
+    expect(await tablet.store.resolve(onTablet, { use: "draft", commandId: draft as never })).toEqual({ ok: true });
+    expect(tablet.item(itemId).title).toBe("Trip to Huế");
+    expect(await desktop.store.resolve(onDesktop, { use: "current" })).toMatchObject({ ok: false, code: "CONFLICT_ALREADY_RESOLVED" });
+    await desktop.store.refresh();
+    expect(desktop.scene()).toEqual(tablet.scene());
+    expect(desktop.scene()).toMatchObject({ conflicts: [], items: [{ title: "Trip to Huế", note: "Book the night train", pinned: true }] });
+
+    // Coming back again and again adds nothing.
+    const { revision } = tablet.scene();
+    await tablet.store.refresh();
+    await desktop.store.refresh();
+    expect(tablet.scene().revision).toBe(revision);
+    expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands")).toHaveLength(6);
+  });
+
+  it("refuses to settle a conflict that is no longer the one shown", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const { revision } = tablet.scene();
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Desktop" });
+    await desktop.store.flush();
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Tablet" }, { baseRevision: revision });
+    await tablet.store.flush();
+    const [shown] = tablet.scene().conflicts;
+    if (shown === undefined) throw new Error("no conflict");
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Desktop again" });
+    await desktop.store.flush();
+    await tablet.store.refresh();
+    expect(await tablet.store.resolve(shown, { use: "current" })).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+    expect(tablet.scene().conflicts).toMatchObject([{ current: "Desktop again", drafts: [{ value: "Tablet" }] }]);
+  });
+
+  it("takes a fresh snapshot after being away longer than changes are kept, and still sends what was written", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    tablet.wire.online = false;
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Written on the beach" });
+    clock = "2027-02-01T09:00:00.000Z";
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Later" });
+    await desktop.store.flush();
+    clock = "2027-04-01T09:00:00.000Z";
+    desktop.store.dispatch({ type: "item.pin", itemId, pinned: true });
+    await desktop.store.flush();
+    tablet.wire.online = true;
+    tablet.wire.sent.length = 0;
+    await tablet.store.refresh();
+    expect(tablet.wire.sent.map((request) => request.replace(/scene_[^/?]+/, "S"))).toEqual([
+      "GET /workspace/scenes/S/changes?after=1", "GET /workspace/scenes/S", "POST /workspace/scenes/S/commands",
+    ]);
+    expect(tablet.item(itemId)).toMatchObject({ title: "Later", note: "Written on the beach", pinned: true });
+  });
+});
+
+describe("a reply that never arrives", () => {
+  it("does not make an edit twice, or show a conflict that is not there", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const seen: number[] = [];
+    tablet.store.subscribe(() => seen.push(tablet.store.getState().scene?.conflicts.length ?? 0));
+    const added = newSceneItemId();
+    tablet.wire.loseReplies = true;
+    tablet.store.dispatch({ type: "item.add", itemId: added, ...place });
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "From the tablet" });
+    await tablet.store.flush();
+    expect(tablet.store.getState()).toMatchObject({ status: "offline", unsent: 2 });
+    // The node has it, and somebody has already gone on from there.
+    await desktop.store.refresh();
+    expect(desktop.item(itemId).title).toBe("From the tablet");
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "And from the desktop" });
+    await desktop.store.flush();
+
+    tablet.wire.loseReplies = false;
+    await tablet.store.refresh();
+    expect(tablet.scene()).toEqual(desktop.scene());
+    expect(tablet.scene().items).toHaveLength(2);
+    expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [] });
+    expect(new Set(seen)).toEqual(new Set([0]));
+  });
+
+  it("does not settle a conflict twice", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const { revision } = tablet.scene();
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Desktop" });
+    await desktop.store.flush();
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Tablet" }, { baseRevision: revision });
+    await tablet.store.flush();
+    const [shown] = tablet.scene().conflicts;
+    if (shown === undefined) throw new Error("no conflict");
+    const choice = { use: "text", text: "Both" } as const;
+    tablet.wire.loseReplies = true;
+    // Only the choice's own reply is lost: nothing is waiting, so nothing else is asked first.
+    expect(await tablet.store.resolve(shown, choice)).toMatchObject({ ok: false, code: "OFFLINE" });
+    tablet.wire.loseReplies = false;
+    expect(await tablet.store.resolve(shown, choice)).toEqual({ ok: true });
+    expect(tablet.item(itemId).title).toBe("Both");
+    expect(await tablet.store.resolve(shown, { use: "current" })).toMatchObject({ ok: false, code: "CONFLICT_ALREADY_RESOLVED" });
+    expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands WHERE kind = 'conflict.resolve'")).toHaveLength(1);
+  });
+
+  it("is tried again by itself", async () => {
+    const { tablet, itemId } = await twoScreens();
+    vi.useFakeTimers();
+    tablet.wire.online = false;
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Waiting" });
+    await tablet.store.flush();
+    expect(tablet.store.getState().status).toBe("offline");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(tablet.store.getState().status).toBe("offline");
+    tablet.wire.online = true;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, problem: null });
+  });
+});
+
+describe("a screen that reloads", () => {
+  it("sends what it had not, once, whether or not the first try arrived", async () => {
+    const { tablet, desktop, itemId } = await twoScreens();
+    tablet.store.close();
+    const storage = memoryStorage();
+    const drafts = () => webSceneDraftStorage(storage, "drafts");
+    const before = screen("tablet", { drafts: drafts() });
+    await before.store.refresh();
+    const added = newSceneItemId();
+    before.wire.loseReplies = true;
+    before.store.dispatch({ type: "item.add", itemId: added, ...place });
+    before.store.dispatch({ type: "item.rename", itemId: added, title: "Packing" });
+    await before.store.flush();
+    before.store.dispatch({ type: "item.rename", itemId: added, title: "Packing list" });
+    before.store.dispatch({ type: "note.edit", itemId, note: "Window seat" });
+    before.store.close();
+    services.runtime.close();
+    boot();
+
+    const after = screen("tablet", { drafts: drafts() });
+    expect(after.store.getState()).toMatchObject({ status: "loading", unsent: 4, scene: null });
+    await after.store.refresh();
+    expect(after.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [], scene: { conflicts: [] } });
+    expect(after.item(added).title).toBe("Packing list");
+    expect(after.item(itemId).note).toBe("Window seat");
+    expect(after.scene().items).toHaveLength(2);
+    expect(storage.kept.size).toBe(0);
+    desktop.wire.token = after.wire.token;
+    await desktop.store.refresh();
+    expect(desktop.scene()).toEqual(after.scene());
+  });
+
+  it("looks where it was looking, and no other screen does", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    vi.useFakeTimers();
+    tablet.store.setView({ camera: { x: 30, y: 40 }, zoom: 2 });
+    tablet.store.setView({ selection: [itemId], focusItemId: itemId });
+    tablet.store.setView({ zoom: 0 });
+    await vi.advanceTimersByTimeAsync(500);
+    const view = { camera: { x: 30, y: 40 }, zoom: 2, selection: [itemId], focusItemId: itemId };
+    expect(tablet.store.getState().view).toMatchObject(view);
+    expect(tablet.wire.sent.filter((request) => request.startsWith("PUT"))).toHaveLength(1);
+    const reloaded = screen("tablet");
+    await reloaded.store.refresh();
+    expect(reloaded.store.getState().view).toMatchObject(view);
+    await desktop.store.refresh();
+    expect(desktop.store.getState().view).toMatchObject({ camera: { x: 0, y: 0 }, zoom: 1, selection: [] });
+    // What leaves the scene leaves the selection.
+    reloaded.store.dispatch({ type: "item.remove", itemId });
+    expect(reloaded.store.getState().view).toMatchObject({ selection: [], focusItemId: null });
+  });
+
+  it("saves a view that was still settling as it closes", async () => {
+    const { tablet } = await twoScreens();
+    tablet.store.setView({ zoom: 3 });
+    tablet.store.close();
+    await vi.waitFor(() => expect(allRows(services.runtime.db, "SELECT document FROM scene_view_states")).toHaveLength(1));
+  });
+});
+
+describe("an edit the node refuses", () => {
+  it("is set aside with what was written while the rest go on, and can be made again", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    desktop.store.dispatch({ type: "item.remove", itemId });
+    await desktop.store.flush();
+    tablet.store.dispatch({ type: "item.move", itemId, position: { x: 1, y: 1 } });
+    const other = newSceneItemId();
+    tablet.store.dispatch({ type: "item.add", itemId: other, ...place });
+    await tablet.store.flush();
+    expect(tablet.scene().items.map((item) => item.itemId)).toEqual([other]);
+    const [refused] = tablet.store.getState().refused;
+    expect(refused).toMatchObject({ code: "ITEM_REMOVED", edit: { type: "item.move", position: { x: 1, y: 1 } } });
+    expect(tablet.store.retry(refused?.commandId ?? "")).toMatchObject({ ok: true });
+    await tablet.store.flush();
+    const again = tablet.store.getState().refused;
+    expect(again).toMatchObject([{ code: "ITEM_REMOVED" }]);
+    expect(again[0]?.commandId).not.toBe(refused?.commandId);
+    tablet.store.dismiss(again[0]?.commandId ?? "");
+    expect(tablet.store.getState().refused).toEqual([]);
+  });
+
+  it("does not throw edits away when the node no longer knows this screen", async () => {
+    const { tablet, itemId } = await twoScreens();
+    const { token } = tablet.wire;
+    tablet.wire.token = "not-the-token";
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Signed out" });
+    await tablet.store.flush();
+    expect(tablet.store.getState()).toMatchObject({ status: "refused", unsent: 1, refused: [] });
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Still here" });
+    tablet.wire.token = token;
+    await tablet.store.refresh();
+    expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, problem: null });
+    expect(tablet.item(itemId)).toMatchObject({ title: "Signed out", note: "Still here" });
+  });
+});
+
+describe("a layout", () => {
+  it("is undone from another screen, leaving what was moved since", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const second = newSceneItemId();
+    desktop.store.dispatch({ type: "item.add", itemId: second, ...place });
+    desktop.store.dispatch({
+      type: "layout.apply",
+      placements: [{ itemId, position: { x: 500, y: 0 } }, { itemId: second, position: { x: 800, y: 0 } }],
+    });
+    await desktop.store.flush();
+    await tablet.store.refresh();
+    tablet.store.dispatch({ type: "item.move", itemId: second, position: { x: 7, y: 7 } });
+    expect(tablet.store.undoLayout()).toMatchObject({ ok: true });
+    await tablet.store.flush();
+    expect(tablet.item(itemId).position).toEqual({ x: 0, y: 0 });
+    expect(tablet.item(second).position).toEqual({ x: 7, y: 7 });
+    expect(tablet.store.undoLayout()).toMatchObject({ ok: false });
+  });
+});

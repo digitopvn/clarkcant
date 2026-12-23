@@ -180,6 +180,81 @@ The app uses these two internal routes to inspect and stop work. Both are outsid
 | GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
+### Workspace, scenes and references
+
+A workspace holds scenes, and a scene arranges things that live elsewhere: a conversation, a task, background work, a
+widget, an exact version of an artifact, or a note. An item names what it shows by id and node, and adds only a place, a
+size, an order, a group, a pin and the words a person wrote on it. Taking an item off a scene, opening it again or
+replaying a scene's changes therefore never stops, starts or repeats any work.
+
+These routes store and answer scenes; no canvas in the app shows them yet. They are outside the stable API published in
+`/openapi.json`. Bodies and answers are the versioned schemas in `packages/contracts/src/workspace.ts` and
+`packages/contracts/src/resource-references.ts`. A body may be at most 512 KiB.
+
+| Method | Path | Body → result |
+|---|---|---|
+| GET | `/workspace` | – → `{ workspace, scene }`. The workspace and its empty default scene are made the first time this is asked, and nothing else changes for someone who never asks. |
+| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout` and the `revision` they stand at |
+| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → what is different now from that revision, as state and never as commands |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `delta` brings the client up to date from `after`, or is `null` when it needs a fresh snapshot. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. |
+| GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
+| GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
+| POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
+| DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+
+**Commands.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`,
+`item.remove`, `item.group`, `item.ungroup`, `group.rename`, `layout.apply` and `layout.undo`. Each carries a
+`commandId` the client chose and a `baseRevision`, the revision the person was looking at. Commands in one request run in
+order and succeed or fail one by one:
+
+- `applied`: done. `changed: false` means it was already so; `skippedItemIds` names items a layout or a group left alone.
+- `conflict`: part or all of it met a newer edit and is kept as a draft in the conflicts named. The rest was applied.
+- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED`, `TARGET_UNKNOWN` or `REVISION_AHEAD`.
+
+Sending a `commandId` again answers with its first outcome and changes nothing. The same id with different content is
+`IDEMPOTENCY_KEY_REUSED`.
+
+**Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
+part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
+holds both until a person chooses. A conflict is settled once, against the `revision` of the conflict the person was
+shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
+else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
+
+**Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
+changes since that revision are no longer kept, or that the node went back to an older backup; the refusal names the
+`snapshot` path to read instead. A command resent after its record is gone is judged by its `baseRevision` like any other,
+and an addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
+
+**Home.** One node is a workspace's home, and only it orders changes. A write anywhere else is
+`409 AUTHORITY_HELD_ELSEWHERE` with `homeNodeId`. An item may show something on a paired node; it keeps that node's id,
+and a node that is not paired is `TARGET_NODE_UNKNOWN`.
+
+**References.** A reference says what a person pointed at, on which node, from which screen, at which version, for how
+long, how sensitive it is and the most that may be done with it. Its `handle` is random and stands in place of the
+resource's own id. It lasts 10 minutes unless asked otherwise, at most 24 hours, and is gone with a restart; only one the
+person keeps is written down. A reference is not permission: the node looks up the resource, its version and what is
+allowed each time one is used. The kinds it reads are `conversation`, `task`, `background-work`, `widget-instance`,
+`artifact` and `attachment`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
+refused with one of these:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `REFERENCE_WRONG_NODE` | 409 | Another node issued it. Nothing here was looked up, even something with the same name. |
+| `REFERENCE_UNKNOWN` | 404 | This node never issued it to this person, or forgot it in a restart. |
+| `REFERENCE_REVOKED` | 410 | The person revoked it. |
+| `REFERENCE_EXPIRED` | 410 | Its time is over. |
+| `REFERENCE_NOT_ALLOWED` | 403 | That operation is not allowed on it now. |
+| `REFERENCE_GONE` | 410 | What it points at is no longer there. |
+| `REFERENCE_STALE` | 409 | What it points at has changed since. |
+| `REFERENCE_KIND_UNSUPPORTED` | 400 | The node cannot read that kind of thing. |
+
+**In a client.** `GatewayClient.workspace` makes these calls, and `createSceneStore` in
+`packages/conversation-client/src/workspace/` holds one scene for one screen: it shows an edit at once, sends edits in
+order, keeps them while the node cannot be reached and catches up before sending them on.
+
 ### Reading a long conversation
 
 A conversation can grow far past what one read should carry, so the timeline route answers one page of its messages,
@@ -1592,6 +1667,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 | A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
 | A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
 | A widget dev session view | tolerant | `activation`, `latest`, `running`, `lastBuild` and `placed` (see [Reading a session view](#widget-dev-sessions)). |
+| The workspace, a scene and its changes, a kept reference | tolerant | Each target, conflict and `lastLayout`, and every `reference`. An item that does not read is left out and its id reported in `unreadableItemIds`, so the surface can say so; a conflict or reference that does not read is left out. |
 | `POST /conversations/{id}/delete` | strict | It may carry a decision the person confirms. |
 | `POST /app-intents/confirm` | strict | It is the decision. |
 | `POST /widget-dev/chosen-folders/forget` | strict | `stillCoveredBy` says what Clark can still reach. |

@@ -52,6 +52,7 @@ import { handleSignalRoutes } from "./routes/signals.ts";
 import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
+import { handleWorkspaceRoutes } from "./routes/workspace.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
 import { handleConversationRoutes, handleRawCommand } from "./routes/conversations.ts";
 
@@ -393,6 +394,10 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
 
   const interactionResponse = await handleInteractionRoutes({ services, request, segments, at });
   if (interactionResponse !== undefined) return interactionResponse;
+
+  // What is on the person's workspace. It names conversations, tasks and widgets, and can change none of them.
+  const workspaceResponse = handleWorkspaceRoutes({ services, request, segments, at });
+  if (workspaceResponse !== undefined) return workspaceResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({

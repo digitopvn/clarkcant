@@ -8,6 +8,8 @@
 
 **Mesh target under [ADR-005](research/adr-005-voice-first-workspace.md).** One home orders workspace metadata for a working context. Each conversation retains its ordered timeline. Switching clients changes the view of work, never the node that owns a run, resource or credential. A client session and a paired runtime identity are distinct. Authenticating a web session does not pair the browser as an execution node.
 
+Today a node stores the workspace it is the home of and refuses a write to one whose home is another node, and a scene item or reference keeps the id of the node that holds the thing ([routes](open-interfaces.md#workspace-scenes-and-references)). Reading or changing a workspace from a paired node is not built.
+
 Example:
 
 ```text

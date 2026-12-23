@@ -68,6 +68,18 @@ export const capabilityCandidateIdSchema = prefixed("cand");
 export const reachExpansionPlanIdSchema = prefixed("rxp");
 /** One discovery provider: this node's inventory, a directory, a runtime's plugin list. */
 export const discoveryProviderIdSchema = prefixed("dprov");
+/** A person's workspace: one home node, any number of scenes. */
+export const workspaceIdSchema = prefixed("ws");
+/** One spatial arrangement inside a workspace. */
+export const sceneIdSchema = prefixed("scene");
+/** One thing placed on a scene. It names what it shows; it is never the thing itself. */
+export const sceneItemIdSchema = prefixed("sitem");
+export const sceneGroupIdSchema = prefixed("sgrp");
+export const sceneConflictIdSchema = prefixed("sconf");
+/** One browser, tablet or phone looking at a workspace. It names a view, and carries no authority. */
+export const workspaceClientIdSchema = prefixed("client");
+/** An opaque handle for a resource reference. It says nothing about what it stands for. */
+export const resourceHandleIdSchema = prefixed("rref");
 
 export type NodeId = z.infer<typeof nodeIdSchema>;
 export type PrincipalId = z.infer<typeof principalIdSchema>;
@@ -103,6 +115,13 @@ export type RuntimeSessionId = z.infer<typeof runtimeSessionIdSchema>;
 export type CapabilityCandidateId = z.infer<typeof capabilityCandidateIdSchema>;
 export type ReachExpansionPlanId = z.infer<typeof reachExpansionPlanIdSchema>;
 export type DiscoveryProviderId = z.infer<typeof discoveryProviderIdSchema>;
+export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
+export type SceneId = z.infer<typeof sceneIdSchema>;
+export type SceneItemId = z.infer<typeof sceneItemIdSchema>;
+export type SceneGroupId = z.infer<typeof sceneGroupIdSchema>;
+export type SceneConflictId = z.infer<typeof sceneConflictIdSchema>;
+export type WorkspaceClientId = z.infer<typeof workspaceClientIdSchema>;
+export type ResourceHandleId = z.infer<typeof resourceHandleIdSchema>;
 
 /**
  * Instants are ISO 8601 in UTC. Wall-clock ordering is never used to resolve
