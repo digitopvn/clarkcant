@@ -6,7 +6,7 @@ import { GatewayError } from "../api.ts";
 import { desktopDialogLabels } from "../artifact-messages.ts";
 import { saveForPerson } from "../download.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { SavedToolNote, SavedToolsView } from "../widget-library/widget-library-state.ts";
 import { blockerText, partName, standInName } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
@@ -268,6 +268,7 @@ function MissingParts({ recipe, parts, editable, busy, onSettle }: {
   onSettle: (change: Pick<SavedToolEditRequest, "replace" | "leaveOut">) => void;
 }): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const id = useId();
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const { sections } = recipe.composition;
@@ -292,7 +293,7 @@ function MissingParts({ recipe, parts, editable, busy, onSettle }: {
       {parts.map((part) => (
         <div key={part.sectionId} className="cc-saved-tool-input" data-saved-tool-missing-part={part.sectionId}>
           <p>{fillMessage(t(`savedTools.missing.${part.reason}`), { title: part.title })}</p>
-          <p className="cc-panel-note">{fillMessage(t("savedTools.missing.part"), { part: `${partName(part.id)} ${part.version}` })}</p>
+          <p className="cc-panel-note">{fillMessage(t("savedTools.missing.part"), { part: `${partName(part.id, locale)} ${part.version}` })}</p>
           {part.candidates.length === 0 && <p className="cc-panel-note">{t("savedTools.missing.none")}</p>}
           {editable && (part.candidates.length > 0 || works.length > 0) && (
             <div className="cc-field">
@@ -307,7 +308,7 @@ function MissingParts({ recipe, parts, editable, busy, onSettle }: {
                 <option value={LEAVE_OUT}>{t("savedTools.missing.leaveOut")}</option>
                 {part.candidates.map((option) => {
                   const ref = `${option.id}@${option.version}`;
-                  return <option key={ref} value={ref}>{fillMessage(t("savedTools.missing.standIn"), { part: standInName(option, part.candidates) })}</option>;
+                  return <option key={ref} value={ref}>{fillMessage(t("savedTools.missing.standIn"), { part: standInName(option, part.candidates, locale) })}</option>;
                 })}
               </select>
             </div>

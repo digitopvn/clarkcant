@@ -43,7 +43,8 @@ describe("the name of a part offered in place of one that is gone", () => {
     const [bar, line, newerLine, other] = ["canvas.bar@1", "canvas.line@1", "canvas.line@1", "acme.gauge@1"]
       .map((id, index) => ({ id, version: index === 2 ? "2.0.0" : "1.0.0", name: id })) as [Offer, Offer, Offer, Offer];
     const offered = [bar, line, newerLine, other];
-    expect(offered.map((part) => standInName(part, offered))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
+    expect(offered.map((part) => standInName(part, offered, "vi"))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
+    expect(offered.map((part) => standInName(part, offered, "en"))).toEqual(["Bar chart", "Line chart 1.0.0", "Line chart 2.0.0", "acme.gauge@1"]);
   });
 });
 
