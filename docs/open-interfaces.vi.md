@@ -195,14 +195,16 @@ việc chạy nền, một widget, một phiên bản chính xác của artifact
 node, và chỉ thêm vị trí, kích thước, thứ tự, nhóm, trạng thái ghim cùng những chữ người dùng viết lên đó. Vì vậy, gỡ một
 mục khỏi cảnh, mở lại nó hay phát lại các thay đổi của cảnh không bao giờ dừng, khởi chạy hay lặp lại công việc nào.
 
-Các route này lưu và trả về cảnh; ứng dụng chưa có vùng thao tác nào hiển thị chúng. Chúng nằm ngoài API ổn định được công
-bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các schema có phiên bản trong `packages/contracts/src/workspace.ts`
-và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tối đa 512 KiB.
+[Canvas](#canvas) của ứng dụng hiển thị cảnh mặc định của không gian làm việc. Các route này nằm ngoài API ổn định được
+công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các schema có phiên bản trong
+`packages/contracts/src/workspace.ts`, `packages/contracts/src/scene-contents.ts` và
+`packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tối đa 512 KiB.
 
 | Phương thức | Đường dẫn | Nội dung gửi → kết quả |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. Không gian làm việc và cảnh mặc định còn trống được tạo ở lần hỏi đầu tiên; với người chưa từng hỏi, không có gì thay đổi. |
 | GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout` và `revision` tương ứng |
+| GET | `/workspace/scenes/{sceneId}/contents` | – → `{ v: 1, sceneId, revision, items }`: mỗi mục đang hiển thị gì, để một màn hình gọi tên được ba mươi thứ mà không phải chạy ba mươi widget |
 | GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → những gì hiện khác với revision đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
 | POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `delta` đưa client từ `after` lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. |
@@ -231,6 +233,13 @@ xung đột giữ cả hai cho tới khi có người chọn. Nó giữ một b�
 trình soạn thảo mở cùng lúc cần mỗi nơi một `clientId` riêng. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
 người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
 người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
+
+**Một mục đang hiển thị gì.** `contents` mô tả từng mục từ bản ghi của chính node, không cấp quyền, không khởi chạy và không
+lưu gì. `look` là loại của mục, dùng cho biểu tượng và cho những từ như "tấm ảnh". `name` và `summary` là chữ của chính nó,
+`null` khi không có. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
+được) hoặc `elsewhere` (máy khác đang giữ). `live` cho biết nó có nội dung mà mỗi lúc chỉ một nơi được sở hữu. Với tác vụ và
+việc chạy nền, `activity` cho biết việc đang tới đâu; `unsure` là tác động ra bên ngoài chưa ai xác nhận, không phải đã xong
+cũng không phải thất bại. `conversationId` và `conversationTitle` cho biết nó tới từ đâu, `changedAt` là lúc nó thay đổi.
 
 **Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
 từ revision đó không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn; lời từ chối nêu đường dẫn `snapshot` để đọc
@@ -264,6 +273,39 @@ các mã sau:
 `packages/conversation-client/src/workspace/` giữ một cảnh cho một màn hình: hiển thị chỉnh sửa ngay, gửi theo thứ tự, giữ
 lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp.
 
+### Canvas
+
+Canvas đặt kết quả, widget, tệp, tác vụ, hội thoại và ghi chú vào nơi người dùng tự sắp xếp. Đó là một cách xem cảnh mặc
+định, nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ rộng từ 1080 px. Đóng canvas không huỷ việc gì và giữ
+nguyên những gì đang viết dở. Mỗi lúc một widget chỉ được vẽ ở một nơi: chat và canvas dùng chung một bản đang chạy của
+widget có nội dung sống, nên chuyển qua lại không tải lại widget và không chiếm thêm quyền sở hữu thứ hai.
+
+Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST /app-intents`, câu gõ hoặc câu nói, `/canvas` và công cụ
+`control_app` của agent:
+
+| Intent | Tác dụng |
+|---|---|
+| `canvas.open` | Mở canvas. `canvasPlace` là `beside` (cạnh chat) hoặc `instead` (thay chỗ chat); bỏ trống thì mở ở chỗ người dùng để lần trước. |
+| `canvas.add` | Đặt kết quả mới nhất của hội thoại lên canvas |
+| `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy") |
+| `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
+| `canvas.back` | Quay lại mục đã xem trước đó |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước |
+
+`experience.canvas` (mặc định bật; Settings › Trải nghiệm) tắt canvas. Mọi thứ trên đó được giữ nguyên, chat vẫn làm được
+mọi việc như trước, `/canvas` không còn được gợi ý, và câu có nhắc tới canvas được trả lời bằng cách bật lại.
+
+**Cho các phần khác của client.** `@clarkcant/conversation-client` xuất những gì ống ngắm, mục tiêu giọng nói, giao diện
+điện thoại hay phần xuất ảnh cần, nên không phần nào phải đọc markup của canvas:
+
+| Module | Dùng để |
+|---|---|
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và vùng cuộn của hội thoại. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
+| `canvas/selection.ts` | Chọn theo khoảng, theo vùng khoanh và theo lời, chỉ dựa trên mã |
+| `canvas/reading-runs.ts` | Một thứ tự đọc duy nhất cho danh sách, số để nói, khoảng chọn và bàn phím |
+| `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` chạy `take` trong lúc viền chọn, tay nắm, số và thanh công cụ được ẩn |
+| `canvas/canvas-results.ts` | `thingKey` và `CanvasResult`: những gì đặt được lên canvas, mỗi thứ một định danh |
+
 ### Đọc một hội thoại dài
 
 Một hội thoại có thể dài hơn rất nhiều so với lượng một lần đọc nên mang, nên route timeline trả về một trang tin nhắn,
@@ -275,8 +317,9 @@ cũ trước mới sau, chọn theo số thứ tự tin nhắn (sequence): thứ
 | `before=N` | các tin nhắn ngay trước sequence `N`, để cuộn ngược lên |
 | `window=latest` | các tin nhắn mới nhất, là thứ hiện ra khi mở lại một hội thoại |
 
-Chỉ được dùng tối đa một trong ba kiểu trên, và `limit` quyết định cỡ trang: từ 1 đến 500, mặc định 200. Mọi giá trị
-khác bị trả về `400 INVALID_SCHEMA`.
+Chỉ được dùng tối đa một trong ba kiểu trên, và `limit` quyết định cỡ trang: từ 1 đến 500, mặc định 200. `instances=a,b`
+mang theo cả các widget đó của hội thoại này, dù tin nhắn nào hiển thị chúng; mã không thuộc hội thoại này bị bỏ qua. Mọi
+giá trị khác bị trả về `400 INVALID_SCHEMA`.
 
 Mọi timeline, dù từ route này hay đi kèm một câu trả lời khác, đều có `window`:
 

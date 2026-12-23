@@ -212,6 +212,22 @@ thoại không tự làm mới lease của mình. Một lần làm mới bị t�
 Cửa sổ không bao giờ sống lâu hơn hội thoại đã mở nó: đóng phần hiển thị đó (mở hội thoại khác, đóng pin), đóng cửa sổ
 hội thoại hoặc thoát ứng dụng đều đóng cửa sổ detached, và lease của nó được trả lại trên đường đóng.
 
+**Đã ship: canvas.** Canvas nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ đủ chỗ cho cả hai, và không phải một
+nơi riêng: ô nhập, nút Dừng và Orb vẫn ở nguyên chỗ, và rời canvas là thấy lại cuộc trò chuyện như cũ. Mọi thứ thêm vào
+canvas đều phải giữ các quy tắc sau:
+
+- Một cảnh là trạng thái duy nhất. Mỗi màn hình chỉ giữ riêng góc nhìn, độ phóng to và lựa chọn của mình.
+- Việc gì kéo thả làm được thì cũng có phím, có chỗ trong dạng danh sách và có câu để nói. Danh sách là chính canvas đó,
+  không phải bản rút gọn.
+- Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
+  chiếm bàn phím hay tự mở thứ gì.
+- Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
+  thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
+- Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
+  ảnh chụp, bản in hay bản xuất.
+- Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
+
 ### 2.3 Wake phrase
 
 Target UX: local wake phrase **“Hey Clark”** mở voice mode.

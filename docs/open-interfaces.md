@@ -191,14 +191,16 @@ widget, an exact version of an artifact, or a note. An item names what it shows 
 size, an order, a group, a pin and the words a person wrote on it. Taking an item off a scene, opening it again or
 replaying a scene's changes therefore never stops, starts or repeats any work.
 
-These routes store and answer scenes; no canvas in the app shows them yet. They are outside the stable API published in
-`/openapi.json`. Bodies and answers are the versioned schemas in `packages/contracts/src/workspace.ts` and
-`packages/contracts/src/resource-references.ts`. A body may be at most 512 KiB.
+The app's [canvas](#the-canvas) shows the workspace's default scene. These routes are outside the stable API published in
+`/openapi.json`. Bodies and answers are the versioned schemas in `packages/contracts/src/workspace.ts`,
+`packages/contracts/src/scene-contents.ts` and `packages/contracts/src/resource-references.ts`. A body may be at most
+512 KiB.
 
 | Method | Path | Body → result |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. The workspace and its empty default scene are made the first time this is asked, and nothing else changes for someone who never asks. |
 | GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout` and the `revision` they stand at |
+| GET | `/workspace/scenes/{sceneId}/contents` | – → `{ v: 1, sceneId, revision, items }`: what each item is showing now, so a screen can name thirty things without starting thirty widgets |
 | GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → what is different now from that revision, as state and never as commands |
 | POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `delta` brings the client up to date from `after`, or is `null` when it needs a fresh snapshot. |
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. |
@@ -227,6 +229,13 @@ holds both until a person chooses. It keeps one draft for each `clientId`, the n
 same time each need a `clientId` of their own. A conflict is settled once, against the `revision` of the conflict the person was
 shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
 else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
+
+**What an item shows.** `contents` describes each item from the node's own records and grants, starts and stores nothing.
+`look` is its kind for an icon and for words such as "the photo". `name` and `summary` are its own text, `null` when it
+has none. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
+it) or `elsewhere` (another computer holds it). `live` says whether it has content only one view at a time may own.
+For a task or background work, `activity` says how it is going; `unsure` is an outside effect nobody has confirmed and is
+neither done nor failed. `conversationId` and `conversationTitle` say where it came from, and `changedAt` when it changed.
 
 **Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
 changes since that revision are no longer kept, or that the node went back to an older backup; the refusal names the
@@ -260,6 +269,39 @@ refused with one of these:
 `packages/conversation-client/src/workspace/` holds one scene for one screen: it shows an edit at once, sends edits in
 order, keeps them while the node cannot be reached and catches up before sending them on.
 
+### The canvas
+
+The canvas puts results, widgets, files, tasks, conversations and notes where a person arranges them. It is a view of the
+default scene over the conversation, or beside it in a window at least 1080 px wide. Closing it cancels nothing and keeps
+what was being written. A widget is drawn in one place at a time: chat and canvas share one mounted copy of a widget with
+live content, so moving it neither reloads it nor takes a second lease.
+
+Every way of asking ends in the same app intents, through `POST /app-intents`, a typed or spoken sentence, `/canvas` and
+the agent's `control_app`:
+
+| Intent | What it does |
+|---|---|
+| `canvas.open` | Opens it. `canvasPlace` is `beside` or `instead`; without one it opens where the person last had it. |
+| `canvas.add` | Puts the conversation's newest result on it |
+| `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before") |
+| `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
+| `canvas.back` | Goes to the item before this one |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back |
+
+`experience.canvas` (on by default; Settings › Experience) turns it off. Everything on it is kept, chat does everything
+as before, `/canvas` is not suggested, and a sentence that names the canvas is answered with how to turn it on.
+
+**For other parts of the client.** `@clarkcant/conversation-client` exports what a lens, a voice target, a phone view or
+an export needs, so none of them reads the canvas's markup:
+
+| Module | Use |
+|---|---|
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation's scroller. A widget marks its own parts with `data-semantic-node="kind:id"`. |
+| `canvas/selection.ts` | Ranges, lassos and choices in words, over ids alone |
+| `canvas/reading-runs.ts` | The one reading order that the list, the spoken numbers, ranges and the keyboard share |
+| `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` runs `take` while outlines, handles, numbers and toolbars are hidden |
+| `canvas/canvas-results.ts` | `thingKey` and `CanvasResult`: what can be put on the canvas, under one identity |
+
 ### Reading a long conversation
 
 A conversation can grow far past what one read should carry, so the timeline route answers one page of its messages,
@@ -271,8 +313,9 @@ oldest first, chosen by message sequence: the order the node stores one conversa
 | `before=N` | the messages just before sequence `N`, for scrolling back |
 | `window=latest` | the newest messages, which is what reopening a conversation shows |
 
-At most one of the three may be given, and `limit` sizes the page: 1 to 500, 200 when absent. Anything else is
-`400 INVALID_SCHEMA`.
+At most one of the three may be given, and `limit` sizes the page: 1 to 500, 200 when absent. `instances=a,b` also brings
+those widgets of this conversation, whichever message shows them; an id that is not this conversation's is left out.
+Anything else is `400 INVALID_SCHEMA`.
 
 Every timeline, from this route or carried in another answer, includes `window`:
 

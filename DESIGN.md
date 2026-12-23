@@ -214,6 +214,21 @@ closes the window. The window never outlives the conversation that opened it: cl
 the pin closed), closing the conversation window or quitting closes the detached window, and its lease is given back
 on the way.
 
+**Shipped: the canvas.** It lies over the conversation, or beside it where the window has room for both, and is not a place
+of its own: the composer, Stop and the Orb stay where they are, and leaving it shows the conversation as it was. These
+rules hold for anything added to it:
+
+- One scene is the only state. A view of it keeps its camera, zoom and selection for its own screen and nothing else.
+- Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
+- A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
+  opens anything.
+- At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
+  words and stays where it was put.
+- Two edits that met are both kept, in the words that were written, until the person chooses.
+- What helps a person work on things (outlines, handles, numbers, toolbars) carries `data-canvas-chrome` and is left out of
+  pictures, prints and exports.
+- It can be turned off in Settings › Experience, and then every journey goes through chat.
+
 ### 2.3 Wake phrase
 
 Target UX: local wake phrase **"Hey Clark"** opens voice mode.
