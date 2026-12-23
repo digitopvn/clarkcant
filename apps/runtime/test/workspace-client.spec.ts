@@ -43,13 +43,21 @@ afterEach(async () => {
 interface Screen {
   store: SceneStore;
   /** The network between this screen and the node. */
-  wire: { online: boolean; loseReplies: boolean; token: string; sent: string[]; held: Promise<void> | undefined };
+  wire: {
+    online: boolean;
+    loseReplies: boolean;
+    token: string;
+    sent: string[];
+    /** Answers to paths containing `holds` wait for this. */
+    held: Promise<void> | undefined;
+    holds: string;
+  };
   scene(): NonNullable<SceneStoreState["scene"]>;
   item(itemId: string): SceneItem;
 }
 
 function screen(name: string, options: Partial<SceneStoreOptions> = {}): Screen {
-  const wire: Screen["wire"] = { online: true, loseReplies: false, token: services.runtime.identity.localToken, sent: [], held: undefined };
+  const wire: Screen["wire"] = { online: true, loseReplies: false, token: services.runtime.identity.localToken, sent: [], held: undefined, holds: "" };
   const api = createWorkspaceApi(async (method, path, body) => {
     if (!wire.online) throw new TypeError("fetch failed");
     wire.sent.push(`${method} ${path}`);
@@ -61,7 +69,7 @@ function screen(name: string, options: Partial<SceneStoreOptions> = {}): Screen 
       headers: { authorization: `Bearer ${wire.token}` },
       body: body === undefined ? "" : JSON.stringify(body),
     });
-    await wire.held;
+    if (path.includes(wire.holds)) await wire.held;
     if (wire.loseReplies) throw new TypeError("the connection was reset");
     const answer = JSON.parse(JSON.stringify(response.body)) as { code?: string; message?: string };
     if (response.status >= 400) throw Object.assign(new Error(answer.message), { status: response.status, code: answer.code });
@@ -152,6 +160,53 @@ describe("an edit made on a screen", () => {
     expect(desktop.item(itemId).title).toBe("Three");
     expect(desktop.scene().conflicts).toEqual([]);
     expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands")).toHaveLength(4);
+  });
+
+  it("leaves however soon after the last answer it is made", async () => {
+    const { desktop, itemId } = await twoScreens();
+    for (let turns = 0; turns < 8; turns += 1) {
+      desktop.store.dispatch({ type: "item.rename", itemId, title: `First ${turns}` });
+      await new Promise<void>((resolve) => {
+        const stop = desktop.store.subscribe(() => {
+          if (desktop.store.getState().unsent > 0) return;
+          stop();
+          let left = turns;
+          const later = (): void => {
+            if (left > 0) queueMicrotask(later);
+            else {
+              desktop.store.dispatch({ type: "item.rename", itemId, title: `Second ${turns}` });
+              resolve();
+            }
+            left -= 1;
+          };
+          later();
+        });
+      });
+      await vi.waitFor(() => expect(desktop.store.getState().unsent, `${turns} turns later`).toBe(0));
+    }
+    expect(desktop.item(itemId).title).toBe("Second 7");
+  });
+
+  it("does not take an item away with a draft that came while this screen's own edit was on its way", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const phone = screen("phone");
+    await phone.store.refresh();
+    desktop.store.dispatch({ type: "note.edit", itemId, note: "Book the bus" });
+    await desktop.store.flush();
+    await tablet.store.refresh();
+    phone.store.dispatch({ type: "note.edit", itemId, note: "Book the night train" });
+    await phone.store.flush();
+
+    let reply = (): void => undefined;
+    tablet.wire.held = new Promise<void>((resolve) => { reply = resolve; });
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Travel" });
+    const flushed = tablet.store.flush();
+    await vi.waitFor(() => expect(allRows(services.runtime.db, "SELECT command_id FROM scene_commands")).toHaveLength(4));
+    tablet.store.dispatch({ type: "item.remove", itemId });
+    reply();
+    await flushed;
+    expect(tablet.item(itemId)).toMatchObject({ title: "Travel", note: "Book the bus" });
+    expect(tablet.scene().conflicts.map(({ field, drafts }) => [field, drafts[0]?.value])).toEqual([["note", "Book the night train"], ["removed", true]]);
   });
 
   it("from an editor left open keeps what arrived meanwhile", async () => {
@@ -276,6 +331,34 @@ describe("a reply that never arrives", () => {
     expect(tablet.scene().items).toHaveLength(2);
     expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [] });
     expect(new Set(seen)).toEqual(new Set([0]));
+  });
+
+  it("does not let the next edit write over what was read since and is not on screen yet", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    // Draws what it is given, as a page does.
+    tablet.store.subscribe(() => tablet.store.getState());
+    tablet.wire.loseReplies = true;
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "From the tablet" });
+    await tablet.store.flush();
+    await desktop.store.refresh();
+    desktop.store.dispatch({ type: "note.edit", itemId, note: "Written on the desktop" });
+    await desktop.store.flush();
+
+    tablet.wire.loseReplies = false;
+    let reply = (): void => undefined;
+    tablet.wire.held = new Promise<void>((resolve) => { reply = resolve; });
+    tablet.wire.holds = "/commands";
+    tablet.wire.sent.length = 0;
+    const back = tablet.store.refresh();
+    await vi.waitFor(() => expect(tablet.wire.sent.at(-1)).toContain("/commands"));
+    // The node has said what the desktop wrote; the person still looks at the note as it was.
+    expect(tablet.item(itemId).note).toBe("Book the train");
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Written on the tablet" });
+    reply();
+    await back;
+    await tablet.store.flush();
+    expect(tablet.item(itemId).note).toBe("Written on the desktop");
+    expect(tablet.scene().conflicts).toMatchObject([{ field: "note", drafts: [{ value: "Written on the tablet" }] }]);
   });
 
   it("does not settle a conflict twice", async () => {

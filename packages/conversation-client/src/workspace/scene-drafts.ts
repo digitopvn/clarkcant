@@ -194,6 +194,9 @@ export class OwnRevisions {
     const { command, seenFrom } = draft;
     // Never sent, so it cannot have happened already: an addition is as new as the moment it leaves.
     if (command.type === "item.add") return Math.max(seenFrom, state.revision);
+    // A removal's base also says which waiting drafts the person had seen, so it may not move past one that came later.
+    const waiting = command.type === "item.remove" ? [...state.conflicts.values()].filter(({ subject }) => subject.id === command.itemId) : [];
+    if (waiting.some((conflict) => conflict.revision > seenFrom)) return seenFrom;
     const touched = touchedRevisions(state, command);
     const onlyOwn = touched.every((revision) => {
       const from = this.#seenFrom.get(revision);

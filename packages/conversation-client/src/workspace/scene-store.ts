@@ -280,7 +280,9 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     if (confirmed === undefined || closed) {
       return { ok: false, code: "NOT_READY", message: "the scene has not been read from the node" };
     }
-    const seenFrom = Math.min(baseRevision ?? confirmed.revision, confirmed.revision);
+    // What was read from the node is not always on screen yet: while a lost reply is asked for again, it is held back.
+    const seen = baseRevision ?? getState().scene?.revision ?? confirmed.revision;
+    const seenFrom = Math.min(seen, confirmed.revision);
     const replaces = replaceableDraft(drafts, edit);
     const commandId = drafts[replaces]?.command.commandId ?? newSceneCommandId();
     const parsed = sceneCommandSchema.safeParse({ ...edit, v: 1, commandId, baseRevision: seenFrom });
@@ -419,7 +421,11 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
       await loadView();
     } else {
       const batch = nextBatch();
-      if (batch.length === 0) return "idle";
+      if (batch.length === 0) {
+        // Said here and not once the loop has wound down: an edit made in between would join a loop that is over.
+        active = false;
+        return "idle";
+      }
       await submit(batch, sceneId, confirmed);
     }
     if (closed) return "idle";
@@ -436,7 +442,6 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     await Promise.resolve();
     try {
       while (!closed && (await step()) === "more");
-      active = false;
     } catch (cause) {
       active = false;
       stopped(cause);
@@ -474,9 +479,15 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
 
   /* ---------------------------------- conflicts ---------------------------------- */
 
-  /** What a person decides on. Not the revision, which a prediction cannot know. */
-  const asShown = ({ field, subject, current, drafts: held }: SceneConflict): string =>
-    JSON.stringify([field, subject.kind, subject.id, subject.removed, current, (held as readonly HeldDraft[]).map((draft) => [draft.commandId, draft.value])]);
+  /**
+   * What a person decides on. Not the revision, which a prediction cannot know, except for a removal: what it would take
+   * away is on the item and not in the conflict, so there the revision is all that says the item is still as shown.
+   */
+  const asShown = ({ field, subject, current, revision, drafts: held }: SceneConflict): string =>
+    JSON.stringify([
+      field, subject.kind, subject.id, subject.removed, current, field === "removed" ? revision : null,
+      (held as readonly HeldDraft[]).map((draft) => [draft.commandId, draft.value]),
+    ]);
 
   async function resolve(shown: SceneConflict, choice: SceneConflictChoice): Promise<SceneResolutionResult> {
     // A conflict can be on screen before the node knows of it: the edit that made it goes first.
