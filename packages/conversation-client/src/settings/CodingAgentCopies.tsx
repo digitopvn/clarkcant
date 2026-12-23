@@ -187,7 +187,7 @@ function Question({ copy, removing, onKeep, onDiscard }: { copy: CodingAgentCopy
     <div role="group" aria-label={question} aria-describedby={`cc-copy-lost-${copy.copyId}`} data-agent-copy-asking="true">
       <p className="cc-setting-label">{question}</p>
       <p className="cc-panel-note" id={`cc-copy-lost-${copy.copyId}`}>{loses(copy, t).join(" ")}</p>
-      <div className="cc-panel-row cc-command-actions">
+      <div className="cc-panel-row">
         <button type="button" className="cc-action" autoFocus aria-disabled={removing} onClick={onKeep}>{t("settings.control.copies.keep")}</button>
         <button type="button" className="cc-action" data-tone="danger" aria-disabled={removing} onClick={() => { onDiscard(copy); }}>
           {t(removing ? "settings.control.copies.removing" : "settings.control.copies.discard")}

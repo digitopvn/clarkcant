@@ -21,8 +21,8 @@ export async function handleCodingAgentRoutes(deps: {
   open?: (path: string) => Promise<boolean>;
 }): Promise<GatewayResponse | undefined> {
   const { services, request, segments } = deps;
-  const [family, part, copyId, action] = segments;
-  if (family !== "coding-agents") return undefined;
+  if (segments[0] !== "coding-agents") return undefined;
+  const [, part, copyId, action] = segments;
   const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
   if (surface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
     const refusal = personOnlyRefusal(surface, request.method, request.path);
