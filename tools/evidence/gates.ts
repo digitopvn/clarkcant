@@ -56,7 +56,7 @@ export const GATES: readonly Gate[] = [
       "Real microphones. Record some takes while Clark is speaking through a loudspeaker.",
       "A voice provider key with a spending limit on the machine that runs the node.",
     ],
-    command: "pnpm evidence speech score --recordings <folder> --turns <turns.json> --recognizer <id>",
+    command: "pnpm evidence speech play --recordings <folder> --url <address> --data-dir <folder>, then pnpm evidence speech score --recordings <folder> --turns <folder>/turns.json --recognizer <id>",
     checks: [
       seen("consent", "Look through the consent forms.", "Every speaker in the recordings has signed one, and none has withdrawn."),
       seen("private", "Look at where the recordings are.", "They are in a private folder outside the repository."),
