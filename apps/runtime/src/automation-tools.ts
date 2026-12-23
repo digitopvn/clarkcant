@@ -818,7 +818,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
     },
     {
       name: "allow_peer_tasks",
-      label: "Cho node khác chạy việc ở đây",
+      label: "Cho máy khác chạy việc ở đây",
       description:
         "Let one of the user's paired nodes run the tasks it hands over on this node: only in the folders and " +
         "repositories named here, and only with the effects given. Saying it again replaces what was allowed; stop " +

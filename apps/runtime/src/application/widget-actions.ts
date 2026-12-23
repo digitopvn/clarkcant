@@ -1708,7 +1708,7 @@ export async function invokeWidgetAction(
     { db: services.runtime.db, now: () => new Date().toISOString() as Instant },
     services.runtime.identity.ownerPrincipalId,
   );
-  const outcome = invokeMiniAppAction(services.conductor, { ...request, policy });
+  const outcome = invokeMiniAppAction(services.conductor, { ...request, policy, actor: source === "agent" ? "agent" : "person" });
   if (!outcome.ok) {
     return {
       ok: false,

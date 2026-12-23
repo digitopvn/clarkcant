@@ -12,6 +12,7 @@ import {
   type MessageBlock,
   type Principal,
   type WidgetDefinition,
+  COMPOSITION_OPERATIONS,
   LAYOUT_COMPOSITION_SCHEMA_VERSION,
   SECTION_TEXT_LIMIT,
   clipWithMarker,
@@ -42,6 +43,7 @@ import {
   buildMiniAppCandidateSet,
   rowScale,
 } from "./mini-app-candidates.ts";
+import type { CompiledTables } from "./compose-tables.ts";
 import { hostText } from "./host-text.ts";
 import { type MiniAppDataDeps, type PublishedMiniAppData, publishMiniAppData } from "./mini-app-data.ts";
 import { type StatedLayoutDataset, statedRevision } from "./stated-data.ts";
@@ -578,6 +580,8 @@ export interface PersistRequest {
   layout?: LayoutNode;
   /** Present for a composed tree whose leaves write or read state; each leaf with an event rule gets a binding. */
   graph?: CompositionGraph;
+  /** Present for a composed tree with tables of its own: what they are, where their rows are and the rows themselves. */
+  tables?: CompiledTables;
   period: "week" | "month";
   timezone: string;
   selector: {
@@ -608,7 +612,8 @@ export function persistComposition(
 ): ComposeOutcome {
   const registry = deps.registry;
   const instanceId = deps.newId("winst");
-  const bindings = compileBindings(deps, request.sections, instanceId, composeLocale(deps, input.principalId), request.graph);
+  const bindings = compileBindings(deps, request.sections, instanceId, composeLocale(deps, input.principalId), request.graph, request.tables !== undefined);
+  const tables = request.tables === undefined ? {} : { data: request.tables.data, tableSources: request.tables.sources };
   const compositionId = compositionIdForCall(input) ?? deps.newId("comp");
   const provenance = {
     createdAt: deps.now(),
@@ -650,9 +655,10 @@ export function persistComposition(
       provenance,
       ...(request.layout === undefined ? {} : { layout: request.layout }),
       ...(request.graph === undefined ? {} : { graph: request.graph }),
+      ...tables,
     },
     registry,
-    { allowedDataRefs: new Set(request.sections.flatMap((section) => section.dataRefs)) },
+    { allowedDataRefs: new Set([...request.sections.flatMap((section) => section.dataRefs), ...(request.tables?.sources.map((source) => source.ref) ?? [])]) },
   );
   if (!coverage.ok) {
     return { ok: false, code: "COMPILE_FAILED", message: "the spec does not fit the catalog", problems: coverage.problems };
@@ -678,6 +684,7 @@ export function persistComposition(
     sections: request.sections,
     ...(request.layout === undefined ? {} : { layout: request.layout }),
     ...(request.graph === undefined ? {} : { graph: request.graph }),
+    ...(request.tables === undefined ? {} : { ...tables, tableRows: request.tables.rows }),
     props: {
       compositionId,
       templateId: request.templateId,
@@ -920,6 +927,7 @@ function compileBindings(
   instanceId: string,
   locale: AppIntentLocale,
   graph?: CompositionGraph,
+  hasTables = false,
 ): { binding: ActionBinding; sectionId: string }[] {
   const say = hostText(locale).miniApp.bindings;
   const bindings: { binding: ActionBinding; sectionId: string }[] = [];
@@ -965,6 +973,9 @@ function compileBindings(
       add(section, "state.event", say.stateEvent, `:${section.sectionId}`);
     }
   }
+  // One binding per kind of change to the surface's data, whichever part it is made in: an edit names its own row.
+  const holder = sections.find((section) => section.rowsFrom !== undefined);
+  if (hasTables && holder !== undefined) for (const operation of COMPOSITION_OPERATIONS) add(holder, operation, say.data[operation]);
   return bindings;
 }
 

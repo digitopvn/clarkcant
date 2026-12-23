@@ -21,7 +21,8 @@ import { useT } from "./i18n/locale-context.tsx";
 import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
-import { MiniAppSurface, STATE_EVENT_OPERATION, type CompositeSurfaceView, actionForIntent, composedImageRefs } from "./mini-app-surface.tsx";
+import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
+import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
   frameHostCallbacks,
@@ -34,7 +35,7 @@ import {
 import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs.ts";
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
-import type { AppearanceSnapshot, AttachmentRef, WidgetPerformRequest } from "@clarkcant/contracts";
+import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
 import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
@@ -159,6 +160,8 @@ export interface PinnedLiveSurfaceProps {
    * because the surface's truth is the node's answer and nothing the caller could hand it.
    */
   refreshSignal?: number | undefined;
+  /** The revision the conversation last heard of. Newer than the one drawn here when Clark changed the surface. */
+  knownRevision?: number | undefined;
   /** A widget in this surface attached a finalized file: it goes into the composer for the person to send or remove. */
   onAttachArtifact?: ((attachment: AttachmentRef) => void) | undefined;
 }
@@ -172,6 +175,8 @@ const CLAIM_REFRESH_MS = 30_000;
  * Only a frame with such a binding polls, and only while it is on screen.
  */
 const SERVICE_AVAILABILITY_MS = 5_000;
+/** How often a composed surface somebody else is changing is read again, while this screen only shows it. */
+const FOLLOW_MS = 4_000;
 
 /**
  * The new read, keeping the frame URL the surface already mounted when the document is the same.
@@ -279,6 +284,7 @@ export function PinnedLiveSurface({
   onTimeline,
   onClose,
   refreshSignal,
+  knownRevision,
   onAttachArtifact,
 }: PinnedLiveSurfaceProps): ReactElement {
   const t = useT();
@@ -409,6 +415,12 @@ export function PinnedLiveSurface({
     void load();
   }, [refreshSignal, load]);
 
+  const composition = live?.kind === "composition";
+  useEffect(() => {
+    // Edits still on their way are read back by the queue itself, once the last one has landed.
+    if (composition && knownRevision !== undefined && knownRevision > latestRevision.current && graphQueue.current.pending === 0) void load();
+  }, [composition, knownRevision, load]);
+
   const { playbackAllowed, playingOffscreen, active } = offscreenPlayback({
     inView,
     keepPlaying,
@@ -466,6 +478,8 @@ export function PinnedLiveSurface({
       onOwner: () => {
         if (cancelled) return;
         if (ownershipNow.current !== "error") {
+          // What was on screen while another surface held it may be older than what that one left behind.
+          if (ownershipNow.current === "elsewhere") void load();
           setOwnership("owner");
           setNotice((current) => (current === ownedElsewhere ? undefined : current));
           return;
@@ -502,6 +516,14 @@ export function PinnedLiveSurface({
     return () => clearInterval(timer);
   }, [watchesServices, load]);
 
+  // The node announces no change of a surface's own rows, so a screen that only reads them asks.
+  const follows = active && ownership === "elsewhere" && live?.kind === "composition" && live.data !== undefined;
+  useEffect(() => {
+    if (!follows) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [follows, load]);
+
   /*
    * Escape closes the expanded view, from anywhere inside it.
    *
@@ -535,7 +557,10 @@ export function PinnedLiveSurface({
 
   /* Imported images are fetched through the authenticated client, not linked to directly. */
   // Only a composition has sections to look through; a frame's pictures are its own document's business.
-  const imageRefs = useMemo(() => composedImageRefs(live?.kind === "composition" ? live.sections : []), [live]);
+  const imageRefs = useMemo(
+    () => (live?.kind === "composition" ? [...new Set([...composedImageRefs(live.sections), ...compositionPictures(liveCompositionData(live))])] : []),
+    [live],
+  );
 
   const imageUrl = useImageUrls(client, imageRefs);
 
@@ -944,7 +969,7 @@ export function PinnedLiveSurface({
             : (intent, onSettled) => {
                 const action = actionForIntent(live.spec.actions, intent);
                 if (action === undefined) return onSettled?.("refused");
-                if (intent.action === STATE_EVENT_OPERATION) {
+                if (isQueuedIntent(intent.action)) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
                   queue.submitted += 1;
@@ -959,13 +984,17 @@ export function PinnedLiveSurface({
                       });
                       if (Number.isSafeInteger(result.revision)) {
                         queue.revision = result.revision;
+                        // An edit that went through is not shown under the refusal of an earlier one.
+                        if (isCompositionOperation(intent.action)) setNotice(undefined);
                         onSettled?.("accepted");
                       } else {
                         onSettled?.("unknown");
                       }
                     } catch (cause: unknown) {
-                      onSettled?.(nodeDecidedRefusal(cause) ? "refused" : "unknown");
-                      setNotice(liveActionRefusal(cause, t));
+                      const outdated = cause instanceof GatewayError && cause.code === "REVISION_MISMATCH";
+                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : "unknown");
+                      // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
+                      if (!outdated || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
                       if (queue.pending === 0) await load();
@@ -1009,7 +1038,9 @@ export function PinnedLiveSurface({
  * current records. Both produce the same view shape, so there is one renderer.
  */
 export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversationId">, readOnly: boolean): CompositeSurfaceView {
+  const data = liveCompositionData(live);
   return {
+    ...(data === undefined ? {} : { data }),
     compositionId: live.compositionId,
     instanceId: live.spec.instanceId,
     ...(live.spec.layout === undefined ? {} : { layout: live.spec.layout }),

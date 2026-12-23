@@ -10,13 +10,12 @@ import type { TaskServiceDeps } from "@clarkcant/core";
 import { captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, verifyFreshManagedWorktree, type ManagedWorktree } from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun, openCodingAgentRun, recordRun } from "@clarkcant/storage";
 
-import { stopTree } from "../process-tree.ts";
 import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
 import type { InstalledAgent } from "./discovery.ts";
-import type { AgentSession, AgentUsage, SteerResult } from "./protocol.ts";
+import { atLeast, type AgentSession, type AgentUsage, type CodingAgentAdapter, type SteerResult } from "./protocol.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
 import type { CodingAgentProblem, CodingAgentRefusal } from "./texts.ts";
 
@@ -71,8 +70,8 @@ export interface RunningAgent {
   /** Whether it can be given guidance now: its session is open, it is this node's to steer, and nothing ended it. */
   steerable(): boolean;
   steer(words: string): Promise<SteerResult | "secret">;
-  /** Write down that a stop was asked for. The process's exit is what confirms it. */
-  stopRequested(): void;
+  /** Write down that a stop was asked for, and end the agent with what it started. The process's exit is what confirms it. */
+  stop(): Promise<void>;
 }
 
 export interface AgentTaskEnd {
@@ -83,6 +82,8 @@ export interface AgentTaskEnd {
   changed: boolean;
   refusedSome: boolean;
   said?: string;
+  /** Names among the agent's own settings that somebody replaced while it was held away from them. */
+  settingsReplaced?: readonly string[];
 }
 
 export const refusalOf = (problem: CodingAgentProblem, agent: string, detail?: string): CodingAgentRefusal => ({
@@ -240,8 +241,12 @@ export async function runCodingAgentTask(input: {
   let open = true;
   let sessionId: string | undefined;
   let foreign = false;
-  let child: ChildProcess | undefined;
-  const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name };
+  /** The agent opened a session. Until then it has not been handed the work. */
+  let opened = false;
+  let stop: (() => Promise<void>) | undefined;
+  // Held by the system as well wherever a look at this agent found that it works that way.
+  const held = mode === "review" || input.posture === "restricted" ? agent.holds.restricted : input.posture === "own-copy";
+  const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name, held };
 
   /** The process that announced this session is still the one that owns the run, in the copy it was given. */
   const current = (): boolean => {
@@ -256,7 +261,7 @@ export async function runCodingAgentTask(input: {
 
   const steerable = (): boolean =>
     mode === "write" && current() && maySessionAct({ authority: "managed", features: agent.features(), action: "steer" });
-  const live = (session: AgentSession): RunningAgent => ({
+  const live = (session: AgentSession, end: () => Promise<void>): RunningAgent => ({
     taskId: task.taskId, runId, conversationId: task.conversationId, runtimeId: adapter.runtimeId, name, mode, steerable,
     async steer(words) {
       const guidance = words.trim();
@@ -266,26 +271,29 @@ export async function runCodingAgentTask(input: {
       audit("interaction", `guidance given to ${name} (${result})`, result === "refused" ? "refused" : "done");
       return result;
     },
-    stopRequested() {
+    stop() {
       if (open && db.isOpen) noteCodingAgentRun(db, runId, { state: "stop-requested" });
       input.requests.close(runId);
+      return end();
     },
   });
 
-  audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""})`, "done");
+  audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""}${held ? ", held by the system" : ""})`, "done");
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
+    ...(held ? { hold: (tempDir: string) => agent.hold({ folder: tree.path, mode, tempDir, strict: input.posture === "own-copy" && mode === "write" }) } : {}),
     launch: {
       cwd: tree.path, prompt, posture: input.posture, mode, sessionId: randomUUID(),
       ...(input.resume === undefined ? {} : { resume: input.resume }),
     },
     observer: {
       session(id, reported) {
+        opened = true;
         if (!db.isOpen || !NATIVE_SESSION_ID.test(id)) return;
         // The session the agent opened has to be the one it was asked for, or the work would land in another one.
         if (input.resume !== undefined && id !== input.resume) {
           foreign = true;
-          if (child !== undefined) void stopTree(child);
+          void stop?.();
           return;
         }
         sessionId = id;
@@ -297,15 +305,15 @@ export async function runCodingAgentTask(input: {
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
     },
-    onStarted(process, session) {
-      child = process;
+    onStarted(process, session, end) {
+      stop = end;
       started = true;
-      input.onChild(process, live(session));
+      input.onChild(process, live(session, end));
     },
   });
   const end = await running.catch((cause: unknown) => {
     // A run this node can no longer follow is not one it can say anything about.
-    if (child !== undefined) void stopTree(child);
+    void stop?.();
     if (db.isOpen) endCodingAgentRun(db, runId, "unknown", deps.now());
     throw cause;
   }).finally(() => {
@@ -315,10 +323,15 @@ export async function runCodingAgentTask(input: {
 
   // Storage can close under a run that outlasts the node's shutdown. The next boot settles it from its open row.
   if (!db.isOpen) return failed("no-result");
-  const verdict = foreign ? "failed" : runVerdict(end);
+  // It exited with an error before it opened a session, and this version of it is known not to say why. Nothing of the
+  // work was begun then, so this is a start that failed and not work whose outcome nobody knows.
+  const silent = end.started && !opened && end.outcome === undefined && !end.endedByHost && (end.exitCode ?? 0) !== 0 && !explainsItsStart(adapter, version);
+  const verdict = foreign || silent ? "failed" : runVerdict(end);
   const outcome = end.outcome;
   const stopped = input.ending();
   const usage = outcome?.usage;
+  const replaced = end.settingsReplaced === undefined ? {} : { settingsReplaced: end.settingsReplaced };
+  if (end.settingsReplaced !== undefined) audit("command", `${name}'s own settings were replaced while it worked: ${end.settingsReplaced.join(", ")}`, "done");
   const close = (state: "succeeded" | "failed" | "stopped" | "unknown"): void => { endCodingAgentRun(db, runId, state, deps.now()); };
   const keep = (evidence: Evidence[]): void => {
     const record = {
@@ -342,9 +355,10 @@ export async function runCodingAgentTask(input: {
       audit("command", `${name} ended without a result`, "failed");
       return { started, verdict: "unknown", refusal: refusalOf("no-result", name), changed: false, refusedSome };
     }
-    const reason = foreign ? "no-session" : !end.started ? "not-started" : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
+    const reason = foreign ? "no-session" : silent ? "silent-start" : !end.started ? (end.refused ?? "not-started") : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
     const detail = outcome?.kind === "failed" ? outcome.detail : undefined;
     audit("command", `${name} did not finish (${reason})`, "failed");
+    if (silent) return { ...failed(reason), refusal: refusalOf(reason, withVersion(agent, version)) };
     return failed(reason, detail);
   }
 
@@ -370,7 +384,11 @@ export async function runCodingAgentTask(input: {
   keep([verified ? observed : { kind: "file-diff", verdict: "not-verified", observedAt: deps.now(), summary: "The host could not verify the diff for this run." }]);
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
   if (!verified) return failed("unverified");
-  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+}
+
+function explainsItsStart({ explainsStartFrom }: CodingAgentAdapter, version: string | undefined): boolean {
+  return explainsStartFrom === undefined || version === undefined || atLeast(version, explainsStartFrom);
 }
 
 const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session" } as const;

@@ -65,31 +65,32 @@ describe("a Claude Code session that is told something late", () => {
   });
 });
 
-describe("what Codex asks for", () => {
-  const working = async () => {
-    const host = heard();
-    const session = codex.open(launch, host.channel, host.observer);
-    session.begin();
-    const answers: Record<string, unknown> = {
-      initialize: {}, "account/read": { account: { type: "chatgpt" } }, "thread/start": { thread: { id: "thr_1" } }, "turn/start": { turn: { id: "turn_1" } },
-    };
-    for (const method of Object.keys(answers)) {
-      await vi.waitFor(() => { expect(host.sent.some((message) => message.method === method)).toBe(true); });
-      session.receive({ id: host.sent.find((message) => message.method === method)?.id, result: answers[method] });
-    }
-    const ask = async (method: string, params: Record<string, unknown>) => {
-      session.receive({ id: "question", method, params: { threadId: "thr_1", turnId: "turn_1", itemId: "item_1", ...params } });
-      return vi.waitFor(() => {
-        const reply = host.sent.find((message) => message.id === "question");
-        expect(reply).toBeDefined();
-        return reply?.result;
-      });
-    };
-    return { ...host, session, ask };
+/** Codex in the middle of a turn. */
+const workingCodex = async (posture: AgentLaunch["posture"] = "restricted") => {
+  const host = heard();
+  const session = codex.open({ ...launch, posture }, host.channel, host.observer);
+  session.begin();
+  const answers: Record<string, unknown> = {
+    initialize: {}, "account/read": { account: { type: "chatgpt" } }, "thread/start": { thread: { id: "thr_1" } }, "turn/start": { turn: { id: "turn_1" } },
   };
+  for (const method of Object.keys(answers)) {
+    await vi.waitFor(() => { expect(host.sent.some((message) => message.method === method)).toBe(true); });
+    session.receive({ id: host.sent.find((message) => message.method === method)?.id, result: answers[method] });
+  }
+  const ask = async (method: string, params: Record<string, unknown>) => {
+    session.receive({ id: "question", method, params: { threadId: "thr_1", turnId: "turn_1", itemId: "item_1", ...params } });
+    return vi.waitFor(() => {
+      const reply = host.sent.find((message) => message.id === "question");
+      expect(reply).toBeDefined();
+      return reply?.result;
+    });
+  };
+  return { ...host, session, ask };
+};
 
+describe("what Codex asks for", () => {
   it("is put to the person whole, or refused: never a command cut short", async () => {
-    const { ask, questions, seen } = await working();
+    const { ask, questions, seen } = await workingCodex();
     const command = `printf '%s' '${"a".repeat(5_000)}'; rm -rf ~/work`;
     expect(await ask("item/commandExecution/requestApproval", { command })).toEqual({ decision: "decline" });
     expect(questions).toEqual([]);
@@ -97,7 +98,7 @@ describe("what Codex asks for", () => {
   });
 
   it("names the files it wants to change, and is refused when it names none", async () => {
-    const first = await working();
+    const first = await workingCodex();
     first.session.receive({ method: "item/started", params: { threadId: "thr_1", turnId: "turn_1", item: {
       id: "item_1", type: "fileChange", status: "inProgress", changes: [
         { path: "/home/person/.profile", kind: { type: "add" }, diff: "+x" },
@@ -107,8 +108,49 @@ describe("what Codex asks for", () => {
     expect(await first.ask("item/fileChange/requestApproval", {})).toEqual({ decision: "accept" });
     expect(first.questions).toEqual([{ kind: "files", target: "/home/person/.profile, /copy/notes.txt, /home/person/notes.txt" }]);
 
-    const second = await working();
+    const second = await workingCodex();
     expect(await second.ask("item/fileChange/requestApproval", {})).toEqual({ decision: "decline" });
     expect(second.questions).toEqual([]);
+  });
+
+  it("is refused from the moment a stop was asked for, also where it needs no answer from the person", async () => {
+    const free = await workingCodex("own-copy");
+    expect(await free.ask("item/commandExecution/requestApproval", { command: "rm -r build" })).toEqual({ decision: "accept" });
+    free.sent.length = 0;
+    void free.session.interrupt?.();
+    expect(await free.ask("item/commandExecution/requestApproval", { command: "rm -r build" })).toEqual({ decision: "decline" });
+    expect(free.questions).toEqual([]);
+  });
+});
+
+describe("a Codex turn that is stopped", () => {
+  it("is over once Codex says so, not when it answers the request", async () => {
+    const { sent, session } = await workingCodex();
+    let over = false;
+    const stopping = session.interrupt?.().then(() => { over = true; });
+    const request = sent.at(-1);
+    expect(request).toMatchObject({ method: "turn/interrupt", params: { threadId: "thr_1", turnId: "turn_1" } });
+    session.receive({ id: request?.id, result: {} });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(over).toBe(false);
+    session.receive({ method: "turn/completed", params: { threadId: "thr_1", turn: { id: "turn_1", status: "interrupted" } } });
+    await stopping;
+    expect(session.outcome()).toMatchObject({ kind: "failed" });
+  });
+
+  it("is not waited for when Codex refuses, has gone, or has no turn to end", async () => {
+    const refused = await workingCodex();
+    const answer = refused.session.interrupt?.();
+    refused.session.receive({ id: refused.sent.at(-1)?.id, error: { code: -32600, message: "no active turn to interrupt" } });
+    await answer;
+
+    const gone = await workingCodex();
+    const waiting = gone.session.interrupt?.();
+    gone.session.ended();
+    await waiting;
+
+    const host = heard();
+    await codex.open(launch, host.channel, host.observer).interrupt?.();
+    expect(host.sent).toEqual([]);
   });
 });

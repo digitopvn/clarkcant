@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  type ApprovalStanding,
   type CommandCardAction,
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
@@ -607,12 +608,14 @@ export function useBlockActions({
   useMemo(() => terminalAnnouncements.advance(conversationId, timeline), [terminalAnnouncements, conversationId, timeline]);
 
   const decideApproval = useCallback(
-    (input: { approvalId: string; digest: string; decision: "granted" | "denied" }) => {
+    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => {
       if (conversationId === undefined) return;
       setDecidingApprovalId(input.approvalId);
       setError(undefined);
       void client
-        .decideApproval(conversationId, input.approvalId, { decision: input.decision, digest: input.digest })
+        .decideApproval(conversationId, input.approvalId, {
+          decision: input.decision, digest: input.digest, ...(input.standing === undefined ? {} : { standing: input.standing }),
+        })
         .then((result) => applyTimeline(result.timeline))
         .catch((cause: unknown) => setError(approvalRefusalText(cause, t)))
         .finally(() => setDecidingApprovalId(undefined));

@@ -133,8 +133,14 @@ function skipListsInOrder(skip: PeerSkip): boolean {
  * that task, and reads the files a `result` names (`evidence.artifacts`). A node that ran such a task offers its files
  * only to a peer that advertises this, since an older build would refuse the whole result for the field it does not
  * know.
+ *
+ * `routing`: the node can be chosen for a task somebody asks for now. It answers `POST /peers/readiness` before one is
+ * handed over, `GET /peers/tasks/:id` about one it was handed, and `GET /peers/scene-items/:id` about an item whose work
+ * the asking peer runs; reads the `routing` part of a brief, files sent along included; says in a `status` when an
+ * effect went out of the node (`effects`); and puts the reason of a refusal in its result as a code. None of these is
+ * sent to a peer that does not advertise it.
  */
-export const peerFeatureSchema = z.enum(["notice", "skip", "capabilities", "artifacts"]);
+export const peerFeatureSchema = z.enum(["notice", "skip", "capabilities", "artifacts", "routing"]);
 export type PeerFeature = z.infer<typeof peerFeatureSchema>;
 /** Every feature this build takes, in the order it advertises them. */
 export const PEER_FEATURES: readonly PeerFeature[] = peerFeatureSchema.options;

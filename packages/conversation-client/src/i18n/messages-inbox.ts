@@ -100,6 +100,7 @@ export const MESSAGES_INBOX_VI = {
   "inbox.task.running": "Đang chạy lại…",
   "inbox.task.decided.redispatched": "Đã duyệt. Việc này đang chạy lại với quyền vừa cấp.",
   "inbox.task.decided.grantedNotRun": "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy). Bạn có thể yêu cầu lại.",
+  "inbox.task.decided.waitsItsTurn": "Đã duyệt. Việc này sẽ tự chạy khi việc đang làm kết thúc.",
   "inbox.task.decided.denied": "Đã từ chối. Việc này đã dừng và không chạy gì.",
   "inbox.openConversation": "Mở hội thoại",
   "inbox.openConversation.blocked":
@@ -389,6 +390,7 @@ export const MESSAGES_INBOX_EN = {
   "inbox.task.running": "Running again…",
   "inbox.task.decided.redispatched": "Approved. The task is running again with the permission just granted.",
   "inbox.task.decided.grantedNotRun": "Approved, but the node did not take the task back (it is shutting down, its queue is full, or the task has nowhere to run). You can ask again.",
+  "inbox.task.decided.waitsItsTurn": "Approved. The task starts by itself when the one running now has ended.",
   "inbox.task.decided.denied": "Denied. The task stopped and ran nothing.",
   "inbox.openConversation": "Open conversation",
   "inbox.openConversation.blocked":

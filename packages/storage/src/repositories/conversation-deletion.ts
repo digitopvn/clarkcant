@@ -41,6 +41,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     `DELETE FROM approvals WHERE task_id IN (${tasks})`,
     `DELETE FROM evidence WHERE run_id IN (${runs})`,
     `DELETE FROM task_artifacts WHERE task_id IN (${tasks})`,
+    `DELETE FROM task_routes WHERE task_id IN (${tasks})`,
     `DELETE FROM leases WHERE holder_task_id IN (${tasks})`,
     `DELETE FROM effects WHERE task_id IN (${tasks})`,
     `DELETE FROM runs WHERE task_id IN (${tasks})`,

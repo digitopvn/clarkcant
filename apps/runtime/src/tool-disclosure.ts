@@ -27,8 +27,9 @@ export function toolDisclosureFromEnv(env: NodeJS.ProcessEnv = process.env): Too
 /**
  * Tools every turn keeps: asking the person, remembering, reading history and attachments, and showing a view.
  *
- * These are how a turn recovers from having been offered too little — it can ask, or look back — and showing a view is
- * how Clark answers at all, so none of them is ever narrowed away.
+ * These are how a turn recovers from having been offered too little — it can ask, or look back — and showing a view, or
+ * changing the one already shown, is how Clark answers at all, so none of them is ever narrowed away. A request to change
+ * a view is said in the words of its own rows, which no list of hints could hold.
  */
 export const CORE_TOOLS: readonly string[] = [
   "ask_user",
@@ -38,6 +39,7 @@ export const CORE_TOOLS: readonly string[] = [
   "search_history",
   "read_attachment",
   "show_view",
+  "edit_view",
 ];
 
 export interface ToolFamily {
@@ -76,13 +78,16 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "start_browser_task", "use_coding_agent", "capture_project_homepage", "find_runtime"],
+    tools: ["list_work", "stop_work", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
     hints: [
       "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
-      "claude", "codex", "coding agent", "agent lap trinh",
+      "claude", "codex", "coding agent", "agent lap trinh", "may nao", "tren may", "may kia", "may khac", "sang may", "gpu",
+      "machine", "computer", "laptop", "which machine", "node",
     ],
-    about: "background work: listing, stopping or starting tasks and browser tasks, and handing work to Claude Code or Codex",
+    about:
+      "background work: listing, stopping or starting tasks and browser tasks, handing work to Claude Code or Codex, and running " +
+      "work on another of the person's machines or saying which one runs it",
   },
   interface: {
     tools: ["control_app", "inspect_ui", "set_map_tiles"],

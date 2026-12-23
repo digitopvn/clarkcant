@@ -42,7 +42,13 @@ export interface ArtifactTransferOptions {
 
 export type ArtifactTransferResult =
   | { ok: true; blobPath: string; blobRef: string; bytes: number }
-  | { ok: false; code: "UNREACHABLE" | "REFUSED" | "DIGEST_MISMATCH" | "TOO_LARGE"; message: string };
+  | {
+      ok: false;
+      code: "UNREACHABLE" | "REFUSED" | "DIGEST_MISMATCH" | "TOO_LARGE";
+      message: string;
+      /** The status the offering node answered with, when it answered and said no. */
+      status?: number;
+    };
 
 export async function fetchArtifactFromPeer(options: ArtifactTransferOptions): Promise<ArtifactTransferResult> {
   const call = options.fetchImpl ?? fetch;
@@ -79,6 +85,7 @@ export async function fetchArtifactFromPeer(options: ArtifactTransferOptions): P
     return {
       ok: false,
       code: "REFUSED",
+      status: response.status,
       message: `the offering node refused the transfer with ${String(response.status)}`,
     };
   }

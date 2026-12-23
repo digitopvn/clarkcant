@@ -65,7 +65,7 @@ describe("the agent's view of running work", () => {
 
   it("says so when nothing is running", async () => {
     const { list } = tools(createWorkSupervisor({ now: () => AT }), "conv-a");
-    expect(await list()).toBe("Nothing is running for this conversation.");
+    expect(await list()).toBe("Nothing is running for this conversation on this node. Work on another machine is seen, and stopped, with where_is_work.");
   });
 });
 

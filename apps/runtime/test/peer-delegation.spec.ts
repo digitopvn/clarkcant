@@ -44,6 +44,8 @@ import { queueResult, writeGrant } from "../src/delegation.ts";
 import { resumeArtifactIntake } from "../src/delegated-artifacts.ts";
 import { answerUncertain, artifactIntakeDeps, settleUndeliveredTasks } from "../src/delegation-handlers.ts";
 import { sweepExpired } from "../src/expiry-notices.ts";
+import { hostText } from "../src/host-text.ts";
+import { peerName, workOf } from "../src/machine-names.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
@@ -212,6 +214,11 @@ function said(node: LiveNode, conversationId: string): string[] {
   });
 }
 
+/** A task as its conversation says it. */
+const workOn = (node: LiveNode, taskId: string | undefined): string => workOf(node.services.runtime.db, String(taskId));
+/** What one node calls another. */
+const nameOn = (node: LiveNode, other: LiveNode): string => peerName(node.services.runtime.db, identityOf(other).nodeId, hostText("vi"));
+
 function tasksOn(node: LiveNode): TaskRecord[] {
   return allRows<{ task_id: string }>(node.services.runtime.db, "SELECT task_id FROM tasks ORDER BY created_at").flatMap((row) => {
     const task = getTask(node.services.runtime.db, row.task_id);
@@ -301,7 +308,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await signal(a, "note-1");
 
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith("Xong (task")), "A to hear it is done");
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith('Xong ("')), "A to hear it is done");
     expect(readFileSync(join(b.root, "notes.md"), "utf8")).toBe("viết từ máy bàn\n");
 
     const [home] = tasksOn(a);
@@ -327,9 +334,9 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
       origin: { kind: "delegated", peerNodeId: identityOf(a).nodeId, allowedCategories: ["read", "local-write"] },
     });
     // Each owner hears it where they set it up.
-    expect(said(a, onA).find((text) => text.startsWith("Xong (task"))).toContain(`trên ${identityOf(b).nodeId}`);
-    expect(said(b, onB).some((text) => text.includes(`giao việc "Ghi chú trên laptop" (task ${String(home?.taskId)})`))).toBe(true);
-    expect(said(b, onB).some((text) => text.startsWith("Xong (task"))).toBe(true);
+    expect(said(a, onA).find((text) => text.startsWith('Xong ("'))).toContain(`trên ${nameOn(a, b)}`);
+    expect(said(b, onB).some((text) => text.includes(`giao việc "Ghi chú trên laptop"`))).toBe(true);
+    expect(said(b, onB).some((text) => text.startsWith('Xong ("'))).toBe(true);
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
   });
 
@@ -339,14 +346,14 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await signal(a, "note-1");
 
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith("Không xong (task")), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith("Không xong (task"))).toContain(
-      `${identityOf(b).nodeId} không chạy việc này: this node's owner has not allowed that peer to run tasks here`,
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain(
+      `${nameOn(a, b)} không chạy việc này: this node's owner has not allowed that peer to run tasks here`,
     );
     expect(tasksOn(b)).toEqual([]);
     expect(existsSync(join(b.root, "notes.md"))).toBe(false);
     const inbox = allRows<{ body: string }>(b.services.runtime.db, "SELECT body FROM notifications");
-    expect(inbox.some((row) => row.body.includes("bạn chưa cho phép node đó chạy việc ở đây"))).toBe(true);
+    expect(inbox.some((row) => row.body.includes("bạn chưa cho phép máy đó chạy việc ở đây"))).toBe(true);
   });
 
   it("does not run in a folder outside what the other node's owner allowed", async () => {
@@ -362,9 +369,9 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await signal(a, "note-1");
 
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith("Không xong (task")), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith("Không xong (task"))).toContain("grant does not include the requested resource");
-    expect(said(b, onB).some((text) => text.includes(`ở ${elsewhere}, ngoài những gì bạn cho node đó`))).toBe(true);
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("grant does not include the requested resource");
+    expect(said(b, onB).some((text) => text.includes(`ở ${elsewhere}, ngoài những gì bạn cho máy đó`))).toBe(true);
     expect(tasksOn(b)).toEqual([]);
   });
 
@@ -382,7 +389,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await waitUntil(() => tasksOn(b)[0]?.state === "waiting_approval", "the task on B to wait for its owner");
     expect(tasksOn(b)[0]?.origin).toMatchObject({ kind: "delegated", allowedCategories: ["read"] });
-    expect(said(b, onB).some((text) => text.startsWith("Đang chờ bạn duyệt (task"))).toBe(true);
+    expect(said(b, onB).some((text) => text.startsWith('Đang chờ bạn duyệt ("'))).toBe(true);
     expect(existsSync(join(b.root, "notes.md"))).toBe(false);
 
     // A's owner stops it from A: the stop travels to B, and B's answer confirms it.
@@ -392,7 +399,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     expect(stopped.body).toMatchObject({ confirmed: false });
     await waitUntil(() => getTask(a.services.runtime.db, String(home?.taskId))?.state === "cancelled", "A's task to be stopped");
     expect(tasksOn(b)[0]?.state).toBe("cancelled");
-    expect(said(a, onA).some((text) => text.startsWith("Đã hủy (task"))).toBe(true);
+    expect(said(a, onA).some((text) => text.startsWith('Đã hủy ("'))).toBe(true);
   });
 
   it("stops a worker already running on the other node when the sender stops the task", async () => {
@@ -419,7 +426,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await waitUntil(() => worker?.exitCode !== null || worker?.signalCode !== null, "B's worker to be stopped");
     await waitUntil(() => getTask(a.services.runtime.db, String(home?.taskId))?.state === "cancelled", "A's task to be stopped");
     expect(tasksOn(b)[0]?.state).toBe("cancelled");
-    expect(said(a, onA).some((text) => text.startsWith("Đã hủy (task"))).toBe(true);
+    expect(said(a, onA).some((text) => text.startsWith('Đã hủy ("'))).toBe(true);
   });
 
   it("confirms the sender's stop when the other node refused the task before starting a worker for it", async () => {
@@ -452,10 +459,10 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     // B turns it down as busy before any worker exists, and says it did not run: the stop is confirmed, not unknown.
     await waitUntil(() => getTask(a.services.runtime.db, second)?.state === "cancelled", "A's second task to be stopped");
-    const told = said(a, onA).find((text) => text.startsWith(`Đã hủy (task ${second})`));
-    expect(told).toContain(`${identityOf(b).nodeId} không chạy việc này`);
+    const told = said(a, onA).find((text) => text.startsWith(`Đã hủy (${workOn(a, second)})`));
+    expect(told).toContain(`${nameOn(a, b)} không chạy việc này`);
     expect(told).toContain("is busy on this node");
-    expect(said(a, onA).some((text) => text.startsWith(`Chưa rõ kết quả (task ${second})`))).toBe(false);
+    expect(said(a, onA).some((text) => text.startsWith(`Chưa rõ kết quả (${workOn(a, second)})`))).toBe(false);
   });
 
   it("stops a worker running here when this node's owner stops the task", async () => {
@@ -494,8 +501,8 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await signal(a, "note-1");
 
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith("Không xong (task")), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith("Không xong (task"))).toContain("the grant this hand-over names was revoked");
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("the grant this hand-over names was revoked");
     expect(tasksOn(b)).toEqual([]);
   });
 
@@ -524,7 +531,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     const settle = settleUndeliveredTasks(a.services, () => new Date().toISOString() as Instant);
     const peerNodeId = identityOf(b).nodeId;
     const toldAbout = (taskId: string | undefined) => {
-      const line = said(a, onA).find((text) => text.includes(`(task ${String(taskId)}):`));
+      const line = said(a, onA).filter((text) => text.includes(`(${workOn(a, taskId)}):`)).at(-1);
       const notice = oneRow<{ title: string; body: string }>(
         a.services.runtime.db,
         "SELECT title, body FROM notifications WHERE dedup_key = ?",
@@ -538,9 +545,9 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     settle({ messageId: "msg_refused", peerNodeId, kind: "delegate", taskId: String(refused?.taskId), refusedByPeer: true });
     expect(getTask(a.services.runtime.db, String(refused?.taskId))?.state).toBe("failed");
     expect(toldAbout(refused?.taskId)).toEqual({
-      line: `Không xong (task ${String(refused?.taskId)}): ${peerNodeId} từ chối nhận việc này nên nó không chạy ở đó`,
+      line: `Không xong (${workOn(a, refused?.taskId)}): ${nameOn(a, b)} từ chối nhận việc này nên nó không chạy ở đó`,
       title: "Việc chạy nền không xong",
-      body: `${peerNodeId} từ chối nhận việc này nên nó không chạy ở đó`,
+      body: `${nameOn(a, b)} từ chối nhận việc này nên nó không chạy ở đó`,
     });
 
     // A stop nobody answered may not have stopped anything: the outcome is unknown, and said so.
@@ -548,7 +555,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     expect(stopped.body).toMatchObject({ confirmed: false });
     settle({ messageId: "msg_lost", peerNodeId, kind: "cancel.request", taskId: String(unanswered?.taskId), refusedByPeer: false });
     expect(getTask(a.services.runtime.db, String(unanswered?.taskId))?.state).toBe("uncertain");
-    expect(said(a, onA).some((text) => text.includes(`(task ${String(unanswered?.taskId)})`) && text.includes("yêu cầu dừng"))).toBe(true);
+    expect(said(a, onA).some((text) => text.includes(`(${workOn(a, unanswered?.taskId)})`) && text.includes("yêu cầu dừng"))).toBe(true);
 
     // An owner who chose English is told the same refusal in English, with nothing of the success gate's wording.
     setPreference(
@@ -558,9 +565,9 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     settle({ messageId: "msg_refused_en", peerNodeId, kind: "delegate", taskId: String(refusedInEnglish?.taskId), refusedByPeer: true });
     expect(getTask(a.services.runtime.db, String(refusedInEnglish?.taskId))?.state).toBe("failed");
     expect(toldAbout(refusedInEnglish?.taskId)).toEqual({
-      line: `Did not finish (task ${String(refusedInEnglish?.taskId)}): ${peerNodeId} refused to take this, so it did not run there`,
+      line: `Did not finish (${workOn(a, refusedInEnglish?.taskId)}): ${nameOn(a, b)} refused to take this, so it did not run there`,
       title: "Background work did not finish",
-      body: `${peerNodeId} refused to take this, so it did not run there`,
+      body: `${nameOn(a, b)} refused to take this, so it did not run there`,
     });
 
     // A letter about a task already settled, or one some other node was running, changes nothing.
@@ -600,7 +607,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     const [home] = tasksOn(a);
     await waitUntil(() => getTask(a.services.runtime.db, String(home?.taskId))?.state === "uncertain", "A's task to be uncertain");
-    expect(said(a, onA).some((text) => text.includes(`(task ${String(home?.taskId)})`) && text.includes("khởi động lại"))).toBe(true);
+    expect(said(a, onA).some((text) => text.includes(`(${workOn(a, home?.taskId)})`) && text.includes("khởi động lại"))).toBe(true);
   });
 
   it("counts a hand-over and its answer once, however often they arrive", async () => {
@@ -647,7 +654,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     expect(tasksOn(b)).toHaveLength(1);
     expect(getTask(a.services.runtime.db, taskId)?.state).toBe("succeeded");
-    expect(said(a, onA).filter((text) => text.includes(`(task ${taskId})`) && /^(Xong|Không xong)/.test(text))).toHaveLength(1);
+    expect(said(a, onA).filter((text) => text.includes(`(${workOn(a, taskId)})`) && /^(Xong|Không xong)/.test(text))).toHaveLength(1);
   });
 
   it("takes an answer only from the node the task was handed to, and a grant only from its own sender", async () => {
@@ -706,7 +713,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await waitUntil(() => tasksOn(b)[0]?.state === "waiting_approval", "the task on B to wait for its owner");
     const [first] = tasksOn(a);
     const firstId = String(first?.taskId);
-    await waitUntil(() => said(a, onA).some((text) => text.includes(`Task ${firstId} trên ${identityOf(b).nodeId} đang chờ chủ của`)), "A to hear it waits");
+    await waitUntil(() => said(a, onA).some((text) => text.includes(`Việc ${workOn(a, firstId)} trên ${nameOn(a, b)} đang chờ chủ của`)), "A to hear it waits");
     // A's own task is not offered to A's owner as a decision: it still runs, on B.
     expect(getTask(a.services.runtime.db, firstId)?.state).toBe("running");
     const notices = allRows<{ title: string; body: string; subject: string | null }>(
@@ -722,8 +729,8 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await decide(b, firstId, "denied");
     await waitUntil(() => getTask(a.services.runtime.db, firstId)?.state === "failed", "A's task to end on the refusal");
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (task ${firstId})`))).toContain(
-      `${identityOf(b).nodeId} không chạy việc này: chủ của node này đã từ chối`,
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, firstId)})`))).toContain(
+      `${nameOn(a, b)} không chạy việc này: chủ máy đã từ chối`,
     );
     // Decided on B, so it is no longer waiting in A's inbox either; B's own waiting item is gone with its approval.
     expect(waitingOnA(a, firstId)).toBe(false);
@@ -735,7 +742,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     const secondId = String(tasksOn(a)[1]?.taskId);
     await waitUntil(() => waitingOnA(a, secondId), "A's inbox to say the second task waits");
     await decide(b, secondId, "granted");
-    await waitUntil(() => said(a, onA).some((text) => text === `Chủ của ${identityOf(b).nodeId} đã duyệt; task ${secondId} tiếp tục chạy trên ${identityOf(b).nodeId}.`), "A to hear it goes on");
+    await waitUntil(() => said(a, onA).some((text) => text === `Chủ của ${nameOn(a, b)} đã duyệt; việc ${workOn(a, secondId)} tiếp tục chạy trên ${nameOn(a, b)}.`), "A to hear it goes on");
     expect(waitingOnA(a, secondId)).toBe(false);
     await waitUntil(() => getTask(a.services.runtime.db, secondId)?.state === "succeeded", "A's second task to finish");
     expect(readFileSync(join(b.root, "notes.md"), "utf8")).toBe("viết từ máy bàn\n");
@@ -800,7 +807,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     sweepExpired(b.services, new Date().toISOString() as Instant);
 
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "A's task to end on the expiry");
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (task ${taskId})`))).toContain("yêu cầu duyệt đã hết hạn");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("yêu cầu duyệt đã hết hạn");
     // Swept again, nothing more is sent.
     sweepExpired(b.services, new Date().toISOString() as Instant);
     const results = allRows<{ document: string }>(b.services.runtime.db, "SELECT document FROM outbox").filter(
@@ -928,12 +935,12 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     })();
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "the run to be stopped by the limit");
     expect(tasksOn(b)[0]?.budget).toEqual({ maxWallClockMs: 500, maxDelegationDepth: 0 });
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (task ${taskId})`))).toContain("wall-clock budget of 500 ms");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("wall-clock budget of 500 ms");
     expect(workers[0]?.exitCode !== null || workers[0]?.signalCode !== null).toBe(true);
 
     await signal(a, "note-2");
     await waitUntil(() => tasksOn(a)[1]?.state === "failed", "the second run to be refused");
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (task ${String(tasksOn(a)[1]?.taskId)})`))).toContain(
+    expect(said(a, onA).filter((text) => text.startsWith("Không xong (")).at(-1)).toContain(
       "allows 1 run(s), and they are used up",
     );
     expect(tasksOn(b)).toHaveLength(1);
@@ -984,8 +991,8 @@ describe("what the other node can run, asked before a task is handed to it", { t
     // The hand-over reaches B and waits there; A is told at once, naming what it waits for, and its task still runs.
     await waitUntil(() => tasksOn(b)[0]?.state === "waiting_capability", "the task on B to wait for the capability");
     const taskId = String(tasksOn(a)[0]?.taskId);
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith(`Task ${taskId} đã tới ${peerB} nhưng chưa chạy`)), "A to hear it waits");
-    expect(said(a, onA).find((text) => text.startsWith(`Task ${taskId} đã tới`))).toContain(`${peerB} chưa chạy được project.code.change@1 lúc này`);
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith(`Việc ${workOn(a, taskId)} đã tới ${nameOn(a, b)} nhưng chưa chạy`)), "A to hear it waits");
+    expect(said(a, onA).find((text) => text.startsWith(`Việc ${workOn(a, taskId)} đã tới`))).toContain(`${nameOn(a, b)} lúc này chưa sẵn sàng cho loại việc này`);
     expect(getTask(a.services.runtime.db, taskId)?.state).toBe("running");
     expect(waitingOnA(a, taskId)).toBe(true);
     const notices = allRows<{ body: string }>(
@@ -993,8 +1000,8 @@ describe("what the other node can run, asked before a task is handed to it", { t
       "SELECT body FROM notifications WHERE title = 'Việc đang chờ máy kia sẵn sàng'",
     );
     expect(notices).toHaveLength(1);
-    expect(notices[0]?.body).toContain("project.code.change@1");
-    expect(said(b, onB).some((text) => text.includes(`máy này chưa chạy được project.code.change@1 lúc này`))).toBe(true);
+    expect(notices[0]?.body).toContain(`chạy khi ${nameOn(a, b)} sẵn sàng`);
+    expect(said(b, onB).some((text) => text.includes(`máy này lúc này chưa sẵn sàng cho loại việc đó`))).toBe(true);
     expect(existsSync(join(b.root, "notes.md"))).toBe(false);
 
     // The pack on B finishes loading: the task goes on there by itself, and A hears it.
@@ -1009,7 +1016,7 @@ describe("what the other node can run, asked before a task is handed to it", { t
     );
     expect(resumeTasksWaitingOnCapability(b.services).map((task) => task.taskId)).toEqual([taskId]);
     await waitUntil(
-      () => said(a, onA).includes(`project.code.change@1 đã dùng được trên ${peerB}; task ${taskId} bắt đầu chạy ở đó.`),
+      () => said(a, onA).includes(`${nameOn(a, b)} đã sẵn sàng; việc ${workOn(a, taskId)} bắt đầu chạy ở đó.`),
       "A to hear it runs now",
     );
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "succeeded", "A's task to finish");
@@ -1088,9 +1095,9 @@ describe("what the other node can run, asked before a task is handed to it", { t
 
     await signal(a, "note-1");
 
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith("Không xong (task")), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith("Không xong (task"))).toContain(
-      `${identityOf(b).nodeId} không chạy việc này: this node cannot run project.code.change@1 right now`,
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain(
+      `${nameOn(a, b)} không chạy việc này: this node cannot run project.code.change@1 right now`,
     );
     expect(tasksOn(b)[0]?.state).toBe("failed");
   });
@@ -1203,7 +1210,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
 
   async function ranTask(a: Clark, onA: string, outcome: "Xong" | "Không xong" = "Xong"): Promise<string> {
     await signal(a, "note-1");
-    await waitUntil(() => said(a, onA).some((text) => text.startsWith(`${outcome} (task`)), "A to hear how the task ended");
+    await waitUntil(() => said(a, onA).some((text) => text.startsWith(`${outcome} ("`)), "A to hear how the task ended");
     return String(tasksOn(a)[0]?.taskId);
   }
 
@@ -1259,7 +1266,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     expect(
       oneRow<{ summary: string }>(a.services.runtime.db, "SELECT summary FROM evidence WHERE run_id = ? AND kind = 'file-version'", String(home?.activeRunId))
         ?.summary,
-    ).toBe(`notes.md (${String(writtenBytes)} byte) từ ${identityOf(b).nodeId}, khớp digest đã đề nghị`);
+    ).toBe(`notes.md (${String(writtenBytes)} byte) từ ${nameOn(a, b)}, đúng bản máy đó đã báo`);
 
     // Shown once, where the result is said: with the result when it arrived first, or just after it when not.
     expect(shownFiles(a, onA)).toEqual([
@@ -1275,8 +1282,8 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     ]);
     const told = said(a, onA);
     expect(
-      told.some((text) => text.startsWith(`Xong (task ${taskId})`) && text.includes("Tệp: đã nhận notes.md.")) ||
-        told.includes(`Đã nhận tệp notes.md từ ${identityOf(b).nodeId} cho task ${taskId}.`),
+      told.some((text) => text.startsWith(`Xong (${workOn(a, taskId)})`) && text.includes("Tệp: đã nhận notes.md.")) ||
+        told.includes(`Đã nhận tệp notes.md từ ${nameOn(a, b)} cho việc ${workOn(a, taskId)}.`),
     ).toBe(true);
   });
 
@@ -1304,7 +1311,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     expect(resumeArtifactIntake(artifactIntakeDeps(a.services, now))).toBe(1);
     await waitUntil(() => getTaskArtifact(a.services.runtime.db, taskId, "received", "art_left_waiting")?.state === "received", "the file to be fetched");
     await waitUntil(
-      () => said(a, onA).includes(`Đã nhận tệp notes-copy.md từ ${identityOf(b).nodeId} cho task ${taskId}.`),
+      () => said(a, onA).includes(`Đã nhận tệp notes-copy.md từ ${nameOn(a, b)} cho việc ${workOn(a, taskId)}.`),
       "A to say the file arrived after the result",
     );
     expect(shownFiles(a, onA).map((block) => block.label)).toContain("notes-copy.md");
@@ -1320,7 +1327,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
 
     // B knows the sender takes 4 bytes, so it offers nothing the sender would refuse and copies nothing to offer.
-    expect(said(a, onA).find((text) => text.startsWith(`Xong (task ${taskId})`))).toContain(
+    expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).toContain(
       "Không gửi về: notes.md (vượt 4 byte cho cả việc).",
     );
     expect(sentBy(b).filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
@@ -1341,7 +1348,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     const taskId = await ranTask(a, onA);
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
 
-    expect(said(a, onA).find((text) => text.startsWith(`Xong (task ${taskId})`))).not.toContain("Tệp");
+    expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).not.toContain("Tệp");
     expect(sentBy(b).filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
     expect(listTaskArtifacts(b.services.runtime.db, taskId, "offered")).toEqual([]);
     expect(heldOnB(b)).toBe(false);
@@ -1359,7 +1366,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     const taskId = await ranTask(a, onA);
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
 
-    expect(said(a, onA).find((text) => text.startsWith(`Xong (task ${taskId})`))).toContain(
+    expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).toContain(
       "Tệp việc này ghi vẫn ở lại máy này: chủ máy này chưa cho phép gửi tệp về.",
     );
     expect(sentBy(b).filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
@@ -1383,7 +1390,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     expect(sent.filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
     const result = sent.find((envelope) => envelope.kind === "result");
     expect(result?.payload["evidence"]).not.toHaveProperty("artifacts");
-    expect(said(a, onA).find((text) => text.startsWith(`Xong (task ${taskId})`))).not.toContain("Tệp:");
+    expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).not.toContain("Tệp:");
     expect(listTaskArtifacts(a.services.runtime.db, taskId, "received")).toEqual([]);
     expect(listTaskArtifacts(b.services.runtime.db, taskId, "offered")).toEqual([]);
     expect(heldOnB(b)).toBe(false);

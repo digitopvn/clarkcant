@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 import { noteStarted, stopTree } from "../process-tree.ts";
 import { workerEnvironment } from "../worker-process.ts";
+import { type AgentHold, type HoldAnswer, type HoldRefusal, neverRan } from "./hold.ts";
 import { jsonLines } from "./json-lines.ts";
+import { stopAgentProcess } from "./stop.ts";
 import type { AgentChannel, AgentLaunch, AgentObserver, AgentOutcome, AgentProbeTools, AgentSession, CodingAgentAdapter } from "./protocol.ts";
 
 /**
@@ -33,6 +35,10 @@ export interface AgentRunEnd {
   signal: NodeJS.Signals | null;
   /** The agent had said it was done and did not exit, so the host ended it. */
   endedByHost: boolean;
+  /** Why it was not started: it was to be held to its copy, and could not be. */
+  refused?: HoldRefusal;
+  /** Names among its own settings that somebody replaced while it was held. */
+  settingsReplaced?: string[];
 }
 
 /**
@@ -54,16 +60,18 @@ export function runVerdict(end: AgentRunEnd): "finished" | "failed" | "unknown" 
  */
 export function agentEnvironment(adapter: CodingAgentAdapter, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env = workerEnvironment("real", undefined, source);
-  for (const name of adapter.settingsVariables) {
-    const value = source[name];
-    if (value !== undefined && value !== "") env[name] = value;
-  }
+  const { variable } = adapter.settings;
+  const moved = source[variable];
+  if (moved !== undefined && moved !== "") env[variable] = moved;
   return { ...env, ...adapter.environment };
 }
 
-function start(executable: string, args: readonly string[], cwd: string, env: Record<string, string>): ChildProcess {
-  const child = spawn(executable, [...args], {
-    cwd, env,
+/** Start it, inside the hold when there is one. Throws when that could not be prepared: it never starts without it. */
+function start(executable: string, args: readonly string[], cwd: string, env: Record<string, string>, hold?: AgentHold): ChildProcess {
+  const how = hold === undefined ? { file: executable, args: [...args], options: { cwd, env } } : hold.start(executable, args, env);
+  if (how === undefined) throw new Error("the process could not be held to its folder");
+  const child = spawn(how.file, how.args, {
+    ...how.options,
     stdio: ["pipe", "pipe", "pipe"],
     // Its own group, so a stop reaches what the agent started as well as the agent.
     detached: process.platform !== "win32",
@@ -93,28 +101,52 @@ export async function runAgentProcess(input: {
   executable: string;
   launch: AgentLaunch;
   observer: AgentObserver;
-  /** The process exists, and its session can take guidance from now until it ends. */
-  onStarted: (child: ChildProcess, session: AgentSession) => void;
+  /**
+   * The process exists, and its session can take guidance from now until it ends. `stop` ends both, once however often it
+   * is asked, and settles when nothing that can be traced to the agent is left.
+   */
+  onStarted: (child: ChildProcess, session: AgentSession, stop: () => Promise<void>) => void;
   source?: NodeJS.ProcessEnv;
   lingerMs?: number;
+  /** Hold the process to its copy, given the run's temporary folder. Absent starts it as the person would. */
+  hold?: (temporary: string) => HoldAnswer;
 }): Promise<AgentRunEnd> {
   const { adapter, launch } = input;
+  const notStarted: AgentRunEnd = { started: false, exitCode: null, signal: null, endedByHost: false };
   // The run's own, so an agent held to its working copy needs no folder that anything else on the machine uses.
   const temporary = await mkdtemp(join(tmpdir(), "clarkcant-agent-")).catch(() => undefined);
-  if (temporary === undefined) return { started: false, exitCode: null, signal: null, endedByHost: false };
-  const child = start(input.executable, adapter.argv(launch), launch.cwd, {
-    ...agentEnvironment(adapter, input.source), ...Object.fromEntries(TEMPORARY.map((name) => [name, temporary])),
-  });
+  if (temporary === undefined) return notStarted;
+  const discard = (): Promise<void> => rm(temporary, { recursive: true, force: true }).catch(() => undefined);
+  const answer = input.hold?.(temporary);
+  if (answer?.ok === false) {
+    await discard();
+    return { ...notStarted, refused: answer.why };
+  }
+  const hold = answer?.hold;
+  let child: ChildProcess;
+  try {
+    child = start(input.executable, adapter.argv(launch), launch.cwd, {
+      ...agentEnvironment(adapter, input.source), ...Object.fromEntries(TEMPORARY.map((name) => [name, temporary])),
+    }, hold);
+  } catch {
+    hold?.release();
+    await discard();
+    return { ...notStarted, ...(hold === undefined ? {} : { refused: "not-held" as const }) };
+  }
   let endedByHost = false;
+  let heard = false;
   let linger: NodeJS.Timeout | undefined;
   const channel = channelTo(child, () => {
     linger ??= setTimeout(() => {
       endedByHost = true;
-      void stopTree(child);
+      void stop();
     }, input.lingerMs ?? LINGER_MS);
   });
   const session = adapter.open(launch, channel, input.observer);
+  let stopping: Promise<void> | undefined;
+  const stop = (): Promise<void> => (stopping ??= stopAgentProcess(child, session));
   const lines = jsonLines((message) => {
+    heard = true;
     session.receive(message);
   });
   child.stdout?.on("data", (chunk: Buffer) => {
@@ -136,7 +168,7 @@ export async function runAgentProcess(input: {
     });
   });
   if (child.pid !== undefined) {
-    input.onStarted(child, session);
+    input.onStarted(child, session, stop);
     session.begin();
   }
 
@@ -144,16 +176,19 @@ export async function runAgentProcess(input: {
   clearTimeout(linger);
   lines.end();
   session.ended();
-  // The agent has gone. Anything it left running in its group would go on writing in a working copy nobody owns.
-  if (exit.started) await stopTree(child);
+  // The agent has gone. Anything it left running would go on writing in a working copy nobody owns, so a stop that is
+  // still reaching what the agent started is waited for as well.
+  if (exit.started) await (stopping ?? stopTree(child));
   child.stdout?.destroy();
-  await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
+  await discard();
+  const settingsReplaced = hold?.release() ?? [];
+  if (hold !== undefined && neverRan(exit.exitCode, heard)) return { ...notStarted, refused: "not-held" };
   const outcome = session.outcome();
-  return { ...exit, endedByHost, ...(outcome === undefined ? {} : { outcome }) };
+  return { ...exit, endedByHost, ...(outcome === undefined ? {} : { outcome }), ...(settingsReplaced.length === 0 ? {} : { settingsReplaced }) };
 }
 
-/** The agent's own status commands, bounded in time and output, for a probe. */
-export function probeTools(adapter: CodingAgentAdapter, executable: string, cwd: string, source?: NodeJS.ProcessEnv): AgentProbeTools {
+/** The agent's own status commands, bounded in time and output, for a probe. With a hold they run held, as a session would. */
+export function probeTools(adapter: CodingAgentAdapter, executable: string, cwd: string, source?: NodeJS.ProcessEnv, hold?: AgentHold): AgentProbeTools {
   const env = agentEnvironment(adapter, source);
   const bounded = <T>(child: ChildProcess, work: (resolve: (value: T) => void, reject: (cause: Error) => void) => void): Promise<T> =>
     new Promise<T>((resolve, reject) => {
@@ -167,7 +202,7 @@ export function probeTools(adapter: CodingAgentAdapter, executable: string, cwd:
 
   return {
     run(args) {
-      const child = start(executable, args, cwd, env);
+      const child = start(executable, args, cwd, env, hold);
       child.stdin?.end();
       let stdout = "";
       child.stdout?.on("data", (chunk: Buffer) => {
@@ -178,7 +213,7 @@ export function probeTools(adapter: CodingAgentAdapter, executable: string, cwd:
       });
     },
     exchange(args, talk) {
-      const child = start(executable, args, cwd, env);
+      const child = start(executable, args, cwd, env, hold);
       return bounded(child, (resolve, reject) => {
         const gone = (): void => { reject(new Error("the agent did not answer")); };
         const channel = channelTo(child, gone);

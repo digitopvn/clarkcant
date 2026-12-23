@@ -20,6 +20,9 @@ export type CodingAgentProblem =
   | "checkout-busy"
   | "secret"
   | "not-started"
+  | "silent-start"
+  | "not-held"
+  | "linked-settings"
   | "failed"
   | "signed-out"
   | "no-result"
@@ -41,15 +44,18 @@ interface AgentTexts {
   changed: (agent: string, posture: CodingAgentPosture) => string;
   unchanged: (agent: string, posture: CodingAgentPosture) => string;
   refusedSome: string;
+  settingsReplaced: (agent: string, names: readonly string[]) => string;
   said: (words: string) => string;
   /** The effect the person is asked to approve before a run starts. */
   startEffect: (input: { agent: string; posture: CodingAgentPosture; project: string; goal: string; review: boolean }) => string;
   startParked: (agent: string) => string;
-  /** One thing a running agent asks for, as the inbox shows it. */
-  request: (agent: string, question: AgentQuestion) => string;
+  /** One thing a running agent asks for, as the inbox shows it, and how far a yes reaches when the system holds the agent. */
+  request: (agent: string, question: AgentQuestion, held: boolean) => string;
   requestGranted: (agent: string) => string;
   requestDenied: (agent: string) => string;
   interrupted: (goal: string, agent: string, resumable: boolean) => string;
+  /** Said when a conversation is deleted: the copies its agents worked in are not part of it. */
+  copiesStay: (count: number) => string;
   /** What goes on from earlier work, and a review, are called in the person's work list. */
   carryOn: (goal: string) => string;
   reviewGoal: (author: string, goal: string) => string;
@@ -59,6 +65,14 @@ interface AgentTexts {
   /** The language a review is asked for in, named for the agent. */
   reviewLanguage: string;
 }
+
+/** How far a run reached, when that was more than the narrowest setting. */
+const RAN_EN: Record<CodingAgentPosture, string> = {
+  restricted: "", "own-copy": " It ran commands freely, kept inside that copy.", "full-access": " It ran with full access to this machine.",
+};
+const RAN_VI: Record<CodingAgentPosture, string> = {
+  restricted: "", "own-copy": " Nó được tự do chạy lệnh và được giữ trong bản sao đó.", "full-access": " Nó đã chạy với toàn quyền trên máy này.",
+};
 
 const EN: AgentTexts = {
   problem: ({ problem, agent, detail }) => {
@@ -86,6 +100,12 @@ const EN: AgentTexts = {
         return `This would send what looks like a password or key to ${agent}, so it was not sent. Remove it and ask again.`;
       case "not-started":
         return `${agent} could not be started on this machine.`;
+      case "silent-start":
+        return `${agent} stopped before it began the work, so nothing was done. That version cannot tell Clark why; a newer one can. Update it and ask again, or run it once in a terminal to read what it says.`;
+      case "not-held":
+        return `Clark could not keep ${agent} inside its separate copy on this machine, so nothing was started. Your files are unchanged.`;
+      case "linked-settings":
+        return `Part of ${agent}’s own settings folder is a link, so Clark cannot keep ${agent} from replacing it, and nothing was started. Settings shows which part.`;
       case "failed":
         return `${agent} stopped with an error. Whatever it changed is still in its separate copy.${quoted}`;
       case "signed-out":
@@ -103,24 +123,27 @@ const EN: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.` +
-    (posture === "full-access" ? " It ran with full access to this machine." : ""),
-  unchanged: (agent, posture) =>
-    `${agent} finished and changed no files.` + (posture === "full-access" ? " It ran with full access to this machine." : ""),
+    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.${RAN_EN[posture]}`,
+  unchanged: (agent, posture) => `${agent} finished and changed no files in its separate copy.${RAN_EN[posture]}`,
   refusedSome: "Some of what it asked to do was refused.",
+  settingsReplaced: (agent, names) =>
+    `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
   said: (words) => `It said: “${words}”`,
   startEffect: ({ agent, posture, project, goal, review }) => review
     ? `Have ${agent} read one set of changes to ${project} and report on them. It changes nothing.`
     : `Have ${agent} work in a separate copy of ${project}, ` +
       (posture === "full-access"
         ? "with full access to this machine: it can run any command, use the network and change files anywhere."
-        : "where it can only write inside that copy.") + `\n${goal}`,
+        : posture === "own-copy"
+          ? "where it can run any command and use the internet without asking again. This machine keeps it inside that copy."
+          : "where it can only write inside that copy.") + `\n${goal}`,
   startParked: (agent) => `Open the inbox to review starting ${agent}.`,
-  request: (agent, { kind, target, cwd, reason }) => {
+  request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
       : kind === "network" ? `connect to ${target ?? ""}` : `change ${target ?? ""}, outside its separate copy`;
-    return `${agent} asks to ${what}, once.${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
+    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects and lets it change nothing outside its copy." : "";
+    return `${agent} asks to ${what}, once.${reach}${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
   },
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
   requestDenied: (agent) => `Denied. ${agent} was told no and is carrying on without it.`,
@@ -129,6 +152,9 @@ const EN: AgentTexts = {
     (resumable
       ? `Ask me to have ${agent} carry on where it stopped, or to start again from the files as they are.`
       : `${agent} left no session to go back to; ask me to start again from the files as they are.`),
+  copiesStay: (count) =>
+    `${count === 1 ? "One copy of a project that a coding agent worked in stays" : `${String(count)} copies of projects that coding agents worked in stay`} ` +
+    "on this machine, with anything only kept there. See or remove them in Settings → Control, under “Copies agents worked in”.",
   carryOn: (goal) => `Carry on with: ${goal}`,
   reviewGoal: (author, goal) => `Review ${author}'s changes for: ${goal}`,
   reviewTitle: (agent) => `${agent}'s review`,
@@ -163,10 +189,16 @@ const VI: AgentTexts = {
         return `Nội dung này có vẻ chứa mật khẩu hoặc khóa nên chưa được gửi cho ${agent}. Hãy bỏ phần đó rồi yêu cầu lại.`;
       case "not-started":
         return `Không khởi động được ${agent} trên máy này.`;
+      case "not-held":
+        return `Clark không giữ được ${agent} trong bản sao riêng trên máy này nên chưa bắt đầu gì. Các tệp của bạn vẫn giữ nguyên.`;
+      case "linked-settings":
+        return `Một phần thư mục cài đặt của ${agent} là liên kết nên Clark không ngăn được ${agent} thay thế nó, vì vậy chưa bắt đầu gì. Phần Cài đặt cho biết đó là phần nào.`;
       case "failed":
         return `${agent} dừng vì lỗi. Những gì nó đã sửa vẫn nằm trong bản sao riêng.${quoted}`;
       case "signed-out":
         return `${agent} không làm được vì chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
+      case "silent-start":
+        return `${agent} đã dừng trước khi bắt đầu việc nên chưa làm gì cả. Phiên bản đó không báo được lý do cho Clark; bản mới hơn thì báo được. Hãy cập nhật rồi yêu cầu lại, hoặc chạy nó một lần trong terminal để đọc xem nó báo gì.`;
       case "no-result":
         return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa vẫn nằm trong bản sao riêng. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
       case "unverified":
@@ -180,24 +212,27 @@ const VI: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.` +
-    (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
-  unchanged: (agent, posture) =>
-    `${agent} đã làm xong và không sửa tệp nào.` + (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
+    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.${RAN_VI[posture]}`,
+  unchanged: (agent, posture) => `${agent} đã làm xong và không sửa tệp nào trong bản sao riêng.${RAN_VI[posture]}`,
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
+  settingsReplaced: (agent, names) =>
+    `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,
   said: (words) => `Nó báo: “${words}”`,
   startEffect: ({ agent, posture, project, goal, review }) => review
     ? `Cho ${agent} đọc một bộ thay đổi của ${project} rồi nhận xét. Nó không sửa gì.`
     : `Cho ${agent} làm việc trong một bản sao riêng của ${project}, ` +
       (posture === "full-access"
         ? "với toàn quyền trên máy này: nó có thể chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu."
-        : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
+        : posture === "own-copy"
+          ? "nơi nó chạy được mọi lệnh và dùng internet mà không hỏi lại. Máy này giữ nó trong bản sao đó."
+          : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
   startParked: (agent) => `Mở hộp thư để duyệt việc khởi động ${agent}.`,
-  request: (agent, { kind, target, cwd, reason }) => {
+  request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
       ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
       : kind === "network" ? `kết nối tới ${target ?? ""}` : `sửa ${target ?? ""}, bên ngoài bản sao riêng`;
-    return `${agent} xin ${what}, một lần.${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
+    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác hay sửa gì ngoài bản sao của nó." : "";
+    return `${agent} xin ${what}, một lần.${reach}${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
   },
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,
   requestDenied: (agent) => `Đã từ chối. ${agent} được báo là không và đang làm tiếp mà không có việc đó.`,
@@ -206,6 +241,9 @@ const VI: AgentTexts = {
     (resumable
       ? `Bạn có thể bảo tui cho ${agent} làm tiếp từ chỗ dừng, hoặc bắt đầu lại từ các tệp hiện có.`
       : `${agent} không để lại phiên nào để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
+  copiesStay: (count) =>
+    `${String(count)} bản sao dự án mà agent lập trình đã làm việc vẫn ở lại trên máy này, cùng những gì chỉ có trong đó. ` +
+    "Bạn xem hoặc xoá chúng ở Settings → Control, mục “Bản sao agent đã làm việc”.",
   carryOn: (goal) => `Làm tiếp: ${goal}`,
   reviewGoal: (author, goal) => `Nhận xét các thay đổi của ${author} cho việc: ${goal}`,
   reviewTitle: (agent) => `Nhận xét của ${agent}`,

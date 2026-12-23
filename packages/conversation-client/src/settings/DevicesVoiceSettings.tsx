@@ -2,15 +2,15 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { VoiceCapabilities } from "@clarkcant/contracts";
 
-import { DevicePairingPanel } from "../DevicePairingPanel.tsx";
 import { BrowserAccessSettings } from "./BrowserAccessSettings.tsx";
 import { MicrophoneCheck } from "../microphone-check.tsx";
+import { PairedMachines } from "./PairedMachines.tsx";
 import { SearchSelect } from "../search-select.tsx";
 import { wakeAvailability } from "../wake-word.ts";
 import type { GatewayClient } from "../api.ts";
 import { InlineStatus, SettingsRow } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
-import { useLocale, useT } from "../i18n/locale-context.tsx";
+import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 
 /**
@@ -32,12 +32,10 @@ import type { MessageKey } from "../i18n/messages.ts";
 export interface DevicesVoiceSettingsProps {
   client: GatewayClient;
   prefs: PreferencesHandle;
-  facts: { nodeId: string; label: string } | undefined;
 }
 
-export function DevicesVoiceSettings({ client, prefs, facts }: DevicesVoiceSettingsProps): ReactElement {
+export function DevicesVoiceSettings({ client, prefs }: DevicesVoiceSettingsProps): ReactElement {
   const t = useT();
-  const locale = useLocale();
   /*
    * Asked rather than assumed.
    *
@@ -48,16 +46,7 @@ export function DevicesVoiceSettings({ client, prefs, facts }: DevicesVoiceSetti
 
   return (
     <>
-      <section className="cc-panel-section">
-        <h3>{t("settings.devices.heading")}</h3>
-        <DevicePairingPanel
-          nodeId={facts?.nodeId ?? t("settings.developer.node.unread")}
-          nodeLabel={facts?.label ?? t("settings.developer.node.unread")}
-          unblockedBy={t("settings.devices.unblockedBy")}
-          locale={locale}
-          t={t}
-        />
-      </section>
+      <PairedMachines client={client} />
 
       <section className="cc-panel-section" data-voice-settings="true">
         <h3>{t("settings.devices.voice.heading")}</h3>

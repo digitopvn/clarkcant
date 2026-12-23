@@ -1039,7 +1039,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   color: var(--cc-text-muted);
   transition: background-color var(--cc-motion-micro) var(--cc-motion-easing), color var(--cc-motion-micro) var(--cc-motion-easing), border-color var(--cc-motion-micro) var(--cc-motion-easing);
 }
-.cc-segmented > .cc-badge:hover { color: var(--cc-text); }
+.cc-segmented > .cc-badge:hover:not(:disabled) { color: var(--cc-text); }
+.cc-segmented > .cc-badge:disabled { cursor: not-allowed; color: var(--cc-text-tertiary); }
 .cc-segmented > .cc-badge[data-selected="true"] {
   outline: none; font-weight: 600; color: var(--cc-text);
   background: color-mix(in oklab, var(--cc-accent) 18%, var(--cc-elevated));

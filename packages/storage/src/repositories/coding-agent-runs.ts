@@ -116,3 +116,18 @@ export function codingAgentRunsFor(db: Database, conversationId: string, limit =
     db, "SELECT * FROM coding_agent_runs WHERE conversation_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?", conversationId, limit,
   ).map(fromRow);
 }
+
+/** The last run that worked in this copy: the one it was made for, or one that went on from it. */
+export function lastCodingAgentRunIn(db: Database, checkoutTaskId: string): CodingAgentRunRecord | undefined {
+  const row = oneRow<Row>(
+    db, "SELECT * FROM coding_agent_runs WHERE checkout_task_id = ? ORDER BY ended_at IS NULL DESC, started_at DESC, rowid DESC LIMIT 1", checkoutTaskId,
+  );
+  return row && fromRow(row);
+}
+
+/** The copies a conversation's agents worked in, by the task each was made for. */
+export function codingAgentCopiesOf(db: Database, conversationId: string): string[] {
+  return allRows<{ checkout_task_id: string }>(
+    db, "SELECT DISTINCT checkout_task_id FROM coding_agent_runs WHERE conversation_id = ?", conversationId,
+  ).map((row) => row.checkout_task_id);
+}

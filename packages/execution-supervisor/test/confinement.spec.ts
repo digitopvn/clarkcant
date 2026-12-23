@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { confineLaunch, confinement, createExecutionScope, ISOLATION_VARIABLE, scopeCovers, setConfinementForTests } from "../src/index.ts";
+import { confineLaunch, confinement, createExecutionScope, type ExecutionScope, ISOLATION_VARIABLE, scopeCovers, setConfinementForTests } from "../src/index.ts";
 import { launchersOn, launchWith } from "../src/confinement/confine.ts";
 import { gitMetadataFor } from "../src/confinement/git-metadata.ts";
 import { pathsInGitSettings } from "../src/confinement/git-settings.ts";
@@ -90,6 +90,15 @@ describe("an execution scope", () => {
     const later = createExecutionScope({ writable: [project], hidden: [at("project", "later")], tempDir });
     expect(scopeCovers(later, folder("project", "later"))).toBe(false);
   });
+
+  it("keeps only what is directly inside a writable folder as it is, because a folder in between could be moved", () => {
+    const settings = folder("settings");
+    const tempDir = folder("temp");
+    folder("settings", "nested");
+    expect(createExecutionScope({ writable: [settings], tempDir, fixed: [join(settings, "hooks")] }).fixed).toEqual([join(settings, "hooks")]);
+    expect(() => createExecutionScope({ writable: [settings], tempDir, fixed: [join(settings, "nested", "hooks")] })).toThrow(/directly inside/u);
+    expect(() => createExecutionScope({ writable: [settings], tempDir, fixed: [join(folder("elsewhere"), "hooks")] })).toThrow(/directly inside/u);
+  });
 });
 
 describe("the Git data a checkout keeps outside itself", () => {
@@ -112,16 +121,21 @@ describe("the Git data a checkout keeps outside itself", () => {
     git(main, "worktree", "add", at("linked"), "-b", "side");
     git(victim, "worktree", "add", at("victims"), "-b", "theirs");
     const nothing = { writable: [], hidden: [], pointers: [] };
+    // Git for Windows hides the pointer, and a hidden file cannot be opened for writing there, only replaced.
+    const point = (target: string): void => {
+      rmSync(at("linked", ".git"), { force: true });
+      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+    };
     // At another repository, at another worktree's own record, and at a folder that is not Git's at all.
     for (const target of [join(victim, ".git"), join(victim, ".git", "worktrees", "victims"), folder("anything")]) {
-      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+      point(target);
       expect(gitMetadataFor(at("linked")), target).toEqual(nothing);
     }
     // One made up inside the project, agreeing with itself, is already inside and adds nothing.
     const forged = folder("linked", "forged", "worktrees", "x");
     writeFileSync(join(forged, "gitdir"), `${at("linked", ".git")}\n`);
     writeFileSync(join(forged, "commondir"), `${join(victim, ".git")}\n`);
-    writeFileSync(at("linked", ".git"), `gitdir: ${forged}\n`);
+    point(forged);
     expect(gitMetadataFor(at("linked"))).toEqual(nothing);
   });
 
@@ -224,6 +238,21 @@ describe.skipIf(onWindows)("the file system planned for a Linux process", () => 
     expect(plan.mounts.some((mount) => mount.path === elsewhere)).toBe(false);
   });
 
+  it("puts what stays as it is over the writable folder it is in, and refuses a link, which could be replaced", () => {
+    const settings = folder("settings");
+    const hooks = folder("settings", "hooks");
+    const tempDir = folder("temp");
+    const planOf = (fixed: string[]) =>
+      linuxMountPlan({ scope: createExecutionScope({ writable: [settings], tempDir, fixed }), host: NOTHING, git: [], home: undefined, mounts: [] });
+    expect(planOf([hooks, at("settings", "missing")]).mounts.filter((mount) => mount.path.startsWith(settings))).toMatchObject([
+      { path: settings, writable: true },
+      { path: hooks, kind: "bind", source: hooks },
+    ]);
+    expect(planOf([hooks]).mounts.find((mount) => mount.path === hooks)?.writable).toBeUndefined();
+    symlinkSync(folder("dotfiles"), join(settings, "skills"));
+    expect(() => planOf([join(settings, "skills")])).toThrow(/link/u);
+  });
+
   it("keeps the temp folder between commands only when nothing has to be mounted below it", () => {
     const tempDir = folder("temp");
     const temp = (writable: string, readable: string[] = []) =>
@@ -294,8 +323,46 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     // Read, and not written.
     expect(lines.some((entry) => holds(entry, "(allow file-read* (subpath", system))).toBe(true);
     expect(lines.some((entry) => holds(entry, "(allow file-read* file-write*", system))).toBe(false);
+    // The loader of every program reads the root folder itself, which is not a rule about anything in it.
+    expect(lines).toContain('(allow file-read* (literal "/"))');
+    expect(lines.some((entry) => entry.includes('(subpath "/")'))).toBe(false);
     // A folder on the way answers what it is, not what it holds.
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain(`(literal "${dir}")`);
+    // So does a link the system's own paths go through.
+    expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain('(literal "/var")');
+  });
+
+  it("denies writing what stays as it is after everything allowed, moving the folder it is in included", () => {
+    const settings = folder("settings");
+    const hooks = join(settings, "hooks");
+    const scope = createExecutionScope({ writable: [settings], tempDir: folder("temp"), fixed: [hooks] });
+    const lines = seatbeltProfile({ scope, host: NOTHING, git: [] }).trim().split("\n");
+    // Named although it is not there: here a name is enough to keep it from being made.
+    expect(lines.slice(-2)).toEqual([`(deny file-write* (subpath "${hooks}"))`, `(deny file-write-unlink (literal "${settings}"))`]);
+  });
+
+  it("opens a worktree's Git data for reading only when the scope says so, though the node's data around it is hidden", () => {
+    const main = repository("main");
+    git(main, "worktree", "add", at("linked"), "-b", "side");
+    const linked = at("linked");
+    const common = join(main, ".git");
+    const profileOf = (scope: ExecutionScope): string[] => {
+      const answer = launchWith({ mechanism: "sandbox-exec", program: "/usr/bin/sandbox-exec" }, { scope, file: "/bin/sh", args: [], cwd: linked, env: { PATH: "/usr/bin", HOME: at("home") } });
+      if (!answer.ok) throw new Error(answer.gap);
+      return (answer.launch.args[1] ?? "").split("\n");
+    };
+    folder("home");
+    const writes = (lines: string[]): boolean => lines.some((entry) => entry.startsWith("(allow file-read* file-write*") && entry.includes(`"${common}"`));
+    const base = { writable: [linked], tempDir: folder("temp") };
+    expect(writes(profileOf(createExecutionScope(base)))).toBe(true);
+    const held = profileOf(createExecutionScope({ ...base, git: "read-only" }));
+    expect(writes(held)).toBe(false);
+    expect(held.some((entry) => entry.startsWith("(allow file-read*") && entry.includes(`"${common}"`))).toBe(true);
+    // Its own folder there sits inside the one that names the other worktrees, and is opened again for reading.
+    const own = join(common, "worktrees", "linked");
+    const hidden = held.findIndex((entry) => entry.startsWith("(deny file-read* file-write*") && entry.includes(`"${join(common, "worktrees")}"`));
+    expect(held.findLastIndex((entry) => entry.startsWith("(allow file-read* (subpath") && entry.includes(`"${own}"`))).toBeGreaterThan(hidden);
+    expect(held.some((entry) => entry.startsWith("(deny file-write*") && entry.includes(`"${join(linked, ".git")}"`))).toBe(true);
   });
 
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {
@@ -323,6 +390,8 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect({ file, cwd }).toEqual({ file: "/usr/bin/sandbox-exec", cwd: project });
     expect(args.slice(2)).toEqual(["/bin/sh", "-c", "pwd"]);
     expect(variables).toMatchObject({ TMPDIR: at("temp"), PWD: project });
+    // npm stops when it cannot make its cache, and this home folder has none to share.
+    expect(variables).toHaveProperty("npm_config_cache", join(at("temp"), "npm"));
     // A variable names an outside folder as plainly as a listing would.
     expect(variables).not.toHaveProperty("SOMEWHERE");
   });

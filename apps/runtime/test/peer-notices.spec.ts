@@ -241,7 +241,7 @@ describe("a paired Clark's notice", () => {
     });
     const replayed = (await replay.json()) as { status: string; features: unknown; label: unknown };
     // Every acknowledgement says what B takes and what it calls itself.
-    expect(replayed).toMatchObject({ status: "duplicate", features: ["notice", "skip", "capabilities", "artifacts"], label: "laptop" });
+    expect(replayed).toMatchObject({ status: "duplicate", features: ["notice", "skip", "capabilities", "artifacts", "routing"], label: "laptop" });
 
     // The same notice under new envelopes: B keys it by the sender and the sender's own key, so it is still one row.
     for (let again = 0; again < 3; again += 1) {
@@ -398,7 +398,7 @@ describe("a paired Clark's notice", () => {
 
     // Anything A delivers is answered with what B takes and what it calls itself.
     await introduce(a, b);
-    expect(getPeer(a.services.runtime.db, peerB)).toMatchObject({ features: ["notice", "skip", "capabilities", "artifacts"], label: "laptop" });
+    expect(getPeer(a.services.runtime.db, peerB)).toMatchObject({ features: ["notice", "skip", "capabilities", "artifacts", "routing"], label: "laptop" });
     expect((await call(a, `/peers/${peerB}/notices`, { body: { id: "2", title: "Xin chào" }, token: a.token })).status).toBe(202);
     await waitUntil(() => fromPeer(b).length === 1 && pendingOutbox(a.services.runtime.db).length === 0, "the notice on B");
 
@@ -567,8 +567,9 @@ describe("a paired node that cannot be reached", () => {
       dedup_key: `peer-offline:${peerB}:${lastTaken ?? "never"}:0:unreachable`,
       dismissed_at: null,
     });
-    // A knows no name for B, so it shows B's node id.
-    expect(offline()[0]?.body).toMatch(new RegExp(`^Không gửi được tới thiết bị ${peerB} từ lúc \\d{2}:\\d{2} ngày .*không trả lời`));
+    // A knows no name for B, so it says where B answers, never B's id.
+    const { host } = new URL(getPeer(a.services.runtime.db, peerB)?.endpoint ?? "");
+    expect(offline()[0]?.body).toMatch(new RegExp(`^Không gửi được tới thiết bị ${host.replaceAll(".", "\\.")} từ lúc \\d{2}:\\d{2} ngày .*không trả lời`));
     expect(offline()[0]?.body).toContain("vẫn nằm trong hàng đợi");
 
     // B is back: the message goes, and the notice with it.

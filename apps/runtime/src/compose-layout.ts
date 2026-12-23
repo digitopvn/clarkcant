@@ -5,6 +5,8 @@ import {
   type CompositionSlot,
   type LayoutContainerKind,
   type LayoutNode,
+  type PartRows,
+  type WidgetDefinition,
   LAYOUT_CONTAINER_KINDS,
   MAX_COMPOSITION_SECTIONS,
   MAX_GRID_COLUMNS,
@@ -15,15 +17,22 @@ import {
   MAX_GRAPH_RULES,
   SECTION_TEXT_LIMIT,
   SNAPSHOT_TEXT_LIMIT,
+  ROW_PARTS,
   checkCompositionGraph,
   checkLayout,
   clipWithMarker,
+  deriveTables,
   describeLayout,
+  graphSections,
   mapText,
   normalizeTableColumns,
+  partRowsProblems,
+  partText,
+  projectPart,
   readMap,
   readStatusCard,
   readTimeline,
+  startCompositionDocument,
   statusCardText,
   timelineText,
 } from "@clarkcant/contracts";
@@ -45,6 +54,7 @@ import {
   replayComposition,
   rowsBySlotOf,
 } from "./compose-mini-app.ts";
+import { type CompiledTables, readPartRows, readTables } from "./compose-tables.ts";
 import { hostText } from "./host-text.ts";
 import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
 import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
@@ -69,7 +79,7 @@ export const LAYOUT_TEMPLATE_VERSION = "1";
 
 /** What a model writes for one node. A leaf names a catalog widget; containers nest. */
 export type ProposedLayoutNode =
-  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; pictureAlts?: string[]; on?: unknown[]; feed?: unknown[] }
+  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; pictureAlts?: string[]; rows?: PartRows; on?: unknown[]; feed?: unknown[] }
   | { kind: "divider" }
   | { kind: LayoutContainerKind; label?: string; columns?: number; open?: boolean; children: ProposedLayoutNode[] };
 
@@ -80,7 +90,7 @@ export type ProposedLayoutNode =
  * the node has a real source for it. Media is not a family here: of its widgets, only an imported image and a gallery or
  * carousel of the person's imported pictures have one (see `slotFor`); a video or a YouTube embed has none yet.
  */
-const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
+export const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   metrics: "metrics",
   filter: "filter",
   trend: "trend",
@@ -95,6 +105,10 @@ const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   // A timeline's entries and a map's features also come from their props.
   timeline: "timeline",
   map: "map",
+  // These draw rows of the surface's own tables, or keep what was sketched beside them.
+  track: "track",
+  picks: "picks",
+  sketch: "sketch",
 };
 
 /** The media widgets the node has a source for: the newest imported image, or the person's imported pictures as a set. */
@@ -212,7 +226,7 @@ function readWiring(value: unknown, name: "on" | "feed", max: number, where: str
 }
 
 const NODE_KEYS: Readonly<Record<string, readonly string[]>> = {
-  widget: ["kind", "widget", "props", "label", "pictureAlts", "on", "feed"],
+  widget: ["kind", "widget", "props", "label", "pictureAlts", "rows", "on", "feed"],
   divider: ["kind"],
   container: ["kind", "label", "columns", "open", "children"],
 };
@@ -264,6 +278,11 @@ function readNode(value: unknown, where: string, problems: string[]): ProposedLa
         return undefined;
       }
     }
+    const rows = node.rows === undefined ? undefined : readPartRows(node.rows);
+    if (rows?.ok === false) {
+      problems.push(`${where}: ${rows.problem}`);
+      return undefined;
+    }
     const on = readWiring(node.on, "on", MAX_GRAPH_RULES, where, problems);
     const feed = readWiring(node.feed, "feed", MAX_GRAPH_FEEDS, where, problems);
     return {
@@ -272,6 +291,7 @@ function readNode(value: unknown, where: string, problems: string[]): ProposedLa
       props: (node.props ?? {}) as Record<string, unknown>,
       ...(pictureAlts === undefined ? {} : { pictureAlts }),
       ...(label === undefined ? {} : { label }),
+      ...(rows === undefined ? {} : { rows: rows.rows }),
       ...(on === undefined ? {} : { on }),
       ...(feed === undefined ? {} : { feed }),
     };
@@ -321,6 +341,8 @@ export interface CompileLayoutInput {
   pictureRefs?: { imageId: string; altText: string }[];
   /** The state the model declared for the surface, as it wrote it: `{ key: { type, initial } }`. Checked with the graph. */
   state?: unknown;
+  /** The surface's own tables, already read and checked (`compose-tables.ts`). */
+  tables?: CompiledTables;
   /** The reader's interface language, for the titles, labels and text alternatives the host writes; Vietnamese when absent. */
   locale?: AppIntentLocale;
 }
@@ -354,10 +376,6 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
   // What each leaf wired, with the section id the host gave it attached; the leaf never names one itself.
   const on: unknown[] = [];
   const feed: unknown[] = [];
-  // The recipe's defaults for a region, so a leaf that asks for metrics without a title gets the same
-  // one the overview gives it, and a save button its label and description.
-  const recipe = findTemplate("overview");
-
   const place = (node: ProposedLayoutNode, where: string): LayoutNode | undefined => {
     if (node.kind === "divider") return { kind: "divider" };
     if (node.kind !== "widget") {
@@ -372,91 +390,21 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       };
     }
 
-    const entry = input.registry.get(node.widget);
-    if (entry === undefined) {
-      problems.push(`${where} names "${node.widget}", which is not a widget this node's catalog holds`);
-      return undefined;
-    }
-    const slot = slotFor(entry.definition.id, entry.family, node.on !== undefined, where, problems);
-    if (slot === undefined) return undefined;
-    if (slot === "image" && input.imageRef === undefined) {
-      problems.push(`${where} asks for an image, and there is no imported image on this node to show`);
-      return undefined;
-    }
-    // Resolve pictures once so the props, stored rows and text describe exactly the same ordered set.
-    let pictures: CompileInput["pictureRefs"];
-    if (slot === "pictures") {
-      pictures = picturesForLeaf(input.pictureRefs ?? [], node.pictureAlts, pictureLimit(entry.definition), where, problems);
-      if (pictures === undefined) return undefined;
-    }
-    const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
-    const readsRows = slot === "table" || slot === "trend";
-    const name = node.props.datasetRef;
-    const stated = typeof name === "string" ? input.statedDatasets?.get(name) : undefined;
-    const hasStatedData = (input.statedDatasets?.size ?? 0) > 0;
-    if (readsRows && (name !== undefined || hasStatedData) && stated === undefined) {
-      problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
-      return undefined;
-    }
-    if (!readsRows && name !== undefined) {
-      problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
-      return undefined;
-    }
-    const props: Record<string, unknown> = stated === undefined
-      ? leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures })
-      : {
-          ...(slot === "table" ? { columns: stated.columns } : {}),
-          ...requested,
-          datasetRef: stated.datasetId,
-        };
-    // Held to the whole schema — ranges, enums and item shapes — the same check every stored instance passes.
-    const validation = validateProps(entry.definition, props);
-    if (!validation.ok) {
-      problems.push(`${where} (${entry.definition.id}) has props that do not fit its schema: ${validation.problems.join(", ")}`);
-      return undefined;
-    }
-    if (stated !== undefined) {
-      const problem = statedLeafProblem(node, stated, props);
-      if (problem !== undefined) {
-        problems.push(`${where} (${node.widget}) with data.${stated.name}: ${problem}`);
-        return undefined;
-      }
-    }
-    const meaning = primitivePropsProblems(entry.definition.id, props);
-    if (meaning.length > 0) {
-      problems.push(`${where} (${entry.definition.id}) cannot be placed: ${meaning.join("; ")}`);
-      return undefined;
-    }
-    // A leaf binds no action, so a list inside a layout offers no item button: one would press nothing.
-    if (slot === "list" && props.itemActionLabel !== undefined) {
-      problems.push(`${where} (${entry.definition.id}) has an item action; a list whose items act is placed with its own show_view`);
-      return undefined;
-    }
-
-    const count = (countBySlot.get(slot) ?? 0) + 1;
-    countBySlot.set(slot, count);
-    const sectionId = `${slot}-${String(count)}`;
+    const leaf = compileLeaf(input, node, node.on !== undefined, where, problems);
+    if (leaf === undefined) return undefined;
+    const count = (countBySlot.get(leaf.slot) ?? 0) + 1;
+    countBySlot.set(leaf.slot, count);
+    const sectionId = `${leaf.slot}-${String(count)}`;
     for (const rule of node.on ?? []) on.push({ ...(rule as Record<string, unknown>), sectionId });
     for (const entry of node.feed ?? []) feed.push({ ...(entry as Record<string, unknown>), sectionId });
-    const rows = stated?.rows ?? pictures ?? input.rowsBySlot[slot];
-    sections.push({
-      sectionId,
-      slot,
-      definitionRef: { id: entry.definition.id, version: entry.definition.version, digest: definitionDigest(entry.definition) },
-      props,
-      dataRefs: props.datasetRef === undefined ? [] : [String(props.datasetRef)],
-      ...(rows === undefined ? {} : { rows }),
-      textAlternative: stated === undefined
-        ? sectionText(entry.definition, slot, props, rows, input.locale)
-        : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length),
-    });
+    sections.push({ sectionId, ...leaf });
     return { kind: "widget", sectionId, ...(node.label === undefined ? {} : { label: node.label }) };
   };
 
   const layout = place(proposal, "layout");
   if (layout === undefined || problems.length > 0) return { ok: false, problems };
   for (const dataset of input.statedDatasets?.values() ?? []) {
-    if (!sections.some((section) => section.dataRefs.includes(dataset.datasetId))) {
+    if (!sections.some((section) => section.dataRefs.includes(dataset.datasetId)) && input.tables?.sources.some((source) => source.ref === dataset.datasetId) !== true) {
       problems.push(`data.${dataset.name} is unused. Name it in a table or chart leaf's props.datasetRef or remove it`);
     }
   }
@@ -469,7 +417,11 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
   const structural = checkLayout(layout, new Set(sections.map((section) => section.sectionId)));
   if (structural.length > 0) return { ok: false, problems: structural };
 
-  const graph = graphOf(input.state, on, feed, sections);
+  if (input.tables !== undefined && !sections.some((section) => section.rowsFrom !== undefined)) {
+    return { ok: false, problems: [`no part shows the tables; give a leaf "rows" naming one. The parts that show rows are ${Object.keys(ROW_PARTS).join(", ")}`] };
+  }
+
+  const graph = graphOf(input.state, on, feed, sections, input.tables);
   if (!graph.ok) return { ok: false, problems: graph.problems };
 
   const textOf = new Map(sections.map((section) => [section.sectionId, section.textAlternative]));
@@ -483,8 +435,155 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
   };
 }
 
+/** One leaf, checked and filled, before it has a name on the surface. */
+export type CompiledLeaf = Omit<CompiledSection, "sectionId">;
+
+/**
+ * Check one leaf against the catalog and give it its props, its rows and its words.
+ *
+ * The same function places a leaf in a new tree and replaces one part of a surface somebody is already using, so a part
+ * changed later is held to exactly what it would have been held to at the start.
+ */
+export function compileLeaf(
+  input: CompileLayoutInput,
+  node: Extract<ProposedLayoutNode, { kind: "widget" }>,
+  wired: boolean,
+  where: string,
+  problems: string[],
+): CompiledLeaf | undefined {
+  const entry = input.registry.get(node.widget);
+  if (entry === undefined) {
+    problems.push(`${where} names "${node.widget}", which is not a widget this node's catalog holds`);
+    return undefined;
+  }
+  const slot = slotFor(entry.definition.id, entry.family, wired, where, problems);
+  if (slot === undefined) return undefined;
+  if (node.rows !== undefined) return rowsLeaf(input, node, node.rows, entry.definition, slot, where, problems);
+  if (slot === "track" || slot === "picks") {
+    problems.push(`${where} (${node.widget}) shows rows of the surface's own tables; give it "rows" naming one, and the layout "tables"`);
+    return undefined;
+  }
+  if (slot === "sketch" && input.tables === undefined) {
+    problems.push(`${where} (${node.widget}) keeps what is drawn with the surface's tables; give the layout "tables"`);
+    return undefined;
+  }
+  if (slot === "image" && input.imageRef === undefined) {
+    problems.push(`${where} asks for an image, and there is no imported image on this node to show`);
+    return undefined;
+  }
+  // Resolve pictures once so the props, stored rows and text describe exactly the same ordered set.
+  let pictures: CompileInput["pictureRefs"];
+  if (slot === "pictures") {
+    pictures = picturesForLeaf(input.pictureRefs ?? [], node.pictureAlts, pictureLimit(entry.definition), where, problems);
+    if (pictures === undefined) return undefined;
+  }
+  // The recipe's defaults for a region, so a leaf that asks for metrics without a title gets the same one the
+  // overview gives it, and a save button its label and description.
+  const recipe = findTemplate("overview");
+  const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
+  const readsRows = slot === "table" || slot === "trend";
+  const name = node.props.datasetRef;
+  const stated = typeof name === "string" ? input.statedDatasets?.get(name) : undefined;
+  const hasStatedData = (input.statedDatasets?.size ?? 0) > 0;
+  if (readsRows && (name !== undefined || hasStatedData) && stated === undefined) {
+    problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
+    return undefined;
+  }
+  if (!readsRows && name !== undefined) {
+    problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
+    return undefined;
+  }
+  const props: Record<string, unknown> = stated === undefined
+    ? leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures })
+    : {
+        ...(slot === "table" ? { columns: stated.columns } : {}),
+        ...requested,
+        datasetRef: stated.datasetId,
+      };
+  // Held to the whole schema — ranges, enums and item shapes — the same check every stored instance passes.
+  const validation = validateProps(entry.definition, props);
+  if (!validation.ok) {
+    problems.push(`${where} (${entry.definition.id}) has props that do not fit its schema: ${validation.problems.join(", ")}`);
+    return undefined;
+  }
+  if (stated !== undefined) {
+    const problem = statedLeafProblem(node, stated, props);
+    if (problem !== undefined) {
+      problems.push(`${where} (${node.widget}) with data.${stated.name}: ${problem}`);
+      return undefined;
+    }
+  }
+  const meaning = primitivePropsProblems(entry.definition.id, props);
+  if (meaning.length > 0) {
+    problems.push(`${where} (${entry.definition.id}) cannot be placed: ${meaning.join("; ")}`);
+    return undefined;
+  }
+  // A leaf binds no action, so a list inside a layout offers no item button: one would press nothing.
+  if (slot === "list" && props.itemActionLabel !== undefined) {
+    problems.push(`${where} (${entry.definition.id}) has an item action; a list whose items act is placed with its own show_view`);
+    return undefined;
+  }
+
+  const rows = stated?.rows ?? pictures ?? input.rowsBySlot[slot];
+  return {
+    slot,
+    definitionRef: { id: entry.definition.id, version: entry.definition.version, digest: definitionDigest(entry.definition) },
+    props,
+    dataRefs: props.datasetRef === undefined ? [] : [String(props.datasetRef)],
+    ...(rows === undefined ? {} : { rows }),
+    textAlternative: stated === undefined
+      ? sectionText(entry.definition, slot, props, rows, input.locale)
+      : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length),
+  };
+}
+
+/** A leaf that shows the surface's own rows: what it draws follows from them, so it is given no data of its own. */
+function rowsLeaf(
+  input: CompileLayoutInput,
+  node: Extract<ProposedLayoutNode, { kind: "widget" }>,
+  rowsFrom: PartRows,
+  definition: WidgetDefinition,
+  slot: CompositionSlot,
+  where: string,
+  problems: string[],
+): CompiledLeaf | undefined {
+  if (input.tables === undefined) {
+    problems.push(`${where} (${node.widget}) shows rows, and the layout has no "tables"`);
+    return undefined;
+  }
+  const { data, rows, sources, current } = input.tables;
+  const refused = partRowsProblems(data, definition.id, rowsFrom, node.props);
+  if (refused.length > 0) {
+    problems.push(...refused.map((problem) => `${where}: ${problem}`));
+    return undefined;
+  }
+  const opened = current === undefined ? startCompositionDocument(data, rows) : { ok: true as const, document: { tables: current } };
+  if (!opened.ok) {
+    problems.push(...opened.problems);
+    return undefined;
+  }
+  const locale = input.locale ?? "vi";
+  const part = { sectionId: "", definitionId: definition.id, props: node.props, rows: rowsFrom };
+  const derived = deriveTables(data, opened.document.tables);
+  const drawn = projectPart(part, derived, undefined, {}, locale).props;
+  // Held to the schema with its rows filled in. A details card with no row chosen yet has nothing to list, and says so.
+  const checked = Array.isArray(drawn.items) && drawn.items.length === 0 ? { ok: true as const } : validateProps(definition, drawn);
+  if (!checked.ok) {
+    problems.push(`${where} (${definition.id}) cannot show these rows: ${checked.problems.join(", ")}`);
+    return undefined;
+  }
+  return {
+    slot,
+    definitionRef: { id: definition.id, version: definition.version, digest: definitionDigest(definition) },
+    props: node.props,
+    dataRefs: rowsFrom.tables.flatMap((table) => sources.find((source) => source.table === table)?.ref ?? []),
+    rowsFrom,
+    textAlternative: partText(part, derived, undefined, {}, locale, SECTION_TEXT_LIMIT),
+  };
+}
+
 /** Refuse a missing field before a chart can fall back to a different numeric column. */
-function statedLeafProblem(
+export function statedLeafProblem(
   node: Extract<ProposedLayoutNode, { kind: "widget" }>,
   dataset: StatedDataset,
   props: Record<string, unknown>,
@@ -540,8 +639,9 @@ function graphOf(
   on: unknown[],
   feed: unknown[],
   sections: readonly CompiledSection[],
+  tables: CompiledTables | undefined,
 ): { ok: true; graph?: CompositionGraph } | { ok: false; problems: string[] } {
-  const leaves = sections.map((section) => ({ sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props }));
+  const leaves = graphSections({ sections, ...(tables === undefined ? {} : { data: tables.data }) });
   // Nothing declared: a search box narrows its tables on the page only, by the graph `implicitSearchGraph` gives the
   // page, and the node stores no graph and binds no event for it.
   if (state === undefined && on.length === 0 && feed.length === 0) return { ok: true };
@@ -557,7 +657,7 @@ function graphOf(
 }
 
 /** A leaf's text alternative comes from its stated content or the rows the host supplied. */
-function sectionText(
+export function sectionText(
   definition: Parameters<typeof describeSection>[0],
   slot: CompositionSlot,
   props: Record<string, unknown>,
@@ -620,6 +720,10 @@ export interface ComposeLayoutInput extends ComposeInput {
   title?: string;
   /** The surface state the model declared, unread until the graph is checked. */
   state?: unknown;
+  /** The tables the person can change, their saved transformations and what no part here can do, as the model wrote them. */
+  tables?: unknown;
+  transforms?: unknown;
+  gaps?: unknown;
 }
 
 /**
@@ -645,6 +749,11 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     input.statedDatasets?.map((dataset) => [dataset.name, { ...dataset, datasetId: deps.newId("stated") }]),
   );
 
+  const tables = readTables(input, statedDatasets, published.pictureRefs, locale);
+  if (!tables.ok) {
+    return { ok: false, code: "COMPILE_FAILED", message: "the tables did not compile", problems: tables.problems };
+  }
+
   const compiled = compileLayout({
     proposal: input.layout,
     registry: deps.registry,
@@ -654,6 +763,7 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     ...(published.imageRefs[0] === undefined ? {} : { imageRef: published.imageRefs[0] }),
     pictureRefs: published.pictureRefs,
     ...(input.state === undefined ? {} : { state: input.state }),
+    ...(tables.tables === undefined ? {} : { tables: tables.tables }),
     locale,
   });
   if (!compiled.ok) {
@@ -664,9 +774,15 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     templateId: LAYOUT_TEMPLATE_ID,
     templateVersion: LAYOUT_TEMPLATE_VERSION,
     sections: compiled.sections,
-    statedDatasets: [...statedDatasets.values()],
+    // Kept as the surface reads them: a picture named by its description is stored as the picture it stands for.
+    statedDatasets: [...statedDatasets.values()].map((dataset) => {
+      const table = tables.tables?.sources.find((source) => source.ref === dataset.datasetId)?.table;
+      const rows = table === undefined ? undefined : tables.tables?.rows[table];
+      return rows === undefined ? dataset : { ...dataset, rows: rows as StatedDataset["rows"] };
+    }),
     layout: compiled.layout,
     ...(compiled.graph === undefined ? {} : { graph: compiled.graph }),
+    ...(tables.tables === undefined ? {} : { tables: tables.tables }),
     period,
     timezone,
     selector: { mode: "explicit" },

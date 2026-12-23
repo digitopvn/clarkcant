@@ -7,7 +7,8 @@ import {
   peerDeliveryState,
 } from "@clarkcant/storage";
 
-import { ownerLocale } from "./host-text.ts";
+import { ownerHostText, ownerLocale } from "./host-text.ts";
+import { machineName } from "./machine-names.ts";
 import { type NoticeText, noticeText } from "./notice-text.ts";
 import { type NodeNotice, type NoticeServices, tryRecordNodeNotice } from "./notices.ts";
 import { peerStuckKey, peerStuckPrefix } from "./peer-skip.ts";
@@ -169,7 +170,7 @@ function reconcilePeer(services: NoticeServices, peer: PeerRecord, at: Instant, 
     services,
     peerOfflineNotice({
       peerNodeId: peer.peerNodeId,
-      ...(peer.label === undefined ? {} : { label: peer.label }),
+      label: machineName(peer, ownerHostText(services.runtime)),
       situation: outage.situation,
       since,
       atLeast: since !== outage.since,

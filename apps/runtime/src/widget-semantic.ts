@@ -60,6 +60,7 @@ import {
   recordWidgetSemantic,
 } from "@clarkcant/storage";
 
+import { composedViewValues, readComposedView } from "./composition-view.ts";
 import { readMapTilePolicy } from "./map-tiles.ts";
 import { statedLayoutRows } from "./stated-data.ts";
 
@@ -117,6 +118,7 @@ export function buildWidgetSemantic(
     const period = typeof body.period === "string" ? body.period : composition.initialState.period;
     const selectedDate = typeof body.selectedDate === "string" ? body.selectedDate : composition.initialState.selectedDate;
     const saved = statedLayoutRows(deps.db, instance.ownerPrincipalId, composition);
+    const own = readComposedView(deps, instance.ownerPrincipalId, instanceId);
     return normalizeSemanticDoc({
       instanceId,
       definitionId,
@@ -124,8 +126,14 @@ export function buildWidgetSemantic(
       // them a change to the summary too, which a continuing session would be told twice.
       summary: `${composition.templateId} view of ${String(composition.sections.length)} part(s)`,
       // The graph's own keys win over the view's: they are what the model declared for this surface.
-      values: { period, ...(selectedDate === undefined ? {} : { selectedDate }), ...(graph?.values ?? {}) },
-      freshness: saved.size === 0 ? "live" : [...saved.values()].includes(undefined) ? "unknown" : "cached",
+      values: {
+        // A surface that works on its own tables has no period; its rows are what it is about.
+        ...(own === undefined ? { period } : {}),
+        ...(selectedDate === undefined ? {} : { selectedDate }),
+        ...(own?.ok === true ? composedViewValues(own.view) : {}),
+        ...(graph?.values ?? {}),
+      },
+      freshness: own?.ok === true ? "cached" : saved.size === 0 ? "live" : [...saved.values()].includes(undefined) ? "unknown" : "cached",
       availableActions,
     });
   }
@@ -416,9 +424,12 @@ export function withSemanticState(deps: SemanticDeps, view: SemanticView): Seman
 export function focusedSemanticView(deps: SemanticDeps, instanceId: string): SemanticView | undefined {
   const view = semanticViewOf(deps, instanceId, { source: "live" });
   if (view === undefined) return undefined;
-  const availableActions = view.availableActions.map((action) =>
-    action.requiresApproval && getActionBinding(deps, action.actionBindingId)?.proposal.kind === "perform" ? { ...action, requiresApproval: false } : action,
-  );
+  const availableActions = view.availableActions.flatMap((action) => {
+    const proposal = getActionBinding(deps, action.actionBindingId)?.proposal;
+    // Neither can be said as a name alone: which row, and what it becomes, is a sentence for Clark's own turn.
+    if (proposal?.kind === "view" && (proposal.operation === "data.edit" || proposal.operation === "data.propose")) return [];
+    return [action.requiresApproval && proposal?.kind === "perform" ? { ...action, requiresApproval: false } : action];
+  });
   return withSemanticState(deps, { ...view, availableActions });
 }
 

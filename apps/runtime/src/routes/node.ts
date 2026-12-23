@@ -1,16 +1,16 @@
-import { type CommandIsolation, parseModelPool, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
+import { parseModelPool, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
 import {
   autonomySettingsFromPolicy,
   listCapabilitySummaries,
   readExecutionPolicy,
 } from "@clarkcant/core";
-import { confinement } from "@clarkcant/execution-supervisor";
 import { credentialNames } from "@clarkcant/storage";
 import { nowInstant } from "@clarkcant/contracts";
 
 import { DEFAULT_NARROWING, readAutonomySettings, saveAutonomySettings } from "../autonomy-settings.ts";
 import { cycleModelPool, readCurrentAlias, readModelPool, selectModelProfile, writeModelPool } from "../model-registry.ts";
 import { availableCredentials, credentialSources } from "../readiness.ts";
+import { commandIsolation } from "../execution-scope.ts";
 import { ownerLocale } from "../host-text.ts";
 import { toolsTab } from "../tool-catalogue.ts";
 import { type NodeServices } from "../services.ts";
@@ -39,12 +39,6 @@ export interface NodeRouteDeps {
   request: GatewayRequest;
   segments: string[];
   at: () => string;
-}
-
-/** This machine's isolation as the contract words it, without the system's own message. */
-function commandIsolation(): CommandIsolation {
-  const state = confinement();
-  return state.available ? { available: true, mechanism: state.mechanism } : { available: false, gap: state.gap };
 }
 
 /**

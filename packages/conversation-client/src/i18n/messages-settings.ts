@@ -14,12 +14,6 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.searchSelect.noMatches": "Không có lựa chọn nào khớp.",
 
   // DevicePairingPanel
-  "settings.pairing.title": "Ghép nối thiết bị",
-  "settings.pairing.unpaired": "chưa ghép",
-  "settings.pairing.pairedSuffix": "đã ghép",
-  "settings.pairing.thisNode": "Node này",
-  "settings.pairing.unblockedByLabel": "Điều kiện mở",
-  "settings.pairing.blocked": "Ghép nối cần hai máy chạy node độc lập. Máy này chỉ có một, nên chưa có gì để ghép.",
 
   // MicrophoneCheck
   "settings.mic.live": "Đang nghe thử. Nói gì đó để thấy mức âm thay đổi.",
@@ -360,12 +354,78 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.agents.state.unsupported": "Clark không chạy được phiên bản này. Hãy cập nhật",
   "settings.control.agents.state.unknown": "Đã cài nhưng không trả lời khi kiểm tra",
   "settings.control.agents.posture.label": "Agent được phép làm gì",
-  "settings.control.agents.posture.restricted.label": "Chỉ trong bản sao của nó",
+  "settings.control.agents.posture.restricted.label": "Có giới hạn",
   "settings.control.agents.posture.restricted.note":
-    "Mặc định. Agent chỉ ghi được trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, vẫn đọc được các tệp khác của bạn và vẫn dùng được những công cụ bạn đã kết nối với nó.",
-  "settings.control.agents.posture.full.label": "Toàn quyền trên máy này",
-  "settings.control.agents.posture.full.note":
-    "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó. Áp dụng cho việc giao tiếp theo.",
+    "Mặc định. Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó.",
+  "settings.control.agents.posture.own-copy.label": "Tự do trong bản sao của nó",
+  "settings.control.agents.posture.own-copy.note":
+    "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, phần đăng nhập và các phiên cũ của chính nó, cùng bộ nhớ đệm tải về dùng chung với công cụ khác của bạn. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
+  "settings.control.agents.posture.full-access.label": "Toàn quyền trên máy này",
+  "settings.control.agents.posture.full-access.note":
+    "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó.",
+  "settings.control.agents.posture.applies": "Thay đổi áp dụng cho việc giao tiếp theo. Chỉ bạn đổi được, và chỉ ở đây.",
+  "settings.control.agents.notHeld.platform":
+    "Chưa dùng được “Tự do trong bản sao của nó”: hệ điều hành này không cho Clark cách nào để giữ agent trong bản sao.",
+  "settings.control.agents.notHeld.not-installed":
+    "Chưa dùng được “Tự do trong bản sao của nó”: máy này chưa có công cụ để Clark giữ agent trong bản sao. Hãy cài bubblewrap rồi khởi động lại node.",
+  "settings.control.agents.notHeld.refused":
+    "Chưa dùng được “Tự do trong bản sao của nó”: hệ thống từ chối khi Clark thử giữ một chương trình trong một thư mục.",
+  "settings.control.agents.notHeld.turned-off":
+    "Chưa dùng được “Tự do trong bản sao của nó”: việc giữ lệnh trong thư mục của chúng đã bị tắt khi khởi động node này.",
+  "settings.control.agents.notHeld.unknown":
+    "Chưa dùng được “Tự do trong bản sao của nó”: Clark chưa kiểm tra được máy này có giữ được agent trong bản sao hay không.",
+  "settings.control.agents.notHeld.chosen": "Vì vậy sẽ không có agent nào khởi động cho đến khi bạn chọn mức khác.",
+  "settings.control.agents.held.all":
+    "Máy này giữ nó trong bản sao: nó không thấy dự án khác của bạn, dữ liệu riêng của Clark hay các khóa lưu thành tệp.",
+  "settings.control.agents.held.free":
+    "Ở mức “Có giới hạn”, nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Ở mức “Tự do trong bản sao của nó”, máy này giữ nó trong bản sao.",
+  "settings.control.agents.held.limited":
+    "Ở mức “Có giới hạn”, máy này giữ nó trong bản sao. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó, vì một phần cài đặt của nó là liên kết: {names}.",
+  "settings.control.agents.held.none":
+    "Máy này không giữ được nó trong bản sao. Nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó.",
+  "settings.control.copies.heading": "Bản sao agent đã làm việc",
+  "settings.control.copies.intro":
+    "Mỗi agent làm trong một bản sao riêng của dự án. Những gì nó viết ở lại đó cho đến khi bạn đưa vào dự án, và bản sao ở lại cho đến khi bạn xoá.",
+  "settings.control.copies.loading": "Đang xem máy này còn bản sao nào…",
+  "settings.control.copies.failed": "Chưa xem được máy này còn bản sao nào.",
+  "settings.control.copies.none": "Không có bản sao nào trên máy này.",
+  "settings.control.copies.omitted.one": "Còn 1 bản sao cũ hơn. Xoá bớt để thấy nó.",
+  "settings.control.copies.omitted.many": "Còn {count} bản sao cũ hơn. Xoá bớt để thấy chúng.",
+  "settings.control.copies.noGoal": "Cuộc trò chuyện của nó đã bị xoá.",
+  "settings.control.copies.changed": "đổi lần cuối {when}",
+  "settings.control.copies.atLeast": "ít nhất {size}",
+  "settings.control.copies.holds.nothing": "Không có gì mà dự án chưa có",
+  "settings.control.copies.holds.ignored": "còn có tệp Git bỏ qua, như kết quả build",
+  "settings.control.copies.holds.files.one": "1 tệp thay đổi chỉ có ở đây",
+  "settings.control.copies.holds.files.many": "{count} tệp thay đổi chỉ có ở đây",
+  "settings.control.copies.holds.commits.one": "1 commit chưa có ở nhánh nào khác",
+  "settings.control.copies.holds.commits.many": "{count} commit chưa có ở nhánh nào khác",
+  "settings.control.copies.holds.unread": "Clark không đọc được trong đó có gì",
+  "settings.control.copies.inUse": "Đang có việc trong bản sao này, nên chưa xoá được.",
+  "settings.control.copies.open": "Mở thư mục",
+  "settings.control.copies.openNamed": "Mở thư mục bản sao của {project}",
+  "settings.control.copies.remove": "Xoá",
+  "settings.control.copies.removeNamed": "Xoá bản sao của {project}",
+  "settings.control.copies.ask": "Xoá bản sao này của {project}?",
+  "settings.control.copies.lose.files.one": "1 tệp thay đổi không có ở nơi nào khác sẽ mất.",
+  "settings.control.copies.lose.files.many": "{count} tệp thay đổi không có ở nơi nào khác sẽ mất.",
+  "settings.control.copies.lose.commits.one": "1 commit không nằm trên nhánh nào sẽ mất.",
+  "settings.control.copies.lose.commits.many": "{count} commit không nằm trên nhánh nào sẽ mất.",
+  "settings.control.copies.lose.unread": "Clark không đọc được trong đó có gì, nên có thể có việc không nằm ở nơi nào khác, và việc đó sẽ mất.",
+  "settings.control.copies.lose.ignored": "Các tệp Git bỏ qua, như kết quả build, mất theo.",
+  "settings.control.copies.stay": "Những gì đã commit vẫn ở trong dự án, trên nhánh {branch}.",
+  "settings.control.copies.noUndo": "Không hoàn tác được.",
+  "settings.control.copies.keep": "Giữ lại",
+  "settings.control.copies.discard": "Xoá bản sao",
+  "settings.control.copies.removing": "Đang xoá…",
+  "settings.control.copies.outcome.removed": "Đã xoá bản sao của {project}.",
+  "settings.control.copies.outcome.opened": "Đã mở trên máy Clark đang chạy.",
+  "settings.control.copies.outcome.OPEN_UNAVAILABLE": "Máy Clark đang chạy không có gì để mở thư mục. Đường dẫn ở ngay trên bản sao.",
+  "settings.control.copies.outcome.COPY_IN_USE": "Đang có việc trong bản sao này, nên nó được giữ lại.",
+  "settings.control.copies.outcome.COPY_CHANGED": "Bản sao đã thay đổi từ lúc bạn xem, nên nó được giữ lại. Hãy xem lại rồi chọn.",
+  "settings.control.copies.outcome.COPY_NOT_FOUND": "Bản sao đó không còn trên máy này.",
+  "settings.control.copies.outcome.COPY_NOT_REMOVED": "Không xoá hết được bản sao. Có thể một chương trình đang mở tệp trong đó.",
+  "settings.control.copies.outcome.failed": "Không làm được. Danh sách cho biết còn những bản sao nào.",
   "settings.control.effects.heading": "Việc đã chạy không hỏi",
   "settings.control.effects.intro": "Ở mức tự chủ, việc chạy mà không có thẻ duyệt vẫn để lại dấu vết ở đây. Đây là chỗ kiểm tra lại.",
   "settings.control.effects.none": "Chưa có việc nào chạy mà không hỏi.",
@@ -408,7 +468,6 @@ export const MESSAGES_SETTINGS_VI = {
 
   // DevicesVoiceSettings
   "settings.devices.heading": "Thiết bị",
-  "settings.devices.unblockedBy": "chạy node thứ hai trên máy khác rồi ghép nối",
   "settings.devices.voice.heading": "Giọng nói",
   "settings.devices.wake.label": "“Hey Clark”",
   "settings.devices.wake.local": "Nghe cục bộ bằng bộ nhận diện trên máy này.",
@@ -598,12 +657,6 @@ export const MESSAGES_SETTINGS_EN = {
 
   "settings.searchSelect.noMatches": "No option matches.",
 
-  "settings.pairing.title": "Device pairing",
-  "settings.pairing.unpaired": "not paired",
-  "settings.pairing.pairedSuffix": "paired",
-  "settings.pairing.thisNode": "This node",
-  "settings.pairing.unblockedByLabel": "Unblocked by",
-  "settings.pairing.blocked": "Pairing needs two machines each running a node. This machine only has one, so there is nothing to pair yet.",
 
   "settings.mic.live": "Testing now. Say something to see the level change.",
   "settings.mic.refused": "The browser refused microphone access. Allow it for this page and try again.",
@@ -936,12 +989,78 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.agents.state.unsupported": "Clark can’t run this version. Update it",
   "settings.control.agents.state.unknown": "Installed, but it didn’t answer when checked",
   "settings.control.agents.posture.label": "What an agent may do",
-  "settings.control.agents.posture.restricted.label": "Only in its own copy",
+  "settings.control.agents.posture.restricted.label": "Limited",
   "settings.control.agents.posture.restricted.note":
-    "The default. An agent can write only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, and it can still read your other files and use the tools you connected to it.",
-  "settings.control.agents.posture.full.label": "Full access to this machine",
-  "settings.control.agents.posture.full.note":
-    "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts. Applies to the next work you hand over.",
+    "The default. An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it.",
+  "settings.control.agents.posture.own-copy.label": "Free in its own copy",
+  "settings.control.agents.posture.own-copy.note":
+    "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, its own sign-in and past sessions, and the download caches it shares with your other tools. On a Mac, your Keychain stays within its reach.",
+  "settings.control.agents.posture.full-access.label": "Full access to this machine",
+  "settings.control.agents.posture.full-access.note":
+    "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts.",
+  "settings.control.agents.posture.applies": "A change applies to the next work you hand over. Only you can make it, and only here.",
+  "settings.control.agents.notHeld.platform":
+    "“Free in its own copy” isn’t available: this operating system gives Clark no way to keep an agent in its copy.",
+  "settings.control.agents.notHeld.not-installed":
+    "“Free in its own copy” isn’t available: this machine has no tool Clark can use to keep an agent in its copy. Install bubblewrap and restart the node.",
+  "settings.control.agents.notHeld.refused":
+    "“Free in its own copy” isn’t available: the system refused when Clark tried to keep a program in one folder.",
+  "settings.control.agents.notHeld.turned-off":
+    "“Free in its own copy” isn’t available: keeping commands in their folder was turned off when this node started.",
+  "settings.control.agents.notHeld.unknown":
+    "“Free in its own copy” isn’t available: Clark couldn’t check whether this machine can keep an agent in its copy.",
+  "settings.control.agents.notHeld.chosen": "So no agent starts until you choose something else.",
+  "settings.control.agents.held.all":
+    "This machine keeps it in its copy: your other projects, Clark’s own data and keys kept as files are out of its sight.",
+  "settings.control.agents.held.free":
+    "With “Limited” it only keeps to its own limits, and can still read your other files. With “Free in its own copy” this machine keeps it in its copy.",
+  "settings.control.agents.held.limited":
+    "With “Limited” this machine keeps it in its copy. “Free in its own copy” won’t start it, because part of its settings is a link: {names}.",
+  "settings.control.agents.held.none":
+    "This machine can’t keep it in its copy. It only keeps to its own limits, and can still read your other files. “Free in its own copy” won’t start it.",
+  "settings.control.copies.heading": "Copies agents worked in",
+  "settings.control.copies.intro":
+    "Each agent works in a separate copy of the project. What it writes stays there until you bring it into the project, and the copy stays until you remove it.",
+  "settings.control.copies.loading": "Looking for copies on this machine…",
+  "settings.control.copies.failed": "Couldn’t check for copies on this machine.",
+  "settings.control.copies.none": "There are no copies on this machine.",
+  "settings.control.copies.omitted.one": "There is 1 older copy. Remove some of these to see it.",
+  "settings.control.copies.omitted.many": "There are {count} older copies. Remove some of these to see them.",
+  "settings.control.copies.noGoal": "Its conversation was deleted.",
+  "settings.control.copies.changed": "last changed {when}",
+  "settings.control.copies.atLeast": "at least {size}",
+  "settings.control.copies.holds.nothing": "Nothing the project doesn’t have",
+  "settings.control.copies.holds.ignored": "also files Git ignores, such as build output",
+  "settings.control.copies.holds.files.one": "1 changed file only here",
+  "settings.control.copies.holds.files.many": "{count} changed files only here",
+  "settings.control.copies.holds.commits.one": "1 commit on no other branch",
+  "settings.control.copies.holds.commits.many": "{count} commits on no other branch",
+  "settings.control.copies.holds.unread": "Clark couldn’t read what is in it",
+  "settings.control.copies.inUse": "Work is going on in this copy, so it can’t be removed yet.",
+  "settings.control.copies.open": "Open folder",
+  "settings.control.copies.openNamed": "Open the folder of the copy of {project}",
+  "settings.control.copies.remove": "Remove",
+  "settings.control.copies.removeNamed": "Remove the copy of {project}",
+  "settings.control.copies.ask": "Remove this copy of {project}?",
+  "settings.control.copies.lose.files.one": "1 changed file that is nowhere else will be lost.",
+  "settings.control.copies.lose.files.many": "{count} changed files that are nowhere else will be lost.",
+  "settings.control.copies.lose.commits.one": "1 commit that no branch has will be lost.",
+  "settings.control.copies.lose.commits.many": "{count} commits that no branch has will be lost.",
+  "settings.control.copies.lose.unread": "Clark couldn’t read what is in it. It may hold work that is nowhere else, and that will be lost.",
+  "settings.control.copies.lose.ignored": "Files Git ignores, such as build output, go with it.",
+  "settings.control.copies.stay": "What was committed stays in the project, on the branch {branch}.",
+  "settings.control.copies.noUndo": "This can’t be undone.",
+  "settings.control.copies.keep": "Keep it",
+  "settings.control.copies.discard": "Remove the copy",
+  "settings.control.copies.removing": "Removing…",
+  "settings.control.copies.outcome.removed": "The copy of {project} was removed.",
+  "settings.control.copies.outcome.opened": "Opened on the machine Clark runs on.",
+  "settings.control.copies.outcome.OPEN_UNAVAILABLE": "The machine Clark runs on has nothing that can show the folder. Its path is shown with the copy.",
+  "settings.control.copies.outcome.COPY_IN_USE": "Work is going on in this copy, so it was kept.",
+  "settings.control.copies.outcome.COPY_CHANGED": "The copy changed since you looked, so it was kept. Look again, then choose.",
+  "settings.control.copies.outcome.COPY_NOT_FOUND": "That copy is no longer on this machine.",
+  "settings.control.copies.outcome.COPY_NOT_REMOVED": "The copy couldn’t be removed whole. A program may have a file in it open.",
+  "settings.control.copies.outcome.failed": "That didn’t work. The list shows which copies are still here.",
   "settings.control.effects.heading": "Effects run without asking",
   "settings.control.effects.intro": "At Autonomous, work that runs without an approval card still leaves a trace here. This is where to check it.",
   "settings.control.effects.none": "Nothing has run without asking yet.",
@@ -982,7 +1101,6 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.notifications.quietHours.end": "End",
 
   "settings.devices.heading": "Devices",
-  "settings.devices.unblockedBy": "run a second node on another machine, then pair",
   "settings.devices.voice.heading": "Voice",
   "settings.devices.wake.label": "“Hey Clark”",
   "settings.devices.wake.local": "Listens locally with the detector on this machine.",

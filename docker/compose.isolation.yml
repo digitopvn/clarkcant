@@ -1,0 +1,21 @@
+# Overlay: let the node keep each command it runs inside its own project, as it does outside a container.
+#
+#   docker compose -f docker-compose.yml -f docker/compose.isolation.yml up -d
+#
+# Clark holds a command in namespaces of its own, made by the image's bubblewrap without any added capability. Docker's
+# defaults refuse that three times over, so all three are lifted:
+#
+#   seccomp:unconfined       the default filter blocks `unshare`, `mount` and `clone` with new namespaces
+#   apparmor:unconfined      the default profile denies every mount (no effect on a host without AppArmor)
+#   systempaths=unconfined   the kernel refuses a fresh /proc while parts of the container's own are masked
+#
+# What it costs: the container itself is held less tightly, though it still runs as an ordinary user and gains no
+# capability. Without this overlay nothing breaks: Clark says it cannot isolate commands here and asks before running
+# them. A host that restricts unprivileged user namespaces (Ubuntu 23.10 and later) can refuse them even so; see
+# docs/installation.md.
+services:
+  clarkcant:
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+      - systempaths=unconfined

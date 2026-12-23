@@ -121,6 +121,8 @@ import {
   xyChartProblems,
 } from "@clarkcant/contracts";
 
+import { PICKS, SKETCH, TRACK } from "./composition-widgets.ts";
+
 /**
  * Data canvas pack: the catalog widget descriptors used for charts, tables, maps and
  * timelines over dataset references.
@@ -1719,6 +1721,8 @@ export const NOTE: WidgetDefinition = {
   datasetRefs: [],
 };
 
+export { PICKS, SKETCH, TRACK };
+
 export const WIDGETS = [
   LINE_CHART,
   BAR_CHART,
@@ -1755,6 +1759,9 @@ export const WIDGETS = [
   DIFF,
   FILE,
   TIMELINE,
+  TRACK,
+  PICKS,
+  SKETCH,
 ];
 
 /**
@@ -1814,6 +1821,10 @@ export const FAMILY_BY_DEFINITION: Record<string, string> = {
   [BOARD.id]: "board",
   // A map draws its own bounded features, including when placed in a layout.
   [MAP.id]: "map",
+  // Each draws rows of a composed surface's own tables, so only a layout places them.
+  [TRACK.id]: "track",
+  [PICKS.id]: "picks",
+  [SKETCH.id]: "sketch",
 };
 
 /**

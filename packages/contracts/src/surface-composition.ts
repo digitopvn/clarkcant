@@ -1,7 +1,11 @@
 import { z } from "zod";
 
+import { partRowsSchema } from "./composition-edits.ts";
+import { compositionTableKeySchema } from "./composition-expression.ts";
 import { checkCompositionGraph, compositionGraphSchema } from "./composition-graph.ts";
 import { checkLayout, layoutNodeSchema } from "./composition-layout.ts";
+import { partFields, partRowsProblems } from "./composition-parts.ts";
+import { type CompositionDataSpec, MAX_COMPOSITION_TABLES, MAX_TABLE_ROWS, checkCompositionDataSpec, compositionDataSpecSchema } from "./composition-tables.ts";
 import { decisionProviderIdSchema } from "./decision-provider.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 
@@ -67,6 +71,9 @@ export const compositionSlotSchema = z.enum([
   "pictures",
   "note",
   "cta",
+  "track",
+  "picks",
+  "sketch",
 ]);
 export type CompositionSlot = z.infer<typeof compositionSlotSchema>;
 
@@ -109,6 +116,8 @@ export const compiledSectionSchema = z.strictObject({
   /** Opaque, host-resolved references. Never a path, never a URL, never inline rows. */
   dataRefs: z.array(z.string().min(1).max(200)).max(64),
   rows: z.array(z.record(z.string(), z.unknown())).max(MAX_MATERIALIZED_ROWS).optional(),
+  /** Which of the surface's own tables it shows. What it shows of them is worked out from the rows, never stored. */
+  rowsFrom: partRowsSchema.optional(),
   /** Mandatory: history has to read when the renderer is gone (T44). */
   textAlternative: z.string().min(1).max(SECTION_TEXT_LIMIT),
 });
@@ -121,6 +130,7 @@ export const compositionSectionSchema = z.strictObject({
   definitionRef: definitionDigestRefSchema,
   props: z.record(z.string(), z.unknown()),
   dataRefs: compiledSectionSchema.shape.dataRefs,
+  rowsFrom: compiledSectionSchema.shape.rowsFrom,
   textAlternative: compiledSectionSchema.shape.textAlternative,
 });
 export type CompositionSection = z.infer<typeof compositionSectionSchema>;
@@ -221,6 +231,13 @@ export const surfaceCompositionSpecSchema = z.strictObject({
    * never code: a leaf is connected to another only through a value the host declares, checks and stores.
    */
   graph: compositionGraphSchema.optional(),
+  /**
+   * Version 2 only: the tables the person can change, what is calculated from them and how they depend on one another
+   * (`composition-tables.ts`). It holds no row and names no dataset.
+   */
+  data: compositionDataSpecSchema.optional(),
+  /** Which dataset fills each of those tables. Kept apart from `data`, so the tool can be opened over other rows. */
+  tableSources: z.array(z.strictObject({ table: compositionTableKeySchema, ref: z.string().min(1).max(200) })).max(MAX_COMPOSITION_TABLES).optional(),
 });
 export type SurfaceCompositionSpec = z.infer<typeof surfaceCompositionSpecSchema>;
 
@@ -253,6 +270,8 @@ export const presentationBundleSchema = z.strictObject({
    * bundle with no sections would be a snapshot that promises data and holds none.
    */
   sections: z.array(compiledSectionSchema).max(MAX_COMPOSITION_SECTIONS),
+  /** The rows of the surface's own tables as they were, so history shows what the person was given. */
+  tableRows: z.record(compositionTableKeySchema, z.array(z.record(z.string(), z.unknown())).max(MAX_TABLE_ROWS)).optional(),
   sourceRevisions: z.array(compositionSourceRevisionSchema).max(64),
   tombstone: z
     .strictObject({
@@ -317,6 +336,43 @@ export type MiniAppSelection = z.infer<typeof miniAppSelectionSchema>;
 export type CompositionCheck =
   | { ok: true }
   | { ok: false; problems: string[] };
+
+/** The sections of a surface as its graph sees them: a part that shows the surface's rows is narrowed by their fields. */
+export function graphSections(spec: {
+  sections: readonly Pick<CompositionSection, "sectionId" | "definitionRef" | "props" | "rowsFrom">[];
+  data?: CompositionDataSpec | undefined;
+}): { sectionId: string; definitionId: string; props: Record<string, unknown>; fields?: Record<string, string> }[] {
+  return spec.sections.map((section) => {
+    const fields = spec.data === undefined ? undefined : partFields(spec.data, section.rowsFrom);
+    return { sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props, ...(fields === undefined ? {} : { fields }) };
+  });
+}
+
+/** The surface's own tables: that they make sense, that each has a source, and that every part can show what it names. */
+function tableProblems(spec: SurfaceCompositionSpec, allowed: ReadonlySet<string> | undefined): string[] {
+  if (spec.data === undefined) {
+    const orphans = spec.sections.filter((section) => section.rowsFrom !== undefined).map((section) => section.sectionId);
+    return [
+      ...(orphans.length === 0 ? [] : [`${orphans.join(", ")} show rows of a surface that has no tables`]),
+      ...(spec.tableSources === undefined ? [] : ["a surface without tables names a source for one"]),
+    ];
+  }
+  const data = spec.data;
+  const problems = checkCompositionDataSpec(data, spec.graph?.state);
+  if (spec.layout === undefined) problems.push("tables belong to a composition with a layout");
+  for (const section of spec.sections) {
+    if (section.rowsFrom === undefined) continue;
+    problems.push(...partRowsProblems(data, section.definitionRef.id, section.rowsFrom, section.props).map((problem) => `section "${section.sectionId}": ${problem}`));
+  }
+  const sources = new Map((spec.tableSources ?? []).map((source) => [source.table, source.ref]));
+  if (sources.size !== (spec.tableSources ?? []).length) problems.push("a table has two sources");
+  for (const table of data.tables) if (!sources.has(table.key)) problems.push(`table "${table.key}" has no source`);
+  for (const [table, ref] of sources) {
+    if (!data.tables.some((entry) => entry.key === table)) problems.push(`"${table}" has a source and is not a table`);
+    if (allowed !== undefined && !allowed.has(ref)) problems.push(`table "${table}" reads unauthorized data ${ref}`);
+  }
+  return problems;
+}
 
 /**
  * Structural checks a schema cannot express.
@@ -401,10 +457,11 @@ export function checkSurfaceCompositionSpec(
     problems.push(
       ...checkCompositionGraph(
         spec.graph,
-        spec.sections.map((section) => ({ sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props })),
+        graphSections(spec),
       ),
     );
   }
+  problems.push(...tableProblems(spec, options.allowedDataRefs));
 
   for (const action of spec.actions) {
     if (!sectionIds.has(action.sectionId)) {
@@ -555,6 +612,7 @@ export function toCompositionSection(section: CompiledSection): CompositionSecti
     definitionRef: section.definitionRef,
     props: section.props,
     dataRefs: section.dataRefs,
+    ...(section.rowsFrom === undefined ? {} : { rowsFrom: section.rowsFrom }),
     textAlternative: section.textAlternative,
   };
 }

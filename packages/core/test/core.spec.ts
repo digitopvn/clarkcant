@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   type CapabilityDescriptor,
+  type Instant,
   instantSchema,
   nodeIdSchema,
   principalIdSchema,
@@ -39,6 +40,9 @@ import {
   requestEmergencyStop,
   resolveExecutionNode,
   rollbackGeneration,
+  type RouteCandidate,
+  type RouteOutcome,
+  type RouteRequest,
   routeTask,
   saveActionBinding,
   updateReadiness,
@@ -752,73 +756,121 @@ describe("delegation depth (T07)", () => {
 });
 
 describe("routing (T06, T09, T19)", () => {
-  const base = {
+  const AT = "2026-10-20T08:00:00.000Z" as Instant;
+  const NODE_C = "node_cccccccccccccccc";
+  const CODE = "project.code.change@1";
+  const here: RouteCandidate = {
     nodeId: NODE_A,
-    usableCapabilityRefs: ["project.code.change@1"],
-    connectionBoundCapabilityRefs: [],
-    operatingSystem: "linux" as const,
-    localResourceKinds: ["workspace"],
-    online: true,
-    leasedResourceIds: [],
-    activeRunCount: 0,
-    maxConcurrentRuns: 2,
+    here: true,
+    compatible: true,
+    capabilities: [{ ref: CODE, ready: true }],
+    resourceIds: ["/work"],
+    allowedDataClasses: ["public", "internal"],
+    reachable: true,
+    atCapacity: false,
+    cost: "none",
   };
+  const peer: RouteCandidate = { ...here, nodeId: NODE_B, here: false, answeredAt: AT };
+  const request: RouteRequest = {
+    requiredCapabilityRefs: [CODE],
+    requiredResourceIds: ["/work"],
+    dataClass: "internal",
+    sendsFiles: false,
+    keepHere: false,
+    at: AT,
+  };
+  const elsewhere: RouteCandidate = { ...here, resourceIds: [] };
+  const codeFor = (outcome: RouteOutcome, nodeId: string) => outcome.rejected.find((entry) => entry.nodeId === nodeId)?.code;
 
   it("refuses to place a task on a node with no usable capability", () => {
-    const decision = routeTask(
-      { requiredCapabilityRefs: ["project.code.change@1"], requiredResources: [], connectionBoundCapabilityRefs: [] },
-      [{ ...base, usableCapabilityRefs: [] }],
-    );
-    expect(decision.ok).toBe(false);
-    expect(decision.ok === false && decision.code).toBe("NO_ELIGIBLE_NODE");
+    const decision = routeTask(request, [{ ...here, capabilities: [] }]);
+    expect(decision).toMatchObject({ ok: false, code: "CAPABILITY_MISSING", nodeId: NODE_A });
   });
 
   it("refuses an offline node", () => {
-    const decision = routeTask(
-      { requiredCapabilityRefs: [], requiredResources: [], connectionBoundCapabilityRefs: [] },
-      [{ ...base, online: false }],
-    );
-    expect(decision.ok).toBe(false);
+    const decision = routeTask({ ...request, namedNodeId: NODE_B }, [here, { ...peer, reachable: false }]);
+    expect(decision).toMatchObject({ ok: false, code: "UNREACHABLE", nodeId: NODE_B });
   });
 
   it("treats resource locality as a hard constraint (T09)", () => {
-    const decision = routeTask(
-      {
-        requiredCapabilityRefs: [],
-        requiredResources: [{ nodeId: NODE_B, resourceId: "ws_remote", kind: "workspace" }],
-        connectionBoundCapabilityRefs: [],
-      },
-      [base],
-    );
-    expect(decision.ok).toBe(false);
-    expect(decision.ok === false && decision.code).toBe("RESOURCE_LOCALITY_CONFLICT");
+    // Idle, free and reachable: none of it makes up for not holding the data.
+    expect(routeTask(request, [elsewhere])).toMatchObject({ ok: false, code: "DATA_ELSEWHERE" });
+    expect(routeTask(request, [{ ...elsewhere, cost: "none" }, { ...peer, cost: "metered" }])).toMatchObject({
+      ok: true,
+      nodeId: NODE_B,
+      reason: "ONLY_DATA",
+    });
   });
 
   it("refuses to split a task across two nodes' resources", () => {
-    const decision = routeTask(
-      {
-        requiredCapabilityRefs: [],
-        requiredResources: [
-          { nodeId: NODE_A, resourceId: "ws_a", kind: "workspace" },
-          { nodeId: NODE_B, resourceId: "ws_b", kind: "workspace" },
-        ],
-        connectionBoundCapabilityRefs: [],
-      },
-      [base],
-    );
-    expect(decision.ok).toBe(false);
+    const decision = routeTask({ ...request, requiredResourceIds: ["/a", "/b"] }, [
+      { ...here, resourceIds: ["/a"] },
+      { ...peer, resourceIds: ["/b"] },
+    ]);
+    expect(decision).toMatchObject({ ok: false, code: "DATA_SPLIT" });
+    expect(decision.rejected.map((entry) => entry.code)).toEqual(["DATA_SPLIT", "DATA_SPLIT"]);
   });
 
   it("refuses to move a credential-bound capability to another node", () => {
+    const calendar = "google.calendar.events.list@1";
     const decision = routeTask(
-      {
-        requiredCapabilityRefs: ["google.calendar.events.list@1"],
-        requiredResources: [],
-        connectionBoundCapabilityRefs: ["google.calendar.events.list@1"],
-      },
-      [{ ...base, usableCapabilityRefs: ["google.calendar.events.list@1"], connectionBoundCapabilityRefs: [] }],
+      { ...request, requiredCapabilityRefs: [calendar], connectionBoundCapabilityRefs: [calendar], requiredResourceIds: [] },
+      [{ ...here, capabilities: [] }, { ...peer, capabilities: [{ ref: calendar, ready: true }] }],
     );
-    expect(decision.ok).toBe(false);
+    expect(decision).toMatchObject({ ok: false, code: "CAPABILITY_MISSING" });
+  });
+
+  it("keeps a task here when this node can run it, however cheap or idle another one is", () => {
+    const decision = routeTask(request, [{ ...here, cost: "metered" }, peer]);
+    expect(decision).toMatchObject({ ok: true, nodeId: NODE_A, reason: "STAYS_HERE" });
+    expect(codeFor(decision, NODE_B)).toBe("NOT_PREFERRED");
+  });
+
+  it("puts a named node above this one, and never puts the task anywhere else when that node cannot run it", () => {
+    expect(routeTask({ ...request, namedNodeId: NODE_B }, [here, peer])).toMatchObject({ ok: true, nodeId: NODE_B, reason: "NAMED" });
+    const busy = routeTask({ ...request, namedNodeId: NODE_B }, [here, { ...peer, atCapacity: true }]);
+    expect(busy).toMatchObject({ ok: false, code: "AT_CAPACITY", nodeId: NODE_B });
+    expect(codeFor(busy, NODE_A)).toBe("OTHER_NAMED");
+    expect(routeTask({ ...request, namedNodeId: NODE_C }, [here, peer])).toMatchObject({ ok: false, code: "NODE_UNKNOWN", nodeId: NODE_C });
+  });
+
+  it("lets a preference choose only among nodes the harder rules let through", () => {
+    // Named, but it has neither the capability nor the data: the name does not overrule either.
+    expect(routeTask({ ...request, namedNodeId: NODE_B }, [here, { ...peer, capabilities: [] }])).toMatchObject({ ok: false, code: "CAPABILITY_MISSING" });
+    expect(routeTask({ ...request, namedNodeId: NODE_B }, [here, { ...peer, resourceIds: [] }])).toMatchObject({ ok: false, code: "DATA_ELSEWHERE" });
+  });
+
+  it("chooses by cost only between nodes that could all run it", () => {
+    const dear: RouteCandidate = { ...peer, cost: "metered" };
+    const cheap: RouteCandidate = { ...peer, nodeId: NODE_C, cost: "none" };
+    expect(routeTask(request, [elsewhere, dear, cheap])).toMatchObject({ ok: true, nodeId: NODE_C, reason: "LOWEST_COST" });
+    // Cheap, but busy: what it costs does not matter.
+    const decision = routeTask(request, [elsewhere, dear, { ...cheap, atCapacity: true }]);
+    expect(decision).toMatchObject({ ok: true, nodeId: NODE_B, reason: "ONLY_AVAILABLE" });
+    expect(codeFor(decision, NODE_C)).toBe("AT_CAPACITY");
+    // A cost nobody could tell is not taken for a free one.
+    expect(routeTask(request, [elsewhere, { ...peer, cost: "unknown" }, { ...cheap, cost: "metered" }])).toMatchObject({ nodeId: NODE_C });
+  });
+
+  it("gives each cause its own reason", () => {
+    const why = (change: Partial<RouteCandidate>, asked: Partial<RouteRequest> = {}) => {
+      const decision = routeTask({ ...request, ...asked, namedNodeId: NODE_B }, [here, { ...peer, ...change }]);
+      return decision.ok ? undefined : decision.code;
+    };
+    expect(why({ authority: "NOT_ALLOWED" })).toBe("NOT_ALLOWED");
+    expect(why({ authority: "GRANT_REVOKED" })).toBe("GRANT_REVOKED");
+    expect(why({ authority: "GRANT_EXPIRED" })).toBe("GRANT_EXPIRED");
+    expect(why({ compatible: false })).toBe("PROTOCOL_INCOMPATIBLE");
+    expect(why({ capabilities: [{ ref: CODE, ready: false }] })).toBe("CAPABILITY_NOT_READY");
+    expect(why({ allowedDataClasses: ["public"] })).toBe("DATA_CLASS");
+    expect(why({}, { dataClass: "secret" })).toBe("DATA_CLASS");
+    expect(why({}, { keepHere: true, sendsFiles: true })).toBe("DATA_KEPT_HERE");
+    // Nothing of this node's goes with the task, so keeping the data here is not in its way.
+    expect(why({}, { keepHere: true })).toBeUndefined();
+    // What it said is too old to decide on, or it never said when.
+    expect(why({ answeredAt: "2026-10-20T07:58:59.000Z" as Instant })).toBe("SUMMARY_STALE");
+    const { answeredAt: _said, ...undated } = peer;
+    expect(routeTask({ ...request, namedNodeId: NODE_B }, [here, undated])).toMatchObject({ code: "SUMMARY_STALE" });
   });
 
   it("asks one clarifying question when a project is ambiguous (T19)", () => {

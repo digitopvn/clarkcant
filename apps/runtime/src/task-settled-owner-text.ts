@@ -73,6 +73,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return "I could not verify Git links in the new checkout. The README is unchanged. Use git worktree list to inspect it before restarting. A restart may remove a clean checkout.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
+    case "inputs-not-placed":
+      return `refused: the files sent with this task could not be used (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
       return `refused: this node gives no task a browser; ${never}`;
     case "browser-policy-unknown":
@@ -138,6 +140,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
+    case "inputs-not-placed":
+      return `đã từ chối: không dùng được các tệp gửi kèm việc này (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
       return `đã từ chối: node này không cấp trình duyệt cho việc nào; ${never}`;
     case "browser-policy-unknown":

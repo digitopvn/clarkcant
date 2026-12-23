@@ -33,19 +33,32 @@ export interface CallResult {
 }
 
 export function liveNodes(): {
-  start: (label: string, prepare?: (services: NodeServices) => void) => Promise<LiveNode>;
+  /** `again` is a node of this set that was started before: it is stopped, and starts on its own data and address. */
+  start: (label: string, prepare?: (services: NodeServices) => void, again?: LiveNode) => Promise<LiveNode>;
   stopAll: () => Promise<void>;
 } {
   const running: LiveNode[] = [];
   const dirs: string[] = [];
+  const end = async (node: LiveNode): Promise<void> => {
+    node.services.automation?.stop();
+    node.services.peerDelivery?.stop();
+    await node.stop();
+    node.services.runtime.close();
+  };
   return {
-    async start(label, prepare) {
-      const dir = mkdtempSync(join(tmpdir(), "clarkcant-live-node-"));
-      dirs.push(dir);
+    async start(label, prepare, again) {
+      let dir = again?.services.runtime.dataDir;
+      const before = running.findIndex((node) => node.base === again?.base);
+      if (before >= 0) for (const node of running.splice(before, 1)) await end(node);
+      if (dir === undefined) {
+        dir = mkdtempSync(join(tmpdir(), "clarkcant-live-node-"));
+        dirs.push(dir);
+      }
       const services = bootNodeServices({ dataDir: dir, label });
       prepare?.(services);
       const server = createNodeServer({ services, origin: "http://127.0.0.1", onWarning: () => undefined });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const port = again === undefined ? 0 : Number(new URL(again.base).port);
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       const address = server.address() as AddressInfo;
       const node: LiveNode = {
         base: `http://127.0.0.1:${String(address.port)}`,
@@ -63,12 +76,7 @@ export function liveNodes(): {
       return node;
     },
     async stopAll() {
-      for (const node of running.splice(0)) {
-        node.services.automation?.stop();
-        node.services.peerDelivery?.stop();
-        await node.stop();
-        node.services.runtime.close();
-      }
+      for (const node of running.splice(0)) await end(node);
       for (const dir of dirs.splice(0)) await removeTestDirectory(dir);
     },
   };

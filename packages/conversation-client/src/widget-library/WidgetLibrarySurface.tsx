@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import { libraryEntries } from "@clarkcant/widget-catalog";
@@ -15,6 +15,8 @@ import { useT } from "../i18n/locale-context.tsx";
 import { builtInLabel } from "../package-provenance.ts";
 import { familyLabel } from "./family-labels.ts";
 import { resolveRenderer } from "../renderers.tsx";
+import { SavedToolsPanel } from "../saved-tools/SavedToolsPanel.tsx";
+import type { OpenSavedTool } from "../saved-tools/use-open-saved-tool.ts";
 import { HOST_CARD_ENTRIES, visibleHostCards } from "./host-card-entries.ts";
 import { HostCardShowcase } from "./HostCardShowcase.tsx";
 import { InstalledProvenance } from "./InstalledProvenance.tsx";
@@ -27,6 +29,7 @@ import { WidgetPropsForm } from "./WidgetPropsForm.tsx";
 import { fixtureById, fixtureIds, inspectorPanels, themeAttributeFor } from "./widget-lab.ts";
 import {
   familyFacets,
+  hasStepBack,
   selectedEntry,
   visibleEntries,
   type WidgetLibraryAction,
@@ -65,6 +68,8 @@ export interface WidgetLibrarySurfaceProps {
    * reports what this node has installed - as provenance, not as catalog entries.
    */
   client?: GatewayClient;
+  /** The person's saved tools, for a host that can put one back into a conversation. */
+  savedTools?: { hasConversation: boolean; onOpen: OpenSavedTool };
   onAction: (action: WidgetLibraryAction) => void;
 }
 
@@ -72,12 +77,15 @@ export function WidgetLibrarySurface({
   state,
   entries = libraryEntries(),
   client,
+  savedTools,
   onAction,
 }: WidgetLibrarySurfaceProps): ReactElement | null {
   const t = useT();
   const dialog = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   const open = state.open;
+  const tools = client === undefined || savedTools === undefined ? undefined : state.tools;
+  const stepBack = hasStepBack(state);
 
   const [preview, setPreview] = useState<PreviewState>(() => initialPreviewState([]));
   const [propsOverride, setPropsOverride] = useState<Record<string, unknown> | undefined>(undefined);
@@ -136,10 +144,16 @@ export function WidgetLibrarySurface({
     setShowInspector(false);
   }, [selectedId, selected]);
 
-  useEffect(() => {
+  // Before the effects of what is inside, so a step that puts the focus on its own heading keeps it, and what is
+  // remembered as the opener is the control that was pressed rather than that heading.
+  useLayoutEffect(() => {
     if (!open || typeof document === "undefined") return;
     opener.current = document.activeElement;
     dialog.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -159,13 +173,13 @@ export function WidgetLibrarySurface({
       if (event.key !== "Escape") return;
       event.preventDefault();
       // Escape unwinds one step: detail back to grid, grid closes the surface.
-      onAction(state.selectedId === undefined ? { kind: "close" } : { kind: "back" });
+      onAction({ kind: stepBack ? "back" : "close" });
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, state.selectedId, onAction]);
+  }, [open, stepBack, onAction]);
 
   if (!open) return null;
 
@@ -195,7 +209,22 @@ export function WidgetLibrarySurface({
         data-widget-library-mode={state.mode}
       >
         <header className="cc-widget-library-head">
-          {selected === undefined ? (
+          {tools !== undefined ? (
+            <div className="cc-widget-library-head-left">
+              {stepBack && (
+                <button
+                  type="button"
+                  className="cc-icon-btn"
+                  onClick={() => onAction({ kind: "back" })}
+                  aria-label={t(tools.view === "tool" && tools.task !== undefined ? "savedTools.backToTool" : "savedTools.backToList")}
+                  data-widget-library-back="true"
+                >
+                  ←
+                </button>
+              )}
+              <h2 id="cc-widget-library-title">{t("savedTools.title")}</h2>
+            </div>
+          ) : selected === undefined ? (
             <h2 id="cc-widget-library-title">
               {develop ? t("widgets.library.titleLab") : t("widgets.library.titleBrowse")}
             </h2>
@@ -214,12 +243,12 @@ export function WidgetLibrarySurface({
             </div>
           )}
 
-          {selected === undefined && (
+          {selected === undefined && (tools === undefined || tools.view === "list") && (
             <input
               type="search"
               className="cc-widget-library-search"
-              placeholder={t("widgets.library.searchPlaceholder")}
-              aria-label={t("widgets.library.searchAria")}
+              placeholder={t(tools === undefined ? "widgets.library.searchPlaceholder" : "savedTools.search")}
+              aria-label={t(tools === undefined ? "widgets.library.searchAria" : "savedTools.search")}
               value={state.query}
               onChange={(event) => onAction({ kind: "query", value: event.target.value })}
               data-widget-library-search="true"
@@ -249,15 +278,27 @@ export function WidgetLibrarySurface({
           </button>
         </header>
 
-        {selected === undefined && (
+        {selected === undefined && (tools === undefined || tools.view === "list") && (
           <nav className="cc-widget-library-facets" aria-label={t("widgets.library.familiesAria")}>
+            {client !== undefined && savedTools !== undefined && !develop && (
+              <button
+                type="button"
+                className="cc-widget-library-facet"
+                data-selected={tools !== undefined}
+                aria-pressed={tools !== undefined}
+                onClick={() => onAction({ kind: "tools", view: { view: "list" } })}
+                data-saved-tools-facet="true"
+              >
+                {t("savedTools.title")}
+              </button>
+            )}
             {facets.map((family) => (
               <button
                 key={family}
                 type="button"
                 className="cc-widget-library-facet"
-                data-selected={state.family === family}
-                aria-pressed={state.family === family}
+                data-selected={tools === undefined && state.family === family}
+                aria-pressed={tools === undefined && state.family === family}
                 onClick={() => onAction({ kind: "family", value: family })}
                 data-widget-library-facet={family}
               >
@@ -268,7 +309,17 @@ export function WidgetLibrarySurface({
         )}
 
         <div className="cc-widget-library-body">
-          {selected === undefined ? (
+          {client !== undefined && savedTools !== undefined && tools !== undefined ? (
+            <SavedToolsPanel
+              api={client.savedTools}
+              view={tools}
+              query={state.query}
+              hasConversation={savedTools.hasConversation}
+              onView={(view) => onAction({ kind: "tools", view })}
+              onOpen={savedTools.onOpen}
+              onClose={() => onAction({ kind: "close" })}
+            />
+          ) : selected === undefined ? (
             <>
               {/*
                 The gallery is the built-in catalog and says so. A widget a package declares is a card too, but under

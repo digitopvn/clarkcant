@@ -1,7 +1,9 @@
 import { z } from "zod";
 
+import { dataClassSchema } from "./data-class.ts";
 import { capabilityRefSchema } from "./grants.ts";
-import { effectCategorySchema } from "./primitives.ts";
+import { MESH_INPUTS_MAX, placeInSchema, routeCostSchema, routeRejectionCodeSchema } from "./mesh-routing.ts";
+import { effectCategorySchema, instantSchema, sceneItemIdSchema } from "./primitives.ts";
 import { signalTopicSchema } from "./signals.ts";
 import { taskResourceSchema } from "./tasks.ts";
 
@@ -20,31 +22,7 @@ import { taskResourceSchema } from "./tasks.ts";
  * over twice is one task on the receiver and one answer back.
  */
 
-export const delegationBriefSchema = z.strictObject({
-  goal: z.string().min(1).max(2000),
-  /** In the sender's owner's words, for the receiver's owner to recognise the work by. */
-  summary: z.string().min(1).max(300),
-  /** Paths on the receiver. */
-  resources: z.array(taskResourceSchema).min(1).max(8),
-  allowedCategories: z.array(effectCategorySchema).max(8),
-  /** The fields a program set on the signal that started it, when one did. */
-  trigger: z
-    .strictObject({
-      provider: z.string().min(1).max(80).optional(),
-      topic: signalTopicSchema,
-      subject: z
-        .strictObject({
-          type: z.string().min(1).max(80).optional(),
-          id: z.string().min(1).max(200).optional(),
-          refs: z.record(z.string().min(1).max(80), z.string().max(500)).optional(),
-        })
-        .optional(),
-    })
-    .optional(),
-});
-export type DelegationBrief = z.infer<typeof delegationBriefSchema>;
-
-/** The most files one handed-over task's result offers back. */
+/** The most files one handed-over task's result offers back, and the most sent along with one. */
 export const DELEGATED_ARTIFACTS_MAX = 8;
 /** The largest file a handed-over task offers back, in bytes. */
 export const DELEGATED_ARTIFACT_MAX_BYTES = 4 * 1024 * 1024;
@@ -68,6 +46,66 @@ export const delegatedArtifactSchema = z.strictObject({
 });
 export type DelegatedArtifact = z.infer<typeof delegatedArtifactSchema>;
 
+/**
+ * A file sent along with a task: the exact revision the sender's owner approved, by digest. The sending node stays its
+ * source; the receiver fetches the bytes, checks them against the digest and keeps its own copy with where it came from.
+ */
+export const delegatedInputSchema = z.strictObject({
+  ...delegatedArtifactSchema.shape,
+  classification: dataClassSchema,
+  /** Where the receiver puts it in the first place the task may write. */
+  placeIn: placeInSchema.optional(),
+});
+export type DelegatedInput = z.infer<typeof delegatedInputSchema>;
+
+/**
+ * What the home decided when it chose this node, said back to it. `revision` and `acceptedCost` are what its answer was
+ * then: a node that would answer differently now refuses the task rather than run it on other terms.
+ */
+export const delegationRoutingSchema = z
+  .strictObject({
+    revision: z.string().regex(/^[0-9a-f]{32}$/),
+    acceptedCost: routeCostSchema,
+    /** The conversation on the home the result goes back to. */
+    returnTo: z.string().min(1).max(128),
+    /** The item on the home's workspace the task was started from: what this node may ask the status of. */
+    sceneItemId: sceneItemIdSchema.optional(),
+    inputs: z.array(delegatedInputSchema).min(1).max(MESH_INPUTS_MAX).optional(),
+    /** How long the sending node serves the files. */
+    inputsUntil: instantSchema.optional(),
+  })
+  .refine((routing) => (routing.inputs === undefined) === (routing.inputsUntil === undefined), {
+    error: "files sent along name how long they are served",
+    path: ["inputsUntil"],
+  });
+export type DelegationRouting = z.infer<typeof delegationRoutingSchema>;
+
+export const delegationBriefSchema = z.strictObject({
+  goal: z.string().min(1).max(2000),
+  /** In the sender's owner's words, for the receiver's owner to recognise the work by. */
+  summary: z.string().min(1).max(300),
+  /** Paths on the receiver. */
+  resources: z.array(taskResourceSchema).min(1).max(8),
+  allowedCategories: z.array(effectCategorySchema).max(8),
+  /** The fields a program set on the signal that started it, when one did. */
+  trigger: z
+    .strictObject({
+      provider: z.string().min(1).max(80).optional(),
+      topic: signalTopicSchema,
+      subject: z
+        .strictObject({
+          type: z.string().min(1).max(80).optional(),
+          id: z.string().min(1).max(200).optional(),
+          refs: z.record(z.string().min(1).max(80), z.string().max(500)).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  /** What a task somebody asked for now adds, only to a node that advertises `routing`. */
+  routing: delegationRoutingSchema.optional(),
+});
+export type DelegationBrief = z.infer<typeof delegationBriefSchema>;
+
 /** A `result` envelope's payload: the outcome, and what the receiver says it saw. */
 export const delegationResultSchema = z.strictObject({
   outcome: z.enum(["succeeded", "failed", "uncertain", "cancelled"]),
@@ -81,6 +119,8 @@ export const delegationResultSchema = z.strictObject({
      * none, and from an older build.
      */
     artifacts: z.array(delegatedArtifactSchema).max(DELEGATED_ARTIFACTS_MAX).optional(),
+    /** Why a hand-over was refused, for a node that advertises `routing`; `message` says the same in words. */
+    code: routeRejectionCodeSchema.optional(),
   }),
 });
 export type DelegationResult = z.infer<typeof delegationResultSchema>;
