@@ -28,7 +28,7 @@ Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho t�
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
 | git | cần khi clone | cần khi clone | |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
-| bubblewrap (Linux) | nên có | không | Giữ các lệnh của Clark trong dự án của chúng |
+| bubblewrap (Linux) | nên có | có sẵn trong image | Giữ các lệnh của Clark trong dự án của chúng. Trong Docker cần thêm [một overlay](#giữ-lệnh-trong-dự-án-khi-chạy-docker) |
 
 Cách cài Node.js theo nền tảng (installer không tự cài Node hay Docker, vì đó là quyết định của
 người sở hữu máy):
@@ -241,6 +241,28 @@ docker compose logs -f clarkcant
 - `.env` được đọc lúc chạy qua `env_file`, không bao giờ nằm trong image (`.dockerignore` loại nó).
 - Dữ liệu (danh tính, database, blob, transcript) nằm trong volume `clarkcant-data`. Mất volume là
   mất danh tính node; [sao lưu](#sao-lưu-và-khôi-phục) nó trước khi xoá hay di chuyển.
+
+### Giữ lệnh trong dự án khi chạy Docker
+
+Image có sẵn `bubblewrap`, nhưng mặc định của Docker từ chối các namespace mà nó cần. Khởi động như trên thì node vẫn hoạt
+động, và Clark hỏi trước khi chạy lệnh vì không có gì giữ lệnh trong dự án: lệnh có thể chạm tới mọi dự án và toàn bộ dữ
+liệu của chính node trong container. Để Clark cô lập được lệnh ở đó, hãy thêm
+[một overlay](../docker/compose.isolation.yml):
+
+```sh
+docker compose -f docker-compose.yml -f docker/compose.isolation.yml up -d
+```
+
+Với `docker run`, các tuỳ chọn tương ứng là `--security-opt seccomp=unconfined --security-opt apparmor=unconfined
+--security-opt systempaths=unconfined`. Cần cả ba: bộ lọc seccomp của Docker chặn việc tạo namespace và mount, profile
+AppArmor của Docker cấm mount, còn kernel từ chối một `/proc` mới khi một phần `/proc` của container bị che. Không có
+capability nào được thêm và node vẫn chạy bằng người dùng thường.
+
+Cách này nới lỏng chính lớp giữ container, nên hãy chọn khi việc tách các dự án khỏi nhau quan trọng hơn với bạn. Cài đặt →
+Kiểm soát cho biết có cô lập được hay không. Máy chủ hạn chế user namespace không đặc quyền vẫn có thể từ chối: Ubuntu
+23.10 trở lên làm vậy khi `sysctl kernel.apparmor_restrict_unprivileged_userns` in ra `1`. Các tuỳ chọn này dựa trên
+profile Docker công bố và đã được đối chiếu với quy tắc của kernel ở ngoài Docker; chúng chưa được thử với một image đã
+build.
 
 ### VPS với tên miền và HTTPS
 
