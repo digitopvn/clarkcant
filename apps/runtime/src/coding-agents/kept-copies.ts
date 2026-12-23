@@ -12,6 +12,7 @@ import { discardKeptWorktree, readKeptWorktree, removeEmptyTaskFolder } from "@c
 import { type Database, appendAuditEvent, codingAgentCopiesOf, getTask, lastCodingAgentRunIn, listActiveTasks, oneRow } from "@clarkcant/storage";
 
 import type { NodeServices } from "../services.ts";
+import { cachesOfCopy, removeCachesOfCopy } from "./copy-caches.ts";
 import { CODING_AGENT_TASK_PREFIX, codingAgentOf } from "./task-scope.ts";
 
 /**
@@ -78,10 +79,15 @@ export async function listKeptCopies(services: Services): Promise<CodingAgentCop
   return { copies, omitted: found.length - listed.length };
 }
 
+/** The end of a long name says the most. */
+const shortened = (name: string): string => (name.length > 200 ? `…${name.slice(-199)}` : name);
+
 async function readCopy(services: Services, copyId: string, path: string): Promise<CodingAgentCopy> {
   const { runtime: { db } } = services;
   const signal = AbortSignal.timeout(READ_MS);
-  const [holds, size] = await Promise.all([readKeptWorktree(path, signal).catch(() => undefined), measure(path, signal)]);
+  const [holds, size, caches] = await Promise.all([
+    readKeptWorktree(path, signal).catch(() => undefined), measure(path, signal), measure(cachesOfCopy(worktreesOf(services.runtime.dataDir), copyId), signal, true),
+  ]);
   const task = getTask(db, copyId);
   const run = lastCodingAgentRunIn(db, copyId);
   const project = holds === undefined ? basename(path).replace(/-[0-9a-f]{8}$/u, "") : basename(holds.repoPath);
@@ -89,11 +95,15 @@ async function readCopy(services: Services, copyId: string, path: string): Promi
     copyId: taskIdSchema.parse(copyId), project, path, inUse: isInUse(services, copyId),
     ...(task === undefined ? {} : { goal: task.goal.slice(0, 300) }),
     ...(run === undefined ? {} : { agent: run.runtimeName }),
-    bytes: size.bytes, bytesExact: size.exact,
+    // Its package caches go with it, so they count towards what removing it frees.
+    bytes: size.bytes + caches.bytes, bytesExact: size.exact && caches.exact,
     ...(size.changedAt === undefined ? {} : { changedAt: size.changedAt }),
     ...(holds === undefined ? {} : {
       ...(holds.branch === undefined ? {} : { branch: holds.branch }),
-      onlyHere: { files: holds.files, commits: holds.commits, ignored: holds.ignored },
+      onlyHere: {
+        files: holds.files, commits: holds.commits, ignored: holds.ignored,
+        ...(holds.ignoredWork.length === 0 ? {} : { ignoredWork: { count: holds.ignoredWork.length, names: holds.ignoredWork.slice(0, 5).map(shortened) } }),
+      },
     }),
     // How far a count got before its time was up differs from one look to the next, and is no change to the copy.
     digest: holds?.digest ?? createHash("sha256").update(JSON.stringify([path, size.exact ? size : null])).digest("hex"),
@@ -115,11 +125,12 @@ function isInUse({ runtime: { db }, conductor }: Services, copyId: string, mine?
     other.state !== "uncertain" && (other.taskId === copyId || codingAgentOf(other)?.continues?.checkoutTaskId === copyId));
 }
 
-async function measure(path: string, signal: AbortSignal): Promise<{ bytes: number; exact: boolean; changedAt?: Instant }> {
+async function measure(path: string, signal: AbortSignal, mayBeAbsent = false): Promise<{ bytes: number; exact: boolean; changedAt?: Instant }> {
   let bytes = 0;
   let counted = 0;
   let latest = 0;
   let exact = true;
+  if (mayBeAbsent && lstatSync(path, { throwIfNoEntry: false }) === undefined) return { bytes, exact };
   const folders = [path];
   for (let here = folders.pop(); here !== undefined; here = folders.pop()) {
     const folder = here;
@@ -180,8 +191,10 @@ export async function removeKeptCopy(services: Services, copyId: string, agreed:
       removed = await rm(join(worktreesOf(dataDir), copyId), { recursive: true, force: true, maxRetries: 3 }).then(() => true, () => false);
     }
     await removeEmptyTaskFolder({ worktreesDir: worktreesOf(dataDir), taskId: copyId });
+    removeCachesOfCopy(worktreesOf(dataDir), copyId);
     const held = onlyHere === undefined ? "what it held could not be read"
-      : `${String(onlyHere.files)} files and ${String(onlyHere.commits)} commits only there`;
+      : `${String(onlyHere.files)} files and ${String(onlyHere.commits)} commits only there` +
+        (onlyHere.ignoredWork === undefined ? "" : `, and ${String(onlyHere.ignoredWork.count)} files or folders Git ignores`);
     appendAuditEvent(db, {
       auditId: conductor.newId("audit"), principalId: identity.ownerPrincipalId, nodeId: conductor.nodeId, kind: "interaction",
       summary: `the copy a coding agent worked in ${removed ? "was removed" : "could not be removed"} (${held})`,

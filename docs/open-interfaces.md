@@ -1263,7 +1263,8 @@ the person asks in the conversation. The run is a task, so it is stopped with `P
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
 `bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
-(`{ files, commits, ignored }`, what the project does not have). Without `onlyHere` nobody could read what it holds, which
+(`{ files, commits, ignored, ignoredWork }`, what the project does not have). `ignoredWork { count, names }` are files Git
+ignores that no tool makes again, with the first five names; `ignored` says that there are others, such as build output. Without `onlyHere` nobody could read what it holds, which
 counts as holding work. `POST /coding-agents/copies/{copyId}/open` shows it in the file manager of that machine, or answers
 `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` removes it with what is in it and
 keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_USE`, `COPY_CHANGED` (it is no longer the copy

@@ -1291,7 +1291,8 @@ của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval`
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
 `bytesExact` là false) và một `digest`, cùng `goal`, `agent`, `branch`, `changedAt` và `onlyHere`
-(`{ files, commits, ignored }`, những gì dự án không có) khi biết được. Thiếu `onlyHere` nghĩa là không ai đọc được trong
+(`{ files, commits, ignored, ignoredWork }`, những gì dự án không có) khi biết được. `ignoredWork { count, names }` là các
+tệp Git bỏ qua mà không công cụ nào tạo lại, kèm năm tên đầu tiên; `ignored` cho biết còn tệp khác, như kết quả build. Thiếu `onlyHere` nghĩa là không ai đọc được trong
 đó có gì, và được coi là có việc bên trong. `POST /coding-agents/copies/{copyId}/open` mở nó trong trình quản lý tệp của
 máy đó, hoặc trả `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` xóa nó cùng những
 gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `404 COPY_NOT_FOUND`, hoặc `409` với `COPY_IN_USE`,

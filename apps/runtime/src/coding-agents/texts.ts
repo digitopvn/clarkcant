@@ -142,7 +142,7 @@ const EN: AgentTexts = {
     const what = kind === "command"
       ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
       : kind === "network" ? `connect to ${target ?? ""}` : `change ${target ?? ""}, outside its separate copy`;
-    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects. Outside its copy it can change only its own records and shared download caches." : "";
+    const reach = held && kind !== "network" ? " Even then, this machine keeps it out of your other projects. Outside its copy it can change only its own records and the package caches kept for that copy." : "";
     return `${agent} asks to ${what}, once.${reach}${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
   },
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
@@ -231,7 +231,7 @@ const VI: AgentTexts = {
     const what = kind === "command"
       ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
       : kind === "network" ? `kết nối tới ${target ?? ""}` : `sửa ${target ?? ""}, bên ngoài bản sao riêng`;
-    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác. Ngoài bản sao, nó chỉ sửa được dữ liệu của chính nó và bộ nhớ đệm tải về dùng chung." : "";
+    const reach = held && kind !== "network" ? " Kể cả khi đó, máy này vẫn không cho nó vào các dự án khác. Ngoài bản sao, nó chỉ sửa được dữ liệu của chính nó và bộ nhớ đệm gói dành riêng cho bản sao đó." : "";
     return `${agent} xin ${what}, một lần.${reach}${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
   },
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,

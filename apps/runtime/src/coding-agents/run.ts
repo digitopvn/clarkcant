@@ -14,6 +14,7 @@ import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
+import { cachesOfCopy } from "./copy-caches.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { atLeast, type AgentSession, type AgentUsage, type CodingAgentAdapter, type SteerResult } from "./protocol.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
@@ -281,7 +282,9 @@ export async function runCodingAgentTask(input: {
   audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""}${held ? ", held by the system" : ""})`, "done");
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
-    ...(held ? { hold: (tempDir: string) => agent.hold({ folder: tree.path, mode, tempDir, strict: input.posture === "own-copy" && mode === "write" }) } : {}),
+    ...(held ? { hold: (tempDir: string) => agent.hold({
+      folder: tree.path, mode, tempDir, caches: cachesOfCopy(dirname(dirname(tree.path)), tree.taskId), strict: input.posture === "own-copy" && mode === "write",
+    }) } : {}),
     launch: {
       cwd: tree.path, prompt, posture: input.posture, mode, sessionId: randomUUID(),
       ...(input.resume === undefined ? {} : { resume: input.resume }),
