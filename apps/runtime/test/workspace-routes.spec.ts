@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  MACHINE_SURFACES,
   SCENE_ORIGIN,
   WORKSPACE_LIMITS,
+  isPersonOnlyRoute,
   sceneCommandResponseSchema,
   sceneDeltaSchema,
   sceneResolutionResponseSchema,
@@ -20,6 +22,7 @@ import { allRows, createConversation, upsertPeer, upsertTask } from "@clarkcant/
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
+import { routeAccess } from "../src/routes/access.ts";
 import { bodyLimitForPath, createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
@@ -71,13 +74,16 @@ afterEach(async () => {
   await removeTestDirectory(dir);
 });
 
-async function call(method: string, path: string, body?: unknown, options: { authed?: boolean } = {}): Promise<GatewayResponse> {
+async function call(method: string, path: string, body?: unknown, options: { authed?: boolean; surface?: string } = {}): Promise<GatewayResponse> {
   const [pathname = "", search = ""] = path.split("?");
   return handleRequest(deps, {
     method,
     path: pathname,
     query: Object.fromEntries(new URLSearchParams(search)),
-    headers: options.authed === false ? {} : { authorization: `Bearer ${services.runtime.identity.localToken}` },
+    headers: {
+      ...(options.authed === false ? {} : { authorization: `Bearer ${services.runtime.identity.localToken}` }),
+      ...(options.surface === undefined ? {} : { "x-clarkcant-surface": options.surface }),
+    },
     body: body === undefined ? "" : JSON.stringify(body),
   });
 }
@@ -284,6 +290,27 @@ describe("two screens writing one title", () => {
     expect(await choose("cmd_r3", conflict?.revision ?? 0)).toMatchObject({ status: 409, body: { code: "CONFLICT_ALREADY_RESOLVED" } });
     expect(await call("POST", path.replace("sconf_tablet", "sconf_none"), { v: 1, clientId: "client_1", commandId: "cmd_r4", after: SCENE_ORIGIN, expectedRevision: 1, choice: { use: "current" } }))
       .toMatchObject({ status: 404, body: { code: "CONFLICT_UNKNOWN" } });
+  });
+
+  it("leaves the choice to the person: no machine surface can settle it, though it can make edits and read what is open", async () => {
+    const { scene } = await openWorkspace();
+    await send(scene.sceneId, [command(add("a"))]);
+    await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_a", title: "Desktop" }, 1)]);
+    const held = await send(scene.sceneId, [command({ type: "item.rename", itemId: "sitem_a", title: "Tablet" }, 1, "cmd_tablet")], { clientId: "client_tablet" });
+    const path = `/workspace/scenes/${scene.sceneId}/conflicts/sconf_tablet/resolve`;
+    const choice = { v: 1, clientId: "client_program", commandId: "cmd_program", after: cursor(held.revision), expectedRevision: held.revision, choice: { use: "draft", commandId: "cmd_tablet" } };
+
+    // What the relays, MCP and `clarkcant api` ask before they pass anything on.
+    for (const spelled of [path, `/${path}/`, `${path}?x=1`]) expect(isPersonOnlyRoute("post", spelled), spelled).toBe(true);
+    expect(isPersonOnlyRoute("POST", `/workspace/scenes/${scene.sceneId}/commands`)).toBe(false);
+    expect(routeAccess(path)).toBe("person");
+    for (const surface of MACHINE_SURFACES) {
+      expect(await call("POST", path, choice, { surface }), surface).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+    }
+    const { conflicts, items, revision } = (await openWorkspace()).scene;
+    expect({ conflicts: conflicts.length, title: items[0]?.title, revision }).toEqual({ conflicts: 1, title: "Desktop", revision: held.revision });
+    expect(await call("GET", `/workspace/scenes/${scene.sceneId}`, undefined, { surface: "mcp" })).toMatchObject({ status: 200 });
+    expect(await call("POST", path, choice)).toMatchObject({ status: 200 });
   });
 });
 

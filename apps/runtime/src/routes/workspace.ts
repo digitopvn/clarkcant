@@ -11,6 +11,8 @@ import {
   sceneResolutionRequestSchema,
   sceneViewStateSchema,
   workspaceClientIdSchema,
+  machineSurfaceOf,
+  personOnlyRefusal,
   type Instant,
   type ResourceRefusalCode,
   type SceneCursor,
@@ -31,7 +33,7 @@ import {
 import { checkSceneTarget } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
 import { newId, type NodeServices } from "../services.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The person's workspace: what is on its scenes, and where each screen is looking.
@@ -40,7 +42,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  *   GET    /workspace/scenes/:sceneId                              a fresh snapshot
  *   GET    /workspace/scenes/:sceneId/changes?after=<cursor>       what is different since then
  *   POST   /workspace/scenes/:sceneId/commands                     apply edits
- *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve
+ *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve   the person's choice, from their own surface
  *   GET    /workspace/scenes/:sceneId/views/:clientId              where one screen was looking
  *   PUT    /workspace/scenes/:sceneId/views/:clientId
  *   GET    /workspace/references                                   the references the person kept
@@ -156,6 +158,13 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
 
   if (action === "conflicts" && segments[5] === "resolve" && segments.length === 6) {
     if (method !== "POST") return notAllowed("a conflict is resolved with POST");
+    // Whose words stay is the person's to say (`isPersonOnlyRoute`). The relays refuse this before it gets here; a
+    // request a machine surface marked is refused here too, so it does not rest on each of them remembering.
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
     const conflictId = sceneConflictIdSchema.safeParse(segments[4]);
     if (!conflictId.success) return fail(404, "CONFLICT_UNKNOWN", "there is no such conflict on this scene");
     const body = parseBody(request, sceneResolutionRequestSchema);
