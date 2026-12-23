@@ -216,6 +216,14 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies }` → `{ v: 1, others, tells, movedTo }`. An open page says now and then what it is doing and hears what the person's others are. |
+| POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → the same answer. The person goes on talking here; the screen that had the microphone is told in `movedTo` and lets go of it. |
+| DELETE | `/workspace/screens/{clientId}` | The page was closed. |
+
+**Screens.** `shape` is `phone`, `tablet` or `desktop`. `tells` is true on at most one screen: the one that shows a notice
+arriving now. This is presence, held in memory and forgotten 75 seconds after a page stops reporting. It starts no turn,
+approves nothing and carries no camera, zoom or selection. Only the person's screens use it: [machine surfaces](#mcp) are
+refused with `403 PERSON_ONLY`. The bodies are in `packages/contracts/src/workspace-screens.ts`.
 
 **Revision and cursor.** `revision` counts the changes made to a scene and is there to show and to compare. It does not
 say which changes: a node restored from an older backup counts on from there, and gives out the same numbers again for
@@ -296,8 +304,8 @@ browser share their waiting edits, and an edit two of them send is done once and
 ### The canvas
 
 The canvas puts results, widgets, files, tasks, conversations and notes where a person arranges them. It is a view of the
-default scene over the conversation, or beside it in a window at least 1080 px wide. Closing it cancels nothing and keeps
-what was being written. A widget is drawn in one place at a time: chat and canvas share one mounted copy of a widget with
+default scene over the conversation, or beside it in a window at least 1080 px wide (960 px on a touch screen). Closing it
+cancels nothing and keeps what was being written. A widget is drawn in one place at a time: chat and canvas share one mounted copy of a widget with
 live content, so moving it neither reloads it nor takes a second lease.
 
 Every way of asking ends in the same app intents, through `POST /app-intents`, a typed or spoken sentence, `/canvas` and
@@ -1386,7 +1394,8 @@ is sent to, and `profile` as the two profile names with each bounded limit that 
 when the package is installed at another version and the two cannot be compared
 (`packages/contracts/src/reach-change.ts`). It also carries `unreadFields` (`{ count, names }`) when the listing of the
 named version has fields this node does not read and dropped, so the change it shows does not pass for everything the
-listing says. The web client parses `GET /inbox` item by item, so one item that does not
+listing says. A waiting command or task approval carries `leftOut` (`command`, `description` or `changes`) when the item does
+not hold everything the decision covers; a phone then offers no approval. The web client parses `GET /inbox` item by item, so one item that does not
 match the contract is left out and counted rather than failing the whole inbox. An action
 listed with `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) says why it cannot be
 taken now. The shapes are `packages/contracts/src/inbox.ts`; the behaviour is described in

@@ -221,6 +221,15 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies }` → `{ v: 1, others, tells, movedTo }`. Trang đang mở thỉnh thoảng báo mình đang làm gì và nhận lại các màn hình khác của người dùng đang làm gì. |
+| POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → cùng câu trả lời như trên. Người dùng nói tiếp ở đây; màn hình đang giữ micro được báo qua `movedTo` và nhả micro ra. |
+| DELETE | `/workspace/screens/{clientId}` | Trang đã đóng. |
+
+**Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
+báo vừa tới. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo. Nó không bắt đầu
+lượt nào, không duyệt gì và không mang vị trí, độ phóng hay lựa chọn. Chỉ màn hình của người dùng mới dùng được:
+[machine surface](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
+`packages/contracts/src/workspace-screens.ts`.
 
 **Revision và cursor.** `revision` đếm số thay đổi đã thực hiện trên một cảnh, dùng để hiển thị và so sánh. Nó không cho
 biết đó là những thay đổi nào: một node được khôi phục từ bản sao lưu cũ hơn sẽ đếm tiếp từ đó và cấp lại đúng những số ấy
@@ -302,7 +311,7 @@ là xong ở cả hai.
 ### Canvas
 
 Canvas đặt kết quả, widget, tệp, tác vụ, hội thoại và ghi chú vào nơi người dùng tự sắp xếp. Đó là một cách xem cảnh mặc
-định, nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ rộng từ 1080 px. Đóng canvas không huỷ việc gì và giữ
+định, nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ rộng từ 1080 px (960 px trên màn hình cảm ứng). Đóng canvas không huỷ việc gì và giữ
 nguyên những gì đang viết dở. Mỗi lúc một widget chỉ được vẽ ở một nơi: chat và canvas dùng chung một bản đang chạy của
 widget có nội dung sống, nên chuyển qua lại không tải lại widget và không chiếm thêm quyền sở hữu thứ hai.
 
@@ -1418,7 +1427,9 @@ removedMore? }` với tối đa 32 mục mỗi danh sách và phần còn lại 
 một key được gửi tới, và `profile` gồm tên hai mức tài nguyên kèm từng giới hạn có đổi; hoặc `{ verdict: "unknown" }`
 khi gói đang được cài ở phiên bản khác và không so sánh được hai bản (`packages/contracts/src/reach-change.ts`). Thông báo
 còn mang `unreadFields` (`{ count, names }`) khi listing của phiên bản được nêu có những trường node này không đọc được
-và đã bỏ đi, để thay đổi được hiển thị không bị coi là toàn bộ những gì listing nói. Web
+và đã bỏ đi, để thay đổi được hiển thị không bị coi là toàn bộ những gì listing nói. Yêu cầu duyệt lệnh hoặc tác vụ đang chờ
+mang `leftOut` (`command`, `description` hoặc `changes`) khi mục đó không chứa đủ những gì quyết định bao trùm; khi ấy điện
+thoại không cho duyệt. Web
 client đọc `GET /inbox` theo từng mục, nên một mục không khớp hợp đồng bị bỏ ra và được đếm, thay vì làm hỏng cả hộp
 thư. Thao
 tác được liệt kê kèm `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) nói rõ vì

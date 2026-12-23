@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { OtherScreen, ScreenAnswer, ScreenReport, WorkspaceClientId } from "@clarkcant/contracts";
+import type { Instant, OtherScreen, ScreenAnswer, ScreenReport, WorkspaceClientId } from "@clarkcant/contracts";
 
 import { createScreenLink, type ScreensApi } from "../src/workspace/handoff.ts";
 
 /** One screen among several: what it says about itself, and how the talk moves from one to another. */
 
-const AT = "2026-12-23T10:00:00.000Z";
+const AT = "2026-12-23T10:00:00.000Z" as Instant;
 const other = (over: Partial<OtherScreen> = {}): OtherScreen => ({ shape: "desktop", attended: false, conversationId: null, voice: false, seenAt: AT, ...over });
 const answer = (over: Partial<ScreenAnswer> = {}): ScreenAnswer => ({ v: 1, others: [], tells: false, movedTo: null, ...over });
 const settle = async (): Promise<void> => {

@@ -245,6 +245,30 @@ Requirements:
 - do not send ambient audio to a remote provider just to detect the wake phrase;
 - a wake listener does not mean active transcription.
 
+### 2.4 A phone, a tablet and a desktop
+
+One person has the same Clark on several screens. Each arranges the same work for its own size, and none of them moves,
+scrolls or zooms another. What kind of screen it is comes from the device, so turning a phone does not make it a tablet
+and a narrow window on a desktop stays a desktop.
+
+- **A phone gets a list, not a canvas.** What waits for a decision comes first, then the work in progress, what just
+  ended and what is on the canvas. One tap shows the exact change or note under review, whole.
+- **What a phone cannot show in full cannot be approved there.** The card says what is missing, keeps the question
+  waiting in the inbox and says where it can be read. It never offers Approve beside a shortened text.
+- **One screen has the talk.** Opening the work on another screen starts no microphone and no speech. Going on there is a
+  press on "Continue here"; the screen it moved from turns its microphone off, keeps everything else and says where the
+  talk went. A notice is shown on one screen, and never starts speech on one the person is not talking to.
+- **A tablet shares its screen** between canvas and chat when it is wide enough, and puts a note beside the item it is
+  about.
+- **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
+  meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
+  kept until the person chooses.
+- **The copy is words only:** titles, states and notes, for at most three days. No command, output, file, question text or
+  sign-in is in it. Signing the browser out on any screen clears the copy, the waiting notes and the draft message.
+
+Not shipped, because each needs a native app: notifications while the page is closed, receiving a share from another app,
+and starting Clark on a phone that has no connection to the node at all.
+
 ---
 
 ## 3. Motion & micro-interaction system

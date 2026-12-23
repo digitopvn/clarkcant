@@ -244,6 +244,30 @@ Yêu cầu:
 - không gửi ambient audio tới remote provider chỉ để phát hiện wake phrase;
 - wake listener không đồng nghĩa active transcription.
 
+### 2.4 Điện thoại, máy tính bảng và máy tính
+
+Một người dùng cùng một Clark trên nhiều màn hình. Mỗi màn hình tự sắp xếp cùng công việc đó theo cỡ của mình, và không màn
+hình nào di chuyển, cuộn hay phóng to màn hình khác. Loại màn hình được xác định từ thiết bị, nên xoay điện thoại không biến
+nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn là máy tính.
+
+- **Điện thoại có một danh sách, không phải canvas.** Việc chờ quyết định đứng trước, rồi tới việc đang làm, việc vừa xong và
+  những gì trên canvas. Chạm một lần là thấy trọn vẹn đúng thay đổi hoặc ghi chú đang cần xem.
+- **Điện thoại không hiện đủ thì không duyệt được ở đó.** Thẻ nói rõ còn thiếu gì, để câu hỏi tiếp tục chờ trong hộp thư và
+  chỉ chỗ đọc được đầy đủ. Không bao giờ có nút Duyệt bên cạnh một nội dung bị rút ngắn.
+- **Chỉ một màn hình giữ cuộc nói chuyện.** Mở công việc trên màn hình khác không bật micro và không phát giọng nói. Muốn nói
+  tiếp ở đó thì bấm "Nói tiếp ở đây"; màn hình cũ tắt micro, giữ nguyên mọi thứ khác và nói cuộc trò chuyện đã chuyển đi đâu.
+  Một thông báo chỉ hiện trên một màn hình, và không bao giờ phát giọng nói ở màn hình mà người dùng không đang nói chuyện.
+- **Máy tính bảng chia màn hình** cho canvas và chat khi đủ rộng, và đặt ghi chú ngay cạnh mục mà ghi chú nói tới.
+- **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
+  sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
+  hai cho tới khi người dùng chọn.
+- **Bản lưu chỉ có chữ:** tiêu đề, trạng thái và ghi chú, nhiều nhất ba ngày. Trong đó không có lệnh, kết quả chạy lệnh, tệp,
+  nội dung câu hỏi hay thông tin đăng nhập. Đăng xuất trình duyệt từ bất kỳ màn hình nào sẽ xoá bản lưu, các ghi chú đang chờ
+  và tin nhắn viết dở.
+
+Chưa có, vì mỗi điều cần một ứng dụng native: thông báo khi trang đã đóng, nhận nội dung chia sẻ từ ứng dụng khác, và mở
+Clark trên điện thoại hoàn toàn không kết nối được tới node.
+
 ---
 
 ## 3. Motion & micro-interaction system
