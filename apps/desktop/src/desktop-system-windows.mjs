@@ -77,12 +77,17 @@ $screens=@([ClarkWindows]::Screens() | ForEach-Object { @{x=$_.x;y=$_.y;w=$_.w;h
 ConvertTo-Json -Compress -Depth 4 @{front=[string]$front;windows=$list;monitors=$screens}
 `;
 
+/** Where the script finds which apps are kept out: PowerShell reads a variable of the environment as text, never as a command. */
+export const KEPT_OUT_VARIABLE = "CLARK_KEPT_OUT";
+
 /**
  * What is selected in the window the person was in: the one in front, or the one behind Clark when Clark already is.
  *
  * In Explorer, its selected items. Elsewhere, the selected text the focused control offers to assistive technology,
  * unless the control is a password. An Explorer window with several tabs is reported as such: the Shell lists every tab
  * under the same window and does not say which one is showing, so choosing one would be a guess.
+ *
+ * In an app that is kept out nothing is looked at beyond its name, compared the way `isSensitiveApp` does.
  */
 export const selectionScript = (ownPid) => `${NATIVE}
 $own=${Math.trunc(Number(ownPid))}
@@ -92,7 +97,11 @@ if($behind){ $at=$windows | Where-Object { $_.pid -ne $own -and -not $_.min -and
 $answer=@{front=$null;kind='none';tabs=0;items=@();text='';secret=$false}
 if($at){
   $answer.front=@{id=[string]$at.id;pid=$at.pid;app=(Name $at.pid);title=$at.title}
-  if($at.kind -eq 'CabinetWClass'){
+  $app=([string](Name $at.pid)).Normalize([Text.NormalizationForm]::FormC).ToLowerInvariant() -replace '[^\\p{L}\\p{N}]',''
+  $keptOut=@(([string]$env:${KEPT_OUT_VARIABLE}).Split(' ') | Where-Object { $_ -and $app.StartsWith($_,[StringComparison]::Ordinal) })
+  if($keptOut.Count -gt 0){
+    $answer.secret=$true
+  } elseif($at.kind -eq 'CabinetWClass'){
     $answer.kind='explorer'
     $tabs=@((New-Object -ComObject Shell.Application).Windows() | Where-Object { [int64]$_.HWND -eq $at.id })
     $answer.tabs=$tabs.Count
@@ -148,6 +157,7 @@ export function readWindowsSelection(stdout) {
   const source = typeof front === "object" && front !== null
     ? { app: text(front.app, 200), windowId: id(front.id), windowTitle: text(front.title, 300) }
     : undefined;
+  if (answer.secret === true) return { source, secret: true };
   if (answer.kind === "explorer") {
     if (!Array.isArray(answer.items) || !whole(answer.tabs)) return undefined;
     if (answer.tabs > 1) return { source, severalTabs: true };
@@ -160,7 +170,6 @@ export function readWindowsSelection(stdout) {
       virtual: items.filter((item) => item.folder !== true && item.file !== true).length,
     };
   }
-  if (answer.secret === true) return { source, secret: true };
   return { source, text: typeof answer.text === "string" ? answer.text : "" };
 }
 

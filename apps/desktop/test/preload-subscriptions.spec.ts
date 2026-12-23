@@ -119,10 +119,10 @@ describe("the desktop context in the preload", () => {
     };
   }
 
-  it("names dropped files by the path the system gave them, and leaves out files a page made up", async () => {
+  it("names dropped files by the path the system gave them, and gives no path for one that a page made up", async () => {
     const { bridge, invoked } = loadPreload<ContextBridge>();
     const answer = await bridge.desktopContext.adoptFiles(new Set([{ path: "/dropped/a.txt" }, { path: "" }, { name: "/made/up.txt" }]));
-    expect(invoked).toEqual([["desktop:contextAdoptFiles", ["/dropped/a.txt"]]]);
+    expect(invoked).toEqual([["desktop:contextAdoptFiles", ["/dropped/a.txt", "", ""]]]);
     // The page gets the main process's answer and nothing else.
     expect(answer).toBeUndefined();
   });
