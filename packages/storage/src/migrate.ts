@@ -1868,7 +1868,8 @@ export const MIGRATIONS: readonly Migration[] = [
      * A scene's revision orders its changes. An item, group or conflict that has left the scene stays as a row with
      * the revision that ended it until the command log no longer reaches back that far, which is what lets a client
      * that was away be told what is gone. `scene_commands` is that log: it makes a command id answer the same way twice
-     * and is pruned, unlike `events`, which is the append-only audit sequence and is not used here.
+     * and is pruned, unlike `events`, which is the append-only audit sequence and is not used here. `scene_revisions`
+     * says which history a revision belongs to, and is pruned with it.
      *
      * `scene_view_states` is where one screen is looking. It is kept apart so it can never be read with a scene.
      */
@@ -1946,6 +1947,14 @@ export const MIGRATIONS: readonly Migration[] = [
           UNIQUE (scene_id, command_id)
         );
         CREATE INDEX idx_scene_commands_scene ON scene_commands(scene_id, sequence);
+
+        -- What led to each revision still kept, as a digest: after a restore the same number stands for something else.
+        CREATE TABLE scene_revisions (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (scene_id, revision)
+        ) WITHOUT ROWID;
 
         CREATE TABLE scene_view_states (
           scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,

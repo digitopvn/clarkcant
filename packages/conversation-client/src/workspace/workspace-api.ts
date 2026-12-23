@@ -18,6 +18,7 @@ import {
   type ResourceReferenceUse,
   type SceneCommandRequest,
   type SceneCommandResponse,
+  type SceneCursor,
   type SceneDelta,
   type SceneResolutionRequest,
   type SceneResolutionResponse,
@@ -61,8 +62,8 @@ export interface WorkspaceApi {
   /** The workspace and its default scene, made the first time. */
   open(): Promise<{ workspace: Workspace; scene: SceneSnapshot } & WithUnreadable>;
   snapshot(sceneId: string): Promise<{ scene: SceneSnapshot } & WithUnreadable>;
-  /** Rejects with `CURSOR_EXPIRED` (410) when the changes since `after` are no longer kept. */
-  changes(sceneId: string, after: number): Promise<{ delta: SceneDelta } & WithUnreadable>;
+  /** Rejects with `CURSOR_EXPIRED` (410) when the node cannot find `after` in the history it keeps. */
+  changes(sceneId: string, after: SceneCursor): Promise<{ delta: SceneDelta } & WithUnreadable>;
   apply(sceneId: string, request: SceneCommandRequest): Promise<SceneCommandResponse & WithUnreadable>;
   resolve(sceneId: string, conflictId: string, request: SceneResolutionRequest): Promise<SceneResolutionResponse & WithUnreadable>;
   view(sceneId: string, clientId: string): Promise<SceneViewResponse>;
@@ -147,7 +148,7 @@ export function createWorkspaceApi(request: WorkspaceRequest): WorkspaceApi {
       return readScene(await request("GET", scenePath(sceneId)));
     },
     async changes(sceneId, after) {
-      return readDelta(await request("GET", `${scenePath(sceneId)}/changes?after=${String(after)}`));
+      return readDelta(await request("GET", `${scenePath(sceneId)}/changes?after=${encodeURIComponent(after)}`));
     },
     async apply(sceneId, body) {
       const { value, unreadableItemIds } = withDelta(await request("POST", `${scenePath(sceneId)}/commands`, body));

@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newSceneItemId, webSceneDraftStorage, createSceneStore, createWorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import type { SceneStore, SceneStoreOptions, SceneStoreState, TextStorage } from "../../../packages/conversation-client/src/workspace/index.ts";
 import type { SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
-import { allRows } from "@clarkcant/storage";
+import { allRows, createBackup } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
@@ -108,10 +108,13 @@ async function twoScreens(): Promise<{ desktop: Screen; tablet: Screen; itemId: 
   return { desktop, tablet, itemId };
 }
 
-function memoryStorage(): TextStorage & { kept: Map<string, string> } {
+function memoryStorage(): TextStorage & { waiting(): unknown[] } {
   const kept = new Map<string, string>();
   return {
-    kept,
+    waiting: () => [...kept.values()].flatMap((text) => {
+      const { drafts, refused } = JSON.parse(text) as { drafts: unknown[]; refused: unknown[] };
+      return [...drafts, ...refused];
+    }),
     getItem: (key) => kept.get(key) ?? null,
     setItem: (key, value) => void kept.set(key, value),
     removeItem: (key) => void kept.delete(key),
@@ -301,8 +304,8 @@ describe("a tablet edits offline while a desktop goes on", () => {
     tablet.wire.online = true;
     tablet.wire.sent.length = 0;
     await tablet.store.refresh();
-    expect(tablet.wire.sent.map((request) => request.replace(/scene_[^/?]+/, "S"))).toEqual([
-      "GET /workspace/scenes/S/changes?after=1", "GET /workspace/scenes/S", "POST /workspace/scenes/S/commands",
+    expect(tablet.wire.sent.map((request) => request.replace(/scene_[^/?]+/, "S").replace(/\.[0-9a-f]{32}$/, ".…"))).toEqual([
+      "GET /workspace/scenes/S/changes?after=1.…", "GET /workspace/scenes/S", "POST /workspace/scenes/S/commands",
     ]);
     expect(tablet.item(itemId)).toMatchObject({ title: "Later", note: "Written on the beach", pinned: true });
   });
@@ -422,7 +425,7 @@ describe("a screen that reloads", () => {
     expect(after.item(added).title).toBe("Packing list");
     expect(after.item(itemId).note).toBe("Window seat");
     expect(after.scene().items).toHaveLength(2);
-    expect(storage.kept.size).toBe(0);
+    expect(storage.waiting()).toEqual([]);
     desktop.wire.token = after.wire.token;
     await desktop.store.refresh();
     expect(desktop.scene()).toEqual(after.scene());
@@ -497,7 +500,7 @@ describe("two pages open with one id", () => {
     expect(after.scene().items.map((item) => item.note)).toEqual(["Page 0", "Added on page 0", "Added on page 1"]);
     // Neither page had seen the other's note, so it is a question and not the later one's to overwrite.
     expect(after.scene().conflicts).toMatchObject([{ field: "note", current: "Page 0", drafts: [{ value: "Page 1" }] }]);
-    expect(storage.kept.size).toBe(0);
+    expect(storage.waiting()).toEqual([]);
     await desktop.store.refresh();
     expect(desktop.scene()).toEqual(after.scene());
   });
@@ -524,7 +527,91 @@ describe("two pages open with one id", () => {
     expect(after.item(itemId)).toMatchObject({ title: "Also waiting", pinned: true });
     expect(after.scene().items).toHaveLength(2);
     expect(after.store.getState()).toMatchObject({ unsent: 0, refused: [] });
-    expect(storage.kept.size).toBe(0);
+    expect(storage.waiting()).toEqual([]);
+  });
+
+  it("neither calls an edit refused that the other has sent", async () => {
+    const { desktop, itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const first = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await first.store.refresh();
+    first.wire.online = false;
+    // Known to be away, so neither edit has been tried yet.
+    await first.store.refresh();
+    first.store.dispatch(note("Waiting on the first page"));
+    first.store.dispatch({ type: "note.edit", itemId, note: "Also waiting" });
+    const second = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await second.store.refresh();
+    desktop.store.dispatch({ type: "item.pin", itemId, pinned: true });
+    await desktop.store.flush();
+    // The first page sends the same edits, judged from the newer scene it reads on the way.
+    first.wire.online = true;
+    await first.store.refresh();
+    for (const page of [first, second]) {
+      await page.store.refresh();
+      expect(page.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [], scene: { conflicts: [] } });
+    }
+    expect(first.scene().items.map((item) => item.note)).toEqual(["Also waiting", "Waiting on the first page"]);
+    expect(first.scene()).toEqual(second.scene());
+  });
+
+  it("keep both wordings when one changes an edit the other has already sent", async () => {
+    const { itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const first = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await first.store.refresh();
+    first.wire.online = false;
+    await first.store.refresh();
+    first.store.dispatch({ type: "note.edit", itemId, note: "Book the bus" });
+    const second = screen("tablet", { drafts: webSceneDraftStorage(storage, "drafts") });
+    await second.store.refresh();
+    first.store.dispatch({ type: "note.edit", itemId, note: "Book the night bus" });
+    first.wire.online = true;
+    await first.store.refresh();
+    expect(first.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [] });
+    expect(first.scene().conflicts).toMatchObject([{ field: "note", current: "Book the bus", drafts: [{ value: "Book the night bus" }] }]);
+  });
+});
+
+/** The node counts on from the backup, so it gives the revisions these screens hold to other changes. */
+describe("a node that went back to a backup and has moved on", () => {
+  const backup = () => createBackup({ db: services.runtime.db, destination: join(dir, "backup"), now: () => clock });
+  function goBack(...screens: Screen[]): void {
+    services.runtime.close();
+    for (const ending of ["-wal", "-shm"]) rmSync(join(dir, `node.sqlite${ending}`), { force: true });
+    copyFileSync(join(dir, "backup", "backup.sqlite"), join(dir, "node.sqlite"));
+    boot();
+    for (const { wire } of screens) wire.token = services.runtime.identity.localToken;
+  }
+
+  /** The tablet is one edit ahead of the backup; after it, the same number is another edit and the scene goes on from there. */
+  async function divergence() {
+    const { desktop, tablet, itemId } = await twoScreens();
+    backup();
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Only in what the backup does not have" });
+    await tablet.store.flush();
+    goBack(desktop, tablet);
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Named after the restore" });
+    desktop.store.dispatch({ type: "item.add", itemId: newSceneItemId(), ...place });
+    await desktop.store.flush();
+    expect(desktop.scene().revision).toBeGreaterThan(tablet.scene().revision);
+    return { desktop, tablet, itemId };
+  }
+
+  it("shows a screen that was ahead what is there now", async () => {
+    const { desktop, tablet } = await divergence();
+    await tablet.store.refresh();
+    expect(tablet.scene().items).toEqual(desktop.scene().items);
+  });
+
+  it("does not let that screen's next edit replace one it never saw", async () => {
+    const { desktop, tablet, itemId } = await divergence();
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Named on the tablet" });
+    await tablet.store.flush();
+    await desktop.store.refresh();
+    expect(desktop.item(itemId)).toMatchObject({ title: "Named after the restore", note: "Book the train" });
+    expect(desktop.scene().conflicts).toMatchObject([{ field: "title", drafts: [{ value: "Named on the tablet" }] }]);
+    expect(tablet.scene().items).toEqual(desktop.scene().items);
   });
 });
 
