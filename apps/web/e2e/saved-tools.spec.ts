@@ -418,6 +418,28 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   expect(tracesIn(shown, FIRST_PROJECT_TRACES)).toEqual([]);
 });
 
+test("a title typed while another screen took a part out is saved on the part it was typed for", async ({ page }) => {
+  const node = await start("one client", "vi");
+  await open(page, node, "vi");
+  await saveSurvey(page);
+  const toolId = await page.locator("[data-saved-tool]").getAttribute("data-saved-tool");
+  await button(page, "edit").click();
+  await page.locator("[data-saved-tool-words] summary").click();
+  const title = (section: number): Locator => page.locator(`[data-saved-tool-word="/composition/sections/${String(section)}/props/title"] input`);
+  await title(3).fill("Từng ngày");
+  const headers = { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" };
+  const elsewhere = await fetch(`${node.origin}/saved-tools/${toolId ?? ""}/versions`, { method: "POST", headers, body: JSON.stringify({ expectedVersion: 1, leaveOut: ["map-1"] }) });
+  expect(elsewhere.status, await elsewhere.text()).toBe(200);
+  await button(page, "save-edit").click();
+  await expect(page.locator("[data-saved-tool-error]")).toContainText("Chưa ghi gì cả");
+  await expect(title(2)).toHaveValue("Từng ngày");
+  await expect(title(1)).toHaveValue("Chi phí khảo sát");
+  await button(page, "save-edit").click();
+  await expect(note(page)).toHaveText("Đã lưu thành phiên bản 3.");
+  const { recipe } = (await (await fetch(`${node.origin}/saved-tools/${toolId ?? ""}`, { headers })).json()) as { recipe: { composition: { sections: { props: { title?: string; label?: string } }[] } } };
+  expect(recipe.composition.sections.map(({ props }) => props.title ?? props.label)).toEqual(["Địa điểm", "Chi phí khảo sát", "Từng ngày"]);
+});
+
 test("files that were changed, are too large or come from a newer version import nothing, and a tool with a missing part goes on without it or with another one on a phone", async ({ page }, testInfo) => {
   const node = await start("one client", "en");
   await open(page, node, "en");

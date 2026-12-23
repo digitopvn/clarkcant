@@ -6,6 +6,7 @@ import { GatewayError } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
+import { moveWordEdits } from "./move-word-edits.ts";
 import { ToolButton } from "./ToolButton.tsx";
 import { ToolWords, type WordEdits } from "./ToolWords.tsx";
 import { useSavedToolWork } from "./use-saved-tool-work.ts";
@@ -35,6 +36,11 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
   const name = ownName ?? recipe.name;
   const description = ownDescription ?? recipe.description ?? "";
   const [words, setWords] = useState<WordEdits>({});
+  const [shown, setShown] = useState(recipe);
+  if (shown !== recipe) {
+    setShown(recipe);
+    setWords(moveWordEdits(words, shown, recipe));
+  }
   const [fields, setFields] = useState<Readonly<Record<string, FieldEdit>>>({});
   const [dropSample, setDropSample] = useState(false);
   const [without, setWithout] = useState<readonly string[]>([]);

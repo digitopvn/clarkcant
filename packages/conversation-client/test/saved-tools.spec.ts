@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
+import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolRecipe, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
 
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { standInName } from "../src/saved-tools/saved-tool-text.ts";
+import { moveWordEdits } from "../src/saved-tools/move-word-edits.ts";
 import { NO_CHOICES, fitOf, readRate, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
 import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
 
@@ -115,5 +116,20 @@ describe("a rate a person writes", () => {
     expect(readRate(writeAmount(1e-9, "vi"), "vi")).toBe(1e-9);
     expect(["27,500", "0.9", "0,9"].map((text) => readRate(text, "en"))).toEqual([27500, 0.9, 0.9]);
     expect(["", " ", "0", "-3", "nhiều", "1.2.3"].map((text) => readRate(text, "vi"))).toEqual(Array(6).fill(undefined));
+  });
+});
+
+describe("words typed while somebody else changed the tool", () => {
+  const recipe = (sections: { sectionId: string; props: object }[], inputs: { inputId: string; fields: { key: string; label: string }[] }[] = []) => ({ title: "T", composition: { sections }, inputs, actions: [] }) as unknown as SavedToolRecipe;
+  const [map, table, bar] = ["map", "table", "bar"].map((sectionId) => ({ sectionId, props: { title: sectionId, columns: [{ key: "a", label: "A" }, { key: "b", label: "B" }] } })) as [never, never, never];
+
+  it("stay on the part and the column they were typed for, and go with a part that was taken out", () => {
+    const typed = { "/title": "Name", "/composition/sections/2/props/title": "By day", "/composition/sections/1/props/columns/1/label": "Cost", "/composition/sections/0/props/title": "Places" };
+    expect(moveWordEdits(typed, recipe([map, table, bar]), recipe([table, bar]))).toEqual({
+      "/title": "Name", "/composition/sections/1/props/title": "By day", "/composition/sections/0/props/columns/1/label": "Cost",
+    });
+    const one = { inputId: "data-1", fields: [{ key: "x", label: "X" }] };
+    const two = { inputId: "data-2", fields: [{ key: "y", label: "Y" }, { key: "z", label: "Z" }] };
+    expect(moveWordEdits({ "/inputs/1/fields/1/label": "Fee" }, recipe([], [one, two]), recipe([], [{ ...two, fields: two.fields.slice(1) }]))).toEqual({ "/inputs/0/fields/0/label": "Fee" });
   });
 });
