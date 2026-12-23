@@ -261,9 +261,19 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     expect((await gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)).status).toBe(200);
     expect(tasksOn(gpu).map((task) => task.state)).toEqual(["cancel_requested"]);
 
+    // The other one is told that, and not that the machine is off or needs updating.
+    const elsewhere = await conversation(home, "Lần sau");
+    const unpaired = await refusal(home, there(gpu, elsewhere, { goal: "Something else.", node: "máy GPU" }));
+    expect(unpaired).toMatchObject({ code: "NODE_UNKNOWN" });
+    expect(unpaired.message).toContain("Máy GPU chưa được ghép với máy này");
+    const [open] = tasksOn(home);
+    const asked = await home.ask("POST", `/mesh/tasks/${open?.taskId ?? ""}/reconcile`);
+    expect(asked.body).toMatchObject({ answered: false, placement: { state: "running" } });
+    expect(asked.body["text"]).toContain("Máy GPU chưa được ghép với máy này");
+
     // Paired again later, it may do what it is allowed then, and nobody allowed it anything yet.
     await pair(home, gpu, { advertise: true });
-    const again = await refusal(home, there(gpu, await conversation(home, "Lần sau"), { goal: "Something else.", node: "máy GPU" }));
+    const again = await refusal(home, there(gpu, elsewhere, { goal: "Something else.", node: "máy GPU" }));
     expect(again.code).toBe("GRANT_REVOKED");
     expect(gpu.runs()).toBe(1);
     await allow(gpu, onGpu, home);

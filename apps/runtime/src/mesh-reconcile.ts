@@ -234,7 +234,9 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
   const at = now();
   if (!answer.ok) {
     const silenceChanged = markTaskSilence(db, { taskId, silent: true, at });
-    return { text: `${say.noAnswer(label, lastWord(services, open.route, at))} ${say.silentChoices}`, answered: false, silenceChanged };
+    const last = lastWord(services, open.route, at);
+    const text = answer.code === "NODE_UNKNOWN" ? `${say.rejected("NODE_UNKNOWN", label, false)} ${last}` : say.noAnswer(label, last);
+    return { text: `${text} ${say.silentChoices}`, answered: false, silenceChanged };
   }
   const silenceChanged = markTaskSilence(db, { taskId, silent: false, at });
   const report = answer.answer;
@@ -362,7 +364,8 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
       const at = now();
       if (!markTaskSilence(db, { taskId, silent: true, at })) return;
       const last = lastWord(services, open.route, at);
-      tell(open.route, open.task.conversationId, `${say.wentSilent({ label, work: quotedWork(open.task.goal), last })} ${say.silentChoices}`, say.silentTitle(label), at);
+      const why = answer.code === "NODE_UNKNOWN" ? `${say.rejected("NODE_UNKNOWN", label, false)} ` : "";
+      tell(open.route, open.task.conversationId, `${why}${say.wentSilent({ label, work: quotedWork(open.task.goal), last })} ${say.silentChoices}`, say.silentTitle(label), at);
       return;
     }
     failingSince.delete(taskId);
