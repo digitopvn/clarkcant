@@ -190,11 +190,13 @@ phép máy kia.
   song song: cả hai sẽ cùng nhận là một node.
 - Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
   `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
-  qua địa chỉ như vậy chưa được kiểm thử.
-- Ghép đôi chưa có màn hình hay lệnh riêng. Các route `/peers` của node làm việc này và phải có script gọi chúng;
-  [runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô tả từng bước. Hãy so sánh fingerprint trên cả hai máy trước khi xác
-  nhận.
-- Để thôi tin một máy, chạy `clarkcant api POST /peers/<nodeId>/revoke`. `clarkcant api GET /peers` liệt kê các id.
+  qua địa chỉ như vậy chưa được thử với chứng chỉ thật.
+- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So dấu nhận dạng mà
+  hai màn hình đang hiện, rồi xác nhận ở cả hai. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
+  tả những gì diễn ra bên dưới.
+- Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
+  làm việc trong một thư mục.
+- Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.
 
 Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;
 [bảng conformance](conformance-traceability.md) ghi rõ điều này.

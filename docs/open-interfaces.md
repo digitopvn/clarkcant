@@ -947,7 +947,7 @@ at most 20 undismissed notices, its oldest going first, without pushing out the 
 can be done with it is worked out by the receiving host like for any notice.
 
 Every `200` from `POST /peers/messages` carries `features` (what the answering node takes beyond the base envelopes;
-today `["notice", "skip", "capabilities", "artifacts"]`) and `label` (what it calls itself), and so does a `409` `SEQUENCE_GAP` (`{ code, expected,
+today `["notice", "skip", "capabilities", "artifacts", "routing"]`) and `label` (what it calls itself), and so does a `409` `SEQUENCE_GAP` (`{ code, expected,
 received, features, label }`). The sender records both for that peer, only from an answer to something it delivered
 over the authenticated channel; a pairing offer may carry `features` too. Unknown features are dropped, the label is
 cleaned and cut to 64 characters, and a peer that advertised nothing — a build from before this — is sent no notices
@@ -978,7 +978,7 @@ most 4 MiB, digests `sha256:<64 hex>`. The sender answers each offer `accepted` 
 by its own owner's grant for that task: its `budget.maxArtifactBytes`, counted across the task's files, where none or
 0 takes no file. It then pulls an accepted file from `GET /peers/artifacts/{digest}` with its derived peer token; the
 offering node serves a digest only to the peer it offered it to (`401` without a peer token, `404` otherwise, the same
-as an unknown digest), and the sender reads no more than the size offered and checks the digest before storing it.
+as an unknown digest) and only while what it was offered under stands (`403` `GRANT_REVOKED`, `410` `GRANT_EXPIRED`), and the sender reads no more than the size offered and checks the digest before storing it.
 The offering node offers files only when the sender's grant for the task sets a byte budget above 0 and its own
 owner's allowance for that sender sets one too (`allow_peer_tasks` takes `maxArtifactBytes`, 0 to 16 MiB; none when
 omitted), both covering the `internal` class, and within the smaller budget. It drops any path its worker reports
@@ -987,6 +987,26 @@ message without storing it. Blocked MIME types are matched after lowercasing and
 `create_automation` takes `maxArtifactBytes` (0 to 16 MiB, with an `executor` only). A sender that does not advertise
 `artifacts` is offered nothing. The envelope stays at protocol version 1; the advertised feature versions the offers
 and `evidence.artifacts`.
+
+A person's own screen pairs two nodes and hands work to one. These routes take the person's token; those that start or
+change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`) refuse a machine surface.
+
+- `GET /peers` answers `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
+  answers `{ invite, code }`, and `POST /peers/join` `{ code, endpoint? }` uses that code on the other node: `201`
+  `{ self, peer }` with the peer still unconfirmed, `400` `CODE_UNREADABLE` or `ENDPOINT_NEEDED`, `409` `OWN_INVITE`,
+  `FINGERPRINT_MISMATCH`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` or
+  `REFUSED`. `POST /peers/{nodeId}/confirm` takes the `fingerprint` that was compared.
+- `POST /mesh/tasks` starts a task on the node that suits it (`meshTaskRequestSchema`: `conversationId`, `goal`,
+  `resources`, and optionally `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201`
+  when it was handed over or runs here, `202` with an `approvalId` when it waits for the person to agree to the terms,
+  `409` with the reason's code when it runs nowhere. `POST /mesh/route` takes the same body, answers the `decision` and
+  starts nothing. `inputs` are exact revisions, `{ artifactId, digest, placeIn? }`.
+- `GET /mesh/tasks?conversationId=` and `GET /mesh/tasks/{taskId}` answer where a task is, what its node last said and
+  how old that is. `POST /mesh/tasks/{taskId}/reconcile` asks that node again by the same id and starts nothing.
+
+Between nodes, one that advertises `routing` answers a paired peer's `POST /peers/readiness`, `GET /peers/tasks/{taskId}`
+and `GET /peers/scene-items/{itemId}` with that peer's derived token; it says only what concerns work the asking node
+handed to it or runs for it. The envelope stays at protocol version 1.
 
 NodeLink sequences every envelope a node sends one peer, and the peer refuses anything past a gap with `409`
 `SEQUENCE_GAP`. When the sender gives up on a message after 12 failed attempts, a peer that advertises `skip` is sent a

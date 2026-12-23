@@ -193,11 +193,13 @@ owner allowed for the other.
   computer that will run beside it: both would claim to be the same node.
 - Each node has to reach the other's address. Put both on the same private network and start each with
   `--host <its address on it> --trusted-network`. An `https://` address is accepted as well, but pairing over one has not
-  been tested.
-- Pairing has no screen and no command of its own yet. The node's `/peers` routes do it, and a script has to call them;
-  [distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing) describes the steps. Compare the fingerprint on
-  both computers before you confirm.
-- To stop trusting a computer, run `clarkcant api POST /peers/<nodeId>/revoke`. `clarkcant api GET /peers` lists the ids.
+  been tried against a real certificate.
+- To pair, open Settings, Devices on both computers. Make a pairing code on one and paste it on the other. Compare the
+  fingerprints the two screens show, then confirm on both. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
+  describes what happens underneath.
+- A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
+  computer work in a folder.
+- To stop trusting a computer, choose Stop pairing in the same place.
 
 Pairing is tested between two nodes on one machine. Two separate computers have not been tested yet; the
 [conformance table](conformance-traceability.md) records it.

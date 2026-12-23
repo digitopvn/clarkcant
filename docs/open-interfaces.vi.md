@@ -969,7 +969,7 @@ trước, mà không đẩy thông báo của chính node hay của peer khác r
 định như với mọi thông báo khác.
 
 Mọi phản hồi `200` từ `POST /peers/messages` đều mang `features` (những gì node trả lời nhận thêm ngoài các envelope
-cơ bản; hiện là `["notice", "skip", "capabilities", "artifacts"]`) và `label` (tên nó tự gọi mình), và phản hồi `409` `SEQUENCE_GAP` cũng vậy
+cơ bản; hiện là `["notice", "skip", "capabilities", "artifacts", "routing"]`) và `label` (tên nó tự gọi mình), và phản hồi `409` `SEQUENCE_GAP` cũng vậy
 (`{ code, expected, received, features, label }`). Bên gửi ghi cả hai cho peer đó, chỉ từ câu trả lời cho một thứ nó đã
 giao qua kênh đã xác thực; lời mời ghép cặp cũng có thể mang `features`. Feature lạ bị bỏ, label được làm sạch và cắt
 còn 64 ký tự, và một peer chưa cho biết gì — một bản dựng có trước thay đổi này — không được gửi thông báo hay skip cho
@@ -1000,8 +1000,8 @@ tối đa 8 tệp, mỗi tệp tối đa 4 MiB, digest dạng `sha256:<64 hex>`.
 không kèm `reason`, chỉ dựa trên grant của chính chủ nó cho task đó: `budget.maxArtifactBytes` của grant, tính dồn qua
 các tệp của task, trong đó không đặt hoặc bằng 0 thì không nhận tệp nào. Sau đó nó kéo tệp đã nhận từ `GET
 /peers/artifacts/{digest}` bằng peer token dẫn xuất của nó; node đề nghị chỉ phục vụ một digest cho đúng peer nó đã đề
-nghị (`401` khi không có peer token, `404` trong mọi trường hợp khác, giống như một digest không biết), và bên gửi không
-đọc quá kích thước đã đề nghị và kiểm tra digest trước khi lưu. Node đề nghị chỉ gửi tệp khi grant của bên gửi cho task
+nghị (`401` khi không có peer token, `404` trong mọi trường hợp khác, giống như một digest không biết) và chỉ khi điều cho phép việc đó còn hiệu lực (`403`
+`GRANT_REVOKED`, `410` `GRANT_EXPIRED`), và bên gửi không đọc quá kích thước đã đề nghị và kiểm tra digest trước khi lưu. Node đề nghị chỉ gửi tệp khi grant của bên gửi cho task
 đặt hạn mức byte lớn hơn 0 và allowance của chính chủ nó cho bên gửi đó cũng đặt một hạn mức (`allow_peer_tasks` nhận
 `maxArtifactBytes`, 0 đến 16 MiB; không đặt thì là không có), cả hai đều bao gồm lớp `internal`, và trong phạm vi hạn mức
 nhỏ hơn. Nó bỏ mọi đường dẫn worker báo nằm ngoài các thư mục của task, không bao giờ đề nghị gửi loại markup hay script,
@@ -1009,6 +1009,27 @@ và nêu tên từng tệp nó bỏ ra trong lời nhắn của `result` mà kh�
 chuyển về chữ thường và bỏ tham số. `create_automation` nhận `maxArtifactBytes` (0 đến 16 MiB,
 chỉ khi có `executor`). Bên gửi không quảng bá `artifacts` không được đề nghị tệp nào. Envelope vẫn ở phiên bản giao
 thức 1; feature được quảng bá là thứ đánh phiên bản cho các lời đề nghị và `evidence.artifacts`.
+
+Màn hình của chính người dùng ghép hai node và giao việc cho một node. Các route này nhận token của người đó; những route
+bắt đầu hoặc thay đổi điều gì (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`) từ chối một
+giao diện cho máy.
+
+- `GET /peers` trả về `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
+  trả về `{ invite, code }`, và `POST /peers/join` `{ code, endpoint? }` dùng mã đó ở node kia: `201` `{ self, peer }` với
+  peer còn chưa được xác nhận, `400` `CODE_UNREADABLE` hoặc `ENDPOINT_NEEDED`, `409` `OWN_INVITE`, `FINGERPRINT_MISMATCH`,
+  `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
+  `POST /peers/{nodeId}/confirm` nhận `fingerprint` đã được so sánh.
+- `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
+  và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao
+  hoặc chạy ở đây, `202` kèm `approvalId` khi nó chờ người dùng đồng ý với điều kiện, `409` kèm mã lý do khi nó không chạy
+  ở đâu. `POST /mesh/route` nhận cùng body, trả về `decision` và không bắt đầu gì. `inputs` là các phiên bản chính xác,
+  `{ artifactId, digest, placeIn? }`.
+- `GET /mesh/tasks?conversationId=` và `GET /mesh/tasks/{taskId}` cho biết task ở đâu, node của nó nói gì lần cuối và điều
+  đó đã cũ bao lâu. `POST /mesh/tasks/{taskId}/reconcile` hỏi lại node đó bằng chính id ấy và không bắt đầu gì.
+
+Giữa các node, node có quảng bá `routing` trả lời `POST /peers/readiness`, `GET /peers/tasks/{taskId}` và
+`GET /peers/scene-items/{itemId}` của một peer đã ghép cặp với token dẫn xuất của peer đó; nó chỉ nói về việc mà node hỏi
+đã giao cho nó hoặc đang chạy giúp nó. Envelope vẫn ở phiên bản giao thức 1.
 
 NodeLink đánh số thứ tự mọi envelope một node gửi cho một peer, và peer từ chối mọi thứ nằm sau một chỗ hổng bằng `409`
 `SEQUENCE_GAP`. Khi bên gửi bỏ một message sau 12 lần thử thất bại, một peer có quảng bá `skip` được gửi một message
