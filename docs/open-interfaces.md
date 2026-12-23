@@ -30,6 +30,9 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   requires `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
   Docker `/data/identity.json`). A missing and a wrong token get the same `401 UNAUTHENTICATED`.
 - Refusals are JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+- Without a valid credential a request may carry at most 256 KiB. Past that it gets its route's `401`, or
+  `413 PAYLOAD_TOO_LARGE` where no sign-in would help. Uploads keep their own, larger limits once the caller is known, and
+  signed webhooks theirs. A request line that names no path, such as `GET //`, gets `400 BAD_REQUEST_TARGET`.
 
 ### How a browser signs in
 
@@ -198,10 +201,10 @@ These routes store and answer scenes; no canvas in the app shows them yet. They 
 | Method | Path | Body → result |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. The workspace and its empty default scene are made the first time this is asked, and nothing else changes for someone who never asks. |
-| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout` and the `revision` they stand at |
-| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → what is different now from that revision, as state and never as commands |
-| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `delta` brings the client up to date from `after`, or is `null` when it needs a fresh snapshot. |
-| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. |
+| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout`, and the `revision` and `cursor` they stand at |
+| GET | `/workspace/scenes/{sceneId}/changes?after={cursor}` | – → what is different now from that cursor, as state and never as commands |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `after` is the cursor of the scene the client holds. `delta` brings it up to date from there, or is `null` when it needs a fresh snapshot. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. Only the person may call it: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
 | GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
 | POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
@@ -209,29 +212,38 @@ These routes store and answer scenes; no canvas in the app shows them yet. They 
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
 
+**Revision and cursor.** `revision` counts the changes made to a scene and is there to show and to compare. It does not
+say which changes: a node restored from an older backup counts on from there, and gives out the same numbers again for
+other edits. The `cursor` says which: it names one revision of one history. A client keeps the one it was given and sends
+it back as it was, and only the node can say whether its scene has been there.
+
 **Commands.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`,
 `item.remove`, `item.group`, `item.ungroup`, `group.rename`, `layout.apply` and `layout.undo`. Each carries a
-`commandId` the client chose and a `baseRevision`, the revision the person was looking at. Commands in one request run in
-order and succeed or fail one by one:
+`commandId` the client chose and a `base`, the cursor of the scene the person was looking at. Commands in one request run
+in order and succeed or fail one by one:
 
 - `applied`: done. `changed: false` means it was already so; `skippedItemIds` names items a layout or a group left alone.
 - `conflict`: part or all of it met a newer edit and is kept as a draft in the conflicts named. The rest was applied.
-- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED`, `TARGET_UNKNOWN` or `REVISION_AHEAD`.
+- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED` or `TARGET_UNKNOWN`.
 
-Sending a `commandId` again answers with its first outcome and changes nothing. The same id with different content is
-`IDEMPOTENCY_KEY_REUSED`.
+Sending a `commandId` again answers with its first outcome and changes nothing, whichever `base` it is sent with. The
+same id for a different edit, or from a different `clientId`, is `IDEMPOTENCY_KEY_REUSED`.
 
 **Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
-part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
+part that changed after its `base` does not overwrite it: the scene goes on showing the newer value, and a conflict
 holds both until a person chooses. It keeps one draft for each `clientId`, the newest, so pages or editors open at the
 same time each need a `clientId` of their own. A conflict is settled once, against the `revision` of the conflict the person was
-shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
-else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
+shown (`expectedRevision`) in the scene they were shown it on (`after`): `409 CONFLICT_CHANGED` when a newer value or draft
+arrived meanwhile or that scene is not in the node's history, `409 CONFLICT_ALREADY_RESOLVED` when someone else settled
+it. A layout leaves pinned items, and items moved after its `base`, where they are; the last layout can be undone once.
 
 **Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
-changes since that revision are no longer kept, or that the node went back to an older backup; the refusal names the
-`snapshot` path to read instead. A command resent after its record is gone is judged by its `baseRevision` like any other,
-and an addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
+changes since that cursor are not in the node's history: they are no longer kept, or the node went back to an older backup
+after giving the cursor out, even if its revision has since passed the client's. The refusal names the `snapshot` path to
+read instead. An edit whose `base` is not in that history is judged as if the person had seen nothing of the scene, so it
+replaces nothing: where it differs from what is there it waits in a conflict with the person's words kept, and a layout
+leaves the items where they are. A command resent after its record is gone is judged by its `base` like any other, and an
+addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
 
 **Home.** One node is a workspace's home, and only it orders changes. A write anywhere else is
 `409 AUTHORITY_HELD_ELSEWHERE` with `homeNodeId`. An item may show something on a paired node; it keeps that node's id,
@@ -258,7 +270,11 @@ refused with one of these:
 
 **In a client.** `GatewayClient.workspace` makes these calls, and `createSceneStore` in
 `packages/conversation-client/src/workspace/` holds one scene for one screen: it shows an edit at once, sends edits in
-order, keeps them while the node cannot be reached and catches up before sending them on.
+order, keeps them while the node cannot be reached and catches up before sending them on. After `CURSOR_EXPIRED` it reads
+the snapshot and sends its waiting edits again: one whose parts still hold what the person saw applies, any other asks. A
+host goes on using numbers: the `revision` the store shows is what it hands back as `baseRevision`, and the store finds the
+cursor. That number is never used for two scenes, so after a restore it can be higher than the node's own. Pages of one
+browser share their waiting edits, and an edit two of them send is done once and settles on both.
 
 ### Reading a long conversation
 
@@ -714,6 +730,13 @@ same access and undo. It is what the owner says about a command on a machine tha
 `ask`, the default, asks about each one in every mode; `run` lets the mode and the rules decide as they do for an
 isolated command. It changes nothing where isolation works, and never covers a command that asked to read other
 folders or to run on the whole machine.
+
+The owner can give the same answer together with a yes. An approval that exists only for this reason has an
+`operationDigest` that begins with `sha256:isolation-question:`, and both decide routes (`POST
+/conversations/{id}/approvals/{approvalId}/decide` and `POST /tasks/{taskId}/approvals/{approvalId}/decide`) take
+`"standing": "unisolated-commands"` beside `"decision": "granted"` for it. Any other approval, or a denial, answers `409
+STANDING_NOT_OFFERED` and decides nothing; a request marked by a machine surface answers `403 PERSON_ONLY`. The task route
+answers `waitsItsTurn: true` when the task was allowed and starts once the task that uses the same executor has ended.
 
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
@@ -1819,7 +1842,9 @@ messages are left after this page; read again with the new cursor until no messa
 tool for it would let an AI client approve its own guarded action. Approvals stay on the person's own surfaces, and
 the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse every route that records a person's
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
-raised), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
+raised), choosing which of two clashing edits a scene keeps
+(`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; an AI client could otherwise drop the words a person
+wrote in favour of its own), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
 person's execution mode asked about, choosing how much a coding agent may touch
 (`PUT /preferences/execution.codingAgentPosture` and its `/undo`), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,

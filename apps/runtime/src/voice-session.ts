@@ -65,6 +65,7 @@ import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
 import { identifyCaller } from "./authorization.ts";
+import { madeOnThisComputer } from "./exposure.ts";
 import { closeWithSession } from "./socket-sessions.ts";
 import {
   describeVoiceWidgetAction,
@@ -88,6 +89,7 @@ import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { requestTarget } from "./request-bounds.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
@@ -245,6 +247,8 @@ export interface VoiceGatewayOptions {
     onText?: (text: string) => void;
     onProgress?: (frame: VoiceProgress) => void;
     voiceRevision?: ModelTurnInput["voiceRevision"];
+    /** The microphone is at another machine than this node's. */
+    elsewhere?: true;
     /**
      * Forwards a `control_app` decision made while answering this utterance, so it reaches the renderer
      * through the same wire frame a deterministic spoken app-command already uses - `{type: "app-intent",
@@ -682,7 +686,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   options.server.on("upgrade", (request, socket, head) => {
     // Paths this gateway does not own are left alone rather than swallowed, so adding another
     // socket later does not mean editing this branch.
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== path) return;
+    if (requestTarget(request.url)?.pathname !== path) return;
     wss.handleUpgrade(request, socket, head, (ws) => {
       void serve(ws, request);
     });
@@ -2340,6 +2344,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               },
             }),
             ...(openingSite && { voiceRevision: openingSite.current }),
+            ...(openingSite && !madeOnThisComputer(options.services.exposure, {
+              remoteAddress: request.socket.remoteAddress, headers: request.headers,
+            }) ? { elsewhere: true as const } : {}),
             ...((reportsProgress || openingSite) && {
               onProgress: (frame: VoiceProgress) => {
                 if (!currentSession() || frame.conversationId !== askIn) return;

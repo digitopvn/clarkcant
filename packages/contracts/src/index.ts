@@ -80,6 +80,7 @@ export * from "./release-notes.ts";
 export * from "./feedback.ts";
 export * from "./app-intents.ts";
 export * from "./conversation-deletion.ts";
+export * from "./approval-standing.ts";
 export * from "./surfaces.ts";
 export * from "./timeline-window.ts";
 export * from "./machine-surfaces.ts";

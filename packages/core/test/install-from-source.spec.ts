@@ -208,9 +208,9 @@ describe("installing again after the package stopped running", () => {
 
     // 42 is the migration under test; 43 (the audit log's turn origin), 44 (external channels), 45 (product
     // reports), 46 (the login a report was sent as), 47 (local alias ownership), 48 (workspace scenes), 49 (signed-
-    // in browsers), 50 (picture edits), 51 (coding agent runs) and
-    // 52 (one more thing such a run may be let touch) follow it.
-    expect(migrate(legacy.db).applied).toEqual([42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]);
+    // in browsers), 50 (picture edits), 51 (coding agent runs), 52 (scene histories) and 53 (coding agents in their
+    // own copy) follow it.
+    expect(migrate(legacy.db).applied).toEqual([42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]);
     const again = installFromSource(legacy, input({ codeGeneration: "codegen_2" }));
 
     expect(again).toMatchObject({ ok: true, state: "active", joinedExisting: false });

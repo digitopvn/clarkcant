@@ -219,7 +219,7 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
     expect(await controller.setMode("compact", { reassertPin: true })).toMatchObject({ alwaysOnTop: false });
   });
 
-  it.each(["pin", "restore"])("keeps the rounded normal size after a full-screen %s", async (action) => {
+  it.each(["pin", "restore"])("keeps the normal size after a full-screen %s", async (action) => {
     const window = fakeBrowserWindow({ bounds: NORMAL });
     const controller = controllerFor(window);
     const { getBounds, setBounds } = window;
@@ -229,14 +229,13 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
       if (!window.isFullScreen()) setBounds({ ...bounds, width: bounds.width + 1, height: bounds.height + 1 });
     };
     await controller.setMode("orb");
-    const rounded = { ...NORMAL, width: 1101, height: 761 };
-    expect(await controller.restore()).toMatchObject({ bounds: rounded });
+    expect(await controller.restore()).toMatchObject({ bounds: NORMAL });
     await controller.setFullscreen(true);
     if (action === "pin") await controller.setPinned(true);
     else await controller.restore();
     await controller.setFullscreen(false);
     await controller.setMode("orb");
-    expect(await controller.restore()).toMatchObject({ bounds: rounded });
+    expect(await controller.restore()).toMatchObject({ bounds: NORMAL });
   });
 
   it("restore refuses until the shell has moved the window, then restores it", async () => {
@@ -317,20 +316,20 @@ describe("Electron geometry where the app owns its window (macOS, Windows, X11)"
       expect(controller.collapsedNormalBounds()).toEqual(NORMAL);
       const restored = await controller.setMode("normal");
       if (timing === "after") controller.noteResize(window);
-      expect(restored).toMatchObject({ bounds: { ...NORMAL, width: 1101, height: 761 } });
+      expect(restored).toMatchObject({ bounds: NORMAL });
     }
 
     // Moving a window need not send a resize event. Preserve the size while following the new position.
     changeBounds({ ...window.getBounds(), x: 250, y: 125 });
     await controller.setMode("compact");
-    expect(await controller.restoreIfCollapsed()).toMatchObject({ bounds: { x: 250, y: 125, width: 1101, height: 761 } });
+    expect(await controller.restoreIfCollapsed()).toMatchObject({ bounds: { ...NORMAL, x: 250, y: 125 } });
 
     // A genuine one-pixel edit of just the width must not be mistaken for the shell's previous resize.
     changeBounds({ ...window.getBounds(), width: 1102 });
     controller.noteResize(window);
     await controller.setMode("orb");
     expect(controller.collapsedNormalBounds()).toEqual({ x: 250, y: 125, width: 1102, height: 760 });
-    expect(await controller.restore()).toMatchObject({ bounds: { x: 250, y: 125, width: 1103, height: 761 } });
+    expect(await controller.restore()).toMatchObject({ bounds: { x: 250, y: 125, width: 1102, height: 760 } });
   });
 
   it("keeps a restore reachable after the display changes while collapsed", async () => {

@@ -4,17 +4,21 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  SCENE_ORIGIN,
   WORKSPACE_LIMITS,
   instantSchema,
   sceneCommandSchema,
+  sceneCursor,
   type Instant,
   type SceneCommandOutcome,
+  type SceneCursor,
   type SceneEdit,
   type SceneSnapshot,
 } from "@clarkcant/contracts";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import {
+  DatabaseIsNewerError,
   MIGRATIONS,
   activeGrants,
   allRows,
@@ -90,11 +94,11 @@ function snapshot(): SceneSnapshot {
   return read;
 }
 
-function send(edit: SceneEdit, options: { base?: number; clientId?: never; commandId?: string; at?: Instant } = {}): SceneCommandOutcome {
+function send(edit: SceneEdit, options: { base?: SceneCursor; clientId?: never; commandId?: string; at?: Instant } = {}): SceneCommandOutcome {
   const command = sceneCommandSchema.parse({
     v: 1,
     commandId: options.commandId ?? `cmd_${(counter += 1)}`,
-    baseRevision: options.base ?? snapshot().revision,
+    base: options.base ?? snapshot().cursor,
     ...edit,
   });
   const result = applySceneCommands(db, { ...scope, nodeId: NODE, clientId: options.clientId ?? desktop, at: options.at ?? AT, commands: [command] });
@@ -116,20 +120,40 @@ const rename = (name: string, title: string): SceneEdit => ({ type: "item.rename
 
 /** Every row of every scene table, to show that something changed nothing. */
 const rows = () =>
-  ["workspace_scenes", "scene_items", "scene_groups", "scene_conflicts", "scene_commands"].map((table) => allRows(db, `SELECT * FROM ${table}`));
+  ["workspace_scenes", "scene_items", "scene_groups", "scene_conflicts", "scene_commands", "scene_revisions"].map((table) => allRows(db, `SELECT * FROM ${table}`));
+
+describe("a scene kept before its histories were", () => {
+  it("is read, edited and asked again after the upgrade, and a screen that was open reads it afresh", () => {
+    const old = openDatabase({ path: join(dir, "old.sqlite") });
+    migrate(old, MIGRATIONS.filter((migration) => migration.version < 52));
+    ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_main", sceneId: SCENE, at: AT });
+    old.prepare("UPDATE workspace_scenes SET revision = 7 WHERE scene_id = ?").run(SCENE);
+    closeDatabase(db);
+    db = old;
+    migrate(db);
+
+    const upgraded = snapshot();
+    expect(upgraded.revision).toBe(7);
+    expect(readSceneChanges(db, { ...scope, after: sceneCursor(7, "0".repeat(32)) })).toMatchObject({ ok: false, code: "CURSOR_EXPIRED" });
+    expect(send(add("later")).status).toBe("applied");
+    expect(readSceneChanges(db, { ...scope, after: upgraded.cursor })).toMatchObject({ ok: true });
+    // A scene nobody had touched has no history to give.
+    expect(allRows(db, "SELECT revision FROM scene_revisions ORDER BY revision")).toEqual([{ revision: 7 }, { revision: 8 }]);
+  });
+});
 
 describe("the default workspace", () => {
   it("is made once, and is not there for another principal", () => {
     const again = ensureDefaultWorkspace(db, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_other", sceneId: "scene_other", at: after(1) });
     expect(again).toMatchObject({ workspaceId: "ws_main", defaultSceneId: SCENE, homeNodeId: NODE });
     expect(readSceneSnapshot(db, { sceneId: SCENE, ownerPrincipalId: "prin_other" })).toBeUndefined();
-    expect(readSceneChanges(db, { sceneId: SCENE, ownerPrincipalId: "prin_other", after: 0 })).toEqual({ ok: false, code: "SCENE_UNKNOWN" });
+    expect(readSceneChanges(db, { sceneId: SCENE, ownerPrincipalId: "prin_other", after: SCENE_ORIGIN })).toEqual({ ok: false, code: "SCENE_UNKNOWN" });
   });
 
   it("is written by its home node alone", () => {
     const refused = applySceneCommands(db, {
       ...scope, nodeId: "node_elsewhere", clientId: desktop, at: AT,
-      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_x", baseRevision: 0, ...add("a") })],
+      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_x", base: SCENE_ORIGIN, ...add("a") })],
     });
     expect(refused).toEqual({ ok: false, code: "AUTHORITY_HELD_ELSEWHERE", homeNodeId: NODE });
     expect(snapshot().items).toEqual([]);
@@ -138,16 +162,16 @@ describe("the default workspace", () => {
 
 describe("a command id", () => {
   it("answers with its first outcome when it is sent again, and changes nothing", () => {
-    const first = send(add("a"), { commandId: "cmd_add", base: 0 });
+    const first = send(add("a"), { commandId: "cmd_add", base: SCENE_ORIGIN });
     send(rename("a", "Moved on"));
     const before = rows();
-    expect(send(add("a"), { commandId: "cmd_add", base: 0 })).toEqual(first);
+    expect(send(add("a"), { commandId: "cmd_add", base: SCENE_ORIGIN })).toEqual(first);
     expect(rows()).toEqual(before);
   });
 
   it("answers a repeated conflict or refusal the same way too", () => {
     send(add("a"));
-    const base = snapshot().revision;
+    const base = snapshot().cursor;
     send(rename("a", "Desktop"));
     const held = send(rename("a", "Tablet"), { base, clientId: tablet, commandId: "cmd_held" });
     const refused = send({ type: "item.move", itemId: id("none"), position: { x: 1, y: 1 } }, { base, commandId: "cmd_refused" });
@@ -157,10 +181,21 @@ describe("a command id", () => {
     expect(rows()).toEqual(before);
   });
 
+  it("answers the same whatever the edit was judged against: two pages may each have sent it on the scene they held", () => {
+    send(add("a", { title: "Trip" }));
+    const older = snapshot().cursor;
+    send({ type: "item.pin", itemId: id("a"), pinned: true });
+    const edit = { type: "item.rename", itemId: id("a"), title: "Trip to Huế" } as const;
+    const first = send(edit, { base: snapshot().cursor, commandId: "cmd_both" });
+    send({ type: "item.rename", itemId: id("a"), title: "Family trip" });
+    expect(send(edit, { base: older, commandId: "cmd_both" })).toEqual(first);
+    expect(snapshot()).toMatchObject({ items: [{ title: "Family trip" }], conflicts: [] });
+  });
+
   it("is refused for different content, and for another screen", () => {
-    send(add("a"), { commandId: "cmd_add", base: 0 });
-    expect(send(add("b"), { commandId: "cmd_add", base: 0 })).toMatchObject({ status: "rejected", code: "IDEMPOTENCY_KEY_REUSED" });
-    expect(send(add("a"), { commandId: "cmd_add", base: 0, clientId: tablet })).toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    send(add("a"), { commandId: "cmd_add", base: SCENE_ORIGIN });
+    expect(send(add("b"), { commandId: "cmd_add", base: SCENE_ORIGIN })).toMatchObject({ status: "rejected", code: "IDEMPOTENCY_KEY_REUSED" });
+    expect(send(add("a"), { commandId: "cmd_add", base: SCENE_ORIGIN, clientId: tablet })).toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
     expect(snapshot().items).toHaveLength(1);
   });
 });
@@ -168,7 +203,7 @@ describe("a command id", () => {
 describe("two screens", () => {
   it("merges different fields and keeps both titles until one is chosen, once", () => {
     send(add("a", { title: "Trip", note: "Book the train" }));
-    const base = snapshot().revision;
+    const base = snapshot().cursor;
     // The desktop moves it, then the tablet's offline note arrives: both survive.
     send({ type: "item.move", itemId: id("a"), position: { x: 80, y: 20 } });
     expect(send({ type: "note.edit", itemId: id("a"), note: "Book the night train" }, { base, clientId: tablet })).toMatchObject({ status: "applied" });
@@ -184,7 +219,7 @@ describe("two screens", () => {
 
     const choose = (commandId: string, expectedRevision: number) =>
       resolveStoredSceneConflict(db, {
-        ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_title", commandId, expectedRevision,
+        ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_title", commandId, after: snapshot().cursor, expectedRevision,
         choice: { use: "draft", commandId: "cmd_title" as never },
       });
     expect(choose("cmd_early", (conflict?.revision ?? 0) - 1)).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
@@ -200,11 +235,11 @@ describe("two screens", () => {
 
   it("keeps the drafts on disk after the choice, for as long as the choice can be replayed", () => {
     send(add("a"));
-    const base = snapshot().revision;
+    const base = snapshot().cursor;
     send(rename("a", "One"));
     send(rename("a", "Two"), { base, clientId: tablet, commandId: "cmd_t" });
     resolveStoredSceneConflict(db, {
-      ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_t", commandId: "cmd_r", expectedRevision: snapshot().revision, choice: { use: "current" },
+      ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_t", commandId: "cmd_r", after: snapshot().cursor, expectedRevision: snapshot().revision, choice: { use: "current" },
     });
     const [kept] = allRows<{ document: string; closed_revision: number }>(db, "SELECT document, closed_revision FROM scene_conflicts");
     expect(kept?.closed_revision).toBe(snapshot().revision);
@@ -215,7 +250,7 @@ describe("two screens", () => {
 describe("a conflict that takes over the id of one that is settled", () => {
   it("is found under what it is about now", () => {
     for (const name of ["a", "b", "c"]) send(add(name));
-    const base = snapshot().revision;
+    const base = snapshot().cursor;
     send(rename("c", "Desktop"));
     send(rename("c", "Tablet"), { base, clientId: tablet, commandId: "cmd_x-1" });
     // Seen and written over: the first conflict is settled, and its id is free again.
@@ -236,7 +271,7 @@ describe("changes since a revision", () => {
   it("brings a screen from any retained revision to exactly what a snapshot holds", () => {
     send(add("a"));
     send(add("b"));
-    const cursor = snapshot().revision;
+    const { cursor } = snapshot();
     send({ type: "item.group", groupId: "sgrp_1" as never, itemIds: [id("a"), id("b")], title: "Plans" });
     send({ type: "layout.apply", placements: [{ itemId: id("a"), position: { x: 9, y: 9 } }] });
     send({ type: "item.remove", itemId: id("b") });
@@ -247,26 +282,27 @@ describe("changes since a revision", () => {
     expect(read.delta.lastLayout?.restores).toEqual([{ itemId: "sitem_a", position: { x: 0, y: 0 } }]);
     // Reading is only reading.
     const before = rows();
-    readSceneChanges(db, { ...scope, after: 0 });
+    readSceneChanges(db, { ...scope, after: SCENE_ORIGIN });
     expect(rows()).toEqual(before);
   });
 
   it("says a cursor has expired once its changes are past the stated days, and still knows what is there", () => {
-    send(add("a"), { base: 0 });
+    const { cursor: first } = send(add("a"), { base: SCENE_ORIGIN });
     send(add("b"));
     send({ type: "item.remove", itemId: id("b") });
     const old = snapshot();
     send(rename("a", "Later"), { at: after(WORKSPACE_LIMITS.retainedDays + 1) });
 
-    expect(readSceneChanges(db, { ...scope, after: 1 })).toEqual({ ok: false, code: "CURSOR_EXPIRED", revision: old.revision + 1, retainedFrom: old.revision });
-    expect(readSceneChanges(db, { ...scope, after: old.revision })).toMatchObject({ ok: true, delta: { items: [{ title: "Later" }] } });
-    expect(readSceneChanges(db, { ...scope, after: old.revision + 9 })).toMatchObject({ ok: false, code: "CURSOR_EXPIRED" });
+    expect(readSceneChanges(db, { ...scope, after: first })).toEqual({ ok: false, code: "CURSOR_EXPIRED", revision: old.revision + 1, retainedFrom: old.revision });
+    expect(readSceneChanges(db, { ...scope, after: old.cursor })).toMatchObject({ ok: true, delta: { items: [{ title: "Later" }] } });
+    expect(readSceneChanges(db, { ...scope, after: sceneCursor(old.revision + 9, "a".repeat(32)) })).toMatchObject({ ok: false, code: "CURSOR_EXPIRED" });
     expect(allRows(db, "SELECT * FROM scene_commands")).toHaveLength(1);
+    expect(allRows(db, "SELECT revision FROM scene_revisions")).toEqual([{ revision: old.revision }, { revision: old.revision + 1 }]);
     expect(allRows(db, "SELECT * FROM scene_items WHERE removed_revision IS NOT NULL")).toHaveLength(0);
     // An addition from before that point might already have happened, so it is not simply done again.
-    expect(send(add("c"), { base: 0 })).toMatchObject({ status: "rejected", code: "BASE_EXPIRED" });
+    expect(send(add("c"), { base: SCENE_ORIGIN })).toMatchObject({ status: "rejected", code: "BASE_EXPIRED" });
     // A title from before it is still judged against the title that replaced it.
-    expect(send(rename("a", "Earlier"), { base: 1, clientId: tablet })).toMatchObject({ status: "conflict" });
+    expect(send(rename("a", "Earlier"), { base: first, clientId: tablet })).toMatchObject({ status: "conflict" });
   });
 
   it("keeps no more commands than it says", () => {
@@ -284,17 +320,75 @@ describe("changes since a revision", () => {
 
   it("keeps an item that is gone for as long as somebody's words on it are waiting", () => {
     send(add("a", { title: "Trip" }));
-    const base = snapshot().revision;
+    const base = snapshot().cursor;
     send({ type: "item.remove", itemId: id("a") });
     send({ type: "note.edit", itemId: id("a"), note: "Bring the tickets" }, { base, clientId: tablet, commandId: "cmd_t" });
     send(add("b"), { at: after(WORKSPACE_LIMITS.retainedDays + 1) });
     const [conflict] = snapshot().conflicts;
     const result = resolveStoredSceneConflict(db, {
       ...scope, nodeId: NODE, clientId: tablet, at: after(WORKSPACE_LIMITS.retainedDays + 1), conflictId: "sconf_t", commandId: "cmd_r",
-      expectedRevision: conflict?.revision ?? -1, choice: { use: "draft", commandId: "cmd_t" as never },
+      after: snapshot().cursor, expectedRevision: conflict?.revision ?? -1, choice: { use: "draft", commandId: "cmd_t" as never },
     });
     expect(result).toMatchObject({ ok: true });
     expect(snapshot().items.find((item) => item.itemId === "sitem_a")).toMatchObject({ title: "Trip", note: "Bring the tickets" });
+  });
+});
+
+describe("a scene restored from a backup and edited since", () => {
+  const rename = (title: string): SceneEdit => ({ type: "item.rename", itemId: id("a"), title });
+
+  /** A scene that was at revision 4 when it went back to 2, and is at 4 again by another way. */
+  function restored(): { shared: SceneCursor; lost: SceneSnapshot } {
+    send(add("a", { title: "Trip" }));
+    send({ type: "note.edit", itemId: id("a"), note: "Book the train" });
+    const shared = snapshot().cursor;
+    const backup = join(dir, "backup");
+    createBackup({ db, destination: backup, now: () => AT });
+    send(rename("Trip to Huế"), { commandId: "cmd_same" });
+    send(rename("Family trip"), { base: shared, clientId: tablet, commandId: "cmd_tablet" });
+    const lost = snapshot();
+    closeDatabase(db);
+    const path = join(dir, "restored.sqlite");
+    copyFileSync(join(backup, "backup.sqlite"), path);
+    db = open(path);
+    // The same command id, the same revision, the same moment: only what it says is another.
+    send(rename("Trip to Đà Nẵng"), { commandId: "cmd_same" });
+    send(rename("Class trip"), { base: shared, clientId: tablet, commandId: "cmd_tablet" });
+    expect(snapshot().revision).toBe(lost.revision);
+    return { shared, lost };
+  }
+
+  it("does not take a number for the scene it had then, and still knows the ones from before the backup", () => {
+    const { shared, lost } = restored();
+    expect(snapshot().cursor).not.toBe(lost.cursor);
+    expect(readSceneChanges(db, { ...scope, after: lost.cursor })).toEqual({ ok: false, code: "CURSOR_EXPIRED", revision: 4, retainedFrom: 0 });
+    expect(readSceneChanges(db, { ...scope, after: shared })).toMatchObject({ ok: true, delta: { from: shared, cursor: snapshot().cursor, items: [{ title: "Trip to Đà Nẵng" }] } });
+  });
+
+  it("keeps an edit made on the scene it lost beside what is there, and takes one that changes nothing it did not know", () => {
+    const { lost } = restored();
+    expect(send(rename("Trip to Hội An"), { base: lost.cursor, commandId: "cmd_late" })).toMatchObject({ status: "conflict", conflictIds: ["sconf_tablet"] });
+    expect(snapshot()).toMatchObject({
+      items: [{ title: "Trip to Đà Nẵng" }],
+      conflicts: [{ drafts: [{ value: "Class trip" }, { value: "Trip to Hội An", baseRevision: 0 }] }],
+    });
+    expect(send({ type: "note.edit", itemId: id("a"), note: "Book the train" }, { base: lost.cursor })).toMatchObject({ status: "applied", changed: false });
+    expect(send(add("b"), { base: lost.cursor })).toMatchObject({ status: "applied", changed: true });
+  });
+
+  it("does not settle a conflict by a choice made on the one it lost, though the id and revision are the same", () => {
+    const { shared, lost } = restored();
+    const [conflict] = snapshot().conflicts;
+    expect(conflict).toMatchObject({ conflictId: lost.conflicts[0]?.conflictId, revision: lost.conflicts[0]?.revision });
+    const settle = (seen: SceneCursor, commandId: string) => resolveStoredSceneConflict(db, {
+      ...scope, nodeId: NODE, clientId: desktop, at: AT, conflictId: conflict?.conflictId ?? "", commandId, after: seen,
+      expectedRevision: conflict?.revision ?? 0, choice: { use: "draft", commandId: "cmd_tablet" as never },
+    });
+    expect(settle(lost.cursor, "cmd_r1")).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+    // One from before the conflict was there cannot have shown it either.
+    expect(settle(shared, "cmd_r2")).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+    expect(settle(snapshot().cursor, "cmd_r3")).toMatchObject({ ok: true, resolvedRevision: 5, resolvedCursor: snapshot().cursor });
+    expect(snapshot()).toMatchObject({ items: [{ title: "Class trip" }], conflicts: [] });
   });
 });
 
@@ -315,7 +409,7 @@ describe("work a scene shows", () => {
     send(taskItem);
     send({ type: "item.remove", itemId: id("task") });
     send(taskItem, { commandId: "cmd_again" });
-    readSceneChanges(db, { ...scope, after: 0 });
+    readSceneChanges(db, { ...scope, after: SCENE_ORIGIN });
     expect(getTask(db, "task_1")).toEqual(before);
     expect(before?.state).toBe("running");
     expect([commands(), events()]).toEqual([[], []]);
@@ -323,15 +417,15 @@ describe("work a scene shows", () => {
 
   it("is as it was after a restart, with the same answers to the same commands", () => {
     runningTask();
-    const first = send(taskItem, { commandId: "cmd_place", base: 0 });
-    const base = snapshot().revision;
+    const first = send(taskItem, { commandId: "cmd_place", base: SCENE_ORIGIN });
+    const base = snapshot().cursor;
     send(rename("task", "Report"));
     send(rename("task", "Review"), { base, clientId: tablet });
     const before = snapshot();
     closeDatabase(db);
     db = open();
     expect(snapshot()).toEqual(before);
-    expect(send(taskItem, { commandId: "cmd_place", base: 0 })).toEqual(first);
+    expect(send(taskItem, { commandId: "cmd_place", base: SCENE_ORIGIN })).toEqual(first);
     expect(snapshot()).toEqual(before);
     expect(getTask(db, "task_1")?.state).toBe("running");
   });
@@ -349,7 +443,7 @@ describe("where a screen is looking", () => {
     expect(readSceneView(db, { ...scope, clientId: "client_desktop" })).toEqual({ view: view(), savedAt: AT });
     expect(readSceneView(db, { ...scope, clientId: "client_tablet" })).toMatchObject({ savedAt: null, view: { zoom: 1, selection: [] } });
     expect(snapshot().revision).toBe(revision);
-    expect(JSON.stringify([snapshot(), readSceneChanges(db, { ...scope, after: 0 })])).not.toMatch(/camera|zoom|selection/);
+    expect(JSON.stringify([snapshot(), readSceneChanges(db, { ...scope, after: SCENE_ORIGIN })])).not.toMatch(/camera|zoom|selection/);
   });
 
   it("forgets what has left the scene, and screens past the limit", () => {
@@ -428,7 +522,7 @@ describe("a database from before workspaces", () => {
   const schemaOf = (database: Database) =>
     allRows<{ name: string; sql: string | null }>(database, "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
 
-  it("keeps its history, pins, permissions and artifacts, and rolls back to a build that has never heard of scenes", () => {
+  it("keeps its history, pins, permissions and artifacts, and goes back to a build that has never heard of scenes from the backup", () => {
     const path = join(dir, "old.sqlite");
     let old = openDatabase({ path });
     migrate(old, PREVIOUS);
@@ -447,21 +541,19 @@ describe("a database from before workspaces", () => {
     ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_1", sceneId: "scene_1", at: AT });
     const placed = applySceneCommands(old, {
       sceneId: "scene_1", ownerPrincipalId: OWNER, nodeId: NODE, clientId: desktop, at: AT,
-      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_1", baseRevision: 0, ...add("chat", { target: { kind: "conversation", nodeId: NODE, conversationId: "conv_old" } }) })],
+      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_1", base: SCENE_ORIGIN, ...add("chat", { target: { kind: "conversation", nodeId: NODE, conversationId: "conv_old" } }) })],
     });
     expect(placed).toMatchObject({ ok: true, outcomes: [{ status: "applied" }] });
     closeDatabase(old);
 
-    // The previous build opens the upgraded database: it applies nothing, reads everything and still writes.
+    // The previous build does not run on the upgraded database, and leaves everything in it as it was.
     old = openDatabase({ path });
-    expect(migrate(old, PREVIOUS).applied).toEqual([]);
+    expect(() => migrate(old, PREVIOUS)).toThrow(DatabaseIsNewerError);
     expect(contents(old)).toEqual(before);
-    createConversation(old, { conversationId: "conv_after", homeNodeId: NODE, at: AT });
-    expect(getConversation(old, "conv_after")).toBeDefined();
     expect(allRows(old, "PRAGMA foreign_key_check")).toEqual([]);
     closeDatabase(old);
 
-    // And back again: the scene is where it was left.
+    // So this build finds the scene where it was left.
     old = openDatabase({ path });
     expect(migrate(old).applied).toEqual([]);
     expect(readSceneSnapshot(old, { sceneId: "scene_1", ownerPrincipalId: OWNER })?.items).toMatchObject([{ target: { conversationId: "conv_old" } }]);

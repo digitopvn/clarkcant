@@ -31,6 +31,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
  * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf. So is
  * removing a copy an agent worked in, which can hold the only version of its work.
+ * Settling an edit that met another on a workspace scene is the person's too: it lets go of words somebody wrote, and
+ * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
  * code could hand the node to anyone.
  *
@@ -148,6 +150,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // POST /inbox/notices/:id/actions/update: installing the version an update notice names.
       return first === "inbox" && second === "notices" && fourth === "actions" && fifth === "update";
     case 6:
+      // POST /workspace/scenes/:sceneId/conflicts/:conflictId/resolve: which of two people's words stay on the scene.
+      if (first === "workspace" && second === "scenes" && fourth === "conflicts" && sixth === "resolve") return true;
       // POST /conversations/:id/widgets/:instanceId/artifacts/pick: a file the person chose in host chrome, granted to
       // a widget. The grant is the person's choice; a machine surface cannot make it for them.
       return first === "conversations" && third === "widgets" && fifth === "artifacts" && sixth === "pick";
@@ -160,7 +164,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, storing or removing a stored credential, which of two edits stays on a workspace scene, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

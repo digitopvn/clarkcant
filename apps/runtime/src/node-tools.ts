@@ -24,7 +24,7 @@ import {
   type TurnOrigin,
 } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { getAttachment } from "@clarkcant/storage";
+import { getAttachment, listProjects } from "@clarkcant/storage";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   decideExecution,
@@ -34,6 +34,7 @@ import {
   requestApproval,
   type CoordinationDeps,
   type ExecutionAuditDeps,
+  type ExecutionQuestion,
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
@@ -42,8 +43,7 @@ import { fitHead } from "./card-text.ts";
 import { createAskUserQuestionTool } from "./ask-user-question.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
-import { describeSearch, machineRoots, searchFileSystem } from "./fs-search.ts";
-import { applyGuardrailConstraints, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
+import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./interactions.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
@@ -55,8 +55,12 @@ import {
   type CommandReach,
   type ExecutionScopes,
   type ProcessScope,
+  type SearchPlaces,
   type Widening,
 } from "./execution-scope.ts";
+import {
+  asksOnlyForIsolation, isolationCardDigest, isolationCardSaved, openIsolationQuestions, withdrawIsolationQuestion,
+} from "./isolation-question.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
@@ -69,6 +73,7 @@ import {
 } from "./widget-perform-tool.ts";
 import { createManagePackageTool, type ManagePackageToolDeps } from "./manage-package-tool.ts";
 import { createDevelopWidgetTool, type DevelopWidgetToolDeps } from "./develop-widget-tool.ts";
+import { createOpenHomepageTool, type OpenHomepageToolDeps } from "./open-homepage-tool.ts";
 import { createMapTilesTool, type MapTilesToolDeps } from "./map-tiles-tool.ts";
 import { createFeedbackTool, type FeedbackToolDeps } from "./feedback-tool.ts";
 import { createReadInboxTool } from "./read-inbox-tool.ts";
@@ -89,6 +94,7 @@ import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
+import { createSearchFilesTool } from "./search-files-tool.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
@@ -116,7 +122,7 @@ export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
   beginProjectLookup?: (projects?: ProjectFinderDeps) => () => void;
-  /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
+  /** The folders `search_files` looks in, for a test. Absent is the authorised folders and the known projects. */
   roots?: () => readonly string[];
   /**
    * The interaction manager for the conversation this turn belongs to.
@@ -158,7 +164,7 @@ export function createNodeTools(input: {
    * Two different records on purpose: this one follows how far an external effect got, which is a question about
    * recovery, and the trail above answers who asked for what and how it ended.
    */
-  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string };
+  effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string; messageId?: string | undefined };
   /** Resolve a command folder from an exact name or a checked project location. */
   resolveFolder?: (intent: string) => Promise<
     | { status: "resolved"; cwd: string; relPath: string }
@@ -281,6 +287,11 @@ export function createNodeTools(input: {
    */
   mapTiles?: MapTilesToolDeps;
   /**
+   * Opening a site the person named in the browser of this computer (`open-homepage-tool.ts`). Registered only with
+   * `command`, whose policy, approvals and trail it shares.
+   */
+  homepage?: OpenHomepageToolDeps;
+  /**
    * What this version of Clark changed (`show-changelog-tool.ts`), from the release notes embedded with the build.
    *
    * Absent means `show_changelog` is not registered: its answer is a card in the reply, and a turn with nowhere to
@@ -298,15 +309,25 @@ export function createNodeTools(input: {
    */
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
-  const roots = input.roots ?? machineRoots;
-  const { beginProjectLookup } = input;
+  const { beginProjectLookup, projects } = input;
+  // Asked at the call, because the folders the person authorised and the projects this node knows both change.
+  const places = (): SearchPlaces => input.roots === undefined
+    ? (input.command?.scopes ?? createExecutionScopes({
+        resources: () => ownedResources(projects.roots()),
+        enrolled: () => projects.roots(),
+        projects: () => listProjects(projects.db, projects.nodeId, 2_000).map((project) => project.path),
+      })).searchable()
+    : { folders: input.roots(), hidden: [] };
   const limits = {
     ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
     ...(beginProjectLookup && { beginProjectLookup: () => beginProjectLookup(input.projects) }),
   };
   return [
     createSearchHistoryTool(input.search),
-    createSearchFilesTool(roots),
+    createSearchFilesTool({
+      places,
+      ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
+    }),
     ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
     ...(input.secrets === undefined ? [] : [createRequestSecretTool(input.secrets)]),
     ...(input.command === undefined
@@ -380,6 +401,12 @@ export function createNodeTools(input: {
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
+    ...(input.homepage === undefined || input.command === undefined ? [] : [createOpenHomepageTool({
+      ...input.command,
+      ...input.homepage,
+      ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
+    })]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
   ];
@@ -850,6 +877,8 @@ export interface CommandToolDeps {
     deps: Parameters<typeof recordEffectExecution>[0];
     principalId: string;
     conversationId?: string;
+    /** The answer being written now, which a card raised by it is saved with. */
+    messageId?: string | undefined;
   };
   /**
    * The interaction manager, when this node may ask the person something.
@@ -1080,6 +1109,8 @@ export function createRunCommandTool(
     >;
   },
 ): ToolDefinition {
+  /** The answer each question about isolation was raised by, until that answer is saved with its card. */
+  const isolationAskedIn = new Map<string, string | undefined>();
   return {
     name: "run_command",
     label: "Chạy một lệnh",
@@ -1221,7 +1252,7 @@ export function createRunCommandTool(
        * budget — and no policy runs before it, which is what keeps a folder this node does not own out of the
        * conversation entirely rather than a question to put to a model.
        */
-      const decision = decideExecution({
+      const question: ExecutionQuestion = {
         policy,
         action: { kind: "effect", category: envelope.effectCategory, operationDigest: digest },
         /*
@@ -1233,7 +1264,8 @@ export function createRunCommandTool(
          */
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
         reach: reached.reach.kind,
-      });
+      };
+      const decision = decideExecution(question);
 
       if (decision.kind === "deny") {
         return {
@@ -1291,11 +1323,23 @@ export function createRunCommandTool(
               "Đổi mức tự chủ trong Settings → Control.",
           };
         }
+        // A question about the computer rather than the command, so one card in this conversation carries it.
+        const asker = asksOnlyForIsolation(question) ? input.effectAudit?.() : undefined;
+        const asking = asker?.conversationId;
+        const { db, now } = input.approvals();
+        const open = asking === undefined ? undefined : openIsolationQuestions(db, now()).find(({ scope }) => scope === asking);
+        if (asking !== undefined && open !== undefined) {
+          if (isolationAskedIn.get(open.approvalId) === asker?.messageId || isolationCardSaved(db, asking, open.approvalId)) {
+            return { text: hostText(input.language?.()).approvals.isolationAlreadyAsked };
+          }
+          withdrawIsolationQuestion(db, open.approvalId);
+        }
         /*
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const approvedDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
          * narrowed envelope whole — the directory and the budget — because a guardrail's narrowing is policy: a card that
@@ -1338,6 +1382,7 @@ export function createRunCommandTool(
           // on screen overnight cannot be approved the next morning for a stale reason.
           ttlMs: 15 * 60_000,
         });
+        if (asking !== undefined) isolationAskedIn.set(approval.approvalId, asker?.messageId);
         return {
           text:
             `Đã gửi yêu cầu duyệt để chạy \`${guarded.command}\` trong ${guarded.cwd}. Chưa có gì chạy cả — người dùng ` +
@@ -1452,52 +1497,6 @@ export function createRunCommandTool(
         // typed more tightly without inverting the dependency.
         hostBlocks: ran.blocks as unknown as Record<string, unknown>[],
       };
-    },
-  };
-}
-
-/**
- * The machine-wide search, as the model may call it.
- *
- * Its description states what it does and what that costs, because both matter to the decision: it
- * reads files from the whole machine, and the lines it finds are sent to the model provider as the
- * tool's result. A tool that quietly did that and described itself as "search" would be a privacy
- * decision made by a model on the user's behalf.
- */
-export function createSearchFilesTool(roots: () => readonly string[]): ToolDefinition {
-  return {
-    name: "search_files",
-    label: "Tìm tệp trên máy",
-    description:
-      "Search this machine's filesystem, read-only, for a name or a phrase. Use it for questions about " +
-      "files on this computer, which the history search cannot answer. It walks the machine when it is " +
-      "called and keeps no index, so it is bounded: it reports what it scanned and why it stopped. The " +
-      "matching paths and lines are returned to you as this tool's result, which means they are sent to " +
-      "the model provider.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["query"],
-      properties: {
-        query: {
-          type: "string",
-          description: "Text to look for, matched without regard to case, in file names and contents.",
-        },
-        namesOnly: {
-          type: "boolean",
-          description: "Only match file names. Faster, and enough when the name is what is known.",
-        },
-      },
-    },
-    promptSnippet: "search_files — find a file or a phrase anywhere on this machine (read-only)",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
-      const query = typeof params.query === "string" ? params.query.trim() : "";
-      if (query === "") return { text: "Cần một chuỗi để tìm." };
-      const outcome = await searchFileSystem(
-        { query, ...(params.namesOnly === true ? { namesOnly: true } : {}) },
-        { roots: roots() },
-      );
-      return { text: describeSearch(outcome, query) };
     },
   };
 }

@@ -12,7 +12,6 @@ import { readNodeDirectory } from "../application/widget-dev-store.ts";
 import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
-import { machineRoots } from "../fs-search.ts";
 import { interactionDepsFor } from "../gateway.ts";
 import { guardOperation } from "../jev-decider.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -27,6 +26,8 @@ import { startChannelService } from "../channels/channel-service.ts";
 import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { startArtifactSweep } from "../artifact-broker.ts";
 import { startExpiryNoticeSweep } from "../expiry-notices.ts";
+import { releaseIsolationWaiters } from "../isolation-release.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { createGithubPolling } from "../github-polling.ts";
 import { tellNoticeTurnedDown } from "../peer-notices.ts";
 import { tellSkipped, tellStuck } from "../peer-skip.ts";
@@ -365,6 +366,13 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
       browser: () => ({ services: deps.services, profilesDir: join(deps.services.runtime.dataDir, "browser-profiles") }),
       ...taskDispatchReports(deps.services),
+      // A task the person allowed while another held its executor starts now that one has ended.
+      onRunEnded: () => {
+        const now = new Date().toISOString() as Instant;
+        releaseIsolationWaiters(deps.services, now, (conversationId, text) => {
+          appendHostReply(deps.services, { conversationId, text, at: now });
+        });
+      },
       ...(deps.work === undefined ? {} : { journal: deps.work.journal }),
     });
     deps.services.taskDispatch = dispatcher;
@@ -554,11 +562,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       { dataDir: deps.services.runtime.dataDir, policy: () => mediaPolicy },
     ),
   );
-  // Said out loud because it is a capability with a privacy shape: the model may search this machine's
-  // files, the walk is read-only and bounded, and the lines it finds go to the provider as the tool's
-  // result. An operator who did not want that should be able to learn it from the startup line.
+  // Said out loud because it is a capability with a privacy shape: the model may search the person's folders, the walk
+  // is read-only and bounded, and the lines it finds go to the provider as the tool's result. An operator who did not
+  // want that should be able to learn it from the startup line.
   process.stderr.write(
-    `filesystem search: read-only over ${machineRoots().join(", ")} — no index is built; matches are sent to the model provider\n`,
+    "file search: read-only, in the authorised folders and known projects; the whole computer only after an approval — no index is built; matches are sent to the model provider\n",
   );
 
   // Files a paired node offered back for a task this one handed it, accepted and not yet arrived when this node last

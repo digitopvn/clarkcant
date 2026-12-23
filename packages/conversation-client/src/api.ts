@@ -68,6 +68,7 @@ import {
   artifactRefSchema,
   attachmentRefSchema,
   type ArtifactRef,
+  type ApprovalStanding,
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
@@ -2087,7 +2088,7 @@ export class GatewayClient {
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",
@@ -2392,12 +2393,13 @@ export class GatewayClient {
    * command: an approval is bound to the exact operation it named, and a digest that no longer matches is refused
    * rather than acted on. `redispatched` says whether the grant actually turned into a run just now — a task that
    * no longer exists is left `false` rather than the call failing, since the decision itself still succeeded.
+   * `waitsItsTurn` says it starts by itself once the task that uses the same executor has ended.
    */
   decideTaskApproval(
     taskId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
-  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; timeline: Timeline }> {
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
+  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; waitsItsTurn?: true; timeline: Timeline }> {
     return this.#call(
       "POST",
       `/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(approvalId)}/decide`,

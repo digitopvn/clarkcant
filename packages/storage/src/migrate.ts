@@ -2087,6 +2087,26 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 52,
+    name: "scene_revision_histories",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What led to each revision a scene still keeps, as a digest: after a node is restored from a copy, the same
+        -- number stands for something else. It is pruned with the scene's commands. What led to a revision made before
+        -- this table is not known, so each scene starts a history of its own and a screen that was open reads it again.
+        CREATE TABLE scene_revisions (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (scene_id, revision)
+        ) WITHOUT ROWID;
+        INSERT INTO scene_revisions (scene_id, revision, stamp)
+          SELECT scene_id, revision, lower(hex(randomblob(16))) FROM workspace_scenes WHERE revision > 0;
+      `);
+    },
+  },
+  {
+    version: 53,
     name: "coding_agent_runs_in_their_own_copy",
     reversible: true,
     up(db) {
@@ -2137,6 +2157,22 @@ export function currentSchemaVersion(db: Database): number {
   return Number(row?.user_version ?? 0);
 }
 
+/** A database a newer version of Clark wrote. There is no step back down, so this version leaves it alone. */
+export class DatabaseIsNewerError extends Error {
+  readonly found: number;
+  readonly supported: number;
+
+  constructor(found: number, supported: number) {
+    super(
+      `this data was written by a newer version of Clark (database version ${String(found)}, and this version knows up to ${String(supported)}). ` +
+        "Nothing was changed. Update Clark, or restore a backup made with this version.",
+    );
+    this.name = "DatabaseIsNewerError";
+    this.found = found;
+    this.supported = supported;
+  }
+}
+
 /**
  * Validate the migration list before touching a database.
  *
@@ -2175,6 +2211,9 @@ export function assertMigrationListIsSane(
  * database at the last fully-applied version. A partially applied migration is
  * worse than a stopped upgrade, because the next boot would then reason from a
  * version number that does not describe the actual schema.
+ *
+ * A database past the last migration this build knows is refused as it is found (`DatabaseIsNewerError`): what a newer
+ * build stores may not mean the same here, and running on it could leave it unreadable to the newer one.
  */
 export function migrate(
   db: Database,
@@ -2182,6 +2221,8 @@ export function migrate(
 ): MigrationResult {
   assertMigrationListIsSane(migrations);
   const from = currentSchemaVersion(db);
+  const supported = migrations.at(-1)?.version ?? 0;
+  if (from > supported) throw new DatabaseIsNewerError(from, supported);
   const applied: number[] = [];
 
   for (const migration of migrations) {
