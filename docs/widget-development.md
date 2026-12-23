@@ -855,8 +855,9 @@ rules. The host works out every value, and nothing the model wrote is run. The c
 | `gaps` | What was asked for and cannot be done here: an extension that could do it, and a step to do by hand. |
 
 A leaf shows rows with `rows` (`"scenes"`, or `{ "table", "fields", "label", "value", "group" }`) in place of the props
-that carry data. The table, list, details card, bar, line and donut charts, gallery, carousel and map take rows, and
-three parts exist for them:
+that carry data. Without `fields` a table shows every column but pictures, crops and a row identifier nobody gave a
+label. The table, list, details card, bar, line and donut charts, gallery, carousel and map take rows, and three parts
+exist for them:
 
 | Definition | What it shows |
 | --- | --- |

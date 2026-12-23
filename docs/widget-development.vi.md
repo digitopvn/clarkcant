@@ -859,8 +859,9 @@ Host tính mọi giá trị, và không có gì model viết ra được chạy.
 | `gaps` | Điều được yêu cầu mà ở đây chưa làm được: phần mở rộng có thể làm việc đó, và bước để làm bằng tay. |
 
 Một lá hiện các dòng bằng `rows` (`"scenes"`, hoặc `{ "table", "fields", "label", "value", "group" }`) thay cho các
-props mang dữ liệu. Bảng, danh sách, thẻ chi tiết, biểu đồ cột, đường và vòng, thư viện ảnh, băng ảnh và bản đồ nhận
-được `rows`, và có ba widget dành riêng:
+props mang dữ liệu. Không ghi `fields` thì bảng hiện mọi cột, trừ ảnh, khung cắt và mã dòng chưa được ai đặt nhãn. Bảng,
+danh sách, thẻ chi tiết, biểu đồ cột, đường và vòng, thư viện ảnh, băng ảnh và bản đồ nhận được `rows`, và có ba widget
+dành riêng:
 
 | Định nghĩa | Hiện gì |
 | --- | --- |
