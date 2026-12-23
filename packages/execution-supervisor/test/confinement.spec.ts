@@ -333,6 +333,8 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect({ file, cwd }).toEqual({ file: "/usr/bin/sandbox-exec", cwd: project });
     expect(args.slice(2)).toEqual(["/bin/sh", "-c", "pwd"]);
     expect(variables).toMatchObject({ TMPDIR: at("temp"), PWD: project });
+    // npm stops when it cannot make its cache, and this home folder has none to share.
+    expect(variables).toHaveProperty("npm_config_cache", join(at("temp"), "npm"));
     // A variable names an outside folder as plainly as a listing would.
     expect(variables).not.toHaveProperty("SOMEWHERE");
   });

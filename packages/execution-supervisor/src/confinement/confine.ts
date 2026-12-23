@@ -180,10 +180,9 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
         env: {
           ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }),
           TMPDIR: scope.tempDir,
-          // Two programs that write beside TMPDIR: zsh keeps a here-document's text there, and xcrun a list of the tools
-          // it found, which programs outside believe too.
+          // zsh keeps the text of a here-document in the machine's own temporary folder, whatever TMPDIR says.
           TMPPREFIX: join(scope.tempDir, "zsh"),
-          xcrun_nocache: "1",
+          ...(existsSync(join(home, ".npm", "_cacache")) ? {} : { npm_config_cache: join(scope.tempDir, "npm") }),
         },
       },
     };
