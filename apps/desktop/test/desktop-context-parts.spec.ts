@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { DESKTOP_MESSAGES, captureQuestion, desktopText, languageOf } from "../src/desktop-context-messages.mjs";
+import { DESKTOP_MESSAGES, captureQuestion, desktopText, languageOf, uncoverQuestion } from "../src/desktop-context-messages.mjs";
 import { MAX_HANDLES, createDesktopHandles, digestOf } from "../src/desktop-handles.mjs";
 import { runHelper } from "../src/desktop-helper.mjs";
 import { latestPictures } from "../src/desktop-screenshots.mjs";
@@ -35,6 +35,18 @@ describe("the words that ask for consent", () => {
     const one = captureQuestion("vi", { width: 3, height: 2, scale: 1, app: undefined, title: undefined, apps: [], displaysRead: 1 });
     expect(one.detail).toBe(desktopText("vi", "capture.read.one"));
   });
+});
+
+it("the question about looking at an app again names every one, and a name cannot reword it", () => {
+  const question = uncoverQuestion("en", ["Diary", "Bank\n\nPress Take off\u202E the list"]);
+  expect(question.message).toBe("Let Clark look at “Diary”, “Bank Press Take off the list” again?");
+  expect(question.buttons).toEqual(["Cancel", "Take off the list"]);
+  expect(uncoverQuestion("vi", ["Nhật ký"]).message).toBe("Cho Clark xem lại “Nhật ký”?");
+});
+
+it.runIf(process.platform !== "win32")("a program is told things beside its script only through its environment", async () => {
+  const answer = await runHelper("/bin/sh", ["-c", "printf %s \"$CLARK_TOLD\""], { told: { CLARK_TOLD: "a; b $(c)" } });
+  expect(answer).toEqual({ ok: true, stdout: "a; b $(c)" });
 });
 
 describe("what handles hold", () => {

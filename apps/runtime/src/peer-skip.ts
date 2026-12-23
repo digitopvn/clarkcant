@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import { type AppIntentLocale, type Instant, type PeerEnvelope, type PeerSkipLost, NOTICE_BODY_MAX, peerSkipSchema } from "@clarkcant/contracts";
-import { type Database, appendAuditEvent, countRecentInbox, peerCursor, peerDeliveryState } from "@clarkcant/storage";
+import { type Database, appendAuditEvent, countRecentInbox, getTask, peerCursor, peerDeliveryState } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { peerName } from "./machine-names.ts";
+import { peerName, workOf } from "./machine-names.ts";
 import { type NoticeText, noticeText } from "./notice-text.ts";
 import { type NodeNotice, type NoticeServices, tryRecordNodeNotice } from "./notices.ts";
 import { PEER_NOTICES_PER_MINUTE } from "./peer-notices.ts";
@@ -32,17 +32,23 @@ const NAMED_MAX = 5;
 
 type SkipWords = NoticeText["peerSkip"];
 
-const inWords = (one: PeerSkipLost, say: SkipWords): string =>
-  `${say.kindWords[one.kind]}${one.taskId === undefined ? "" : say.forTask(one.taskId)}`;
+/** What a task is about, in its own words, or nothing for one this node never held. */
+type WorkWords = (taskId: string) => string | undefined;
+
+/** A lost message in words. A task this node does not know is not named: its id would say nothing to anyone here. */
+function inWords(one: PeerSkipLost, say: SkipWords, workWords: WorkWords): string {
+  const work = one.taskId === undefined ? undefined : workWords(one.taskId);
+  return `${say.kindWords[one.kind]}${work === undefined ? "" : say.forTask(work)}`;
+}
 
 /**
  * The lost messages, named one by one as far as `room` allows and at most `NAMED_MAX`, the rest counted. The guidance
  * comes before this list in a notice, so it is the list that gives way when the body would run past its bound.
  */
-function lostInWords(lost: readonly PeerSkipLost[], room: number, say: SkipWords): string {
+function lostInWords(lost: readonly PeerSkipLost[], room: number, say: SkipWords, workWords: WorkWords): string {
   for (let named = Math.min(lost.length, NAMED_MAX); named >= 0; named -= 1) {
     const rest = lost.length - named;
-    const parts = lost.slice(0, named).map((one) => inWords(one, say));
+    const parts = lost.slice(0, named).map((one) => inWords(one, say, workWords));
     if (rest > 0) parts.push(named === 0 ? say.howMany(rest) : say.andMore(rest));
     const text = parts.join("; ");
     if (text.length <= room) return text;
@@ -81,6 +87,8 @@ export function peerLostNotice(input: {
   label?: string;
   through: number;
   lost: readonly PeerSkipLost[];
+  /** What a task this node knows is about, quoted. Without it no task is named. */
+  workWords?: WorkWords;
   /** Tasks this node handed the peer whose lost result settled them as uncertain. */
   settled?: readonly string[];
   at: Instant;
@@ -94,7 +102,7 @@ export function peerLostNotice(input: {
     input.side === "out"
       ? say.guidanceOut(name, count, consequences("out", input.lost, 0, say))
       : say.guidanceIn(name, count, consequences("in", input.lost, (input.settled ?? []).length, say));
-  const body = `${guidance}${lostInWords(input.lost, NOTICE_BODY_MAX - guidance.length - 1, say)}.`;
+  const body = `${guidance}${lostInWords(input.lost, NOTICE_BODY_MAX - guidance.length - 1, say, input.workWords ?? (() => undefined))}.`;
   return {
     sourceKind: "system",
     category: "alert",
@@ -106,6 +114,9 @@ export function peerLostNotice(input: {
     at: input.at,
   };
 }
+
+const workWordsIn = (db: Database): WorkWords => (taskId) => (getTask(db, taskId) === undefined ? undefined : workOf(db, taskId));
+
 /** Tell this node's owner that a peer skipped messages this node gave up on. Never throws into the delivery pass. */
 export function tellSkipped(services: NoticeServices, report: SkipReport, at: Instant): void {
   const label = peerName(services.runtime.db, report.peerNodeId, ownerHostText(services.runtime));
@@ -117,6 +128,7 @@ export function tellSkipped(services: NoticeServices, report: SkipReport, at: In
       label,
       through: report.through,
       lost: report.lost,
+      workWords: workWordsIn(services.runtime.db),
       at,
       language: ownerLocale(services.runtime),
     }),
@@ -241,6 +253,7 @@ export function receivePeerSkip(
           label,
           through: read.data.through,
           lost,
+          workWords: workWordsIn(deps.db),
           settled,
           at,
           language,

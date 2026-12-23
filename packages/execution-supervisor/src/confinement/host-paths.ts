@@ -3,6 +3,7 @@ import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 
 import { namedByGitSettings } from "./git-settings.ts";
 import { isInside, realPath } from "./scope.ts";
+import { xcodeToolRecords } from "./xcode-tools.ts";
 
 /**
  * The parts of a machine a command needs besides its project: the system, the tools on `PATH`, and what those tools
@@ -119,7 +120,8 @@ const HOME_READABLE = [
 ];
 
 /**
- * Download and build caches, writable so an install or a build works offline and is not repeated.
+ * Download and build caches, writable so an install or a build works offline and is not repeated. A process given caches
+ * of its own (`ExecutionScope.caches`) only reads these.
  *
  * Folders in which a tool keeps a running helper's address are left out on purpose (`.gradle/daemon`, Bazel's output
  * base): a build handed to a helper that was started outside would run outside.
@@ -401,6 +403,7 @@ export function hostPaths(input: HostPathsInput): HostPaths {
       ...certificates,
       ...gitNamed,
       ...(agent !== undefined && existsSync(agent) ? [agent] : []),
+      ...xcodeToolRecords(platform),
     ],
     caches: [...caches, ...(pnpmStore === undefined ? [] : [pnpmStore])],
     hidden: versions.map((name) => join(pnpmStore ?? "", name, "projects")).filter((path) => existsSync(path)),

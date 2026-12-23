@@ -2,9 +2,9 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createDesktopSystem, describeCapabilities, isSensitiveApp } from "../src/desktop-system.mjs";
+import { SENSITIVE_APPS, createDesktopSystem, describeCapabilities, isSensitiveApp } from "../src/desktop-system.mjs";
 import { INVENTORY_SCRIPT as MACOS_INVENTORY, SELECTION_SCRIPT as MACOS_SELECTION, readMacosInventory, readMacosSelection } from "../src/desktop-system-macos.mjs";
-import { INVENTORY_SCRIPT as WINDOWS_INVENTORY, readWindowsInventory, readWindowsSelection, selectionScript } from "../src/desktop-system-windows.mjs";
+import { INVENTORY_SCRIPT as WINDOWS_INVENTORY, KEPT_OUT_VARIABLE, readWindowsInventory, readWindowsSelection, selectionScript } from "../src/desktop-system-windows.mjs";
 
 /**
  * What each operating system answers, and what is made of it.
@@ -69,6 +69,32 @@ describe("Windows", () => {
 
   it("gives nothing from an app the person keeps out", async () => {
     expect(await windows(TEXT, { excludedApps: () => ["code"] }).system.selection()).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
+  });
+
+  it("tells the script which apps are kept out, as data beside it, and has it look at the name before anything selected", async () => {
+    const told: (Record<string, string> | undefined)[] = [];
+    const system = createDesktopSystem({
+      session: { kind: "windows" }, ownPid: 4242, excludedApps: () => ["Mã Độc; calc", "Diary"],
+      run: (async (_file: string, args: string[], options: { told?: Record<string, string> }) => {
+        told.push(options.told);
+        expect(args.join(" ")).not.toMatch(/mãđộccalc|diary|keepass/iu);
+        return { ok: true, stdout: JSON.stringify({ front: { id: "7", pid: 9, app: "Diary", title: "" }, kind: "none", tabs: 0, items: [], text: "", secret: true }) };
+      }) as never,
+    });
+    expect(await system.selection()).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
+    const names = told[0]?.[KEPT_OUT_VARIABLE]?.split(" ") ?? [];
+    expect(names).toEqual([...SENSITIVE_APPS, "mãđộccalc", "diary"]);
+    // Letters and digits only, so a name can neither end the list nor say anything else to the program.
+    expect(names.every((name) => /^[\p{L}\p{N}]+$/u.test(name))).toBe(true);
+
+    const script = selectionScript(4242);
+    const judged = script.indexOf(`$env:${KEPT_OUT_VARIABLE}`);
+    expect(judged).toBeGreaterThan(0);
+    for (const reads of ["Shell.Application", "SelectedItems", "FocusedElement", "GetSelection"]) {
+      expect(script.indexOf(reads), reads).toBeGreaterThan(judged);
+    }
+    // What is read stands in the other branches of the same question.
+    expect(script).toMatch(/if\(\$keptOut\.Count -gt 0\)\{\s*\$answer\.secret=\$true\s*\} elseif/u);
   });
 
   it("sends a script that holds no double quote, nothing but a number from outside, and no way to change anything", () => {
@@ -166,6 +192,34 @@ describe("macOS", () => {
     const secret = runOnMac(MACOS_SELECTION, { ...notes, focused: { AXSubrole: "AXSecureTextField", AXSelectedText: "hunter2" } }, ["4242", "1"]).stdout;
     expect(secret).not.toContain("hunter2");
     expect(readMacosSelection(secret, String)).toMatchObject({ secret: true });
+  });
+
+  it("reads nothing in an app that is kept out, neither its text nor the files selected in it", async () => {
+    const reading = (front: number, excludedApps: string[], names = MAC.names) => {
+      const seen: { stdout: string; asked: string[] }[] = [];
+      const system = createDesktopSystem({
+        session: { kind: "macos" }, ownPid: 4242, accessibilityTrusted: () => true, excludedApps: () => excludedApps,
+        run: (async (_file: string, [, , , script, ...argv]: string[]) => {
+          const desk = { ...MAC, front, names, finder: ["file:///Users/someone/diary.txt"], focused: { AXSelectedText: "a private line" } };
+          seen.push(runOnMac(script!, desk, argv));
+          return { ok: true, stdout: seen[0]!.stdout };
+        }) as never,
+      });
+      return { seen, answer: system.selection() };
+    };
+    for (const [front, excluded] of [[30, ["notes"]], [30, ["Note"]], [20, ["Finder"]]] as const) {
+      const { seen, answer } = reading(front, [...excluded]);
+      expect(await answer).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
+      // Neither Finder nor the program that reads other apps' controls was asked for anything.
+      expect(seen[0]?.asked).toEqual([]);
+      expect(seen[0]?.stdout).not.toMatch(/private|diary/u);
+    }
+    const passwords = reading(30, [], { ...MAC.names, 30: ["Mật khẩu", "com.apple.Passwords"] });
+    expect(await passwords.answer).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
+    expect(passwords.seen[0]?.asked).toEqual([]);
+
+    const notes = reading(30, ["Diary"]);
+    expect(await notes.answer).toMatchObject({ ok: true, text: "a private line" });
   });
 
   it("tells a permission that was not given from a helper that failed", async () => {

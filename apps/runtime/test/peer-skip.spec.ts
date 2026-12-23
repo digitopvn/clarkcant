@@ -233,7 +233,8 @@ describe("a message given up on, to a peer that takes skips", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ title: "Một tin gửi tới thiết bị khác đã bị bỏ", severity: "warning", dismissed_at: null });
     expect(told[0]?.body).toContain("gửi tới thiết bị laptop");
-    expect(told[0]?.body).toContain("thông báo (việc task_lost)");
+    // This machine never held that task, so nothing is said of it: its id would say nothing to a person.
+    expect(told[0]?.body).toContain("Đã bỏ: thông báo.");
     expect(told[0]?.body).toContain("những tin gửi sau vẫn được giữ và gửi tiếp theo thứ tự");
     const heard = noticesOn(b, `peer-lost:${peerA}:in:`);
     expect(heard).toHaveLength(1);
@@ -293,7 +294,7 @@ describe("a message given up on, to a peer that takes skips", () => {
 
     const heard = noticesOn(a, `peer-lost:${identityOf(b).nodeId}:in:`);
     expect(heard).toHaveLength(1);
-    expect(heard[0]?.body).toContain("kết quả của việc được giao (việc task_handed)");
+    expect(heard[0]?.body).toContain('kết quả của việc được giao (việc "việc thử")');
     expect(heard[0]?.body).toContain("được chốt là chưa rõ");
     expect(peerAudit(a)[0]?.summary).toContain("settled as uncertain: task_handed");
     // Said in the task's own conversation, too.
@@ -538,6 +539,7 @@ describe("the receiving side of a skip", () => {
         newId: (prefix) => `${prefix}_test`,
       },
       runtime: { dataDir: b.services.runtime.dataDir },
+      onPairingEnded: () => false,
       request: {
         method: "POST",
         path: "/peers/messages",
@@ -596,6 +598,8 @@ describe("the receiving side of a skip", () => {
 describe("what the owner is told about messages given up on", () => {
   const taskIds = ["a", "b", "c", "d", "e"].map((letter) => `task_${letter.repeat(24)}`);
   const at = "2026-09-30T04:00:00.000Z" as Instant;
+  /** As long as a piece of work is ever said. */
+  const workWords = (taskId: string): string => `"${taskId.replace("task_", "").padEnd(90, "x")}"`;
   const longest = "l".repeat(64);
 
   it("puts what failed, what was kept and what happens next first, and fits the list of what was lost after it", () => {
@@ -605,8 +609,8 @@ describe("what the owner is told about messages given up on", () => {
       kind,
       taskId: taskIds[index] ?? "",
     }));
-    const out = peerLostNotice({ side: "out", peerNodeId: "node_b", label: longest, through: 5, lost, at }).body ?? "";
-    expect(taskIds.every((id) => id.length === 29)).toBe(true);
+    const out = peerLostNotice({ side: "out", peerNodeId: "node_b", label: longest, through: 5, lost, workWords, at }).body ?? "";
+    expect(out).not.toContain("task_");
     expect(out.length).toBeLessThanOrEqual(NOTICE_BODY_MAX);
     expect(out.endsWith(".")).toBe(true);
     expect(out).toContain("Đã báo cho thiết bị đó; những tin gửi sau vẫn được giữ và gửi tiếp theo thứ tự.");
@@ -616,7 +620,7 @@ describe("what the owner is told about messages given up on", () => {
     expect(out).toContain("Nếu vẫn cần, hãy gửi lại. Đã bỏ: ");
     expect(out.indexOf("Nếu vẫn cần")).toBeLessThan(out.indexOf("Đã bỏ: "));
 
-    const heard = peerLostNotice({ side: "in", peerNodeId: "node_a", label: longest, through: 5, lost, settled: [taskIds[1] ?? ""], at }).body ?? "";
+    const heard = peerLostNotice({ side: "in", peerNodeId: "node_a", label: longest, through: 5, lost, workWords, settled: [taskIds[1] ?? ""], at }).body ?? "";
     expect(heard.length).toBeLessThanOrEqual(NOTICE_BODY_MAX);
     expect(heard).toContain("những tin khác từ thiết bị đó vẫn được nhận bình thường.");
     expect(heard).toContain("Việc có kết quả bị mất được chốt là chưa rõ trong hội thoại của việc đó.");
@@ -628,10 +632,10 @@ describe("what the owner is told about messages given up on", () => {
       { sequence: 1, messageId: "msg_1", kind: "status", taskId: taskIds[0] ?? "" },
       { sequence: 2, messageId: "msg_2", kind: "signal" },
     ];
-    const out = peerLostNotice({ side: "out", peerNodeId: "node_b", through: 2, lost, at }).body ?? "";
+    const out = peerLostNotice({ side: "out", peerNodeId: "node_b", through: 2, lost, workWords: () => '"Đọc báo cáo"', at }).body ?? "";
     expect(out).not.toContain("được chốt");
     expect(out).toContain("Không việc nào phải chốt lại vì các tin này.");
-    expect(out).toContain(`cập nhật trạng thái của việc (việc ${taskIds[0] ?? ""}); tín hiệu.`);
+    expect(out).toContain('cập nhật trạng thái của việc (việc "Đọc báo cáo"); tín hiệu.');
   });
 });
 

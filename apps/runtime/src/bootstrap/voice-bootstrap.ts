@@ -20,7 +20,7 @@ import {
   recognizerRetry,
 } from "@clarkcant/voice-adapters";
 import type { RecognitionProvenance } from "@clarkcant/contracts";
-import { catalogFamilies, libraryEntries } from "@clarkcant/widget-catalog";
+import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
 import type { WidgetTarget } from "@clarkcant/core";
 
 import { grantConversationDeletion } from "../application/conversation-delete.ts";
@@ -147,8 +147,8 @@ function appIntentDepsFor(services: NodeServices): AppIntentDeps {
 function widgetTargetsFromCatalog(): WidgetTarget[] {
   const targets: WidgetTarget[] = [];
   for (const entry of libraryEntries()) {
-    targets.push({ phrase: entry.displayName, definitionId: entry.definition.id });
-    for (const alias of entry.aliases) targets.push({ phrase: alias, definitionId: entry.definition.id });
+    const names = new Set([catalogName(entry, "vi"), catalogName(entry, "en"), ...entry.aliases]);
+    for (const alias of names) targets.push({ phrase: alias, definitionId: entry.definition.id });
   }
   for (const family of catalogFamilies()) targets.push({ phrase: family, family });
   return targets;

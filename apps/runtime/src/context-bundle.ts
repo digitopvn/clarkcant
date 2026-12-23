@@ -9,7 +9,7 @@ import {
 } from "@clarkcant/contracts";
 
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { conversationMetadata, historyEntry, memoryRecordsForBrief, type Database } from "@clarkcant/storage";
+import { conversationMetadata, historyEntry, memoryRecordsForBrief, type Database, type GivenNote } from "@clarkcant/storage";
 
 import { CONTEXT_LIMITS, contextTerms, earlierMessagesFor, labelsOf, permits, relevance } from "./context-planner.ts";
 
@@ -90,6 +90,8 @@ export interface ContextReader {
   /** How many items the bundle held when the worker started. */
   items: number;
   answer: (request: unknown) => ContextReply;
+  /** The notes it may read, for a session whose file outlives it. One that is gone or changed by now has no text. */
+  notes: () => GivenNote[];
 }
 
 /**
@@ -274,7 +276,16 @@ export function createContextBundles(deps: { db: Database; now?: () => number })
       if (chosen === undefined) return { kind: "refused", text: `không có mục ${item}, hoặc nó đã bị xoá hay đã đổi` };
       return { kind: "done", text: `${BUNDLE_DATA_HEADER}\n${chosen.item} · ${chosen.label}: ${clip(chosen.text, BUNDLE_LIMITS.itemMax)}` };
     };
-    return { items: refs.length, answer };
+    const notes = (): GivenNote[] => {
+      const now = new Map(
+        memoryRecordsForBrief(deps.db, principalId, bundle.conversationId, CONTEXT_LIMITS.memoryCandidates).map((record) => [`memory:${record.memoryId}`, record.text]),
+      );
+      return refs.filter((entry) => entry.ref.startsWith("memory:")).map((entry) => {
+        const text = now.get(entry.ref);
+        return { memoryId: entry.ref.slice("memory:".length), text: text !== undefined && digestOf(text) === entry.digest ? text : undefined };
+      });
+    };
+    return { items: refs.length, answer, notes };
   };
 
   return { bundleFor, reader, stats: () => ({ built, reused, held: held.size, dropped }) };

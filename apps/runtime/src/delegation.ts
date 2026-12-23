@@ -73,6 +73,7 @@ import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts"
 import { hostText, type HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
+import { peerAnswerText } from "./peer-answers.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
 
@@ -399,7 +400,8 @@ export function receiveResult(
   const files = describeResultArtifacts(deps.db, task.taskId, result.artifacts ?? [], deps.say.files);
   const refusal = result.ran || result.code === undefined ? undefined : deps.refusal?.(peer, result.code);
   const name = peerName(deps.db, peer, deps.say);
-  const words = result.ran ? deps.say.delegation.ranThere(name, result.message) : (refusal ?? deps.say.delegation.notRunThere(name, result.message));
+  const answer = peerAnswerText(result.message, deps.say);
+  const words = result.ran ? deps.say.delegation.ranThere(name, answer) : (refusal ?? deps.say.delegation.notRunThere(name, answer));
   const said = files.text === "" ? words : `${words} ${files.text}`;
   const shown = files.blocks.length === 0 ? {} : { blocks: files.blocks };
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };

@@ -5,8 +5,8 @@ import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import type { PiSessionWatcher } from "./pi-session-watch.ts";
 import { type AuthorizationServices, identifyCaller } from "./authorization.ts";
-import { requestTarget } from "./request-bounds.ts";
 import { closeWithSession } from "./socket-sessions.ts";
+import { offerSocket } from "./socket-upgrades.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
 
 /**
@@ -54,8 +54,7 @@ export function attachTerminalGateway(options: {
   const path = options.path ?? "/terminal";
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
-  options.server.on("upgrade", (request, socket, head) => {
-    if (requestTarget(request.url)?.pathname !== path) return;
+  offerSocket(options.server, path, (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws) => serve(ws, request.headers));
   });
 

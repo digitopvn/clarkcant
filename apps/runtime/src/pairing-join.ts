@@ -9,6 +9,7 @@ import type { PeerRecord } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
+import { pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
 import { peerClaimUrl, peerOrigin, readAnswer, sanitizeDeliveryError } from "./peer-transport.ts";
 import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor } from "./peers.ts";
 
@@ -16,8 +17,8 @@ import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor }
  * Joining a machine whose pairing code a person brought here.
  *
  * This node introduces itself to the one that made the code and writes down who answered. Neither trusts the other for
- * it: both now show the other's fingerprint, and nothing passes between them until a person has compared the two and
- * said so on each machine.
+ * it: both now show one number made from all they sent each other, and nothing passes between them until a person has seen
+ * the same number on both and said so on each machine.
  */
 
 /** How long the other machine has to answer: a person is waiting on it. */
@@ -65,13 +66,14 @@ export async function joinWithCode(
   if (!own.ok) return refuse("ENDPOINT_NEEDED", own.message);
 
   const deadline = AbortSignal.timeout(client.timeoutMs ?? JOIN_TIMEOUT_MS);
+  const self = selfOfferFor(deps, own.endpoint, invite.issuerNodeId);
   let response: Response;
   let text: string | undefined;
   try {
     response = await (client.fetchImpl ?? fetch)(peerClaimUrl(invite.endpoint), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ inviteId: invite.inviteId, node: selfOfferFor(deps, own.endpoint, invite.issuerNodeId) }),
+      body: JSON.stringify({ inviteId: invite.inviteId, node: self, compares: true }),
       // The code names one address. Anywhere it is sent on to is not the machine the person is looking at.
       redirect: "error",
       signal: deadline,
@@ -98,6 +100,8 @@ export async function joinWithCode(
     return refuse("FINGERPRINT_MISMATCH", "a different machine answered than the one that made the code; nothing was paired");
   }
   const features = readPeerFeatures(issuer?.["features"]);
+  // A build from before the number sends none back. Then there is nothing to compare, and the person is told so.
+  const salt = readPairingSalt(answer?.["salt"]);
   recordAcceptedClaim(deps, {
     offer: {
       nodeId: invite.issuerNodeId,
@@ -108,6 +112,12 @@ export async function joinWithCode(
       ...(features === undefined ? {} : { features }),
     },
     tokenHash,
+    ...(salt === undefined ? {} : {
+      comparison: pairingComparison({
+        inviteId: invite.inviteId, salt, joiner: self,
+        issuer: { nodeId: invite.issuerNodeId, publicKey: read("publicKey"), endpoint: invite.endpoint, tokenHash },
+      }),
+    }),
   });
   // Read back, so what is shown went through the same cleaning as everything a peer says of itself.
   const peer = findPeer(deps, invite.issuerNodeId);
@@ -169,8 +179,8 @@ export function pairedMachine(peer: PeerRecord): PairedMachine {
     nodeId: peer.peerNodeId,
     label: peer.label ?? null,
     endpoint: peer.endpoint,
-    // The fingerprint, not the label, is what a person compares.
     fingerprint: peer.fingerprint,
+    comparison: peer.comparison ?? null,
     pairedAt: peer.pairedAt,
     trustedAt: peer.trustedAt,
     revokedAt: peer.revokedAt,

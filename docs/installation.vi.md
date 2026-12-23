@@ -26,7 +26,7 @@ Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho t�
 |---|---|---|---|
 | Node.js 22.19+ (khuyên dùng 24) | bắt buộc | cần để chạy onboarding | Runtime chạy TypeScript trực tiếp |
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
-| git | cần khi clone | cần khi clone | |
+| git | bắt buộc | cần khi clone; có sẵn trong image | Clark làm việc với dự án trong worktree và cho xem thay đổi dưới dạng diff |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
 | bubblewrap (Linux) | nên có | có sẵn trong image | Giữ các lệnh của Clark trong dự án của chúng. Trong Docker cần thêm [một overlay](#giữ-lệnh-trong-dự-án-khi-chạy-docker) |
 
@@ -192,8 +192,11 @@ phép máy kia.
 - Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
   `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
   qua địa chỉ như vậy chưa được thử với chứng chỉ thật.
-- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So dấu nhận dạng mà
-  hai màn hình đang hiện, rồi xác nhận ở cả hai. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
+- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So con số mà
+  hai màn hình đang hiện, rồi xác nhận ở cả hai. Khi Cài đặt nói máy kia chạy phiên bản cũ không hiện con số nào, hãy cập
+  nhật Clark trên máy đó rồi ghép lại: không có con số thì không ai biết được những gì hai máy gửi nhau có bị sửa ở giữa
+  hay không. Cài đặt cũng đánh dấu một địa chỉ `http://` thường, nơi người khác trong mạng đọc được những gì hai máy gửi
+  nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
   làm việc trong một thư mục.
@@ -295,9 +298,11 @@ docker compose up -d --build    # với Docker
 ```
 
 [Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
-trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không khởi động trên
-database mới hơn nó: nó nói rõ điều đó, không thay đổi gì và dừng lại. Muốn quay lại bản cũ thì khôi phục bản sao lưu đã
-tạo trước khi cập nhật.
+trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và database ghi lại
+phiên bản Clark cũ nhất vẫn được mở nó. Nếu bản cập nhật chỉ thêm những thứ bản cũ không bao giờ đọc, muốn quay lại chỉ
+cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ nói rõ điều đó, không thay đổi gì và dừng lại, và muốn quay lại thì
+khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 56, phiên bản đầu tiên có ghi điều
+đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
 bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).

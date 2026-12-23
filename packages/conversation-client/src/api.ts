@@ -2823,8 +2823,8 @@ export class GatewayClient {
   }
 
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
-  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
-    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {

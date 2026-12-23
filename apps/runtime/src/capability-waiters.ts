@@ -3,6 +3,7 @@ import { resumeCapabilityWaiters, type ResumedTask } from "@clarkcant/core";
 
 import { reportDelegatedStatus } from "./delegation.ts";
 import { ownerHostText } from "./host-text.ts";
+import { workOf } from "./machine-names.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -25,7 +26,7 @@ export function resumeTasksWaitingOnCapability(
     try {
       appendHostReply(services, {
         conversationId: task.conversationId,
-        text: ownerHostText(runtime).tasks.capabilityReady(task.capabilityRef, task.taskId, task.executionNodeId),
+        text: ownerHostText(runtime).tasks.capabilityReady(workOf(runtime.db, task.taskId)),
         at: now(),
       });
     } catch (cause) {
@@ -37,7 +38,7 @@ export function resumeTasksWaitingOnCapability(
     // Nothing for a task no peer handed over.
     const told = reportDelegatedStatus(
       { db: runtime.db, identity: runtime.identity, now, newId: conductor.newId },
-      { taskId: task.taskId, state: "running", message: `${task.capabilityRef} đã dùng được`, capabilityRef: task.capabilityRef },
+      { taskId: task.taskId, state: "running", message: "what the task was waiting for is ready", capabilityRef: task.capabilityRef },
     );
     toPeers ||= told;
   });

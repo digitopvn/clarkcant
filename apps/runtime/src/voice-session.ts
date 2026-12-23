@@ -90,7 +90,8 @@ import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
-import { requestTarget } from "./request-bounds.ts";
+import { UNKNOWN_CALLER_BODY_LIMIT } from "./request-bounds.ts";
+import { offerSocket } from "./socket-upgrades.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
@@ -390,6 +391,8 @@ export interface VoiceGatewayOptions {
    * cannot open, or fails during the session, the live transcription takes over rather than the session going deaf.
    */
   createRecognizer?: () => SpeechRecognitionAdapter;
+  /** How long an opened socket has to authenticate before it is closed. */
+  authTimeoutMs?: number;
   /** How long the recognizer may take to open before the session opens on the live transcription instead. */
   recognizerStartTimeoutMs?: number;
   /**
@@ -599,6 +602,8 @@ const DECISION_PHRASES = [
 /** Close codes. 1008 is a policy refusal; 1013 is "try again when something changes". */
 const CLOSE_POLICY = 1008;
 const CLOSE_TRY_LATER = 1013;
+/** How long an opened socket has to authenticate before it is closed, like the node's other sockets. */
+const AUTH_TIMEOUT_MS = 10_000;
 /** The longest a dedicated recognizer may delay a session's `ready` before the session opens without it. */
 const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
 const PHOTO_CAPTURE_MS = 30_000;
@@ -685,14 +690,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   const createAdapter = options.createAdapter ?? (() => new GeminiLiveAdapter(
     voiceAdapterDefaults(options, options.answer ? "microphone" : "reader"),
   ));
-  const wss = new WebSocketServer({ noServer: true });
+  // Audio arrives in chunks of a few kilobytes, so the bound for a caller nobody knows yet is ample afterwards too.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: UNKNOWN_CALLER_BODY_LIMIT });
   let active: { sessionId: string; holder: string } | undefined;
   let sessionCounter = 0;
 
-  options.server.on("upgrade", (request, socket, head) => {
-    // Paths this gateway does not own are left alone rather than swallowed, so adding another
-    // socket later does not mean editing this branch.
-    if (requestTarget(request.url)?.pathname !== path) return;
+  offerSocket(options.server, path, (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws) => {
       void serve(ws, request);
     });
@@ -1115,6 +1118,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
 
     let forgetSession = (): void => undefined;
+    // A socket holds memory from the moment it opens. One that never says who it is does not keep it.
+    const authTimer = setTimeout(() => ws.close(4401, "unauthenticated"), options.authTimeoutMs ?? AUTH_TIMEOUT_MS);
+    authTimer.unref();
     const deny = (code: string, message: string, extra: Record<string, unknown> = {}, closeCode = CLOSE_POLICY): void => {
       send({ type: "denied", code, message, ...extra });
       ws.close(closeCode, code);
@@ -2697,6 +2703,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         deny("UNAUTHENTICATED", "a valid bearer token is required to open a voice session");
         return;
       }
+      clearTimeout(authTimer);
       // A signed-in browser's microphone stops with its session, wherever the session was ended from.
       forgetSession = closeWithSession(options.services.webAccess, who.caller, ws);
 
@@ -3166,6 +3173,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     });
 
     ws.on("close", () => {
+      clearTimeout(authTimer);
       forgetSession();
       clearInterval(heartbeat);
       void finish();

@@ -32,7 +32,7 @@ export interface ConversationComposerBarProps {
   dragging: boolean;
   setDragging: (dragging: boolean) => void;
   /** `replacing` is the chip whose file a reopened page asked for again. */
-  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string) => Promise<void>;
+  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string) => Promise<unknown>;
   /**
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.

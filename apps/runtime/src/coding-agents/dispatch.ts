@@ -20,6 +20,7 @@ import { verifiedLocalCheckout } from "../scheduled-project-scope.ts";
 import type { QueuedRun, TaskDispatcherDeps } from "../task-dispatch.ts";
 import { type DispatchRefusal, type TaskSettledReason, dispatchRefusalMessage } from "../task-settled-text.ts";
 import type { AgentRequests } from "./agent-requests.ts";
+import { removeCachesOfCopy } from "./copy-caches.ts";
 import {
   CODING_AGENT_WALL_CLOCK_MS, earlierCheckout, prepareAgent, refusalOf, runCodingAgentTask, type RunningAgent,
 } from "./run.ts";
@@ -283,8 +284,10 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
     seam.release(runId);
     if (db.isOpen) releaseLease(coordination, leaseId);
     // What an agent wrote exists only in its copy, so that copy stays. A reviewer wrote nothing, so its copy goes.
-    if (work.review !== undefined) await seam.takeAway(taskId, conversationId, worktrees);
-    else if (db.isOpen && (worktrees.length > 0 || work.continues !== undefined)) {
+    if (work.review !== undefined) {
+      await seam.takeAway(taskId, conversationId, worktrees);
+      removeCachesOfCopy(worktreesDir, taskId);
+    } else if (db.isOpen && (worktrees.length > 0 || work.continues !== undefined)) {
       const location = pinnedCheckoutLocation({
         repoPath: repository.path, taskId: checkoutTaskId, worktreesDir, pinnedBranch: work.pinnedBranch, freshAt: work.head,
       });

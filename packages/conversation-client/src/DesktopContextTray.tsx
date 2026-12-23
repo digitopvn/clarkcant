@@ -19,6 +19,7 @@ import { wholeDisplay, wholeWindow, type ContextAnswer, type ContextPreview, typ
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { AddedFile } from "./use-attachment-composer.ts";
 import { useDesktopContext } from "./use-desktop-context.ts";
 
 type Translate = (key: MessageKey) => string;
@@ -27,7 +28,8 @@ type Translate = (key: MessageKey) => string;
 type Outcome =
   | { kind: "refused"; refusal: ContextRefusal }
   | { kind: "brought"; collection: DesktopCollection }
-  | { kind: "attached" | "saved"; name: string };
+  | { kind: "attached" | "saved"; name: string }
+  | { kind: "not-attached"; name: string; reason: string };
 
 /** A refusal in words: what did not happen, and what to do now. */
 export function refusalText(t: Translate, refusal: ContextRefusal): string {
@@ -70,7 +72,7 @@ function blockedBy(status: DesktopContextStatus, capability: DesktopCapability):
  *
  * Nothing here holds a path, and nothing enters a message on its own: "attach" is a press for each thing.
  */
-export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly File[]) => Promise<void> }): ReactElement | null {
+export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly File[]) => Promise<readonly AddedFile[]> }): ReactElement | null {
   const t = useT();
   const panelId = useId();
   const { client, status, accept } = useDesktopContext();
@@ -211,13 +213,18 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
           </button>
         )}
         <span role="status" data-desk-status>
-          {working > 0 ? t("desk.working") : outcome !== undefined && outcome.kind !== "refused" ? outcomeText(t, outcome) : ""}
+          {working > 0 ? t("desk.working") : outcome !== undefined && outcome.kind !== "refused" && outcome.kind !== "not-attached" ? outcomeText(t, outcome) : ""}
         </span>
       </div>
       {outcome?.kind === "refused" && (
         <p className="cc-desk-refusal" role="alert" data-desk-refused={outcome.refusal.refused}>
           {refusalText(t, outcome.refusal)}{" "}
           {outcome.refusal.grant !== undefined && outcome.refusal.grant !== "input" && turnOnButton(outcome.refusal.grant)}
+        </p>
+      )}
+      {outcome?.kind === "not-attached" && (
+        <p className="cc-desk-refusal" role="alert" data-desk-not-attached>
+          {fillMessage(t("desk.notAttached"), { name: outcome.name, reason: outcome.reason })}
         </p>
       )}
       {open && (
@@ -292,8 +299,10 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
                     });
                   }}
                   onAttach={() => void run(() => client.attach(ref.handle), async ({ file }) => {
-                    await addFiles([file]);
-                    return { kind: "attached", name: file.name };
+                    const [added] = await addFiles([file]);
+                    if (added?.state === "failed") return { kind: "not-attached", name: file.name, reason: added.reason };
+                    // Taken off the message again while it was on its way: the person knows what they did.
+                    return added?.state === "added" ? { kind: "attached", name: file.name } : undefined;
                   })}
                   onSave={() => void run(() => client.save(ref.handle), ({ name }) => ({ kind: "saved", name }))}
                   onRemove={() => void forget(ref.handle)}
@@ -314,7 +323,7 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
   );
 }
 
-function outcomeText(t: Translate, outcome: Exclude<Outcome, { kind: "refused" }>): string {
+function outcomeText(t: Translate, outcome: Extract<Outcome, { kind: "brought" | "attached" | "saved" }>): string {
   return outcome.kind === "brought"
     ? collectionText(t, outcome.collection)
     : fillMessage(t(`desk.${outcome.kind}`), { name: outcome.name });

@@ -8,8 +8,8 @@ import { isPersonOnlyRoute, parseSseChunk, personOnlyRefusal } from "@clarkcant/
 import { handleRequestAs, type GatewayRequest } from "./gateway.ts";
 import { API_SOCKET_PATH, API_SOCKET_PROTOCOL } from "./open-interfaces.ts";
 import { type Caller, identifyCaller } from "./authorization.ts";
-import { requestTarget } from "./request-bounds.ts";
 import { closeWithSession } from "./socket-sessions.ts";
+import { offerSocket } from "./socket-upgrades.ts";
 import { SURFACE_CONNECTION_HEADER, SURFACE_HEADER } from "./routes/http.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -45,8 +45,7 @@ export function attachApiSocket(options: { server: Server; services: NodeService
   const path = options.path ?? API_SOCKET_PATH;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
-  options.server.on("upgrade", (request, socket, head) => {
-    if (requestTarget(request.url)?.pathname !== path) return;
+  offerSocket(options.server, path, (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws) => serve(ws, request.headers));
   });
 

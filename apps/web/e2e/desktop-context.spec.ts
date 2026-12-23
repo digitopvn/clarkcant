@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -99,6 +99,10 @@ async function openDesktop(page: Page, options: { grants?: string[]; ttlMs?: num
       world.asked.push(grant);
       return typeof world.agree === "function" ? world.agree() : world.agree;
     },
+    askUncover: async (apps) => {
+      world.asked.push(`uncover ${apps.join(", ")}`);
+      return typeof world.agree === "function" ? world.agree() : world.agree;
+    },
     openFiles: async () => world.chosen,
     openFolder: async () => folder,
     saveAs: async () => join(folder, "saved.txt"),
@@ -117,7 +121,8 @@ async function openDesktop(page: Page, options: { grants?: string[]; ttlMs?: num
       case "setGrant":
         return context.setGrant({ grant: args[0], on: args[1] } as never);
       case "adoptFiles":
-        return context.adoptFiles((args[0] as string[]).map((name) => join(folder, name)));
+        // A picture that is only in the clipboard has no path, which here is one no file was written for.
+        return context.adoptFiles((args[0] as string[]).map((name) => (existsSync(join(folder, name)) ? join(folder, name) : "")));
       default:
         return service[method]!(...args);
     }
@@ -215,6 +220,15 @@ test("each permission is turned on by itself, by the system's dialog, and a no l
   await toggle("read").press("Space");
   await expect(toggle("read")).not.toBeChecked();
   expect(world.asked).toEqual(["read", "read"]);
+  // Letting Clark look at an app again is asked by the system's dialog, and a no keeps the app on the list.
+  world.agree = false;
+  await page.locator('[data-desk-excluded="Bank"] button').press("Enter");
+  await expect(page.locator('[data-desk-settings] [data-desk-refused="DECLINED"]')).toBeVisible();
+  await expect(page.locator('[data-desk-excluded="Bank"]')).toBeVisible();
+  world.agree = true;
+  await page.locator('[data-desk-excluded="Bank"] button').press("Enter");
+  await expect(page.locator('[data-desk-excluded="Bank"]')).toHaveCount(0);
+  expect(world.asked).toEqual(["read", "read", "uncover Bank", "uncover Bank"]);
   expect(world.looked).toBe(0);
 });
 
@@ -269,6 +283,44 @@ test("a file that changed after it was brought in is not attached, and the perso
   await expect(refusal(page)).toContainText("Tệp đã thay đổi");
   await expect(chips(page)).toHaveCount(0);
   await expect(item(page)).toHaveCount(0);
+});
+
+test("a file whose upload fails is not said to be with the message, and the reason its chip gives is said", async ({ page }) => {
+  const { world } = await openDesktop(page, { grants: ["read", "storage", "export"] });
+  const path = join(folder, "report.txt");
+  writeFileSync(path, "hello");
+  world.chosen = [path];
+  await page.locator("[data-desk-toggle]").press("Enter");
+  await page.locator("[data-desk-files]").press("Enter");
+  await expect(item(page)).toContainText("report.txt");
+  let refusing = true;
+  await page.route("**/attachments", (route) =>
+    refusing && route.request().method() === "POST"
+      ? route.fulfill({ status: 507, contentType: "application/json", body: JSON.stringify({ code: "STORAGE_FULL", message: "The disk is full." }) })
+      : route.continue());
+  await page.locator("[data-desk-attach]").press("Enter");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveText("“report.txt” is not with your message. The disk is full.");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveAttribute("role", "alert");
+  await expect(page.locator("[data-desk-status]")).toBeEmpty();
+  await expect(chips(page)).toHaveAttribute("data-attachment-state", "failed");
+  // Still in the tray, so it can be tried again.
+  refusing = false;
+  await page.locator("[data-desk-attach]").press("Enter");
+  await expect(page.locator("[data-desk-status]")).toHaveText("“report.txt” is now with the message you are writing.");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveCount(0);
+});
+
+test("a picture pasted on the tray that is only in the clipboard is sent to the message box in plain words", async ({ page }) => {
+  await openDesktop(page, { grants: ["read"] });
+  await tray(page).evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  });
+  await expect(refusal(page)).toHaveAttribute("data-desk-refused", "NO_FILE_BEHIND");
+  await expect(refusal(page)).toContainText("Paste it into the message box instead");
+  await expect(item(page)).toHaveCount(0);
+  await expect(chips(page)).toHaveCount(0);
 });
 
 test("files dropped on the tray wait there instead of being uploaded", async ({ page }) => {
