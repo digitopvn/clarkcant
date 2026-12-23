@@ -59,6 +59,18 @@ describe("calculations over a row", () => {
     expect(checkExpression({ op: "if", args: [{ field: "done" }, 1, "a"] }, scope).problems.join()).toContain("same kind");
   });
 
+  it("refuses to match rows by two fields that can never be equal, which would add up to a zero that looks real", () => {
+    const spent = (theirs: string, mine: string): CompositionExpression => ({ total: "sum", of: "cost", from: "scenes", matching: { theirs, mine } });
+    expect(checkExpression(spent("cost", "scene"), scope).problems).toEqual([expect.stringContaining("matches number with text")]);
+    expect(checkExpression(spent("cost", "id"), scope).problems).toHaveLength(1);
+    expect(checkExpression(spent("title", "scene"), scope).problems).toEqual([]);
+    expect(checkExpression(spent("id", "scene"), scope).problems).toEqual([]);
+  });
+
+  it("refuses text that would read differently from how it is drawn", () => {
+    expect(expressionShapeProblem({ op: "join", args: [{ field: "title" }, "\u202e"] })).toContain("U+202E");
+  });
+
   it("refuses code, unknown operations and unknown shapes", () => {
     for (const forged of [{ op: "eval", args: ["process.exit()"] }, { call: "fetch" }, { op: "add", args: [1, 2], then: 1 }, [1, 2], { field: "__proto__ x" }]) {
       expect(compositionExpressionSchema.safeParse(forged).success).toBe(false);

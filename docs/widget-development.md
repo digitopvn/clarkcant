@@ -887,6 +887,8 @@ than a page can redo while a person drags.
 - **Where a value came from is said.** Each value is from the person, from a file, calculated, or assumed by Clark. A
   part drawn from assumed values says so in words, through its calculations too. A row without coordinates is listed as
   unmapped and gets no pin, and a missing `required` value is asked for on the surface.
+  The person can confirm an assumed value as it stands. A total added up while a value is empty names that value, and one
+  labelled in another unit than what it adds up is refused.
 - **No part grants anything.** `canvas.action@1`, `canvas.form@1` and the host's own cards are refused inside the
   surface, both when it is composed and when a part is exchanged. Choosing a gap's extension records the choice; it
   installs nothing.

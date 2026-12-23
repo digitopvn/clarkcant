@@ -287,6 +287,130 @@ test("a change made on rows somebody else had just changed is said with its word
   await expect(cell("s1.name")).toContainText("Bình minh");
 });
 
+test("a view taller than the window scrolls by wheel to its end, with the conversation and the composer still on screen", async ({ page }) => {
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await openApp(page);
+    const { live } = await composed(page, FILM);
+    const composer = page.locator("[data-composer='true']");
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    expect((await page.locator(".cc-scroll").boundingBox())?.height ?? 0, "room for what Clark answers").toBeGreaterThan(100);
+    const end = live.locator("[data-composition-rules] > summary");
+    await expect(end).not.toBeInViewport();
+    const box = await page.locator("[data-pin-live]").last().boundingBox();
+    if (box === null) throw new Error("no open view");
+    await page.mouse.move(box.x + box.width / 2, box.y + 12);
+    await page.mouse.wheel(0, 5_000);
+    await expect(end).toBeInViewport();
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await end.click();
+    await closeLive(page);
+  }
+});
+
+test("an undo waiting behind a change that never reached the node takes back nothing else", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  const kept = edits(page);
+  await item(live, "s1").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  expect((await kept).status()).toBe(200);
+  await page.waitForLoadState("networkidle");
+
+  let drop!: () => void;
+  const held = new Promise<void>((resolve) => { drop = resolve; });
+  let sent = 0;
+  await page.route(ACTION_ROUTE, async (route) => {
+    // The key also selects the item, which is not a change of the tables.
+    const { input } = route.request().postDataJSON() as { input: Record<string, unknown> };
+    if ("event" in input) return route.fallback();
+    sent += 1;
+    if (sent > 1) return route.fallback();
+    await held;
+    return route.abort("connectionfailed");
+  });
+  await item(live, "s2").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(item(live, "s2")).toHaveAttribute("data-duration", "12.5");
+  await expect.poll(() => sent).toBe(1);
+  await live.locator("[data-composition-undo]").press("Enter");
+  await expect(item(live, "s2")).toHaveAttribute("data-duration", "12");
+  drop();
+  await expect(page.locator("[data-live-notice]")).toBeVisible({ timeout: 15_000 });
+  await page.waitForLoadState("networkidle");
+  await expect(item(live, "s1"), "the step before it is the person's own and stays").toHaveAttribute("data-duration", "8.5");
+  await expect(item(live, "s2")).toHaveAttribute("data-duration", "12");
+  expect(sent).toBe(1);
+
+  // Pressed again on what is there now, it takes back that step.
+  await live.locator("[data-composition-undo]").press("Enter");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+  await page.waitForLoadState("networkidle");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+});
+
+test("in its own window, an undo waiting behind a refused change does not take back what somebody else changed meanwhile", async ({ page, request, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  await composed(page, FILM);
+  const instanceRef = await page.locator("[data-live-instance]").last().getAttribute("data-live-instance");
+  const conversation = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+  await page.waitForLoadState("networkidle");
+  await closeLive(page);
+  const headers = { authorization: `Bearer ${token()}` };
+  const widget = `${GATEWAY}/conversations/${conversation ?? ""}/widgets/${instanceRef ?? ""}`;
+  const ownerToken = "own-window-0001-0001-000000000001";
+  expect((await request.post(`${widget}/live-owner`, { headers, data: { ownerToken, surface: "detached", leaseMs: 90_000 } })).status()).toBe(200);
+  interface Live { revision: number; bindings: { actionBindingId: string; bindingDigest: string; label: string }[]; data: { document: { tables: Record<string, { id: string; cells: Record<string, unknown> }[]> } } }
+  const read = async (): Promise<Live> => {
+    const { conversationId: _conversation, ...live } = (await (await request.get(`${widget}/live`, { headers })).json()) as Live & { conversationId: string };
+    return live;
+  };
+  const initial = await read();
+  const digests = new Map(initial.bindings.map((binding) => [binding.actionBindingId, binding.bindingDigest]));
+  let names = 0;
+  const press = (sent: { actionBindingId: string; expectedRevision: number; input: unknown }) => request.post(`${widget}/actions`, {
+    headers: { ...headers, "x-clarkcant-surface": "composer" },
+    data: { actionBindingId: sent.actionBindingId, expectedRevision: sent.expectedRevision, input: sent.input, instanceId: instanceRef, expectedBindingDigest: digests.get(sent.actionBindingId), invocationId: `own-window-${String((names += 1))}-${String(Date.now())}` },
+  });
+  const statuses: number[] = [];
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  const detached = await context.newPage();
+  await detached.exposeFunction("__read", async () => ({ ok: true, live: await read() }));
+  await detached.exposeFunction("__press", async (intent: { actionBindingId: string; expectedRevision: number; input: unknown }) => {
+    const change = typeof intent.input === "object" && intent.input !== null && !("event" in intent.input);
+    if (change && statuses.length === 0) {
+      // Somebody else changes another row first, so this one is refused.
+      expect((await press({ ...intent, input: { edit: { kind: "set", table: "scenes", row: "s3", cells: { name: "Bến tàu" } } } })).status()).toBe(200);
+    }
+    const reply = await press(intent);
+    if (change) statuses.push(reply.status());
+    if (change && statuses.length === 1) await held;
+    const body = (await reply.json()) as { revision?: number; error?: { code?: string }; code?: string };
+    return reply.ok() ? { ok: true, result: { revision: body.revision } } : { ok: false, code: body.error?.code ?? body.code, refused: "refused" };
+  });
+  await detached.addInitScript((bootstrap) => {
+    const host = window as unknown as { __read: () => Promise<unknown>; __press: (intent: unknown) => Promise<unknown> };
+    (window as unknown as { clarkcantDetached: unknown }).clarkcantDetached = { bootstrap: async () => ({ ok: true, bootstrap }), compositionRead: () => host.__read(), intent: (intent: unknown) => host.__press(intent) };
+  }, { instanceRef, live: initial, widgetKind: "widget", title: FILM.title });
+  await detached.goto("/?detached=1");
+  await item(detached.locator("main"), "s1").focus();
+  await detached.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => statuses).toEqual([409]);
+  await detached.locator("[data-composition-undo]").press("Enter");
+  answer();
+  await expect(detached.locator("[data-detached-notice]")).toBeVisible({ timeout: 15_000 });
+  await expect(item(detached.locator("main"), "s3")).toContainText("Bến tàu");
+  expect((await read()).data.document.tables.scenes?.map((row) => [row.cells.name, row.cells.duration])).toEqual([["Mở đầu", 8], ["Chợ sớm", 12], ["Bến tàu", 6]]);
+  expect(statuses).toEqual([409]);
+  await detached.close();
+  await request.delete(`${widget}/live-owner`, { headers, data: { ownerToken } });
+});
+
 test("two screens show the same tables: one edits, the other follows, and it goes on from there when the first closes", async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });

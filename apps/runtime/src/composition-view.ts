@@ -9,6 +9,7 @@ import {
   type EditSummary,
   type ExpressionNames,
   type GraphValues,
+  type HistoryStep,
   type SurfaceCompositionSpec,
   MAX_COMPOSITION_HISTORY,
   currentDataSpec,
@@ -97,8 +98,12 @@ export function namesOf(spec: CompositionDataSpec, table: string): ExpressionNam
   return { field: (key, from) => column(key, from ?? table), table: (key) => key, input: (key) => `state ${key}` };
 }
 
-/** One finished step in a few words, for a reader who did not see it happen. */
-export function describeStep(summary: EditSummary): string {
+/** One finished step in a few words, with who made it, for a reader who did not see it happen. */
+export function describeStep({ summary, by }: HistoryStep): string {
+  return `${describeSummary(summary)} by ${by === "agent" ? "Clark" : "the person"}`;
+}
+
+function describeSummary(summary: EditSummary): string {
   const where = summary.table === undefined ? "" : ` ${summary.table}${summary.row === undefined ? "" : `/${summary.row}`}`;
   return `${summary.kind}${where}${summary.name === undefined ? "" : ` ${quoted(summary.name)}`}${summary.rows === undefined ? "" : ` (${String(summary.rows)} rows)`}`;
 }
@@ -112,7 +117,7 @@ export function composedViewValues(view: ComposedView): Record<string, unknown> 
     tables: view.derived.map((table) => `${table.key}: ${String(table.rows.length)} rows`),
     ...(stale.length === 0 ? {} : { outOfStep: stale }),
     ...(missing.length === 0 ? {} : { stillMissing: missing }),
-    ...(last === undefined ? {} : { edits: view.document.past.length >= MAX_COMPOSITION_HISTORY ? `${String(MAX_COMPOSITION_HISTORY)} or more` : view.document.past.length, lastEdit: `${describeStep(last.summary)} by ${last.by === "agent" ? "Clark" : "the person"}` }),
+    ...(last === undefined ? {} : { edits: view.document.past.length >= MAX_COMPOSITION_HISTORY ? `${String(MAX_COMPOSITION_HISTORY)} or more` : view.document.past.length, lastEdit: describeStep(last) }),
     ...(view.document.pending === undefined ? {} : { waitingForApply: view.document.pending.edit.kind }),
   };
 }
@@ -167,7 +172,7 @@ export function composedViewText(view: ComposedView, only?: string): string {
     }),
     ...Object.entries(document.sketches).map(([section, sketch]) => `Sketch in ${section}: ${String((sketch.strokes ?? []).length)} strokes${sketch.example === undefined ? "" : `, like ${quoted(sketch.example)}`}${sketch.note === undefined ? "" : `, note ${quoted(sketch.note)}`}`),
     ...(document.pending === undefined ? [] : [`Waiting for the person to apply or drop: ${inertLine(JSON.stringify(document.pending.edit))}`]),
-    `Steps that can be undone: ${String(document.past.length)}${document.past.length === 0 ? "" : `, the last ${document.past.slice(-5).map((step) => describeStep(step.summary)).join("; ")}`}`,
+    `Steps that can be undone: ${String(document.past.length)}${document.past.length === 0 ? "" : `, the last ${document.past.slice(-5).map(describeStep).join("; ")}`}`,
   ];
   const text = lines.join("\n");
   return text.length <= VIEW_TEXT_LIMIT ? text : `${text.slice(0, VIEW_TEXT_LIMIT)}\n… cut short; read one table with "table"`;

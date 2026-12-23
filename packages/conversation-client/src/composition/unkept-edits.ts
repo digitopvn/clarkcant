@@ -10,6 +10,7 @@ import {
   type PartLocale,
   applyCompositionEdit,
   formatCell,
+  stepCompositionHistory,
 } from "@clarkcant/contracts";
 
 /**
@@ -43,16 +44,34 @@ export function withoutGesture(entries: readonly UnkeptEdit[], gesture: string):
   return entries.some((entry) => entry.gesture === gesture) ? entries.filter((entry) => entry.gesture !== gesture) : entries;
 }
 
+/** The document as it was right after the last step of a gesture, or nothing when the node holds no step of it. */
+function afterGesture(document: CompositionDocument, gesture: string): CompositionDocument | undefined {
+  if (!document.past.some((step) => step.gesture === gesture)) return undefined;
+  let at = document;
+  while (at.past[at.past.length - 1]?.gesture !== gesture) {
+    const back = stepCompositionHistory(at, "undo");
+    if (!back.ok) return undefined;
+    at = back.document;
+  }
+  return at;
+}
+
 /**
  * The ones still missing from what the node holds now.
  *
  * A change whose answer was lost may have been kept all the same, and somebody else may have made the same one. Neither
- * is offered again.
+ * is offered again. A burst of moves is one step under one name, so finding the name only says that the burst began:
+ * the last move of it is looked for by where it put the row.
  */
 export function stillUnkept(entries: readonly UnkeptEdit[], document: CompositionDocument, context: CompositionEditContext): UnkeptEdit[] {
   return entries.filter((entry) => {
     if (entry.base === document) return false;
-    if (entry.answer === "unknown" && document.past.some((step) => step.gesture === entry.gesture)) return false;
+    const kept = entry.answer === "unknown" ? afterGesture(document, entry.gesture) : undefined;
+    if (kept !== undefined) {
+      if (entry.edit.kind !== "move" && entry.edit.kind !== "place") return false;
+      const last = applyCompositionEdit(kept, entry.edit, context);
+      return last.ok && last.changed;
+    }
     if (entry.operation === "data.propose") return JSON.stringify(document.pending?.edit) !== JSON.stringify(entry.edit);
     const outcome = applyCompositionEdit(document, entry.edit, context);
     return !outcome.ok || outcome.changed;
