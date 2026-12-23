@@ -50,6 +50,9 @@ export function readmeImagesTurn(
       if (result.kind === "present") return { text: en
         ? `The README of ${result.name} already shows ${result.count === 1 ? "this image" : `these ${result.count} images`}. Nothing to add.`
         : `README của ${result.name} đã có ${result.count === 1 ? "ảnh này" : `đủ ${result.count} ảnh này`}. Không cần thêm gì.` };
+      if (result.kind === "drafted" && !result.ready) return { text: en
+        ? `Clark is already making this README draft for ${result.name}, or it waits for your approval. The outcome appears in this conversation.`
+        : `Clark đang tạo đúng bản nháp README này cho ${result.name}, hoặc bản nháp đang chờ bạn duyệt. Kết quả sẽ hiện trong cuộc trò chuyện này.` };
       if (result.kind === "drafted") return { text: en
         ? `There is already a README draft for ${result.name} with exactly ${result.count === 1 ? "this image" : "these images"}. Review it in this conversation, or undo it to start over.`
         : `Đã có bản nháp README của ${result.name} với đúng ${result.count === 1 ? "ảnh" : "các ảnh"} này. Hãy xem lại trong cuộc trò chuyện, hoặc hoàn tác để làm lại từ đầu.` };
