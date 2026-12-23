@@ -104,7 +104,10 @@ test("a stopped task is said once, politely, on a phone with reduced motion, and
 
   // After a reload the transcript says the task stopped, and nothing on the page is announced as if it just happened.
   await page.reload();
-  await expect(page.locator("[data-role='assistant']").last()).toContainText("Đã dừng task", { timeout: 20_000 });
+  await expect(page.locator("[data-role='assistant']").last()).toContainText(
+    'Đã dừng "Task do fixture tạo để thử nút dừng"',
+    { timeout: 20_000 },
+  );
   await expect(page.locator("[data-host-card='task-progress']").last()).toBeVisible();
   await expect(announced(page)).toHaveCount(0);
 });
