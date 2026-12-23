@@ -294,11 +294,62 @@ export interface TurnCaptureWords {
 const TAKEN = /(?:^| )(?:(\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|may|nhung|cac|vai|tam|buc) )?(?:tam |buc |cai )?(anh|hinh|anh man hinh|anh chup man hinh|anh chup|hinh chup|screenshot|screenshots)(?: man hinh)?(?: (?:ma |toi |minh |tui |tao )*)?(?: ?)(?:vua|moi)(?: moi)? chup(?: |$)/;
 const TAKEN_EN = /(?:^| )(?:the |my |these |those )?(?:last |latest )?(?:(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|few|couple of) )?(photo|photos|picture|pictures|screenshot|screenshots|shot|shots) (?:that )?(?:i|we)(?: have|ve)? (?:just|recently) (?:took|taken|captured|made)(?: |$)/;
 
-/** "Mấy ảnh vừa chụp", "hai ảnh màn hình tôi vừa chụp", "the 3 screenshots I just took": pictures newly in the approved folder. */
+/** Refused, and then what is refused: "đừng gửi", "không cần xem", "do not use". "Đừng quên gửi" refuses nothing of the kind. */
+const REFUSED = phrases("đừng, không cần, khỏi cần, khỏi, không được, không nên, không muốn, không, don t, dont, do not, no need to, never, without");
+const REFUSED_AFTER = phrases("đừng, không cần, khỏi cần, khỏi, don t, dont, do not, no need to, never");
+const USING = phrases(
+  "gửi, dùng, sử dụng, lấy, đính kèm, kèm, gắn, thêm, đưa, xem, nhìn, đọc, mở, tải, phân tích, tóm tắt, so sánh, chia sẻ, đăng, đụng, động, xóa, xoá, " +
+    "send, use, using, attach, include, add, take, upload, look, read, open, show, share, post, analyze, analyse, compare, bring, touch, delete",
+);
+/** Straight before the pictures these leave out exactly those. */
+const LEFT_OUT = phrases("ngoại trừ, trừ, bỏ qua, không phải, without, except for, except, ignore, skip, leave out, not");
+const INSTEAD = phrases("mà, nhưng, chỉ, hãy, but, just, only, instead");
+const FILLERS = ["có", "phải", "to", "the", "all", "of", "thì", "là", "này", "đó", "nhé", "it", "that"] as const;
+
+/** Whether the pictures named from `from` to `to` are the ones a sentence says not to use. `next` is what follows its comma. */
+function leftOut(tokens: readonly Token[], from: number, to: number, next: readonly Token[]): boolean {
+  const past = (among: readonly Token[], at: number): number => {
+    let end = at;
+    while (FILLERS.some((word) => same(among[end], word))) end += 1;
+    return end;
+  };
+  /** Where a refusal that starts at `at` ends, or 0. "Không mở được" is a picture that will not open, not one to leave alone. */
+  const refusal = (among: readonly Token[], at: number, words: readonly string[][]): number => {
+    const length = taken(among, at, words);
+    const verb = length === 0 ? 0 : past(among, at + length);
+    const using = length === 0 ? 0 : taken(among, verb, USING);
+    return using === 0 || same(among[verb + using], "được") ? 0 : verb + using;
+  };
+  for (let at = 0; at < from; at += 1) {
+    const length = taken(tokens, at, LEFT_OUT);
+    if (length > 0 && past(tokens, at + length) >= from) return true;
+    const end = refusal(tokens, at, REFUSED);
+    if (end > 0 && end <= from && !tokens.slice(end, from).some((_, offset) => taken(tokens, end + offset, INSTEAD) > 0)) return true;
+  }
+  // "Ảnh vừa chụp thì đừng gửi": they come first, and the refusal is all that is said of them.
+  if (from > 0) return false;
+  const rest = past(tokens, to);
+  return rest < tokens.length ? refusal(tokens, rest, REFUSED_AFTER) > 0 : refusal(next, past(next, 0), REFUSED_AFTER) > 0;
+}
+
+/**
+ * "Mấy ảnh vừa chụp", "hai ảnh màn hình tôi vừa chụp", "the 3 screenshots I just took": pictures newly in the approved
+ * folder. A sentence that says not to use them asks for none.
+ */
 export function readCaptureWords(text: string): TurnCaptureWords | undefined {
-  const folded = foldRecallText(text);
-  const match = TAKEN.exec(folded) ?? TAKEN_EN.exec(folded);
-  if (match === null) return undefined;
+  const parts = text.split(/[,.;:!?\n]+/).filter((part) => part.trim() !== "");
+  for (const [at, part] of parts.entries()) {
+    const folded = foldRecallText(part);
+    const match = TAKEN.exec(folded) ?? TAKEN_EN.exec(folded);
+    if (match === null) continue;
+    const before = folded.slice(0, match.index).split(" ").filter(Boolean).length;
+    const words = match[0].trim().split(" ").length;
+    if (!leftOut(tokensOf(part), before, before + words, tokensOf(parts[at + 1] ?? ""))) return howMany(match);
+  }
+  return undefined;
+}
+
+function howMany(match: RegExpExecArray): TurnCaptureWords {
   const [, said, noun = ""] = match;
   const number = said === undefined || said === "tam" || said === "buc" ? undefined : readPlaces(said);
   if (number?.length === 1) return { count: Math.min(ATTACHMENT_LIMITS.maxPerMessage, Math.max(1, number[0] ?? 1)) };

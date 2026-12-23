@@ -4,7 +4,7 @@ import { getInstance, matchAppIntent, type PointedThing } from "@clarkcant/core"
 import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
-import { captureRefusal, groundSentence, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
+import { captureRefusal, CAPTURES_NOTE, groundSentence, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
 import { referencesTo } from "./references.ts";
 import type { TurnEvidence } from "./resolve.ts";
 
@@ -50,15 +50,21 @@ export function meantByTurn(
 ): MeantTurn {
   const { conversationId, source, captures } = input;
   const deps = groundingDeps(services);
-  if (captures) return { kind: "say", say: captureRefusal(deps.locale, captures), marks: { state: "none", targets: [] } };
+  // Pictures that could not be brought are no reason to drop what was said: Clark gets the sentence and why they are missing.
+  const missing = captures ? { picturesJustTaken: "not brought", why: captureRefusal(deps.locale, captures) } : undefined;
   const grounded = groundSentence(deps, input);
+  if (grounded.kind === "none" && missing) return { kind: "data", note: CAPTURES_NOTE, dataAtStart: () => JSON.stringify(missing), pointedAt: () => [], marks: { state: "none", targets: [] } };
   if (grounded.kind === "none" || grounded.kind === "say") return grounded;
   const { marks } = grounded;
   if (grounded.kind === "data") {
     // Issued when a tool first asks, and the same ones however often it does: each is one thing that was pointed at.
     let things: readonly PointedThing[] | undefined;
     const pointedAt = () => (things ??= referencesTo(services.runtime, groundingDeps(services), { ...grounded, conversationId }));
-    return { kind: "data", note: TARGETS_NOTE, dataAtStart: () => targetsForClark(groundingDeps(services), grounded), pointedAt, marks };
+    return {
+      kind: "data", pointedAt, marks,
+      note: missing ? `${CAPTURES_NOTE} ${TARGETS_NOTE}` : TARGETS_NOTE,
+      dataAtStart: () => targetsForClark(groundingDeps(services), grounded, missing),
+    };
   }
   const { conductor, runtime } = services;
   const decision = decideAppIntent(

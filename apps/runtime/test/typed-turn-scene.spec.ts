@@ -76,11 +76,21 @@ describe("a typed sentence that points at the screen", () => {
     expect(answered["done"]?.["appIntent"]).toMatchObject({ intent: { kind: "canvas.remove", canvasItemIds: ["sitem_second"] } });
   });
 
-  it("says why pictures that were just taken could not be brought", async () => {
-    const snapshot = await canvas();
-    const events = await type("so sánh hai ảnh vừa chụp", snapshot, { captures: "off" });
-    expect(String(events["delta"]?.["text"])).toContain("chưa được phép");
+  it("still gives Clark the sentence when the pictures just taken could not be brought, with the reason beside it", async () => {
+    const asked: { text: string; note: string; data: string }[] = [];
+    services.conductor.respondWithModel = async (input) => {
+      asked.push({ text: input.text, note: input.note ?? "", data: input.dataAtStart?.() ?? "" });
+      return { text: "Tôi chưa xem được ảnh.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 };
+    };
+    const events = await type("so sánh hai ảnh vừa chụp", await canvas(), { captures: "off" });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ text: "so sánh hai ảnh vừa chụp", note: expect.stringContaining("could not be brought") });
+    expect(JSON.parse(asked[0]?.data ?? "{}")).toEqual({ picturesJustTaken: "not brought", why: expect.stringContaining("chưa được phép") });
     expect(events["done"]).not.toHaveProperty("appIntent");
+
+    const both = await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0]);
+    await type("so sánh hai ảnh vừa chụp với cái bên trái", both, { captures: "none" });
+    expect(JSON.parse(asked[1]?.data ?? "{}")).toMatchObject({ why: expect.stringContaining("không thấy ảnh nào"), pointedAt: [{ name: "Ngân sách" }] });
   });
 
   it("is only ever the person's: a program's message with a screen beside it does nothing to the canvas", async () => {
