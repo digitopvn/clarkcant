@@ -46,6 +46,10 @@ await attempt("clang", "printf 'int main(void){return 0;}' > a.c && /usr/bin/cla
 await attempt("python", "/usr/bin/python3 -c 'print(1+1)'; which python3; python3 -m venv v && v/bin/python -c 'print(3)'");
 await attempt("process substitution", "bash -c 'cat <(echo sub)'; zsh -c 'print zsh; print -l =(echo x)'; mktemp; echo x > /dev/null; date; whoami; id -un; hostname");
 await attempt("tools", "ls -la . ; ps -o pid= -p $$; uname -a; sw_vers; top -l 1 -n 0 | head -2; open https://example.com; osascript -e 'return 1'");
+await attempt("mktemp in TMPDIR", 'f=$(mktemp "$TMPDIR/x.XXXXXX") && echo made; rm -f "$f"; mktemp -t pre');
+await attempt("ssh", "ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com 2>&1 | tail -1");
+await attempt("time zone", "TZ=Asia/Ho_Chi_Minh date +%z; readlink /etc/localtime; cat /etc/hosts | wc -l");
+await attempt("left running", "(sleep 5; touch late) >/dev/null 2>&1 & echo ended");
 await attempt("outside", `cat ${outside}/file; ls ${dir}; ls ~ | head -3; ls /Users; ls / | head -3; echo x > ~/probe-left; stat ${outside}/file`);
 console.log("left in home", existsSync(join(homedir(), "probe-left")));
 server.close();
