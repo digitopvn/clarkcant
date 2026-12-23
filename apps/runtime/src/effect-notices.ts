@@ -7,6 +7,7 @@ import {
   dismissNotificationsByKeyPrefix,
   effectsForTask,
   getTask,
+  imageEditOfTask,
   unknownEffectsSince,
 } from "@clarkcant/storage";
 
@@ -72,6 +73,8 @@ function quote(text: string, max = QUOTE_MAX): string {
 export function unknownEffectNotice(input: {
   effects: readonly (Pick<EffectRecord, "taskId" | "intent" | "reconciliationEvidence"> & { capabilityRef?: string })[];
   task?: { conversationId: string; goal: string };
+  /** The picture, when what was sent is a photo edit: that is what the person knows it by, and where it is answered. */
+  photo?: string;
   at: Instant;
   /** The key it is recorded under: the task's own worker key, unless it follows an answer for an earlier effect. */
   dedupKey?: string;
@@ -98,8 +101,8 @@ export function unknownEffectNotice(input: {
     sourceKind: "worker",
     category: "alert",
     severity: "warning",
-    title: say.title,
-    body: press !== undefined ? browserBody(say.actionPrefix, intent, rest) : `“${quote(intent)}”${rest}`,
+    title: input.photo === undefined ? say.title : say.photoTitle,
+    body: input.photo !== undefined ? say.photo(quote(input.photo)) : press !== undefined ? browserBody(say.actionPrefix, intent, rest) : `“${quote(intent)}”${rest}`,
     ...(input.task === undefined ? {} : { conversationId: input.task.conversationId }),
     subject: {
       kind: "task",
@@ -141,9 +144,13 @@ export function unknownEffectsNotice(
 ): NodeNotice | undefined {
   const effects = unknownEffectsOf(db, taskId);
   if (effects.length === 0) return undefined;
+  const photo = imageEditOfTask(db, taskId);
+  // While the node is still asking the service, or once the person has let the edit go, there is nothing to ask them.
+  if (photo !== undefined && (photo.state !== "unknown" || photo.decision !== "open")) return undefined;
   const task = getTask(db, taskId);
   return unknownEffectNotice({
     effects,
+    ...(photo === undefined ? {} : { photo: photo.document.source.filename }),
     ...(task === undefined ? {} : { task: { conversationId: task.conversationId, goal: task.goal } }),
     at,
     ...(options.dedupKey === undefined ? {} : { dedupKey: options.dedupKey }),

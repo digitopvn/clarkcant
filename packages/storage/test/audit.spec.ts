@@ -59,9 +59,9 @@ describe("what is written down", () => {
     // 42 lets a finished install plan whose generation no longer runs leave the live set.
     // 43 records which surface asked for each audited action; 44 keeps external messaging channels; 45 keeps product
     // reports until GitHub holds them; 46 records whose token sent each report.
-    // 47 records the checkout that owns the project's aliases.
+    // 47 records the checkout that owns the project's aliases; 48 keeps photo edits sent to an image service.
     // The schema version is the count of migrations that have run.
-    expect(currentSchemaVersion(db)).toBe(47);
+    expect(currentSchemaVersion(db)).toBe(48);
   });
 
   it("reads back newest first, with the fields it was given", () => {

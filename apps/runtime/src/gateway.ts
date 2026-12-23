@@ -29,6 +29,7 @@ import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
 import { handleMemoryRoutes, handleSearchRoutes } from "./routes/search-memory.ts";
 import { handleWidgetServingRoutes } from "./routes/widget-serving.ts";
 import { handleArtifactRoutes } from "./routes/artifacts.ts";
+import { handleImageEditRoutes } from "./routes/image-edits.ts";
 import { handleJobRoutes } from "./routes/jobs.ts";
 import { handleMapTileRoutes } from "./routes/map-tiles.ts";
 import { handleAttachmentRoutes } from "./routes/attachments.ts";
@@ -317,6 +318,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // Map tiles from the provider the person's tile policy names, and only then (`map-tiles.ts`).
   const mapTileResponse = await handleMapTileRoutes({ services, request, segments, at });
   if (mapTileResponse !== undefined) return mapTileResponse;
+  // Photo edits an image service carries out. Every write is person-only: see `isPersonOnlyRoute`.
+  const imageEditResponse = handleImageEditRoutes({ services, request, segments });
+  if (imageEditResponse !== undefined) return imageEditResponse;
   const browserTokenResponse = await handleBrowserTokenRoutes({ services, request, segments });
   if (browserTokenResponse !== undefined) return browserTokenResponse;
 

@@ -9,7 +9,7 @@ import type {
 } from "@clarkcant/contracts";
 import { describeAppIntent } from "@clarkcant/contracts";
 import { decideExecution, readExecutionPolicy } from "@clarkcant/core";
-import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteConversationRows, getConversation, listArtifactsForConversation, queueConversationFileCleanup, spendConversationDeletePermit, transaction } from "@clarkcant/storage";
+import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteConversationRows, deleteImageEditsForConversation, getConversation, listArtifactsForConversation, queueConversationFileCleanup, spendConversationDeletePermit, transaction } from "@clarkcant/storage";
 import { releaseConversationAttachments } from "../attachments.ts";
 import { releaseConversationArtifacts } from "../artifact-broker.ts";
 import { sweepConversationFileCleanup } from "../conversation-file-cleanup.ts";
@@ -82,6 +82,7 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
       const artifactInstances = listArtifactsForConversation(deps.db, id).map((record) => record.instanceId);
       attachments = releaseConversationAttachments(releaseDeps).removed;
       artifacts = releaseConversationArtifacts(releaseDeps).removed;
+      releaseDeps.deferFiles(deleteImageEditsForConversation(deps.db, id).blobPaths, []);
       deleteConversationRows(deps.db, id, artifactInstances);
       appendAuditEvent(deps.db, {auditId: `audit_${randomUUID()}`, principalId: deps.principalId, nodeId: deps.nodeId, kind: "interaction", summary: "Deleted conversation and released its attachments and widget files", outcome: "done", at: deps.now(), ref: id});
     });

@@ -56,7 +56,8 @@ const ARTIFACT_WIDGET_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts
 
 /** The paths with a body ceiling, and each ceiling. Everything else is read as it always was. */
 export function bodyLimitForPath(path: string): number | undefined {
-  if (path === "/attachments") return ATTACHMENT_UPLOAD_BODY_LIMIT;
+  // An edited photo is sent as an attachment is: one picture in base64, with a little JSON around it.
+  if (path === "/attachments" || path === "/image-edits") return ATTACHMENT_UPLOAD_BODY_LIMIT;
   // A picked file is the size of an attachment; every other widget artifact call is at most one chunk.
   if (ARTIFACT_PICK_PATH.test(path)) return ATTACHMENT_UPLOAD_BODY_LIMIT;
   if (ARTIFACT_WIDGET_PATH.test(path)) return ARTIFACT_CHUNK_BODY_LIMIT;

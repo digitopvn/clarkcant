@@ -124,6 +124,20 @@ export const COMPOSER_CSS = `
 .cc-photo-actions button { flex: 1; }
 .cc-photo p { color: var(--cc-text-muted); margin: 0; overflow-wrap: anywhere; }
 .cc-photo-note { grid-column: 1 / -1; }
+/* What an image service would be given, set apart from what this device does by itself. */
+.cc-photo-service {
+  display: flex; flex-direction: column; gap: var(--cc-space-sm); padding: var(--cc-space-sm) var(--cc-space-md);
+  border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card);
+}
+.cc-photo-facts { display: grid; gap: var(--cc-space-xs); margin: 0; padding-inline-start: 1.1em; overflow-wrap: anywhere; }
+.cc-photo-actions { flex-wrap: wrap; }
+/* Photo edits the node still holds: rows like the attached files, because each one is about a file. */
+.cc-photo-edits { display: grid; gap: var(--cc-space-xs); width: 100%; margin: 0; padding: 0; list-style: none; }
+.cc-photo-edits > li { flex-wrap: wrap; }
+.cc-photo-edits .cc-action { min-height: 28px; }
+@media (pointer: coarse) {
+  .cc-photo-edits .cc-action { min-height: 44px; }
+}
 @media (max-width: 670px) {
   .cc-photo { grid-template-columns: minmax(0, 1fr); gap: var(--cc-space-md); }
   .cc-photo-image canvas { max-height: 30vh; }

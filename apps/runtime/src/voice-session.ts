@@ -17,6 +17,7 @@ import {
   type PhotoEditBinding,
   type PhotoEditResult,
   photoEditBindingSchema,
+  photoEditIntent,
   type QuestionKind,
   type RecognitionContext,
   type RecognitionProvenance,
@@ -73,7 +74,6 @@ import {
 import type { NodeServices } from "./services.ts";
 import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
-import { photoEditIntent } from "./photo-edit-intent.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
