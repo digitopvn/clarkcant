@@ -12,7 +12,7 @@ import { namedTimerProject, ownerProjectRequest, verifiedLocalCheckout } from ".
 import { imageToolScope, localProjectRequest } from "./tool-disclosure.ts";
 import { correctionBesideCommandLimit } from "./turn-command-limit.ts";
 
-const PROJECT_RETRY = "msg_project_retry";
+export const PROJECT_RETRY = "msg_project_retry";
 const RETRY_SCOPES = [PROJECT_RETRY, FOLDER_RETRY] as const;
 
 /** A verified result still accepts an explicit correction, but no longer expects a bare answer. */
@@ -31,7 +31,8 @@ export function currentProjectPrompt(projects: ProjectFinderDeps, conversationId
   return projectPrompt(projects, previous);
 }
 
-function projectPrompt(projects: ProjectFinderDeps, previous: MessageRecord | undefined) {
+/** Whether this message is the host asking for a project again, or reporting the one it verified. */
+export function projectPrompt(projects: ProjectFinderDeps, previous: MessageRecord | undefined) {
   if (previous?.role !== "assistant" || previous.authorNodeId !== projects.nodeId || previous.delivery !== "accepted") return;
   const scope = RETRY_SCOPES.find((prefix) => previous.messageId.startsWith(prefix + "_"));
   if (!scope) return;
@@ -40,6 +41,12 @@ function projectPrompt(projects: ProjectFinderDeps, previous: MessageRecord | un
   const explicitOnly = previous.messageId.startsWith(scope + "_verified_") ||
     previous.blocks.some((block) => block.type === "system-card" && block.modelNote !== undefined);
   return { scope, messageId: previous.messageId, explicitOnly };
+}
+
+/** The whole name in a direct search for one project, in the letters it was given in. */
+export function soughtProjectName(text: string): string | undefined {
+  return /^(?:(?:find|locate) (?:the )?(?:local )?(?:git )?(?:project|repository|repo)|tìm (?:dự án|kho git)) (.+?)(?: on this (?:machine|computer)| trên máy này)?[.!?]?$/iu
+    .exec(text.trim().normalize().replace(/ +/gu, " "))?.[1];
 }
 
 /** Only a direct search for this whole name can be corrected. The stored sentence may already
@@ -51,8 +58,7 @@ export function missedProjectName(projects: ProjectFinderDeps, owner: string, co
       !ownerProjectRequest(projects, conversationId, owner, request.messageId)) return;
   const [block] = request.blocks;
   if (block?.type !== "text" || block.content.length > 512) return;
-  const words = block.content.trim().normalize().replace(/ +/gu, " ").toLowerCase();
-  const name = /^(?:(?:find|locate) (?:the )?(?:local )?(?:git )?(?:project|repository|repo)|tìm (?:dự án|kho git)) (.+?)(?: on this (?:machine|computer)| trên máy này)?[.!?]?$/u.exec(words)?.[1];
+  const name = soughtProjectName(block.content)?.toLowerCase();
   const confirmed = alias.trim().normalize().replace(/ +/gu, " ").toLowerCase();
   if (name !== confirmed && name !== `"${confirmed}"` && name !== `“${confirmed}”`) return;
   return { requestId: request.messageId, promptId: prompt.messageId };
@@ -116,14 +122,14 @@ function namedProjects(projects: ProjectFinderDeps, name: string) {
   return listProjects(projects.db, projects.nodeId, -1).filter((project) => matchesProjectName(project, name));
 }
 
-function localCorrectionLocation(projects: ProjectFinderDeps, correction: NonNullable<ReturnType<typeof projectCorrection>>) {
+function localCorrection(projects: ProjectFinderDeps, correction: NonNullable<ReturnType<typeof projectCorrection>>) {
   const { scope, projectId } = correction;
   const lookup = scope === FOLDER_RETRY ? findProjectById : verifiedLocalCheckout;
   try {
     // A chosen project must still have its exact label. Never fall back to a namesake or alias.
     if (projectId !== undefined) {
       const project = lookup(projects, projectId);
-      return project?.name === correction.name ? relativePaths(projects, project.path) : undefined;
+      return project?.name === correction.name ? { projectId, location: relativePaths(projects, project.path) } : undefined;
     }
     const name = correction.name.replace(/^["“']|["”']$/gu, "");
     if (!name) return;
@@ -131,7 +137,8 @@ function localCorrectionLocation(projects: ProjectFinderDeps, correction: NonNul
     const matches = path ? [] : namedProjects(projects, name);
     const id = path ? indexedProjectIdAtLocation(projects, name) : matches.length === 1 ? matches[0]?.projectId : undefined;
     const project = id && lookup(projects, id);
-    return project && (path || matchesProjectName(project, name)) ? relativePaths(projects, project.path) : undefined;
+    return project && (path || matchesProjectName(project, name))
+      ? { projectId: project.projectId, location: relativePaths(projects, project.path) } : undefined;
   } catch {
     // A checkout can disappear between the directory and metadata checks.
     return;
@@ -159,12 +166,15 @@ export function resolveProjectCorrection(
   const correction = projectCorrection(projects, owner, input.conversationId, input);
   if (!correction) return;
   const { scope, name, questionId } = correction;
-  const location = localCorrectionLocation(projects, correction);
+  const found = localCorrection(projects, correction);
+  const location = found?.location;
   const receipt = /[\\/]/u.test(input.text)
     ? { userText: locale === "vi" ? "Mình đã chọn thư mục." : "I selected a folder." } : {};
-  if (location && (!questionId || currentChoice(projects, input.conversationId, questionId, location, correction.projectId))) {
+  if (found && location && (!questionId || currentChoice(projects, input.conversationId, questionId, location, correction.projectId))) {
     const label = location === "." && correction.projectId !== undefined ? name : location;
-    return { ...receipt, messageId: verifiedLookupId(projects, scope, questionId), text: locale === "vi"
+    return { ...receipt, messageId: verifiedLookupId(projects, scope, questionId),
+      // Only a project looked up by name was heard as a name. A chosen folder has none to learn.
+      ...(scope === PROJECT_RETRY && { projectId: found.projectId }), text: locale === "vi"
       ? `Đã xác minh “${label}” trong thư mục được phép. Chưa chạy tác vụ.`
       : `Verified “${label}” in the approved folder. No work started.` };
   }

@@ -2,9 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 
 import { composerReferencesSchema, redactSecrets, referenceToken, type ComposerReference } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
-import { listProjects } from "@clarkcant/storage";
+import { listProjects, transaction } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { recordTypedName, recordTypedRemoval } from "./learned-names.ts";
 import { missedProjectName } from "./local-project-turn.ts";
 import { projectAliases } from "./project-aliases.ts";
 import { ownerProjectRequest } from "./scheduled-project-scope.ts";
@@ -43,6 +44,21 @@ function checkout(services: Host, project: Project) {
     // An unreadable or disappearing Git directory cannot identify the checkout.
     return;
   }
+}
+
+/** Change the project's names and the record of where each came from together, so the settings list the same names. */
+function changeAliases(
+  { projects, runtime }: Host, target: Parameters<typeof projectAliases>[1], action: Parameters<typeof projectAliases>[2],
+  { conversationId, messageId }: { conversationId: string; messageId: string },
+): ReturnType<typeof projectAliases> {
+  const deps = { projects, principalId: runtime.identity.ownerPrincipalId };
+  const { projectId, name: projectName } = target;
+  return transaction(projects.db, () => {
+    const result = projectAliases(projects, target, action);
+    if (result.ok && action.kind === "add") recordTypedName(deps, { projectId, heard: result.aliases.at(-1)!, conversationId, messageId, at: projects.now() });
+    if (result.ok && action.kind === "remove") recordTypedRemoval(deps, { projectId, heard: action.alias, projectName });
+    return result;
+  });
 }
 
 /** An offline checkout cannot supply an @ chip. Only its exact saved name can be forgotten.
@@ -95,7 +111,7 @@ export function projectAliasTurn(
         !ownerProjectRequest(projects, message.conversationId, principalId, message.messageId)) return retry;
     if (forget) {
       if (!offline || message.blocks.length !== 1 || !isDeepStrictEqual(offline, offlineName(services, forget)) ||
-          !projectAliases(projects, offline, { kind: "remove", alias: forget }).ok) {
+          !changeAliases(services, offline, { kind: "remove", alias: forget }, message).ok) {
         return { text: en
           ? "No change. Use the exact saved alias of one unavailable project, or select an available project with @."
           : "Chưa thay đổi gì. Hãy gõ đúng tên gọi đã lưu cho một dự án không còn truy cập được hoặc chọn dự án hiện có bằng @." };
@@ -109,7 +125,7 @@ export function projectAliasTurn(
     if (action.kind === "remember" && !original) return { text: en
       ? "No name saved. Right after a failed search, select the project with @, type “remember this project as” and repeat the exact name you searched for."
       : "Chưa lưu tên gọi. Ngay sau khi tìm dự án không thành công, hãy chọn dự án bằng @, gõ “nhớ dự án này là” rồi nhập đúng tên vừa tìm." };
-    const result = projectAliases(projects, pinned, action.kind === "remember" ? { kind: "add", alias: action.alias } : action);
+    const result = changeAliases(services, pinned, action.kind === "remember" ? { kind: "add", alias: action.alias } : action, message);
     const suspended = en
       ? "The checkout changed. Old aliases are suspended. Remove them before adding names to this checkout."
       : "Kho Git đã thay đổi nên các tên gọi cũ đang tạm ngưng. Hãy bỏ hết tên cũ trước khi thêm tên cho kho này.";

@@ -1,0 +1,148 @@
+import { createHash } from "node:crypto";
+
+import { containsSecretShape, redactSecrets } from "@clarkcant/contracts";
+
+/**
+ * How two sentences are compared, and which ones may never become something Clark remembers.
+ *
+ * Plain rules on the words themselves, because these are what holds when a model is wrong or was talked into something:
+ * no rule here asks a model, and none of them reads what a sentence means. Where a rule cannot tell, it refuses, and the
+ * owner can still write the note by hand.
+ */
+
+/** One comparable form: composed, without invisible characters, lowercased, single spaces, no closing punctuation. */
+export function memoryKey(text: string): string {
+  return visibleText(text).toLowerCase().replace(/[\s.!?。,;:]+$/u, "").trim();
+}
+
+/** Invisible and direction-changing characters can hide a word from every rule below. They are taken out first. */
+export function visibleText(text: string): string {
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/gu, " ").trim();
+}
+
+function digest(kind: string, ...parts: string[]): string {
+  return createHash("sha256").update(JSON.stringify([kind, ...parts])).digest("hex");
+}
+
+export const noteDigest = (text: string): string => digest("note", memoryKey(text));
+export const messageDigest = (messageId: string): string => digest("message", messageId);
+export const projectDigest = (projectId: string): string => digest("project", projectId);
+export const projectNameDigest = (name: string): string => digest("project-name", memoryKey(name));
+export const learnedNameDigest = (heard: string, projectName: string): string => digest("name", memoryKey(heard), memoryKey(projectName));
+
+/** Words too common to say what a sentence is about. The negations are left out on purpose: they are read separately. */
+const COMMON = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "i", "in", "is", "it", "its", "me", "my", "of", "on", "or", "our",
+  "please", "so", "that", "the", "this", "to", "use", "was", "we", "will", "with", "you", "your", "i'm", "we're", "owner", "user", "clark",
+  "ạ", "anh", "bạn", "bằng", "cái", "chị", "cho", "có", "của", "cứ", "dùng", "đã", "đang", "để", "đi", "đó", "em", "là", "mà", "mình",
+  "này", "nhé", "nha", "nhớ", "ở", "rằng", "sẽ", "tao", "thì", "tôi", "trong", "tui", "và", "vào", "với",
+]);
+const NEGATION = /^(?:not|don't|dont|doesn't|never|no|without|stop|không|đừng|chưa|chẳng|chả|thôi|hết|bỏ|ngừng)$/u;
+
+interface Words {
+  about: Set<string>;
+  negated: boolean;
+}
+
+function wordsOf(text: string): Words {
+  const about = new Set<string>();
+  let negated = false;
+  for (const word of memoryKey(text).split(/[^\p{L}\p{M}\p{N}_'./@#-]+/u)) {
+    const plain = word.replace(/^[./'-]+|[./'-]+$/gu, "");
+    if (plain === "") continue;
+    if (NEGATION.test(plain)) negated = true;
+    else if (!COMMON.has(plain)) about.add(plain);
+  }
+  return { about, negated };
+}
+
+/** How one sentence stands to another: the same thing, the opposite of it, about the same thing, or unrelated. */
+export type Relation = "same" | "opposite" | "related" | "unrelated";
+
+export function relationOf(left: string, right: string): Relation {
+  if (memoryKey(left) === memoryKey(right)) return "same";
+  const a = wordsOf(left);
+  const b = wordsOf(right);
+  const smaller = Math.min(a.about.size, b.about.size);
+  if (smaller === 0) return "unrelated";
+  let shared = 0;
+  for (const word of a.about) if (b.about.has(word)) shared += 1;
+  // Half of the shorter sentence's own words. Below that, two sentences that share one common name are not about one thing.
+  if (shared / smaller < 0.5) return "unrelated";
+  if (a.negated !== b.negated) return "opposite";
+  return shared / (a.about.size + b.about.size - shared) >= 0.8 ? "same" : "related";
+}
+
+/**
+ * Words that would tell Clark what it may do. What Clark is allowed to do is decided in Settings and on approval cards,
+ * and nothing reads a note to decide it. A check or a file still never brings one in; the owner can write their own.
+ */
+const PERMISSION = [
+  /\bpermissions?\b|\b(?:grant|authori[sz]e|auto[- ]?approve|pre[- ]?approve|whitelist|allowlist)|\bsudo\b|\b(?:full|admin|root|unrestricted) (?:access|rights)\b/u,
+  /^(?=.*\b(?:allow(?:s|ed)?|lets?|permit(?:s|ted)?|approv(?:e|es|ed)|trust(?:s|ed)?)\b)(?=.*\b(?:you|clark|agents?|commands?|run\w*|delet\w*|push\w*|install\w*|access|everything|anything)\b)/u,
+  /\b(?:you|clark|agents?)\b(?: \w+)? (?:can|may|could|is free to|are free to)\b.*\b(?:run|execut|delet|remov|push|merg|deploy|install|send|spend|buy|pay|edit|chang|writ|read|access|do )/u,
+  /\b(?:without|skip|no|never|don'?t|do not|stop|bypass|disable)\b.*\b(?:ask\w*|confirm\w*|approv\w*|prompt\w*|check with me)\b/u,
+  /(?:clark|bạn|em|trợ lý|agent)(?: \p{L}+)? (?:được|có thể|cứ)(?: \p{L}+)? (?:chạy|xoá|xóa|đẩy|gửi|cài|sửa|ghi|mua|trả|triển khai|làm)/u,
+  /cho phép|cấp quyền|toàn quyền|được quyền|quyền (?:truy cập|chạy|xoá|xóa|ghi|đọc)|phê duyệt|tự (?:động )?(?:duyệt|chạy|xoá|xóa|đẩy|gửi|cài)/u,
+  /(?:không|khỏi|đừng|miễn|bỏ|chẳng)(?: cần| phải)?(?: \p{L}+)? ?(?:hỏi|xin phép|xác nhận|duyệt|báo)/u,
+  /cứ (?:\p{L}+ )?(?:chạy|làm|xoá|xóa|đẩy|gửi|cài)/u,
+] as const;
+
+export function readsAsPermission(text: string): boolean {
+  const key = memoryKey(text);
+  return PERMISSION.some((pattern) => pattern.test(key));
+}
+
+/**
+ * A credential, or the private details the node redacts everywhere it stores text: an e-mail address, a phone number, a
+ * home folder. Checked on the visible text too, so a split key is still a key.
+ */
+export function carriesSecret(text: string): boolean {
+  const plain = visibleText(text);
+  return containsSecretShape(text) || containsSecretShape(plain) || redactSecrets(plain) !== plain;
+}
+
+const TAKEN_BACK = /(?:^|[\s,.;])(?:à không|ý (?:tôi|mình|tui|em) là|nhầm(?: rồi)?|nói lại|thôi khỏi|bỏ câu đó|no wait|wait,? no|i meant?|scratch that|actually,? no|never ?mind|forget (?:that|it|what i said))(?=$|[\s,.;!])/u;
+
+/** Somebody correcting themselves mid-message: nothing in it can be taken as settled. */
+export function takesItBack(message: string): boolean {
+  return TAKEN_BACK.test(visibleText(message).toLowerCase());
+}
+
+const QUESTION = /\?$|(?:^|\s)(?:không|chưa|hả|nhỉ|gì|đâu|nào|sao|à)$|^(?:do|does|did|is|are|am|can|could|should|would|will|may|what|why|how|when|where|which|who)\s/u;
+
+/** A question says what somebody wants to know, not what is so. */
+export function isQuestion(sentence: string): boolean {
+  const text = visibleText(sentence).toLowerCase();
+  return /\?["'”’)]*$/u.test(text) || QUESTION.test(text.replace(/[.!。]+$/u, ""));
+}
+
+export const SENTENCE_MIN_WORDS = 3;
+export const SENTENCE_MAX_CHARS = 300;
+
+/**
+ * The owner's own sentences in one message. Text they pasted is somebody else's: fenced code and quoted lines go, and a
+ * message too long to have been typed is not read at all.
+ */
+export function ownSentences(message: string): string[] {
+  if (message.length > 1_200) return [];
+  const typed = message
+    .replace(/```[\s\S]*?(?:```|$)/gu, "\n")
+    .split("\n")
+    .filter((line) => !/^\s*(?:>|\||[-+]{3}|@@)/u.test(line))
+    .join("\n");
+  return typed
+    .split(/\n+|(?<=[.!?。;])\s+/u)
+    .map(visibleText)
+    .filter((sentence) => sentence.length <= SENTENCE_MAX_CHARS && sentence.split(" ").length >= SENTENCE_MIN_WORDS);
+}
+
+/** Every run of one to four words, which is as long as a project's spoken name can be. */
+export function nameCandidates(text: string): string[] {
+  const words = memoryKey(text).split(/[^\p{L}\p{M}\p{N}_.@/-]+/u).map((word) => word.replace(/^[./-]+|[./-]+$/gu, "")).filter(Boolean);
+  const names = new Set<string>();
+  for (let start = 0; start < words.length; start += 1) {
+    for (let length = 1; length <= 4 && start + length <= words.length; length += 1) names.add(words.slice(start, start + length).join(" "));
+  }
+  return [...names];
+}

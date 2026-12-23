@@ -245,6 +245,8 @@ export interface VoiceGatewayOptions {
     onText?: (text: string) => void;
     onProgress?: (frame: VoiceProgress) => void;
     voiceRevision?: ModelTurnInput["voiceRevision"];
+    /** The recognizer's own words for this sentence, before any spelling was corrected, and which reading they are. */
+    heard?: { text: string; revision: number };
     /**
      * Forwards a `control_app` decision made while answering this utterance, so it reaches the renderer
      * through the same wire frame a deterministic spoken app-command already uses - `{type: "app-intent",
@@ -269,6 +271,8 @@ export interface VoiceGatewayOptions {
     widgetContext?: () => string | undefined;
     widgetTarget?: ModelTurnInput["widgetTarget"];
   }) => Promise<VoiceAnswerResult | undefined>;
+  /** The sentence with a project name the owner corrected earlier put right, or nothing when there is none in it. */
+  correctName?: (input: { conversationId: ConversationId; text: string }) => string | undefined;
   /**
    * Record the user's spoken decision on an operation.
    *
@@ -1334,7 +1338,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     // Live can take over while an earlier final is still being retried. Both sources must
     // enter the same queue with an immutable sentence, separate from the next live fragments.
-    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string, heard = text, cue?: ConversationCue): void => {
+    const dispatchSentence = (text: string, at: Instant, playbackOnly: boolean, onset: Onset, retryId?: string, heard = text, cue?: ConversationCue, revision = 0): void => {
       if (selectionFailed || (closing && pickContextCurrent)) return;
       if (closing) {
         if (!playbackOnly && !retryId && !cue) keepUnanswered(text, onset);
@@ -1355,6 +1359,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return discardPicks(locale() === "en"
           ? "I heard more than one branch. Your files are still in the composer. Repeat the edit with just one branch."
           : "Mình nghe thấy nhiều tên nhánh. Tệp vẫn ở ô soạn tin. Hãy nói lại yêu cầu sửa với đúng một nhánh.");
+      }
+      // Shown and answered under the name the owner taught, never while something waits for these exact words.
+      if (conversationId && !playbackOnly && !retryId && !cue && !projectMode && !selection && !pickContextCurrent &&
+          !waiting && !waitingIntent && !waitingWidget) {
+        text = options.correctName?.({ conversationId, text }) ?? text;
       }
       send({ type: "transcript", role: "user", text, final: true });
       sentence++;
@@ -1465,7 +1474,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       requestTurn = sentence;
       if (playbackOnly) previousImages = undefined;
-      else ask(text, at, onset, retryId);
+      else ask(text, at, onset, retryId, { text: heard, revision });
     };
     const dispatchFailed = (): void => {
       // The action might already have started. Never re-dispatch on a routing error.
@@ -1625,7 +1634,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
             if (settled !== undefined) text = settledText(text, settled);
           }
-          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId, utterance.text);
+          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId, utterance.text, undefined, utterance.revision);
         })
         .catch(dispatchFailed);
     };
@@ -1776,7 +1785,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         });
     };
 
-    const ask = (text: string, at: Instant, onset: Onset, retryId?: string): void => {
+    const ask = (text: string, at: Instant, onset: Onset, retryId?: string, heard?: { text: string; revision: number }): void => {
       const { epoch } = onset;
       const turn = sentence;
       const say = speakerFor(turn, epoch);
@@ -2340,6 +2349,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               },
             }),
             ...(openingSite && { voiceRevision: openingSite.current }),
+            ...(heard && { heard }),
             ...((reportsProgress || openingSite) && {
               onProgress: (frame: VoiceProgress) => {
                 if (!currentSession() || frame.conversationId !== askIn) return;

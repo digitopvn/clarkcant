@@ -33,6 +33,7 @@ import { handleCodingAgentRoutes } from "./routes/coding-agents.ts";
 import { handleDecisionProviderRoutes } from "./routes/decision-provider.ts";
 import { handleRecordReadRoutes } from "./routes/record-read.ts";
 import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
+import { handleMemoryControlRoutes } from "./routes/memory-control.ts";
 import { handleMemoryRoutes, handleSearchRoutes } from "./routes/search-memory.ts";
 import { handleWidgetServingRoutes } from "./routes/widget-serving.ts";
 import { handleArtifactRoutes } from "./routes/artifacts.ts";
@@ -373,6 +374,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const searchResponse = await handleSearchRoutes({ services, request, segments });
   if (searchResponse !== undefined) return searchResponse;
 
+  const memoryControlResponse = handleMemoryControlRoutes({ services, request, segments });
+  if (memoryControlResponse !== undefined) return memoryControlResponse;
   const memoryResponse = handleMemoryRoutes({ services, request, segments });
   if (memoryResponse !== undefined) return memoryResponse;
 

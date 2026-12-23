@@ -129,6 +129,7 @@ import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
+import { nameOfferTurn } from "../heard-name-offer.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -1236,6 +1237,8 @@ async function readSentMessage(
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
   if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
     ...(alias.checkCorrection && { checkCorrection: alias.checkCorrection }) };
+  const named = input.origin === "person" && !attachedFiles ? nameOfferTurn(services, conversationId, text).resolveAccepted : undefined;
+  if (named) return { kind: "message", attachmentRefs: attachments.refs, resolve: named };
   const addition = editAdditionTurn(services, principal.principalId, conversationId, text);
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);

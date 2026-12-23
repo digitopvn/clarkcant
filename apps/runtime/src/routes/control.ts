@@ -35,7 +35,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery" | "memoryLearning"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -66,6 +66,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       taskDispatch: services.taskDispatch,
       terminals: services.terminals,
       services: services.serviceHost,
+      memoryLearning: services.memoryLearning,
     });
     return json(200, { ok: true, stopped });
   }

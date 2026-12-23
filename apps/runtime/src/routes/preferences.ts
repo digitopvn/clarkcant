@@ -1,5 +1,5 @@
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, MAP_TILE_POLICY_PREFERENCE, accentPreferenceSchema, isPersonOnlyRoute, machineSurfaceOf, parseThemeRef,
+  CODING_AGENT_POSTURE_PREFERENCE, MAP_TILE_POLICY_PREFERENCE, MEMORY_LEARNING_PREFERENCE, accentPreferenceSchema, isPersonOnlyRoute, machineSurfaceOf, parseThemeRef,
   personOnlyRefusal, turnOriginSchema, type Instant,
 } from "@clarkcant/contracts";
 import { CLARK_THEME, customizedTheme, themeDrawProblem } from "@clarkcant/design-tokens";
@@ -59,9 +59,10 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
   const { request, segments, at } = deps;
   const { runtime } = deps.services;
 
-  // How much a coding agent may touch is the person's to set or undo (`isPersonOnlyRoute`). The relays and MCP refuse
+  // How much a coding agent may touch, and whether Clark keeps what the person says, are theirs to set or undo
+  // (`isPersonOnlyRoute`). The relays and MCP refuse
   // it before it gets here; a request a machine surface marked is refused here too, so no surface has to remember.
-  const surface = segments[0] === "preferences" && segments[1] === CODING_AGENT_POSTURE_PREFERENCE
+  const surface = segments[0] === "preferences" && (segments[1] === CODING_AGENT_POSTURE_PREFERENCE || segments[1] === MEMORY_LEARNING_PREFERENCE)
     ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
   if (surface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
     const refusal = personOnlyRefusal(surface, request.method, request.path);

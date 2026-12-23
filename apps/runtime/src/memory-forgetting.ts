@@ -1,0 +1,61 @@
+import type { MessageRecord } from "@clarkcant/contracts";
+import {
+  type Database,
+  type MemoryRecordInput,
+  forgetLeftOutText,
+  forgottenAt,
+  markForgotten,
+  memoryState,
+  removeFromMemoryVersions,
+  userMessagesAfter,
+} from "@clarkcant/storage";
+
+import { messageDigest, nameCandidates, noteDigest, ownSentences, projectNameDigest, relationOf } from "./memory-words.ts";
+
+/**
+ * Making a removal hold.
+ *
+ * A removed note goes from every earlier version, and what is kept of it is digests: its words, the message it came
+ * from, and any message not read yet in which the owner said the same thing. The last is found now, while the words are
+ * still here to compare, so a later check that would have phrased it differently still cannot bring it back.
+ */
+
+/** How many unread messages a removal looks through. Past this the oldest are the ones that matter least. */
+const UNREAD_SCANNED = 2_000;
+
+export function ownText(message: Pick<MessageRecord, "blocks">): string {
+  return message.blocks.flatMap((block) => (block.type === "text" ? [block.content] : [])).join("\n");
+}
+
+/** Record that these notes were removed. The caller owns the transaction and deletes the live rows. */
+export function forgetNotes(db: Database, principalId: string, notes: readonly MemoryRecordInput[], at: string): void {
+  for (const note of notes) removeFromMemoryVersions(db, principalId, note.memoryId);
+  forgetWords(db, principalId, notes, at);
+}
+
+/** Record that these words no longer hold, for a note that stays under new ones. */
+export function forgetWords(db: Database, principalId: string, notes: readonly MemoryRecordInput[], at: string): void {
+  if (notes.length === 0) return;
+  const digests = new Set<string>();
+  for (const note of notes) {
+    digests.add(noteDigest(note.text));
+    if (note.sourceMessageId !== undefined) digests.add(messageDigest(note.sourceMessageId));
+  }
+  const state = memoryState(db, principalId);
+  for (const message of userMessagesAfter(db, { at: state.readAt, messageId: state.readId }, UNREAD_SCANNED)) {
+    const said = ownSentences(ownText(message));
+    if (said.some((sentence) => notes.some((note) => relationOf(sentence, note.text) !== "unrelated"))) digests.add(messageDigest(message.messageId));
+  }
+  markForgotten(db, principalId, digests, at);
+  forgetLeftOutText(db, principalId, (text) => notes.some((note) => relationOf(text, note.text) !== "unrelated"));
+}
+
+/** When the owner last removed everything about a project this text names, or nothing when it names none. */
+export function forgottenProjectNamed(db: Database, principalId: string, text: string): string | undefined {
+  let latest: string | undefined;
+  for (const name of nameCandidates(text)) {
+    const at = forgottenAt(db, principalId, projectNameDigest(name));
+    if (at !== undefined && (latest === undefined || at > latest)) latest = at;
+  }
+  return latest;
+}

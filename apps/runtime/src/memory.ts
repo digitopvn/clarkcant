@@ -9,13 +9,23 @@ import {
   type MemoryScope,
 } from "@clarkcant/contracts";
 import {
+  clearForgotten,
   countMemoryRecordsForBrief,
   deleteMemoryRecord,
+  forgottenAt,
+  getConversation,
+  getMemoryRecord,
   insertMemoryRecord,
+  latestMessages,
   listMemoryRecords,
   memoryRecordsForBrief,
+  transaction,
   type Database,
+  type MemoryRecordInput,
 } from "@clarkcant/storage";
+
+import { forgetNotes, ownText } from "./memory-forgetting.ts";
+import { noteDigest, ownSentences, relationOf } from "./memory-words.ts";
 
 /**
  * What the node remembers, and what it is willing to put in front of the model.
@@ -62,6 +72,15 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
     return { refused: `một điều ghi nhớ tối đa ${MEMORY_TEXT_MAX_CHARS} ký tự` };
   }
 
+  const removed = forgottenAt(deps.db, input.principalId, noteDigest(text));
+  if (removed !== undefined) {
+    // Clark deciding to write down something the person removed is not the person asking for it back.
+    if (!saidAgain(deps.db, input.conversationId, text, removed)) {
+      return { refused: "người dùng đã xoá điều này; chỉ ghi lại khi chính họ nói lại" };
+    }
+    clearForgotten(deps.db, input.principalId, noteDigest(text));
+  }
+
   const record = memoryRecordSchema.parse({
     memoryId: deps.newId("mem"),
     kind: input.kind,
@@ -86,9 +105,29 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
   return record;
 }
 
-/** Everything this person's node remembers, newest first. */
+/** Whether the person themselves said this in the conversation after it was removed. */
+function saidAgain(db: Database, conversationId: string, text: string, removed: string): boolean {
+  return latestMessages(db, conversationId, 6).some((message) =>
+    message.role === "user" && message.origin === "person" && message.createdAt > removed &&
+    ownSentences(ownText(message)).some((sentence) => relationOf(sentence, text) !== "unrelated"));
+}
+
+/** Everything this person's node remembers, newest first, each with the conversation it came from by name. */
 export function listMemories(deps: MemoryDeps, principalId: string): MemoryRecord[] {
-  return listMemoryRecords(deps.db, { principalId }).map(toRecord);
+  const titles = conversationTitles(deps.db);
+  return listMemoryRecords(deps.db, { principalId }).map((row) => toRecord(row, titles(row.conversationId)));
+}
+
+/** A conversation's title for the words that say where something came from; nothing when it was deleted or has none. */
+export function conversationTitles(db: Database): (conversationId: string) => string | undefined {
+  const known = new Map<string, string | undefined>();
+  return (conversationId) => {
+    if (!known.has(conversationId)) {
+      const title = getConversation(db, conversationId)?.title?.trim();
+      known.set(conversationId, title ? redactSecrets(title).slice(0, 200) : undefined);
+    }
+    return known.get(conversationId);
+  };
 }
 
 /** How much is remembered of each kind, so a screen can say so without reading every row. */
@@ -101,9 +140,19 @@ export function memoryCounts(deps: MemoryDeps, principalId: string): Record<Memo
   };
 }
 
-/** Remove one, and say whether anything went. */
+/**
+ * Remove one, and say whether anything went.
+ *
+ * It goes from the earlier versions as well, and stays gone: a background check, a file or an earlier version cannot
+ * bring it back (`memory-forgetting.ts`). Only the person saying it again can.
+ */
 export function deleteMemory(deps: MemoryDeps, principalId: string, memoryId: string): boolean {
-  return deleteMemoryRecord(deps.db, principalId, memoryId);
+  return transaction(deps.db, () => {
+    const note = getMemoryRecord(deps.db, memoryId);
+    if (note === undefined || !deleteMemoryRecord(deps.db, principalId, memoryId)) return false;
+    forgetNotes(deps.db, principalId, [note], deps.now());
+    return true;
+  });
 }
 
 /**
@@ -150,15 +199,7 @@ export function briefFromRows(rows: readonly { kind: string; text: string }[], t
 }
 
 /** One repository row as the contract's record. */
-function toRecord(row: {
-  memoryId: string;
-  conversationId: string;
-  sourceMessageId?: string;
-  kind: string;
-  scope: string;
-  text: string;
-  at: string;
-}): MemoryRecord {
+export function toRecord(row: MemoryRecordInput, sourceTitle?: string): MemoryRecord {
   return memoryRecordSchema.parse({
     memoryId: row.memoryId,
     kind: row.kind,
@@ -167,5 +208,10 @@ function toRecord(row: {
     ...(row.sourceMessageId === undefined ? {} : { sourceMessageId: row.sourceMessageId }),
     sourceConversationId: row.conversationId,
     at: row.at,
+    origin: row.origin ?? "asked",
+    ...(sourceTitle === undefined ? {} : { sourceTitle }),
+    ...(row.saidAt === undefined ? {} : { saidAt: row.saidAt }),
+    ...(row.editedAt === undefined ? {} : { editedAt: row.editedAt }),
+    ...(row.projectId === undefined ? {} : { project: { projectId: row.projectId, name: row.projectName ?? row.projectId } }),
   });
 }

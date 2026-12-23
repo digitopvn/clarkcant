@@ -23,6 +23,8 @@ import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
+import { learnedNameDeps } from "../src/heard-name-offer.ts";
+import { correctHeardName } from "../src/learned-names.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
 import { appendHostReply } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -398,6 +400,49 @@ describe("one spoken turn with selected files", () => {
       operationDescription: task.goal, effectCategory: "local-write", ttlMs: 900_000,
     });
   }
+
+  it("hears a misheard project's right name from the next spoken sentence on, and never reruns the first", async () => {
+    const path = join(dir, "projects", "clarkcant");
+    mkdirSync(join(path, ".git"), { recursive: true });
+    services.projects.roots = () => [join(dir, "projects")];
+    expect(indexDirectoryPath(services.projects, path)).toMatchObject({ ok: true });
+    const asked: string[] = [];
+    services.conductor.respondWithModel = async ({ text }) => {
+      asked.push(text);
+      return { text: "Xong.", segments: [{ kind: "text", text: "Xong." }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    gatewayOptions.correctName = ({ conversationId, text }) => correctHeardName(learnedNameDeps(services), conversationId, text);
+    const client = connect(url);
+    await client.opened;
+    client.auth(token, CONVERSATION);
+    await client.control("ready");
+    const say = async (text: string) => {
+      const answered = adapter.spoken.length;
+      sayFor(adapter, text);
+      await expect.poll(() => adapter.spoken.length).toBe(answered + 1);
+      return adapter.spoken.at(-1);
+    };
+    const finals = () => client.received.flatMap((message) =>
+      !message.binary && message.control["type"] === "transcript" && message.control["role"] === "user" && message.control["final"] === true
+        ? [message.control["text"]] : []);
+
+    expect(await say("Tìm dự án Clark Can.")).toContain("chưa xác minh");
+    expect(await say("Ý tôi là clarkcant")).toContain("“Clark Can” là clarkcant");
+    // Correcting a name answers the correction. It does not send the earlier sentence to anything again.
+    expect(asked).toEqual([]);
+    await say("Kiểm tra lỗi trong dự án Clark Can.");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("Kiểm tra lỗi trong dự án clarkcant.");
+    // Someone of that name is not the project.
+    await say("Clark Can là ai vậy?");
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain("Clark Can là ai vậy?");
+    const sentences = ["Tìm dự án Clark Can.", "Ý tôi là clarkcant", "Kiểm tra lỗi trong dự án clarkcant.", "Clark Can là ai vậy?"];
+    expect(finals()).toEqual(sentences);
+    expect(spokenTurns().map((turn) => turn.text)).toEqual(sentences);
+    client.ws.close();
+    await client.closed;
+  });
 
   it("binds opted-in progress to the accepted sentence and ends it at the stored answer", async () => {
     const client = connect(url);

@@ -616,6 +616,7 @@ async function main(): Promise<void> {
     });
     services.expirySweep?.stop();
     services.artifactSweep?.stop();
+    services.memoryLearning?.close();
     effectNotices.stop();
     services.automation?.stop();
     // Started now and awaited before the database closes: a channel turn still finishing writes as it does.
@@ -657,6 +658,8 @@ async function main(): Promise<void> {
           process.stderr.write("channel turns were still running at shutdown; closing anyway\n");
         }
         await widgetDevClosed;
+        // Stopped above. What it still writes is that it was stopped, so it has to end before the database closes.
+        await services.memoryLearning?.settled();
         await modelTurn?.dispose();
         // Every browser token still held is withdrawn where its provider allows, rather than left to lapse.
         await services.browserTokens?.close();

@@ -69,7 +69,9 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
-import { resolveLocalProject, resolveProjectCorrection } from "./local-project-turn.ts";
+import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
+import { resolveLocalProject } from "./local-project-turn.ts";
+import type { MemoryLearning } from "./memory-learning.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -321,6 +323,13 @@ export interface NodeServices {
    * `wireRuntime` — those tests exercise the sweep function itself rather than the timer around it.
    */
   expirySweep?: { stop(): void };
+  /**
+   * Keeps useful things the owner says, in the background and only once they turned that on.
+   *
+   * Assigned after boot, like `expirySweep`. Absent in a test that builds `NodeServices` directly, where the notes still
+   * work and nothing is ever checked.
+   */
+  memoryLearning?: MemoryLearning;
   /** Removes working artifacts whose time ran out. Assigned after boot like `expirySweep`, and stopped with it. */
   artifactSweep?: { stop(): void };
   /**
@@ -583,7 +592,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     sampleRecipes: QUICK_PLAY_RECIPES,
     locale: localeOf,
     resolveProjectCorrection: (input, locale) =>
-      resolveProjectCorrection(projects, runtime.identity.ownerPrincipalId, input, locale),
+      resolveCorrectionAndOffer({ projects, principalId: runtime.identity.ownerPrincipalId }, input, locale),
     resolveLocalProject: (input, message, locale) =>
       resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),

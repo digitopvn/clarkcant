@@ -34,7 +34,9 @@ import { watchPeerOutages } from "../peer-outage.ts";
 import { startPeerDelivery } from "../peer-signals.ts";
 import { artifactIntakeDeps, settleUndeliveredTasks } from "../delegation-handlers.ts";
 import { resumeArtifactIntake } from "../delegated-artifacts.ts";
+import { createMemoryReader, type MemoryReader } from "../memory-reader.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
+import { startMemory } from "./memory-bootstrap.ts";
 import { createSecretBroker } from "../secret-broker.ts";
 import { type RequestSecretDeps } from "../request-secret.ts";
 import { detectServiceEngine, readEngineCapacity } from "../service-container.ts";
@@ -100,6 +102,7 @@ export interface ScriptedRuntimeSeams {
   arrangeModelNode: (input: { services: NodeServices; dataDir: string }) => void;
   applyScriptedTurnControl: (services: Pick<NodeServices, "turnControl">) => void;
   applyScriptedBackgroundControl: (services: NodeServices) => void;
+  createMemoryFixture: () => MemoryReader;
 }
 
 export interface RuntimeBootstrapDeps {
@@ -325,6 +328,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * both the dispatcher and `appendHostReply` exist — the module that owns the route family already
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
+  let memoryReader = modelFixture ? fixtures?.createMemoryFixture() : undefined;
   if (!sessionFixture) {
     const workerModel = nodeWorkerModel({
       modelTurn,
@@ -337,6 +341,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       deps.services.reviewSelectedPatch = createPatchReviewer(deps.services, workerModel,
         (model) => nodeAllowedDataClasses(deps.services, model));
     }
+    memoryReader ??= createMemoryReader(deps.services, workerModel, (model) => nodeAllowedDataClasses(deps.services, model));
     const codingAgents = createCodingAgentHost(deps.services);
     deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({
@@ -386,6 +391,9 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * route would race against.
    */
   deps.services.expirySweep = startExpiryNoticeSweep(deps.services);
+
+  // Keeping useful things the owner says, once they turn that on, and the names they corrected.
+  startMemory(deps.services, memoryReader);
 
   // Working artifacts a widget never finalized, removed with their staged bytes once their time runs out.
   deps.services.artifactSweep = startArtifactSweep({ db: deps.services.runtime.db, dataDir: deps.services.runtime.dataDir });
