@@ -275,9 +275,9 @@ export class WebAccess {
   }
 
   /**
-   * The page proof for a session, made with the node's own secret rather than with the cookie, so whoever is handed the
-   * cookie by the browser — any other server on the same host name receives it, because cookies ignore ports — cannot
-   * work the proof out from it.
+   * The page proof for a session, made with the node's own secret, so nobody can compute it. It does not protect a
+   * cookie that has leaked: any other server on the same host name is sent the cookie, because cookies ignore ports, and
+   * a program there can ask this node for the proof with it (`GET /web-session`), as a reloaded page does.
    */
   #proof(sessionId: string): string {
     return `wsp_${createHmac("sha256", this.#options.identity.localToken).update(`web-session-proof:${sessionId}`).digest("base64url")}`;
