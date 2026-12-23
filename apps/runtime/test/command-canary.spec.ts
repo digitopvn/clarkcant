@@ -299,7 +299,8 @@ describe("a machine that cannot isolate", () => {
       type: "approval-card",
       operationDescription: expect.stringContaining("cannot keep the command inside its project folder (no isolation tool such as bubblewrap is installed)"),
     });
-    expect(await approve(asked.hostCard)).toMatchObject({ ok: true, outcome: { stdout: "open\n" } });
+    // The Windows shell ends its line with a carriage return as well.
+    expect(await approve(asked.hostCard)).toMatchObject({ ok: true, outcome: { stdout: expect.stringMatching(/^open\r?\n$/u) } });
   });
 
   it("runs without asking once the owner has said so, and still asks for what was meant to reach further", async () => {

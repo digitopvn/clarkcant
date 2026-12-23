@@ -112,16 +112,21 @@ describe("the Git data a checkout keeps outside itself", () => {
     git(main, "worktree", "add", at("linked"), "-b", "side");
     git(victim, "worktree", "add", at("victims"), "-b", "theirs");
     const nothing = { writable: [], hidden: [], pointers: [] };
+    // Git for Windows hides the pointer, and a hidden file cannot be opened for writing there, only replaced.
+    const point = (target: string): void => {
+      rmSync(at("linked", ".git"), { force: true });
+      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+    };
     // At another repository, at another worktree's own record, and at a folder that is not Git's at all.
     for (const target of [join(victim, ".git"), join(victim, ".git", "worktrees", "victims"), folder("anything")]) {
-      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+      point(target);
       expect(gitMetadataFor(at("linked")), target).toEqual(nothing);
     }
     // One made up inside the project, agreeing with itself, is already inside and adds nothing.
     const forged = folder("linked", "forged", "worktrees", "x");
     writeFileSync(join(forged, "gitdir"), `${at("linked", ".git")}\n`);
     writeFileSync(join(forged, "commondir"), `${join(victim, ".git")}\n`);
-    writeFileSync(at("linked", ".git"), `gitdir: ${forged}\n`);
+    point(forged);
     expect(gitMetadataFor(at("linked"))).toEqual(nothing);
   });
 
