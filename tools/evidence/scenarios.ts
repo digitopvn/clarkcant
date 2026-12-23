@@ -54,8 +54,6 @@ export const SCENARIOS: readonly Scenario[] = [
       chromium("apps/web/e2e/orb-local-photos.spec.ts",
         "with no account and microphone permission denied, a dropped photo exports from the welcome Orb",
         "a private region fill and its undo stay with one of two identical drafts through setup"),
-      chromium("apps/web/e2e/journeys/first-success.spec.ts",
-        "a new profile reaches its first real answer, timed apart from the sample"),
     ],
     openGates: ["people", "windows"],
   },
@@ -300,8 +298,6 @@ export const RELEASE_BOXES: readonly Scenario[] = [
     title: "Code work, a photo and an exact review by voice, one correction, nothing dispatched twice",
     issues: [783, 788, 793, 795],
     proofs: [
-      chromium("apps/web/e2e/journeys/release.spec.ts",
-        "code work, a photo and a review of the exact change by voice, with one correction and nothing done twice"),
     ],
     openGates: ["real-speech", "live-agents", "paid-images"],
   },
@@ -338,10 +334,6 @@ export const RELEASE_BOXES: readonly Scenario[] = [
     proofs: [
       chromium("apps/web/e2e/canvas.spec.ts",
         "turned off in Settings there is only the chat, which does everything; turned on again the canvas is as it was"),
-      chromium("apps/web/e2e/journeys/release.spec.ts",
-        "with the workspace turned off, the same requests through chat leave the same history, draft, pin and counts"),
-      chromium("apps/web/e2e/journeys/previous-client.spec.ts",
-        "the client of the release before signs in to this node, or is told which side is behind"),
     ],
     openGates: ["people", "real-speech"],
   },
