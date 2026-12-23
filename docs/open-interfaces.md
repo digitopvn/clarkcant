@@ -219,7 +219,8 @@ Sending a `commandId` again answers with its first outcome and changes nothing. 
 
 **Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
 part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
-holds both until a person chooses. A conflict is settled once, against the `revision` of the conflict the person was
+holds both until a person chooses. It keeps one draft for each `clientId`, the newest, so pages or editors open at the
+same time each need a `clientId` of their own. A conflict is settled once, against the `revision` of the conflict the person was
 shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
 else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
 
