@@ -18,6 +18,7 @@ import {
   unknownCommandOutcome,
   type CommandLedger,
 } from "../src/worker-command-broker.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 
 /**
  * Commands a task's worker asks the host to run.
@@ -65,7 +66,7 @@ function makeBroker(options: {
 } {
   const runs: { command: string; cwd: string }[] = [];
   const audited: Audited[] = [];
-  const inForce: ExecutionPolicyConfig = { ...DEFAULT_EXECUTION_POLICY_CONFIG, ...options.policy };
+  const inForce: ExecutionPolicyConfig = { ...DEFAULT_EXECUTION_POLICY_CONFIG, ...RUNS_ANYWHERE, ...options.policy };
   const run: CommandToolDeps["run"] =
     options.run === "real"
       ? undefined

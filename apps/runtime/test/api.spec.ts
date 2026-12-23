@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nodeIdSchema } from "@clarkcant/contracts";
+import { commandIsolationSchema, nodeIdSchema } from "@clarkcant/contracts";
 import { FakePiAdapter, type WorkerBrief } from "@clarkcant/pi-adapter";
 import { createTask, requestApproval, setPreference, type ModelTurnInput } from "@clarkcant/core";
 import {
@@ -20,6 +20,7 @@ import {
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { commandDigest } from "../src/run-command.ts";
 import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
+import { termsHere } from "./scope-fixtures.ts";
 
 /**
  * Conversation API.
@@ -138,6 +139,8 @@ describe("gateway authorization", async () => {
     expect(nodeIdSchema.safeParse(body.nodeId).success).toBe(true);
     // The version an app compares with its own when it cannot read one of this node's answers.
     expect(body.clarkVersion).toMatch(/^(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?|unknown)$/);
+    // Whether commands on this machine are kept inside their project, which a surface says instead of assuming.
+    expect(commandIsolationSchema.parse(body.commandIsolation)).toEqual(body.commandIsolation);
     // The token itself must never be echoed back.
     expect(JSON.stringify(body)).not.toContain(token());
   });
@@ -787,6 +790,8 @@ describe("a message can be watched while it is answered", () => {
  * that a refusal leaves no trace of something having run.
  */
 describe("a command runs only when the user approves the one that was displayed", () => {
+  let project: string;
+
   /** The card a model turn would have produced, written the way the node writes a message. */
   async function propose(conversationId: string, command: string, cwd: string) {
     const approval = requestApproval(
@@ -797,7 +802,7 @@ describe("a command runs only when the user approves the one that was displayed"
         newId: services.conductor.newId,
       },
       {
-        operationDigest: commandDigest(command, cwd),
+        operationDigest: commandDigest(command, cwd, termsHere()),
         operationDescription: `Chạy lệnh trong ${cwd}`,
         effectCategory: "local-write",
         ttlMs: 900_000,
@@ -818,7 +823,7 @@ describe("a command runs only when the user approves the one that was displayed"
           expiresAt: approval.expiresAt,
           decider: "user",
           decision: "pending",
-          payload: JSON.stringify({ command, cwd }),
+          payload: JSON.stringify({ command, cwd, ...(termsHere() && { terms: termsHere() }) }),
         },
       ],
       authorNodeId: services.runtime.identity.nodeId,
@@ -835,14 +840,16 @@ describe("a command runs only when the user approves the one that was displayed"
   }
 
   beforeEach(() => {
-    // The command runs in the node's own temporary directory, which is this test's approved root.
+    // The command runs in a folder the node works in; the node's own data around it is no project.
+    project = join(dir, "workspace", "demo");
+    mkdirSync(project, { recursive: true });
     setPreference(
       { db: services.runtime.db, now: () => AT as never },
       {
         principalId: services.runtime.identity.ownerPrincipalId,
         key: "workspace.roots",
         scope: "global",
-        value: [dir],
+        value: [project],
         source: "user",
       },
     );
@@ -851,7 +858,7 @@ describe("a command runs only when the user approves the one that was displayed"
   it("runs it on approval, and appends the output with its evidence", async () => {
     const conversationId = await createConversation();
     const command = `node -e "process.stdout.write('ngon')"`;
-    const approval = await propose(conversationId, command, dir);
+    const approval = await propose(conversationId, command, project);
 
     const response = await request("POST", `/conversations/${conversationId}/approvals/${approval.approvalId}/decide`, {
       body: { decision: "granted", digest: approval.operationDigest },
@@ -867,7 +874,7 @@ describe("a command runs only when the user approves the one that was displayed"
 
   it("refuses a decision whose digest is not the one that was displayed", async () => {
     const conversationId = await createConversation();
-    const approval = await propose(conversationId, `node -e "process.stdout.write('khong-duoc-chay')"`, dir);
+    const approval = await propose(conversationId, `node -e "process.stdout.write('khong-duoc-chay')"`, project);
 
     const response = await request("POST", `/conversations/${conversationId}/approvals/${approval.approvalId}/decide`, {
       body: { decision: "granted", digest: "sha256:khong-phai-digest-da-hien" },
@@ -879,7 +886,7 @@ describe("a command runs only when the user approves the one that was displayed"
 
   it("records a refusal, and nothing runs", async () => {
     const conversationId = await createConversation();
-    const approval = await propose(conversationId, `node -e "process.stdout.write('khong-chay')"`, dir);
+    const approval = await propose(conversationId, `node -e "process.stdout.write('khong-chay')"`, project);
 
     const response = await request("POST", `/conversations/${conversationId}/approvals/${approval.approvalId}/decide`, {
       body: { decision: "denied", digest: approval.operationDigest },
@@ -933,7 +940,7 @@ describe("a command runs only when the user approves the one that was displayed"
   it("refuses to decide an approval whose card was never shown in this conversation", async () => {
     const shownIn = await createConversation();
     const decidedFrom = await createConversation();
-    const approval = await propose(shownIn, `node -e "process.stdout.write('khong-duoc')"`, dir);
+    const approval = await propose(shownIn, `node -e "process.stdout.write('khong-duoc')"`, project);
 
     const response = await request("POST", `/conversations/${decidedFrom}/approvals/${approval.approvalId}/decide`, {
       body: { decision: "denied", digest: approval.operationDigest },

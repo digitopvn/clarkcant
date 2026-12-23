@@ -11,7 +11,7 @@ import {
 import { effectsForTask, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { COMMAND_STOPPED_ON_REQUEST } from "./effect-notices.ts";
-import { decideGuardrailForCommand, type CommandToolDeps } from "./node-tools.ts";
+import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
 import { changesSomethingOutside, commandSegmentCount, ownedResources, preflightCommand } from "./preflight.ts";
 import { commandDigest, refusingNewCommands, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
 
@@ -227,6 +227,8 @@ export function createWorkerCommandBroker(input: {
   conversationId: string;
   /** The folders this task may run commands in. Never the node's other roots. */
   roots: readonly string[];
+  /** The folders it was given to read and not change. A command it asks for may read them too. */
+  readable?: readonly string[];
   intent: ExecutionIntent;
   /**
    * Where a command that reaches outside the node is written into the effect ledger. Absent means nothing is written,
@@ -268,6 +270,10 @@ export function createWorkerCommandBroker(input: {
     if (preflight.envelope.kind !== "command") return refuse("refused: only a shell command can be run here");
     const envelope = preflight.envelope;
     const why = request.why ?? "";
+    // Exactly the folders the host gave the task. A worker has no way to ask for more: nobody is there to say yes.
+    const reached = scopesFor(deps).forTask({ cwd: envelope.cwd, writable: input.roots, ...(input.readable === undefined ? {} : { readable: input.readable }) });
+    if (!reached.ok) return refuse(`refused: ${reached.message}`);
+    const { reach } = reached;
 
     const policy = deps.autonomy();
     const decision = decideExecution({
@@ -278,12 +284,13 @@ export function createWorkerCommandBroker(input: {
         operationDigest: commandDigest(envelope.command, envelope.cwd),
       },
       intent: input.intent,
+      reach: reach.kind,
     });
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
 
     let guarded = envelope;
     if (guardrailCovers(policy, envelope)) {
-      const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why });
+      const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why, reach });
       if (judgment.kind === "refuse") return refuse(judgment.text);
       if (judgment.kind === "ask") {
         return refuse(
@@ -296,7 +303,9 @@ export function createWorkerCommandBroker(input: {
     if (decision.kind === "ask") {
       return refuse(
         `not run: ${decision.approvalSpec.because}, so it needs a person's approval, and a background task does not ` +
-          `wait on a card nobody is looking at; say so in the result rather than trying another way`,
+          `wait on a card nobody is looking at; say so in the result rather than trying another way` +
+          // The one answer that settles it for every later task, which the owner can only give if they hear of it.
+          (reach.kind === "unisolated" ? `, and say that the owner can decide this once in Settings → Control` : ""),
       );
     }
 
@@ -364,6 +373,7 @@ export function createWorkerCommandBroker(input: {
       ran = await runGuardedCommand({
         operationId,
         envelope: guarded,
+        reach,
         ...(why === "" ? {} : { why }),
         ...(env === undefined ? {} : { env }),
         conversationId: input.conversationId,

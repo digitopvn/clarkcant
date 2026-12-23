@@ -21,6 +21,7 @@ import {
   withoutInjectedValues,
 } from "../src/run-command.ts";
 import { ownedResources } from "../src/preflight.ts";
+import { isolatingScopes } from "./scope-fixtures.ts";
 
 /**
  * Running a command, and the two things that make it safe to offer.
@@ -49,6 +50,7 @@ describe("an approved command is still checked against what this node owns", () 
         expectedDigest: commandDigest("git status", outside),
         approvalId: "appr_1",
         resources: ownedResources([process.cwd()]),
+        scopes: isolatingScopes({ resources: () => ownedResources([process.cwd()]) }),
       });
 
       expect(refused.ok).toBe(false);
@@ -65,6 +67,7 @@ describe("an approved command is still checked against what this node owns", () 
       expectedDigest: commandDigest("   ", process.cwd()),
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
     });
     expect(empty.ok).toBe(false);
 
@@ -74,6 +77,7 @@ describe("an approved command is still checked against what this node owns", () 
       expectedDigest: commandDigest(long, process.cwd()),
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
     });
     expect(tooLong.ok).toBe(false);
     if (!tooLong.ok) expect(tooLong.code).toBe("COMMAND_TOO_LONG");
@@ -104,6 +108,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run: async () => ({ exitCode: 0, stdout: "Cloning into 'orchestrate'...\n", stderr: "", durationMs: 12, timedOut: false }),
     });
 
@@ -131,6 +136,7 @@ describe("running an approved operation", () => {
         expectedDigest: digest,
         approvalId: "appr_1",
         resources: owned,
+        scopes: isolatingScopes({ resources: () => owned }),
         run,
         ...(language === undefined ? {} : { language }),
       });
@@ -177,6 +183,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run,
     });
     expect(ran.ok).toBe(true);
@@ -195,6 +202,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_2",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run,
     });
     expect(seen[1]).toEqual({
@@ -209,6 +217,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run: async () => ({ exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false }),
     });
 
@@ -227,6 +236,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       language: "en",
       run: async () => ({ exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false }),
     });
@@ -247,6 +257,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run: async () => {
         ran = true;
         return { exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false };
@@ -269,6 +280,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_1",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run: async () => {
         ran = true;
         return { exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false };
@@ -286,6 +298,7 @@ describe("running an approved operation", () => {
       expectedDigest: digest,
       approvalId: "appr_2",
       resources: owned,
+      scopes: isolatingScopes({ resources: () => owned }),
       run: async () => ({ exitCode: 128, stdout: "", stderr: "Permission denied (publickey)", durationMs: 30, timedOut: false }),
     });
 
@@ -305,6 +318,7 @@ describe("running a real command", () => {
     const outcome = await runCommand({
       command: `node -e "process.stdout.write('xin chào')"`,
       cwd: process.cwd(),
+      scope: "unconfined",
     });
     expect(outcome.exitCode).toBe(0);
     expect(outcome.stdout).toContain("xin chào");
@@ -313,7 +327,7 @@ describe("running a real command", () => {
 
   it("kills a command that overruns its deadline instead of holding the turn open", async () => {
     const outcome = await runCommand(
-      { command: `node -e "setTimeout(() => {}, 5000)"`, cwd: process.cwd() },
+      { command: `node -e "setTimeout(() => {}, 5000)"`, cwd: process.cwd(), scope: "unconfined" },
       { timeoutMs: 300 },
     );
     expect(outcome.timedOut).toBe(true);
@@ -327,6 +341,7 @@ describe("running a real command", () => {
       const outcome = await runCommand({
         command: `node -e "process.stdout.write(JSON.stringify([process.env.TYPESAFE_API_KEY ?? null, process.env.GH_TOKEN ?? null, typeof process.env.PATH]))"`,
         cwd: process.cwd(),
+        scope: "unconfined",
       });
       expect(JSON.parse(outcome.stdout)).toEqual([null, null, "string"]);
     } finally {
@@ -336,7 +351,7 @@ describe("running a real command", () => {
   });
 
   it("stops one running command by its work id and reports it as stopped, not timed out", async () => {
-    const running = runCommand({ command: `node -e "setTimeout(() => {}, 30000)"`, cwd: process.cwd() });
+    const running = runCommand({ command: `node -e "setTimeout(() => {}, 30000)"`, cwd: process.cwd(), scope: "unconfined" });
     let workId: string | undefined;
     for (let attempt = 0; attempt < 50 && workId === undefined; attempt += 1) {
       workId = listRunningCommands()[0]?.workId;
@@ -355,7 +370,7 @@ describe("running a real command", () => {
 
   it("caps the output and says that it did", async () => {
     const outcome = await runCommand(
-      { command: `node -e "process.stdout.write('x'.repeat(5000))"`, cwd: process.cwd() },
+      { command: `node -e "process.stdout.write('x'.repeat(5000))"`, cwd: process.cwd(), scope: "unconfined" },
       { maxOutputBytes: 200 },
     );
     expect(outcome.stdout.length).toBeLessThan(400);
@@ -364,7 +379,7 @@ describe("running a real command", () => {
 
   it("says that it cut the output in English when the person reads English", async () => {
     const outcome = await runCommand(
-      { command: `node -e "process.stdout.write('x'.repeat(5000))"`, cwd: process.cwd() },
+      { command: `node -e "process.stdout.write('x'.repeat(5000))"`, cwd: process.cwd(), scope: "unconfined" },
       { maxOutputBytes: 200, language: "en" },
     );
     expect(outcome.stdout.endsWith("\n… (truncated)")).toBe(true);
@@ -372,10 +387,10 @@ describe("running a real command", () => {
 
   it("says a command could not be started, in the person's language", async () => {
     const missing = join(tmpdir(), "clarkcant-run-command-no-such-folder", "deeper");
-    const english = await runCommand({ command: "echo hi", cwd: missing }, { language: "en" });
+    const english = await runCommand({ command: "echo hi", cwd: missing, scope: "unconfined" }, { language: "en" });
     expect(english.exitCode).toBeNull();
     expect(english.stderr).toMatch(/^the command could not be started: /u);
-    const vietnamese = await runCommand({ command: "echo hi", cwd: missing });
+    const vietnamese = await runCommand({ command: "echo hi", cwd: missing, scope: "unconfined" });
     expect(vietnamese.stderr).toMatch(/^không chạy được lệnh: /u);
   });
 });

@@ -10,6 +10,7 @@ import type {
   AppearanceResponse,
   AutonomySettings,
   ChangelogView,
+  CommandIsolation,
   CodingAgentsResponse,
   CompositionGraph,
   ConnectionStatus,
@@ -1360,6 +1361,8 @@ export class GatewayClient {
     label: string;
     createdAt: string;
     model: { provider: string; id: string; maxWallClockMs?: number; maxTokens: number; thinkingLevel?: string } | null;
+    /** Whether commands on the node's machine stay inside their project. Absent from a node older than this. */
+    commandIsolation?: CommandIsolation;
   }> {
     return this.#call("GET", "/node");
   }

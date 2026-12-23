@@ -7,7 +7,7 @@ development**, and the right way to handle that is to say so rather than silentl
 as "passed".
 
 **Missing condition: a macOS machine with a real display (and a person sitting in front of it to answer the operating
-system's dialogs).** There is no macOS runner in this repo.
+system's dialogs).** The macOS runner in CI has neither.
 
 ## Three things that cannot be checked elsewhere
 
@@ -21,6 +21,9 @@ system's dialogs).** There is no macOS runner in this repo.
    with a reason (phase 8). If one day there is a detector using AVFoundation/on-device, it too would only run on
    macOS, so this is the place to check again — right now there is nothing to check, and that is why it is on this
    list rather than in a skipped test.
+
+Commands kept inside their project are not on this list: the macOS runner in CI runs those cases against the real
+`sandbox-exec`, and fails when it does not hold. The command below repeats them on a macOS version CI does not have.
 
 ## Commands for the macOS operator
 
@@ -40,6 +43,9 @@ pnpm test:e2e
 
 # 5. All verification gates
 pnpm verify:full
+
+# 5b. Commands kept inside their project — expected: the cases run under "sandbox-exec" and pass
+pnpm exec vitest run packages/execution-supervisor/test/confinement-held.spec.ts apps/runtime/test/command-canary.spec.ts
 ```
 
 Two steps need a human hand, because they are operating system dialogs:

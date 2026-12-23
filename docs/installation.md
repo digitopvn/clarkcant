@@ -28,6 +28,7 @@ connections from the machine it runs on and nowhere else until you say otherwise
 | pnpm 12 via Corepack | required | no | The installer runs `corepack enable` itself |
 | git | needed to clone | needed to clone | |
 | Docker + Compose plugin 2.24+ | no | required | |
+| bubblewrap (Linux) | recommended | no | Keeps Clark's commands inside their project |
 
 How to install Node.js per platform (the installer does not install Node or Docker itself, because
 that is the machine owner's decision):
@@ -35,6 +36,13 @@ that is the machine owner's decision):
 - **macOS:** `brew install node@24`, or fnm/nvm, or the installer from nodejs.org.
 - **Linux:** `curl -fsSL https://fnm.vercel.app/install | bash && fnm install 24`, or your distribution's Node 24 package.
 - **Windows:** `winget install OpenJS.NodeJS.LTS`, then open a new terminal.
+
+**Keeping commands inside their project.** Clark runs a command so that it sees one project and not the rest of the
+machine ([how](system-architecture.md#74-autonomy-execution-policy-host-preflight-guardrail-and-secret-broker)). On
+Linux it uses `bubblewrap` when your distribution's package of that name is installed, and otherwise the kernel's user
+namespaces, which some distributions and most containers refuse. macOS has what it needs. Windows has no equivalent.
+Where it does not work, Clark asks before each command; Settings → Control says so, says why, and lets you decide once
+for that machine. To switch it off for a node, start it with `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Quick install with one command
 

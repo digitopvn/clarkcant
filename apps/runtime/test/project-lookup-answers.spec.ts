@@ -23,6 +23,7 @@ import { bindProjectOption, indexDirectoryPath, resolveCommandFolder } from "../
 import { appendHostReply, handleConversationRoutes, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { installTaskRunner } from "./fixtures/project-task-runner.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 
 const { it, settled } = trackedTests(30_000);
 const conversationId = conversationIdSchema.parse("conv_lookup_answer");
@@ -81,7 +82,8 @@ async function model(...script: ScriptedTurn[]) {
       search, projects, beginProjectLookup, commandsForbidden, interactions: interactions(), questions: conductor,
       roots: () => { scans++; return [approved, other]; },
       command: {
-        autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+        autonomy: () => ({ ...readExecutionPolicy(conductor, search.principalId), ...RUNS_ANYWHERE }),
+        resources: () => ownedResources([approved]),
         fallbackCwd: () => approved, newId: () => conductor.newId("run"),
       },
       resolveFolder: (intent) => resolveCommandFolder(projects, intent),

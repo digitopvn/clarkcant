@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { type Server } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ import { createNodeServer } from "../src/server.ts";
 import type { ServiceHost } from "../src/service-host.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 
 /**
  * Who started a turn (#427).
@@ -42,6 +43,8 @@ import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 const AT = "2026-10-04T03:00:00.000Z" as Instant;
 
 let dir: string;
+/** Where the commands run: a folder this node made to work in, and not the node's own data around it. */
+let project: string;
 let services: NodeServices;
 let deps: GatewayDeps;
 let conversationId: string;
@@ -49,6 +52,8 @@ let conversationId: string;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-turn-origin-"));
   services = bootNodeServices({ dataDir: dir, label: "turn origin node" });
+  project = join(dir, "workspace", "demo");
+  mkdirSync(project, { recursive: true });
   deps = { services, now: () => AT };
   const created = await request("POST", "/conversations", { title: "origin" });
   conversationId = (created.body as { conversationId: string }).conversationId;
@@ -75,7 +80,7 @@ const now = (): Instant => AT;
 function setPolicy(value: Partial<ExecutionPolicyConfig>): void {
   const written = writeRegisteredPreference(
     { db: services.runtime.db, now },
-    { principalId: owner(), key: EXECUTION_POLICY_PREFERENCE_KEY, value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, ...value }, source: "user" },
+    { principalId: owner(), key: EXECUTION_POLICY_PREFERENCE_KEY, value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, ...RUNS_ANYWHERE, ...value }, source: "user" },
   );
   if (!written.ok) throw new Error(written.message);
 }
@@ -157,7 +162,7 @@ describe("run_command", () => {
         approvals: () => ledger,
         autonomy: () => readExecutionPolicy({ db: services.runtime.db, now }, owner()),
         resources: () => ownedResources([dir, process.cwd()]),
-        fallbackCwd: () => dir,
+        fallbackCwd: () => project,
         newId: () => services.conductor.newId("tool"),
         effectAudit: () => ({ deps: ledger, principalId: owner(), conversationId }),
       },
@@ -170,16 +175,17 @@ describe("run_command", () => {
   const RISKY = "git push origin main";
 
   it("decides a machine-surface turn exactly as the person's with the default policy", async () => {
+    setPolicy({});
     expect(classifyCommand(RISKY).effectCategory).toBe("external-write");
     for (const origin of ["person", "mcp"] as const) {
-      const ran = await commandTool(origin).execute({ command: LOCAL, cwd: dir });
+      const ran = await commandTool(origin).execute({ command: LOCAL, cwd: project });
       expect(ran.hostCard, origin).toBeUndefined();
       expect(ran.text, origin).toContain("origin-ran");
     }
     // A mode that asks asks both of them, with nothing run: the card is the same card, saying who asked.
     setPolicy({ mode: "ask" });
-    const person = await commandTool("person").execute({ command: RISKY, cwd: dir });
-    const machine = await commandTool("mcp").execute({ command: RISKY, cwd: dir });
+    const person = await commandTool("person").execute({ command: RISKY, cwd: project });
+    const machine = await commandTool("mcp").execute({ command: RISKY, cwd: project });
     expect(person.hostCard?.type).toBe("approval-card");
     expect(machine.hostCard?.type).toBe("approval-card");
     expect(machine.hostCard?.effectCategory).toBe(person.hostCard?.effectCategory);
@@ -189,12 +195,12 @@ describe("run_command", () => {
 
   it("asks for a risky command a machine-surface turn caused when the person opted in, and runs nothing", async () => {
     setPolicy({ machineTurns: "ask" });
-    const asked = await commandTool("cli-api").execute({ command: RISKY, cwd: dir });
+    const asked = await commandTool("cli-api").execute({ command: RISKY, cwd: project });
     expect(asked.hostCard?.type).toBe("approval-card");
     expect(asked.hostCard?.origin).toBe("cli-api");
     expect(allRows<{ kind: string }>(services.runtime.db, "SELECT kind FROM events WHERE stream = 'activity'")).toEqual([]);
     // A local write is not a risky effect, so it still runs, and its activity row and audit entry say who asked.
-    const ran = await commandTool("mcp").execute({ command: LOCAL, cwd: dir });
+    const ran = await commandTool("mcp").execute({ command: LOCAL, cwd: project });
     expect(ran.text).toContain("origin-ran");
     const effects = (await request("GET", "/activity")).body as { effects: { origin?: string }[] };
     expect(effects.effects.map((effect) => effect.origin)).toEqual(["mcp"]);
@@ -215,7 +221,7 @@ describe("an approval of a program's command", () => {
           approvals: () => ledger,
           autonomy: () => readExecutionPolicy({ db: services.runtime.db, now }, owner()),
           resources: () => ownedResources([dir, process.cwd()]),
-          fallbackCwd: () => dir,
+          fallbackCwd: () => project,
           newId: () => services.conductor.newId("tool"),
         },
       }).find((candidate) => candidate.name === "run_command");
@@ -223,7 +229,7 @@ describe("an approval of a program's command", () => {
       return tool as unknown as { execute: (params: Record<string, unknown>) => Promise<{ hostCard?: Record<string, unknown> }> };
     };
 
-    const asked = await toolFor("mcp").execute({ command: `node -e "process.stdout.write('approved-ran')"`, cwd: dir });
+    const asked = await toolFor("mcp").execute({ command: `node -e "process.stdout.write('approved-ran')"`, cwd: project });
     const card = asked.hostCard as { type: "approval-card"; approvalId: string; operationDigest: string; origin?: string };
     expect(card).toMatchObject({ type: "approval-card", origin: "mcp" });
     appendHostReply(services, { conversationId, blocks: [card as never], at: AT });
@@ -248,7 +254,7 @@ describe("an approval of a program's command", () => {
     expect(messageRecordSchema.safeParse(hostLine).success).toBe(true);
     // So the next risky step that turn takes is asked about again, rather than run on the strength of one approval.
     setPolicy({ machineTurns: "ask" });
-    const next = await toolFor(continued as TurnOrigin).execute({ command: "git push origin main", cwd: dir });
+    const next = await toolFor(continued as TurnOrigin).execute({ command: "git push origin main", cwd: project });
     expect(next.hostCard).toMatchObject({ type: "approval-card", origin: "mcp" });
   });
 });
@@ -379,6 +385,22 @@ describe("the opt-in is a view of the one policy", () => {
     expect((await request("PUT", "/preferences/execution.machineTurns", { value: "never" })).status).toBe(400);
   });
 
+  it("keeps the standing answer about commands this machine cannot isolate beside it, each undone on its own", async () => {
+    const policy = () => readExecutionPolicy({ db: services.runtime.db, now }, owner());
+    expect((await request("PUT", "/preferences/execution.unisolatedCommands", { value: "run" })).status).toBe(200);
+    expect((await request("PUT", "/preferences/execution.machineTurns", { value: "ask" })).status).toBe(200);
+    expect(policy()).toMatchObject({ unisolatedCommands: "run", machineTurns: "ask" });
+    // The last write was about the other choice, so there is nothing of this one to take back.
+    expect(await request("POST", "/preferences/execution.unisolatedCommands/undo", {})).toMatchObject({ body: { undone: false } });
+    expect((await request("PUT", "/preferences/execution.unisolatedCommands", { value: "ask" })).status).toBe(200);
+    expect(policy()).toMatchObject({ machineTurns: "ask" });
+    expect(policy().unisolatedCommands).toBeUndefined();
+    expect(await request("POST", "/preferences/execution.unisolatedCommands/undo", {})).toMatchObject({
+      body: { undone: true, preference: { key: "execution.unisolatedCommands", value: "run" } },
+    });
+    expect((await request("PUT", "/preferences/execution.unisolatedCommands", { value: "always" })).status).toBe(400);
+  });
+
   it("undoes only this choice, and not a change to the mode written after it", async () => {
     expect((await request("PUT", "/preferences/execution.machineTurns", { value: "ask" })).status).toBe(200);
     expect((await request("PUT", "/preferences/execution.mode", { value: "ask" })).status).toBe(200);
@@ -423,9 +445,9 @@ describe("the activity log and the audit trail name the origin", () => {
       origin: () => "relay",
       command: {
         approvals: () => ledger,
-        autonomy: () => DEFAULT_EXECUTION_POLICY_CONFIG,
+        autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, ...RUNS_ANYWHERE }),
         resources: () => ownedResources([dir, process.cwd()]),
-        fallbackCwd: () => dir,
+        fallbackCwd: () => project,
         newId: () => services.conductor.newId("tool"),
         // The node's own sink, the way the bootstrap wires it: one row in the audit log per finished command.
         audit: (event) =>
@@ -442,7 +464,7 @@ describe("the activity log and the audit trail name the origin", () => {
       },
     }).find((candidate) => candidate.name === "run_command");
     if (tool === undefined) throw new Error("run_command is not registered");
-    await tool.execute({ command: `node -e "process.stdout.write('audited')"`, cwd: dir });
+    await tool.execute({ command: `node -e "process.stdout.write('audited')"`, cwd: project });
     const entries = listAuditEvents(services.runtime.db, owner());
     expect(entries.map((entry) => entry.origin)).toEqual(["relay"]);
   });

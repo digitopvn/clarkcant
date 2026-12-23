@@ -1,4 +1,5 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type EffectCategory, nowInstant } from "@clarkcant/contracts";
+import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
@@ -202,6 +203,26 @@ export interface HostText {
     capabilityCall: (summary: string, ref: string) => string;
     /** A command the card asks about; the folder's provenance and the model's reason follow it. */
     commandCard: (cwd: string) => string;
+    /** The same, for a command whose folder is made first. */
+    commandCardNewFolder: (cwd: string) => string;
+    /**
+     * How far a command reaches beyond its project, said on the card that asks for it: what it covers, that it is this one
+     * command, and that it ends with it. Follows the card's first sentence.
+     */
+    commandReach: {
+      alsoRead: (folders: readonly string[]) => string;
+      wholeMachine: string;
+      /** This machine cannot keep the command inside its project; `why` is one of `isolationGap`. */
+      unisolated: (why: string) => string;
+    };
+    /** Why this machine cannot isolate a command, as a clause. */
+    isolationGap: Record<ConfinementGap, string>;
+    /** A command's stderr when isolation worked for this node and then did not for this command. */
+    isolationFailed: string;
+    /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
+    strayHomeFile: string;
+    /** The first line of a terminal Clark opened, which is held to one project. */
+    terminalScope: (project: string) => string;
     /** The row a command leaves when nothing more specific was said about it. */
     commandRan: (cwd: string) => string;
     /** The row an approved capability call leaves. */
@@ -629,6 +650,24 @@ const VI: HostText = {
     browserTask: (hosts, request) => `dùng trình duyệt trên ${hosts} cho việc “${request}”`,
     capabilityCall: (summary, ref) => `Gọi ${summary} (${ref})`,
     commandCard: (cwd) => `Chạy một lệnh trong ${cwd}`,
+    commandCardNewFolder: (cwd) => `Tạo thư mục ${cwd} rồi chạy một lệnh trong đó`,
+    commandReach: {
+      alsoRead: (folders) => `Riêng lệnh này còn được đọc: ${folders.join(", ")}. Quyền này hết khi lệnh kết thúc.`,
+      wholeMachine:
+        "Riêng lệnh này không bị giữ trong thư mục dự án: nó đọc và sửa được mọi thứ trên máy này mà bạn đọc và sửa được. Quyền này hết khi lệnh kết thúc.",
+      unisolated: (why) =>
+        `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên lệnh có thể chạm tới mọi thứ bạn chạm tới được. Bạn có thể quyết định một lần trong Cài đặt → Kiểm soát.`,
+    },
+    isolationGap: {
+      platform: "hệ điều hành này không có cơ chế cô lập mà Clark dùng được",
+      "not-installed": "chưa cài công cụ cô lập, chẳng hạn bubblewrap",
+      refused: "hệ thống từ chối việc cô lập khi Clark thử",
+      "turned-off": "việc cô lập đã bị tắt cho node này",
+    },
+    isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
+    strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
+    terminalScope: (project) =>
+      `Terminal này do Clark mở và chỉ thấy dự án ${project}. Để dùng cả máy, hãy tự mở một terminal của bạn.`,
     commandRan: (cwd) => `Chạy lệnh trong ${cwd}`,
     capabilityRan: (outcome, ref) =>
       outcome === "job" ? `Đã bắt đầu job cho ${ref}` : outcome === "done" ? `Đã gọi ${ref}` : `Không gọi được ${ref}`,
@@ -979,6 +1018,23 @@ const EN: HostText = {
     browserTask: (hosts, request) => `use the browser on ${hosts} for “${request}”`,
     capabilityCall: (summary, ref) => `Call ${summary} (${ref})`,
     commandCard: (cwd) => `Run a command in ${cwd}`,
+    commandCardNewFolder: (cwd) => `Create the folder ${cwd} and run a command in it`,
+    commandReach: {
+      alsoRead: (folders) => `This one command may also read: ${folders.join(", ")}. That ends when it finishes.`,
+      wholeMachine:
+        "This one command is not kept inside its project folder: it can read and change everything on this machine that you can. That ends when it finishes.",
+      unisolated: (why) =>
+        `This machine cannot keep the command inside its project folder (${why}), so it could reach everything you can. You can decide this once in Settings → Control.`,
+    },
+    isolationGap: {
+      platform: "this operating system has no isolation Clark can use",
+      "not-installed": "no isolation tool such as bubblewrap is installed",
+      refused: "the system refused isolation when Clark tried it",
+      "turned-off": "isolation is turned off for this node",
+    },
+    isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
+    strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
+    terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
     commandRan: (cwd) => `Ran a command in ${cwd}`,
     capabilityRan: (outcome, ref) =>
       outcome === "job" ? `Started a job for ${ref}` : outcome === "done" ? `Called ${ref}` : `Could not call ${ref}`,

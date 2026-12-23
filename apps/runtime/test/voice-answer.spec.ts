@@ -7,6 +7,7 @@ import { ownedResources, preflightCommand } from "../src/preflight.ts";
 import { runGuardedCommand } from "../src/run-command.ts";
 import { textOfMessage } from "../src/session-search.ts";
 import { accumulateAnswerText, spokenAnswer } from "../src/voice-answer.ts";
+import { UNCONFINED } from "./scope-fixtures.ts";
 
 const at = "2026-12-21T00:00:00.000Z" as Instant;
 
@@ -15,7 +16,7 @@ describe("the words read back after a voice turn", () => {
     const cwd = process.cwd();
     const check = preflightCommand({ command: "echo Clark", cwd, resources: ownedResources([cwd]) });
     if (!check.ok || check.envelope.kind !== "command") throw new Error("Expected a local read-only command");
-    const run = await runGuardedCommand({ operationId: "name", envelope: check.envelope, language });
+    const run = await runGuardedCommand({ operationId: "name", envelope: check.envelope, reach: UNCONFINED, language });
     expect(run.outcome.exitCode).toBe(0);
     const answer = run.outcome.stdout.trim();
     const note = modelReplyCard({ newId: () => "note" }, {

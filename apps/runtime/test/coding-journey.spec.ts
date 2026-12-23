@@ -34,6 +34,7 @@ import { bootNodeServices, buildTimeline, type NodeServices } from "../src/servi
 import { createTaskDispatcher, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { runWorkerProcess } from "../src/worker-process.ts";
+import { RUNS_ANYWHERE, unisolatingScopes } from "./scope-fixtures.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
@@ -222,7 +223,11 @@ function commandDeps(): CommandToolDeps {
       at: new Date().toISOString() as Instant,
     });
   return {
-    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" }),
+    // GitHub is stood in for by things on this disk: a bare repository beside the checkout, a `gh` that notes how it was
+    // called, a log of which token arrived. A command kept inside its project could not write to any of them, so these
+    // run as on a machine that cannot isolate, whose owner lets commands run anyway.
+    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous", ...RUNS_ANYWHERE }),
+    scopes: unisolatingScopes({ resources: () => ownedResources([dir]) }),
     resources: () => ownedResources([dir]),
     fallbackCwd: () => dir,
     guardrails: async () => ({ status: "allow" }),

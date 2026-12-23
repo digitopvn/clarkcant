@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 
 import {
   type EffectCategory,
@@ -304,6 +304,8 @@ export interface CommandEnvelope {
   guardClass: GuardClass;
   classification: CommandClassification;
   budget: { timeoutMs: number; maxOutputBytes: number };
+  /** The folder does not exist yet and is made when the command starts. */
+  newFolder?: true;
 }
 
 export interface CapabilityEnvelope {
@@ -331,6 +333,8 @@ export function preflightCommand(input: {
   resources: OwnedResources;
   /** Used when the caller did not name a directory at all, e.g. the node's own working directory. */
   fallbackCwd?: string;
+  /** The caller asked for the named folder to be made. It may then be missing, as long as the one it goes in is there. */
+  newFolder?: boolean;
 }): PreflightResult {
   const command = typeof input.command === "string" ? input.command.trim() : "";
   if (command === "") return { ok: false, code: "EMPTY_COMMAND", message: "Cần một lệnh để chạy." };
@@ -363,7 +367,9 @@ export function preflightCommand(input: {
     };
   }
 
-  if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+  const making = input.newFolder === true && !existsSync(cwd);
+  const there = making ? dirname(cwd) : cwd;
+  if (!existsSync(there) || !statSync(there).isDirectory()) {
     return {
       ok: false,
       code: "UNKNOWN_DIRECTORY",
@@ -384,6 +390,7 @@ export function preflightCommand(input: {
       guardClass: guardClassFor({ surface: "command", effectCategory: classification.effectCategory }),
       classification,
       budget: { timeoutMs: COMMAND_LIMITS.timeoutMs, maxOutputBytes: COMMAND_LIMITS.maxOutputBytes },
+      ...(making ? { newFolder: true as const } : {}),
     },
   };
 }

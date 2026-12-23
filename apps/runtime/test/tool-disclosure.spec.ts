@@ -31,6 +31,7 @@ import {
   toolDisclosureFromEnv,
 } from "../src/tool-disclosure.ts";
 import { png } from "./fixtures/selected-images.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 
 /**
  * Which tools a turn is offered.
@@ -617,7 +618,8 @@ describe("the model turn applies the plan through the adapter", () => {
         extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
           search, projects, beginProjectLookup, commandsForbidden, roots: projects.roots,
           command: {
-            autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+            autonomy: () => ({ ...readExecutionPolicy(conductor, search.principalId), ...RUNS_ANYWHERE }),
+        resources: () => ownedResources([approved]),
             fallbackCwd: () => approved, newId: () => conductor.newId("run"),
           },
           resolveFolder: (intent) => resolveCommandFolder(projects, intent),
@@ -677,7 +679,8 @@ describe("the model turn applies the plan through the adapter", () => {
         extraTools: ({ beginProjectLookup, commandsForbidden }) => createNodeTools({
           search, projects, beginProjectLookup, commandsForbidden, roots: () => { scans++; return [approved, other]; },
           command: {
-            autonomy: () => readExecutionPolicy(conductor, search.principalId), resources: () => ownedResources([approved]),
+            autonomy: () => ({ ...readExecutionPolicy(conductor, search.principalId), ...RUNS_ANYWHERE }),
+        resources: () => ownedResources([approved]),
             fallbackCwd: () => approved, newId: () => conductor.newId("run"),
           },
           resolveFolder: (intent) => resolveCommandFolder(projects, intent),

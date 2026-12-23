@@ -33,6 +33,7 @@ import {
   setPreference,
 } from "@clarkcant/core";
 import { GALLERY, STATUS, TABLE, YOUTUBE } from "@clarkcant/data-canvas";
+import { confinement } from "@clarkcant/execution-supervisor";
 import { DEFAULT_FAKE_SKILLS, FakePiAdapter, type WorkerEvent } from "@clarkcant/pi-adapter";
 
 import { readModelChoice } from "../application/model-choice.ts";
@@ -57,6 +58,7 @@ import { createAskUserQuestionTool } from "../ask-user-question.ts";
 import { compileWidgetAction } from "../application/action-bindings.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
+import { UNISOLATED_COMMANDS_KEY, writePolicyPreference } from "../autonomy-settings.ts";
 import { blobsDir, readBlob } from "../blobs.ts";
 import { composeMiniApp } from "../compose-mini-app.ts";
 import { sweepUnknownEffects } from "../effect-notices.ts";
@@ -784,7 +786,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
 
       const answer = await tool.execute({
         command: `node -e "process.stdout.write('fixture ran')"`,
-        cwd: deps.dataDir,
+        cwd: fixtureProject(deps.dataDir),
         why: "fixture: chứng minh lệnh chạy không cần thẻ duyệt",
       });
       const first = answer.hostBlocks?.[0];
@@ -852,7 +854,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       if (tool === undefined) return undefined;
       const prefill = /điền sẵn|prefill/i.test(input.text);
       const answer = await tool.execute({
-        cwd: deps.dataDir,
+        cwd: fixtureProject(deps.dataDir),
         title: "fixture terminal",
         ...(prefill ? { command: "echo điền-sẵn" } : {}),
       });
@@ -2081,10 +2083,12 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (/chạy lệnh thử|thử chạy lệnh/i.test(input.text)) {
       const approvals = deps.wiring.approvals();
       if (approvals === undefined) return undefined;
-      const cwd = deps.dataDir;
+      const cwd = fixtureProject(deps.dataDir);
       const command = `node -e "process.stdout.write('fixture ran')"`;
+      // As a real card does on a machine that cannot keep a command inside its project.
+      const terms = confinement().available ? undefined : ({ unisolated: true } as const);
       const approval = requestApproval(approvals, {
-        operationDigest: commandDigest(command, cwd),
+        operationDigest: commandDigest(command, cwd, terms),
         operationDescription: `Chạy lệnh trong ${cwd} (fixture) - chỉ để thử đường duyệt`,
         effectCategory: "local-write",
         ttlMs: 900_000,
@@ -2101,7 +2105,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           expiresAt: approval.expiresAt,
           decider: "user",
           decision: "pending",
-          payload: JSON.stringify({ command, cwd }),
+          payload: JSON.stringify({ command, cwd, ...(terms && { terms }) }),
         },
       };
     }
@@ -3578,6 +3582,11 @@ export function applyScriptedBackgroundControl(services: NodeServices): void {
   );
 }
 
+/** The one small project a fixture node has, which its scripted commands and terminals run in. */
+function fixtureProject(dataDir: string): string {
+  return join(dataDir, "workspace", "demo-app");
+}
+
 /**
  * The preconditions a fixture node arranges for itself.
  *
@@ -3598,6 +3607,17 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
       source: "user",
     },
   );
+
+  /*
+   * The scripted command has to run on every machine a browser run happens on, so where nothing can keep it inside its
+   * project this node's owner has already said that commands may run anyway.
+   */
+  if (!confinement().available) {
+    writePolicyPreference(
+      { db: services.runtime.db, now: () => instantSchema.parse(new Date().toISOString()) },
+      { principalId: services.runtime.identity.ownerPrincipalId, key: UNISOLATED_COMMANDS_KEY, value: "run" },
+    );
+  }
 
   /*
    * A pool for the hotkey, and a current alias.
@@ -3672,7 +3692,7 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
    * list that is the same on every machine and never a developer's own folders. Indexed directly, as a person naming
    * the folder would, rather than waiting on the background scan.
    */
-  const demo = join(dataDir, "workspace", "demo-app");
+  const demo = fixtureProject(dataDir);
   mkdirSync(join(demo, "src"), { recursive: true });
   mkdirSync(join(demo, "docs"), { recursive: true });
   writeFileSync(join(demo, "package.json"), `${JSON.stringify({ name: "demo-app", private: true }, null, 2)}\n`);

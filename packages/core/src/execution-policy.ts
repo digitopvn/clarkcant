@@ -26,7 +26,8 @@
  *
  * Declared once and in full: `prohibition > hard boundary > rules > mode`. Between a deny rule and the mode sit the two
  * checks about who asked: a peer's handed-over work outside what its owner allowed, and — only when the person opted in
- * with `machineTurns: "ask"` — a risky effect a program on a machine surface asked for. The judgment layer stands beside
+ * with `machineTurns: "ask"` — a risky effect a program on a machine surface asked for; and one about how far the effect's
+ * process can go (`ExecutionReach`), which asks when that is more than its project. The judgment layer stands beside
  * this decision rather than inside it — `guardrailCovers` answers whether it is consulted for an effect the
  * decision allowed, and it may only narrow what was allowed.
  */
@@ -155,6 +156,15 @@ export function turnOriginOfIntent(origin: IntentOrigin | undefined): TurnOrigin
   }
 }
 
+/**
+ * How far the process that carries out an effect can go, worked out by the host before the question is asked.
+ *
+ * - `project`: the operating system keeps it inside the folders it was started for.
+ * - `wider`: it was asked to reach further than its project, and says how far.
+ * - `unisolated`: this machine has no way to keep it inside, so it can reach what the person can.
+ */
+export type ExecutionReach = "project" | "wider" | "unisolated";
+
 export interface ExecutionQuestion {
   /**
    * The policy in force, passed in rather than read here.
@@ -170,6 +180,8 @@ export interface ExecutionQuestion {
    */
   intent: ExecutionIntent;
   hardBoundary?: HardBoundary;
+  /** Absent for an effect that starts no process of its own, which is decided by the rest alone. */
+  reach?: ExecutionReach;
 }
 
 /**
@@ -325,6 +337,29 @@ export function decideExecution(question: ExecutionQuestion): PolicyDecision {
       action,
       `another node handed this over and this node's owner did not allow it ${action.category} effects`,
       "work a peer handed over runs only within what this node's owner allowed that peer",
+    );
+  }
+
+  /*
+   * A process that can go further than its project.
+   *
+   * Above an "execute" rule and every mode: those say which effects may happen unasked, and both were written about work
+   * that stays where it was started. Reaching further is asked for by a model, so it is the person's to grant, once and
+   * for that one command. A machine that cannot isolate anything is a standing fact about it, so that answer can be a
+   * standing one too.
+   */
+  if (question.reach === "wider") {
+    return askFor(
+      action,
+      "the command asks to reach further than its project folder",
+      "reaching outside the project is granted by the person, for one command at a time",
+    );
+  }
+  if (question.reach === "unisolated" && question.policy.unisolatedCommands !== "run") {
+    return askFor(
+      action,
+      "this machine cannot keep the command inside its project folder",
+      "a command that cannot be isolated is asked about until the person decides otherwise for this machine",
     );
   }
 
@@ -509,7 +544,8 @@ function declaresAnyAxis(value: unknown): boolean {
       source.rules.length > 0 &&
       executionRulesPreferenceSchema.safeParse(source.rules).success) ||
     (typeof source.guardrails === "object" && source.guardrails !== null) ||
-    source.machineTurns === "ask"
+    source.machineTurns === "ask" ||
+    source.unisolatedCommands === "run"
   );
 }
 
@@ -566,20 +602,19 @@ export function readExecutionPolicyPreference(
 }
 
 /**
- * The person's choice about machine-surface turns now, and before the last write to the policy.
+ * The policy now, and before the last write to it.
  *
- * The choice is one axis of the policy row, and undoing the row would undo every axis its last write changed; a caller
- * that undoes only this choice needs to know what it was before that write, and whether that write changed it at all.
- * Absent when no policy was ever written. A value the schema does not read counts as the default.
+ * A choice such as `machineTurns` is one axis of the policy row, and undoing the row would undo every axis its last
+ * write changed; a caller that undoes only one choice needs to know what it was before that write, and whether that
+ * write changed it at all. Absent when no policy was ever written. A value the schema does not read counts as the default.
  */
-export function readMachineTurnsLastChange(
+export function readExecutionPolicyLastChange(
   deps: PreferenceDeps,
   principalId: string,
-): { current: "as-person" | "ask"; previous: "as-person" | "ask" } | undefined {
+): { current: ExecutionPolicyConfig; previous: ExecutionPolicyConfig } | undefined {
   const row = getPreference(deps, { principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, scope: "global" });
   if (row === undefined) return undefined;
-  const turnsOf = (value: unknown): "as-person" | "ask" => (parseExecutionPolicyConfig(value).machineTurns === "ask" ? "ask" : "as-person");
-  return { current: turnsOf(row.value), previous: turnsOf(row.previousValue) };
+  return { current: parseExecutionPolicyConfig(row.value), previous: parseExecutionPolicyConfig(row.previousValue) };
 }
 
 /**

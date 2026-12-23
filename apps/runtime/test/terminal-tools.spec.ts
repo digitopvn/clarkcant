@@ -9,6 +9,7 @@ import { DEFAULT_EXECUTION_POLICY_CONFIG, type ExecutionPolicyConfig } from "@cl
 import { ownedResources } from "../src/preflight.ts";
 import type { TerminalInfo, TerminalRegistry, TerminalRunResult } from "../src/terminal-sessions.ts";
 import { createTerminalTools } from "../src/terminal-tools.ts";
+import { isolatingScopes } from "./scope-fixtures.ts";
 
 /**
  * What the agent may do to a terminal, under the one execution policy.
@@ -51,6 +52,7 @@ function fakeRegistry(fake: FakeOptions = {}): { registry: TerminalRegistry; pre
     cols: 80,
     rows: 24,
     driver: null,
+    confined: true,
     ...fake.info,
   };
   const registry: TerminalRegistry = {
@@ -99,6 +101,7 @@ function tools(policy: Partial<ExecutionPolicyConfig> = {}, options: FakeOptions
   const list = createTerminalTools({
     autonomy: () => inForce,
     resources: () => ownedResources([work]),
+    scopes: isolatingScopes({ resources: () => ownedResources([work]) }),
     fallbackCwd: () => work,
     newId: () => "run_1",
     terminals: fake.registry,

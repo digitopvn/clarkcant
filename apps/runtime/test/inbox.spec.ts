@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,7 @@ import { commandDigest } from "../src/run-command.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import type { WorkerProcessResult } from "../src/worker-process.ts";
+import { termsHere } from "./scope-fixtures.ts";
 
 /**
  * The inbox, over the wire.
@@ -60,12 +61,16 @@ import type { WorkerProcessResult } from "../src/worker-process.ts";
 const AT = "2026-09-24T07:00:00.000Z";
 
 let dir: string;
+/** Where a proposed command runs: a folder the node works in, not its own data around it. */
+let project: string;
 let services: NodeServices;
 let now: string;
 let deps: GatewayDeps;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-inbox-"));
+  project = join(dir, "workspace", "demo");
+  mkdirSync(project, { recursive: true });
   services = bootNodeServices({ dataDir: dir, label: "test node" });
   now = AT;
   let sequence = 0;
@@ -118,8 +123,8 @@ function proposeCommand(conversationId: string, command: string, ttlMs = 900_000
     },
     {
       ...(taskId === undefined ? {} : { taskId }),
-      operationDigest: commandDigest(command, dir),
-      operationDescription: `Chạy lệnh trong ${dir}`,
+      operationDigest: commandDigest(command, project, termsHere()),
+      operationDescription: `Chạy lệnh trong ${project}`,
       effectCategory: "local-write",
       ttlMs,
     },
@@ -139,7 +144,7 @@ function proposeCommand(conversationId: string, command: string, ttlMs = 900_000
         expiresAt: approval.expiresAt,
         decider: "user",
         decision: "pending",
-        payload: JSON.stringify({ command, cwd: dir }),
+        payload: JSON.stringify({ command, cwd: project, ...(termsHere() && { terms: termsHere() }) }),
       },
     ],
     authorNodeId: services.runtime.identity.nodeId,

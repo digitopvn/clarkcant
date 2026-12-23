@@ -89,3 +89,49 @@ test("the Autonomy control lives in the Control tab, and saving it reaches the n
   await panel.locator("[data-autonomy-save]").click();
   await expect(panel).toContainText("Đã lưu", { timeout: 10_000 });
 });
+
+test("Settings says how far a command can see, and where nothing can hold one the choice made there reaches the node", async ({ page }) => {
+  await openApp(page);
+  await page.locator('[data-settings="true"]').click();
+  await page.locator("#cc-tab-control").click();
+  const section = page.locator("[data-command-isolation]");
+  // What this machine itself answers, whichever it is: the sentence and the choice go together.
+  await expect(section).toBeVisible({ timeout: 10_000 });
+  const held = (await section.getAttribute("data-command-isolation")) === "held";
+  await expect(section.locator('[data-segmented="unisolated-commands"]')).toHaveCount(held ? 0 : 1);
+
+  // The same page on a machine without the tool. Only the node's answer about its machine is replaced; the choice is
+  // written to the real node and read back from it.
+  await page.route(
+    (url) => url.port === NODE_PORT && url.pathname === "/node",
+    async (route) => {
+      const response = await route.fetch();
+      const node = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: { ...node, commandIsolation: { available: false, gap: "not-installed" } } });
+    },
+  );
+  await page.reload();
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-settings="true"]').click();
+  await page.locator("#cc-tab-control").click();
+  await expect(section).toHaveAttribute("data-command-isolation", "not-installed", { timeout: 10_000 });
+  await expect(section).toContainText("bubblewrap");
+
+  const stored = async (): Promise<unknown> => {
+    const answer = await page.request.get(`${GATEWAY}/preferences`, { headers: { authorization: `Bearer ${token()}` } });
+    const { preferences } = (await answer.json()) as { preferences: { key: string; value: unknown }[] };
+    return preferences.find((entry) => entry.key === "execution.unisolatedCommands")?.value;
+  };
+  const before = (await stored()) === "run" ? "run" : "ask";
+  const other = before === "run" ? "ask" : "run";
+  const choice = section.locator('[data-segmented="unisolated-commands"]');
+  await expect(choice.locator(`[data-segment="${before}"]`)).toHaveAttribute("aria-pressed", "true");
+  await section.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(EVIDENCE, "autonomy-03-command-isolation.png") });
+  // Changed and put back, so the node this suite shares ends where it started.
+  for (const value of [other, before]) {
+    await choice.locator(`[data-segment="${value}"]`).click();
+    await expect(choice.locator(`[data-segment="${value}"]`)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(stored).toBe(value);
+  }
+});

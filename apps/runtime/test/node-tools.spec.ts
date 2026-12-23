@@ -13,6 +13,7 @@ import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 
 /**
  * The tools a turn may call.
@@ -153,6 +154,7 @@ describe("the command tool obeys the execution policy", () => {
     };
     const inForce: ExecutionPolicyConfig = {
       ...DEFAULT_EXECUTION_POLICY_CONFIG,
+      ...RUNS_ANYWHERE,
       ...options.policy,
       guardrails: { ...DEFAULT_EXECUTION_POLICY_CONFIG.guardrails, ...options.policy?.guardrails },
     };

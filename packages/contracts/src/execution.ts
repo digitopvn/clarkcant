@@ -114,6 +114,17 @@ export const jevUnavailablePolicySchema = z.enum(["allow", "deny"]);
 export type JevUnavailablePolicy = z.infer<typeof jevUnavailablePolicySchema>;
 
 /**
+ * Whether a machine can keep a command inside its project, as `GET /node` reports it.
+ *
+ * `gap` says why it cannot, as a reason a surface words for itself; the system's own message stays in the node's log.
+ */
+export const commandIsolationSchema = z.discriminatedUnion("available", [
+  z.object({ available: z.literal(true), mechanism: z.enum(["bubblewrap", "namespaces", "sandbox-exec"]) }),
+  z.object({ available: z.literal(false), gap: z.enum(["platform", "not-installed", "refused", "turned-off"]) }),
+]);
+export type CommandIsolation = z.infer<typeof commandIsolationSchema>;
+
+/**
  * The autonomy settings as an older build stored them.
  *
  * **Legacy storage shape.** It is read exactly once — by the migration that turns it into the canonical

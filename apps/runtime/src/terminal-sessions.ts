@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
+import { confineLaunch, type ExecutionScope, realPath, SHELL_STARTUP_FILES } from "@clarkcant/execution-supervisor";
+
 import { terminalEnvironment } from "./child-env.ts";
 import { createMarkScanner, keepTail, plainTerminalText, stripControlCharacters } from "./terminal-output.ts";
 
@@ -122,6 +124,15 @@ export interface TerminalInfo {
   rows: number;
   /** The attachment typing into it, when one is. */
   driver: string | null;
+  /** Its shell is held to one project. A terminal without this is the person's own shell, and sees their whole machine. */
+  confined: boolean;
+}
+
+/** Hold a terminal's shell, and everything run in it, to one project. */
+export interface TerminalConfinement {
+  scope: ExecutionScope;
+  /** The first line of the terminal, which says so to whoever types in it. */
+  notice: string;
 }
 
 export type TerminalEvent =
@@ -150,6 +161,8 @@ export interface TerminalRegistry {
     conversationId?: string;
     cols?: number;
     rows?: number;
+    /** Absent opens the person's own shell. A machine that cannot do it opens nothing rather than that. */
+    confine?: TerminalConfinement;
   }): Promise<{ ok: true; info: TerminalInfo } | { ok: false; reason: string }>;
   get(terminalId: string): TerminalInfo | undefined;
   list(): TerminalInfo[];
@@ -301,6 +314,33 @@ export function shellLaunch(
     // An integration file that cannot be written leaves a working shell without markers, which is reported below.
   }
   return { args: [], env, integration: "none" };
+}
+
+interface ShellStart {
+  file: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+}
+
+/**
+ * How to start a shell held to one project, or nothing when this machine cannot.
+ *
+ * It keeps the person's own prompt and aliases: their startup files are shown to it, read-only, along with the node's
+ * integration files. The rest of the home folder is not.
+ */
+function confineShell(scope: ExecutionScope, start: ShellStart, integrationDir: string): ShellStart | undefined {
+  const home = start.env.HOME;
+  const integration = realPath(integrationDir);
+  const answer = confineLaunch({
+    scope: { ...scope, readable: [...scope.readable, ...(integration === undefined ? [] : [integration])] },
+    file: start.file,
+    args: start.args,
+    cwd: start.cwd,
+    env: start.env,
+    alsoReadable: home === undefined ? [] : SHELL_STARTUP_FILES.map((name) => join(home, name)),
+  });
+  return answer.ok ? answer.launch : undefined;
 }
 
 /**
@@ -606,18 +646,24 @@ export function createTerminalRegistry(options: {
       if (env.LANG === undefined || env.LANG === "") env.LANG = "C.UTF-8";
       const mark = randomBytes(12).toString("hex");
       env.CC_TERMINAL_MARK = mark;
-      const launch = shellLaunch(shell, resolve(options.dataDir, "terminal-shell"), env);
+      const integrationDir = resolve(options.dataDir, "terminal-shell");
+      const launch = shellLaunch(shell, integrationDir, env);
+      const unheld: ShellStart = { ...launch, file: shell.file, cwd };
+      const start = input.confine === undefined ? unheld : confineShell(input.confine.scope, unheld, integrationDir);
+      if (start === undefined) {
+        return { ok: false, reason: "máy này không giữ được shell trong thư mục dự án như đã định, nên không có gì được mở." };
+      }
 
       const cols = clamp(input.cols ?? 100, 20, 500, 100);
       const rows = clamp(input.rows ?? 24, 5, 200, 24);
       let pty: PtyProcess;
       try {
-        pty = loaded.spawn(shell.file, launch.args, {
+        pty = loaded.spawn(start.file, start.args, {
           name: "xterm-256color",
           cols,
           rows,
-          cwd,
-          env: launch.env,
+          cwd: start.cwd,
+          env: start.env,
         });
       } catch (cause) {
         return {
@@ -628,6 +674,8 @@ export function createTerminalRegistry(options: {
 
       const at = iso();
       const terminalId = newId();
+      // Written by the host before the shell prints anything, so it is there for every view that attaches.
+      const notice = input.confine === undefined ? "" : `\x1b[2m${stripControlCharacters(input.confine.notice)}\x1b[0m\r\n`;
       const terminal: Terminal = {
         info: {
           terminalId,
@@ -644,10 +692,11 @@ export function createTerminalRegistry(options: {
           cols,
           rows,
           driver: null,
+          confined: input.confine !== undefined,
         },
         pty,
-        scrollback: [],
-        scrollbackChars: 0,
+        scrollback: notice === "" ? [] : [notice],
+        scrollbackChars: notice.length,
         listeners: new Set(),
         commands: [],
         current: null,

@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 
+export * from "./confinement/index.ts";
+
 /**
  * Execution supervisor.
  *

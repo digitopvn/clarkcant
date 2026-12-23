@@ -19,6 +19,7 @@ import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
 import { nodeAllowedDataClasses, nodeConditionalInstructions, workerModelCandidates } from "./model-bootstrap.ts";
 import { type CommandToolDeps } from "../node-tools.ts";
+import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
 import { ownedResources } from "../preflight.ts";
 import { refreshProjectIndex } from "../project-finder.ts";
 import { startAutomationService } from "../automation-service.ts";
@@ -226,6 +227,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // The conductor's own id generator, so an approval id looks like every other id this node writes.
     newId: deps.services.conductor.newId,
   };
+  const scopes = executionScopesOf(deps.services);
   wiring.command.deps = {
     // Omitted when the node has no approval route at all, so `confirm` refuses honestly instead of
     // throwing from inside the tool.
@@ -238,11 +240,12 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         { db: deps.services.runtime.db, now: () => new Date().toISOString() as Instant },
         deps.services.runtime.identity.ownerPrincipalId,
       ),
-    // The folders this node owns, which is the whole of the containment check: the workspace roots from
-    // settings, the node's own data directory, and the directory the operator launched it from. The last
-    // one matters because a node started inside a checkout is being pointed at that checkout by a person.
-    resources: () => ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]),
-    fallbackCwd: () => process.cwd(),
+    // Where a command may start: the workspace roots from settings, the node's own data directory, and the directory
+    // the operator launched it from. The last one matters because a node started inside a checkout is being pointed at
+    // that checkout by a person. How far it may go from there is `scopes`.
+    resources: () => workFoldersOf(deps.services),
+    scopes,
+    fallbackCwd: () => scopes.startFolder(process.cwd()),
     // The owner's interface language, read per command, for the card's description and the row a command leaves.
     language: () => ownerLocale(deps.services.runtime),
     // The same decision layer the finder uses: one adapter, one policy, one fallback chain. A node with

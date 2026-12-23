@@ -30,6 +30,7 @@ import { createAskUserTool, createRunCommandTool } from "../src/node-tools.ts";
 import { ownedResources, preflightCommand } from "../src/preflight.ts";
 import { createRequestSecretTool } from "../src/request-secret.ts";
 import { runGuardedCommand } from "../src/run-command.ts";
+import { isolatingScopes, UNCONFINED } from "./scope-fixtures.ts";
 import type { ServiceHost } from "../src/service-host.ts";
 
 /**
@@ -356,6 +357,7 @@ describe("the cards run_command builds", () => {
       approvals: () => ({ db, nodeId: "node_local", now: () => AT, newId }),
       autonomy: () => policy,
       resources: () => ownedResources([work]),
+      scopes: isolatingScopes({ resources: () => ownedResources([work]) }),
       fallbackCwd: () => work,
       guardrails: async () => ({ status: "allow" }),
       narrowing: [],
@@ -394,6 +396,7 @@ describe("the cards run_command builds", () => {
     const ran = await runGuardedCommand({
       operationId: "op_bounds",
       envelope: { ...preflight.envelope, cwd },
+      reach: UNCONFINED,
       run: async () => ({ exitCode: 0, stdout: "ok", stderr: "", durationMs: 1, timedOut: false }),
       now: () => AT,
     });
