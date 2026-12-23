@@ -9,7 +9,7 @@ import { blankForm, recordOfForm, type GateForm } from "../evidence/gate-form.ts
 import { GATES, type GateId } from "../evidence/gates.ts";
 import { parseRecord, type EvidenceRecord } from "../evidence/record.ts";
 import { runScenarios, type RunDeps } from "../evidence/run-scenarios.ts";
-import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, withEnding, type SpecOutcome } from "../evidence/run-specs.ts";
+import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, withEnding, type ReportedTest, type SpecOutcome } from "../evidence/run-specs.ts";
 import { type Proof, type Scenario } from "../evidence/scenarios.ts";
 import { REPO_ROOT, buildIdentity, readRecords, writeRecord } from "../evidence/store.ts";
 import { renderSummary } from "../evidence/summary.ts";
@@ -163,7 +163,7 @@ describe("what the test runners report", () => {
   });
 
   it("does not call a run held whose runner ended with an error no test shows", async () => {
-    const held = { file: FILE, title: "first", outcome: "held", observations: [] } as const;
+    const held: ReportedTest = { file: FILE, title: "first", outcome: "held", observations: [] };
     const { checks } = outcomeOf([proof(["first"])], withEnding("Playwright", 1, [held]));
     const [record] = await runScenarios([scenario([proof(["first"])])], "chromium", deps({ checks, observations: [] }));
     expect(record).toMatchObject({ result: "broke", checks: [{ title: "first", outcome: "held" }, { where: "Playwright", outcome: "broke" }] });
