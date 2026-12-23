@@ -130,6 +130,11 @@ class Extraction {
     return undefined;
   }
 
+  /** Whether a number may start on another value: one that is counted up or down is tied to where it starts. */
+  startsFree(name: string): boolean {
+    return this.graph?.on.some((rule) => rule.steps.some((step) => step.op === "adjust" && (rule.sectionId === name || step.key === name || step.previous === name))) !== true;
+  }
+
   need(kind: SavedToolNeed["kind"], section: CompositionSection): string {
     this.needs.set(kind, [...(this.needs.get(kind) ?? []), section.sectionId]);
     return `need:${kind}`;
@@ -539,6 +544,7 @@ function dropRowValuesFromGraph(work: Extraction): void {
   if (dropped) work.leftOut.push({ what: work.text.dataName, reason: "link" });
   const state = Object.fromEntries(Object.entries(graph.state).map(([key, declared]) => {
     if (isRow(declared.initial)) return [key, { ...declared, initial: "" }];
+    if (typeof declared.initial === "number" && work.values.same(String(declared.initial)) && work.startsFree(key)) return [key, { ...declared, initial: 0 }];
     if (Array.isArray(declared.initial)) return [key, { ...declared, initial: declared.initial.filter((value) => !isRow(value)) }];
     return [key, declared];
   }));
@@ -595,6 +601,11 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
     const { period: _period, timezone: _timezone, actionId: _actionId, ...settings } = section.props;
     const props = section.definitionRef.id === "canvas.choice@1" ? work.linkOptions(section, settings) : settings;
     if (typeof props.value === "string" && work.values.same(props.value)) delete props.value;
+    // An amount of the first rows typed into a box is theirs too. A box that is counted up or down needs its start.
+    else if (typeof props.value === "number" && work.values.same(String(props.value)) && work.startsFree(section.sectionId)) {
+      delete props.value;
+      work.leftOut.push({ what: work.nameOf(section), reason: "value" });
+    }
     kept.set(section.sectionId, props);
   }
   dropRowValuesFromGraph(work);

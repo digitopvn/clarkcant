@@ -75,7 +75,7 @@ import { readSource } from "./sources.ts";
 import { tablesInUnits } from "./tables.ts";
 import { savedToolText } from "./text.ts";
 import { mentionsUnit, sameUnit, unitLabel, unitNamed } from "./values.ts";
-import { editWords, toolWords } from "./words.ts";
+import { editWords, renameHeadings, toolWords } from "./words.ts";
 
 /**
  * Everything a person can do with a saved tool.
@@ -295,7 +295,7 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
     const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
     return first.length === 0 ? [] : [{ inputId, rows: first }];
   });
-  return insertTool(deps, { ...named, ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }) }, "saved");
+  return insertTool(deps, renameHeadings({ ...named, ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }) }, recipe, request.words ?? []), "saved");
 }
 
 /* ------------------------------------------------------------------ *
@@ -349,7 +349,7 @@ export function editTool(deps: SavedToolDeps, toolId: string, request: SavedTool
     const { sample: _sample, ...rest } = next;
     next = rest;
   }
-  const checked = finished(deps, next);
+  const checked = finished(deps, renameHeadings(next, found.value.recipe, request.words ?? []));
   if (!checked.ok) return checked;
   if (compareTools(found.value.recipe, checked.value).length === 0) return done(summaryOf(deps, found.value.tool));
   return append(deps, toolId, request.expectedVersion, entryOf(checked.value, "edited"));
@@ -495,7 +495,7 @@ export function previewTool(deps: SavedToolDeps, toolId: string, request: SavedT
       needId: need.needId, kind: need.kind, allowed: allow.includes(need.needId), parts: need.sectionIds.map((id) => partNames.get(id) ?? id),
     })),
     actionsNotCarried: recipe.actions.filter((action) => !action.returns).map(({ label }) => ({ label })),
-    words: toolWords(recipe).map((word) => {
+    words: toolWords(recipe, undefined, false).map((word) => {
       const stale = units.find(({ was }) => mentionsUnit(word.text, was));
       return { ...word, ...(stale === undefined ? {} : { staleUnit: unitLabel(stale.now) }) };
     }),
@@ -678,7 +678,11 @@ function fileNameFor(name: string): string {
 export function exportTool(deps: SavedToolDeps, toolId: string, options: { version?: number; withoutSample: boolean }): SavedToolResult<SavedToolExport> {
   const found = usable(deps, toolId, options.version);
   if (!found.ok) return found;
-  const { sample, ...tool } = found.value.recipe;
+  const { sample, ...stored } = found.value.recipe;
+  // The headings other data had help to match the next file here. No page lists them as words on the tool, so a file
+  // carries none but the name the tool itself reads the column by.
+  const tool = { ...stored, inputs: stored.inputs.map((input) => ({ ...input, fields: input.fields.map(({ knownAs, ...field }) =>
+    (knownAs?.includes(field.key) === true ? { ...field, knownAs: [field.key] } : field)) })) };
   const blockers = savedToolBlockers(sample === undefined || options.withoutSample ? tool : { ...tool, sample });
   if (blockers.length > 0) return blocked(blockers);
   return done({

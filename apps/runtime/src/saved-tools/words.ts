@@ -1,5 +1,7 @@
 import type { SavedToolRecipe, SavedToolRow, SavedToolWord, SavedToolWordEdit } from "@clarkcant/contracts";
 
+import { sectionsReading } from "./prune.ts";
+
 /**
  * The words on a tool, and whether any of them came from the data it was made from.
  *
@@ -117,8 +119,15 @@ function fold(text: string): string {
   return text.normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-/** Every word a person can read on the tool, in the order they meet it. Its name is asked for apart, so it is not here. */
-export function toolWords(recipe: SavedToolRecipe, values?: RowValues): SavedToolWord[] {
+/** A column's name as code writes one, which is all a filter can name. Anything else is a heading somebody wrote to be read. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/u;
+
+/**
+ * Every word a person can read on the tool, in the order they meet it. Its name is asked for apart, so it is not here.
+ *
+ * With `headings`, also the headings of the first data that the tool still calls its columns by under another label.
+ */
+export function toolWords(recipe: SavedToolRecipe, values?: RowValues, headings = true): SavedToolWord[] {
   const words: SavedToolWord[] = [];
   const add = (path: readonly string[], role: SavedToolWord["role"], text: string): void => {
     const trace = values?.trace(text);
@@ -133,7 +142,10 @@ export function toolWords(recipe: SavedToolRecipe, values?: RowValues): SavedToo
     const at = ["inputs", String(index)];
     add([...at, "label"], "label", input.label);
     if (input.description !== undefined && input.description !== "") add([...at, "description"], "description", input.description);
-    input.fields.forEach((field, position) => add([...at, "fields", String(position), "label"], "label", field.label));
+    input.fields.forEach((field, position) => {
+      add([...at, "fields", String(position), "label"], "label", field.label);
+      if (headings && field.key !== field.label && !PLAIN_KEY.test(field.key)) add([...at, "fields", String(position), "key"], "label", field.key);
+    });
   });
   // A button is often named after what it was for: "Email the An Phú report".
   recipe.actions.forEach((action, index) => {
@@ -193,6 +205,63 @@ function setAt(root: unknown, path: string, text: string): boolean {
   return true;
 }
 
+const HEADING = /^\/inputs\/(\d+)\/fields\/(\d+)\/key$/u;
+const HEADING_OR_LABEL = /^\/inputs\/(\d+)\/fields\/(\d+)\/(?:key|label)$/u;
+
+/** A name for code from a word for people: "Chi phí 2" is `chi-phi-2`. */
+const plainKey = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/giu, "d").replace(/[^A-Za-z0-9]+/gu, "-").replace(/^[-\d]+|-+$/gu, "").toLowerCase().slice(0, 60) || "column";
+
+/** The same column name wherever a setting holds it: a chart's series, a table's column, a sample row. Never in a word. */
+function renameIn(value: unknown, from: string, to: string, name = ""): unknown {
+  if (value === from) return Object.hasOwn(ROLES, name) ? value : to;
+  if (Array.isArray(value)) return value.map((item) => renameIn(item, from, to, name));
+  return record(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key === from ? to : key, renameIn(item, from, to, key)])) : value;
+}
+
+function renameField(recipe: SavedToolRecipe, inputId: string, from: string, to: string): SavedToolRecipe {
+  const reading = new Set(sectionsReading(recipe, inputId));
+  const same = <T extends { inputId: string }>(entry: T): boolean => entry.inputId === inputId;
+  const wiring = <T extends { sectionId: string }>(rule: T): T => (reading.has(rule.sectionId)
+    ? { ...rule, ...("field" in rule && rule.field === from ? { field: to } : {}), ...("steps" in rule && Array.isArray(rule.steps)
+      ? { steps: rule.steps.map((step: unknown) => (record(step) && step.field === from ? { ...step, field: to } : step)) } : {}) }
+    : rule);
+  const { composition, sample } = recipe;
+  return {
+    ...recipe,
+    inputs: recipe.inputs.map((input) => (same(input) ? { ...input, fields: input.fields.map((field) => (field.key === from ? { ...field, key: to } : field)) } : input)),
+    composition: {
+      ...composition,
+      sections: composition.sections.map((section) => (reading.has(section.sectionId) ? { ...section, props: renameIn(section.props, from, to) as typeof section.props } : section)),
+      ...(composition.graph === undefined ? {} : { graph: { ...composition.graph, on: composition.graph.on.map(wiring), feed: composition.graph.feed.map(wiring) } }),
+    },
+    fills: recipe.fills.map((fill) => (same(fill) ? { ...fill, places: Object.fromEntries(Object.entries(fill.places).map(([place, key]) => [place, key === from ? to : key])) } : fill)),
+    options: recipe.options.map((choice) => (same(choice) && choice.field === from ? { ...choice, field: to } : choice)),
+    ...(sample === undefined ? {} : { sample: { inputs: sample.inputs.map((entry) => (same(entry) ? { ...entry, rows: entry.rows.map((row) => renameIn(row, from, to, "row") as typeof row) } : entry)) } }),
+  };
+}
+
+/**
+ * The columns a person renamed, renamed where the tool reads them too. A heading of the first data is also what a chart
+ * writes in its legend and what a file would carry, so a client's name taken off the label has to go from there as well.
+ */
+export function renameHeadings(recipe: SavedToolRecipe, was: SavedToolRecipe, edits: readonly SavedToolWordEdit[]): SavedToolRecipe {
+  const tables = new Set((was.composition.tableSources ?? []).map((source) => source.ref));
+  let next = recipe;
+  for (const { path, text } of edits) {
+    const [, input, position] = HEADING_OR_LABEL.exec(path) ?? [];
+    const from = was.inputs[Number(input)];
+    const field = from?.fields[Number(position)];
+    if (from === undefined || field === undefined || tables.has(`input:${from.inputId}`) || (!HEADING.test(path) && field.key !== field.label)) continue;
+    const others = new Set(next.inputs.find((entry) => entry.inputId === from.inputId)?.fields.map((entry) => entry.key).filter((key) => key !== field.key));
+    const base = PLAIN_KEY.test(field.key) ? plainKey(text) : text.trim().slice(0, 60);
+    let to = base;
+    for (let count = 2; others.has(to); count += 1) to = `${base}${PLAIN_KEY.test(base) ? "-" : " "}${String(count)}`;
+    if (to !== field.key) next = renameField(next, from.inputId, field.key, to);
+  }
+  return next;
+}
+
 export type WordResult = { ok: true; recipe: SavedToolRecipe } | { ok: false; path: string };
 
 /** The recipe with the person's words in place. Only a listed word can be set, so an edit cannot reach a setting. */
@@ -202,7 +271,10 @@ export function editWords(recipe: SavedToolRecipe, edits: readonly SavedToolWord
   const before = new Map(toolWords(recipe).map((word) => [word.path, word.text]));
   for (const { path, text } of edits) {
     // A title or a label with nothing in it leaves a part nobody can name, on screen or to a screen reader.
-    if (!before.has(path) || text === "" || !setAt(next, path, text)) return { ok: false, path };
+    if (!before.has(path) || text === "") return { ok: false, path };
+    // What a column is called where it is read changes in every such place at once (`renameHeadings`).
+    if (HEADING.test(path)) continue;
+    if (!setAt(next, path, text)) return { ok: false, path };
     if (/^\/composition\/data\/tables\/\d+\/columns\/\d+\/options\/\d+$/u.test(path)) {
       next.composition = { ...next.composition, data: renameOption(next.composition.data, before.get(path) ?? text, text) as NonNullable<typeof next.composition.data> };
     }
