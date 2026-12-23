@@ -9,7 +9,7 @@ import { createConversation, createPin, recordWorkRun, upsertArtifact, upsertTas
 import { createCanvasController, type CanvasController } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
 import type { CanvasResult } from "../../../packages/conversation-client/src/canvas/canvas-results.ts";
 import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
-import { LIVE_LIMIT } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
+import { LIVE_LIMIT, LIVE_ZOOM } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
 import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -213,6 +213,23 @@ describe("arranging and taking it back", () => {
     expect(desktop.titled("Chung").position).toEqual(tablet.titled("Chung").position);
   });
 
+  it("does not make a second copy of something whose removal another screen's newer words kept", async () => {
+    const here = await opened("desktop");
+    await withNotes(here, "Danh sách", "Khác");
+    const { itemId } = here.titled("Danh sách");
+    const there = await opened("laptop");
+    there.canvas.writeNote(itemId, "viết thêm ở máy kia");
+    there.canvas.keepNote(itemId);
+    await there.synced();
+
+    here.canvas.remove([itemId]);
+    await here.synced();
+    expect(here.titled("Danh sách").note, "the removal waits to be looked at").toBe("viết thêm ở máy kia");
+    expect(here.canvas.undo()).toBe(false);
+    await here.synced();
+    expect(here.items().map((item) => item.title)).toEqual(["Danh sách", "Khác"]);
+  });
+
   it("moves nothing that is pinned and says why", async () => {
     const on = await opened();
     await withNotes(on, "Ghim");
@@ -271,6 +288,37 @@ describe("words", () => {
     await on.synced();
     const other = await opened("tablet");
     expect(other.titled("Xa").note).toBe("viết lúc mất mạng");
+  });
+
+  it("written on a note another screen removes meanwhile are kept beside the removal, not dropped with it", async () => {
+    const desktop = await opened("desktop");
+    await withNotes(desktop, "Danh sách", "Khác");
+    const { itemId } = desktop.titled("Danh sách");
+    const laptop = await opened("laptop");
+    desktop.canvas.writeNote(itemId, "mười dòng chưa kịp giữ");
+    laptop.canvas.remove([itemId]);
+    await laptop.synced();
+
+    // The note goes from under the person's hands, with no more keys pressed and without the field being left.
+    desktop.canvas.refresh();
+    const { canvas } = desktop;
+    await vi.waitFor(() => expect(canvas.getState().store?.scene?.conflicts).toHaveLength(1));
+    expect(JSON.stringify(canvas.getState().store?.scene?.conflicts)).toContain("mười dòng chưa kịp giữ");
+    expect(canvas.getState().notes.size).toBe(0);
+  });
+
+  it("past what a note holds are said to be left out", async () => {
+    const { canvas, items, synced } = await opened();
+    canvas.addNote();
+    const { itemId } = items()[0]!;
+    canvas.writeNote(itemId, "a".repeat(8_000));
+    expect(canvas.getState().said?.text ?? "").not.toContain("8.000");
+    canvas.writeNote(itemId, "a".repeat(8_001));
+    expect(canvas.getState().notes.get(itemId)?.text).toHaveLength(8_000);
+    expect(canvas.getState().said?.text).toContain("8.000");
+    canvas.keepNote(itemId);
+    await synced();
+    expect(items()[0]?.note).toHaveLength(8_000);
   });
 });
 
@@ -353,6 +401,32 @@ describe("widgets that run", () => {
     expect(on.canvas.getState().live.size).toBeLessThanOrEqual(LIVE_LIMIT);
     on.canvas.close();
     expect(on.canvas.getState().live.size).toBe(0);
+  });
+
+  it("do not start on the way to the first look at the whole, which is too far away to use one", async () => {
+    const before = await opened("elsewhere");
+    for (let index = 0; index < 20; index += 1) {
+      const item = await before.canvas.put(widget(`Khung ${String(index + 1)}`)).then(() => before.items().at(-1)!);
+      before.canvas.move([item.itemId], (index % 5) * 424 - item.position.x, Math.floor(index / 5) * 304 - item.position.y);
+      before.canvas.resize(item.itemId, { width: 400, height: 280 });
+    }
+    await before.synced();
+
+    // What is on it is known here before the canvas is opened, and only an open canvas has a size.
+    const here = screen("here");
+    here.canvas.glance();
+    await vi.waitFor(() => expect(here.canvas.getState().contents.size).toBe(20));
+    let most = 0;
+    here.canvas.subscribe(() => (most = Math.max(most, here.canvas.getState().live.size)));
+    here.canvas.open();
+    here.canvas.setArea({ width: 1440, height: 730 });
+    await here.synced();
+    expect(here.canvas.camera().zoom).toBeLessThan(LIVE_ZOOM.enter);
+    expect(here.canvas.camera().zoom, "far enough for none to start, near enough for one that runs to go on").toBeGreaterThan(LIVE_ZOOM.leave);
+    expect(most).toBe(0);
+
+    here.canvas.zoomBy(1.5);
+    expect(here.canvas.getState().live.size).toBeGreaterThan(0);
   });
 
   it("are drawn in one place: handed to the chat beside the canvas, and back", async () => {

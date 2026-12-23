@@ -196,6 +196,13 @@ test("a mini-app goes from chat to the canvas, on its own, beside the chat and b
   await page.locator(`[data-pin-live] [data-bring-to-chat="${instanceId}"]`).click();
   await same("[data-pin-live]");
   await expect(page.locator("[data-canvas-item]")).toContainText("Đang mở trong chat.");
+  // Escape pressed on the canvas is the canvas's: the widget open in the chat beside it goes on.
+  await page.locator("[data-canvas-item]").focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(0);
+  await same("[data-pin-live]");
   await page.locator("[data-canvas-item]").getByRole("button", { name: "Đưa về canvas" }).click();
   await same("[data-canvas-item]");
 
@@ -258,6 +265,73 @@ test("opens however it is asked, and closing it cancels nothing and loses nothin
   await page.locator('[data-voice-open="true"]').click();
   await expect(canvas(page)).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("[data-canvas-chrome='number']").first(), "numbered while it is spoken to").toHaveText("1");
+});
+
+test("a table on the canvas takes what Clark changes and what the person writes, however far the view goes", async ({ bench }) => {
+  const { page, api } = bench;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApp(bench);
+  await send(page, `bố cục JSON ${JSON.stringify({
+    title: "Kế hoạch quay",
+    data: { scenes: { rows: [{ id: "s1", name: "Mở đầu", duration: 8 }, { id: "s2", name: "Chợ sớm", duration: 12 }] } },
+    tables: [{
+      key: "scenes", label: "Cảnh", origin: "user", rowId: "id", roles: { label: "name" },
+      columns: [{ key: "name", label: "Tên cảnh", type: "text" }, { key: "duration", label: "Độ dài", type: "number", unit: "s" }],
+    }],
+    layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: { table: "scenes", fields: ["name", "duration"] }, props: { title: "Bảng cảnh" } }] },
+  })}`);
+  await page.locator("[data-put-on-canvas^='widget:']").last().click({ timeout: 30_000 });
+  const table = page.locator("[data-canvas-item] [data-ownership='owner'] [data-surface-composition]");
+  const cell = (id: string): Locator => table.locator(`[data-cell="${id}"]`);
+  await expect(cell("s1.name")).toContainText("Mở đầu", { timeout: 20_000 });
+  const instanceId = (await page.locator("[data-put-on-canvas^='widget:']").last().getAttribute("data-put-on-canvas"))!.slice("widget:".length);
+  const kept = async (): Promise<string> => JSON.stringify(await api("GET", `/conversations/${await page.evaluate(() => sessionStorage.getItem("cc_conversation"))}/widgets/${instanceId}/live`));
+
+  // Asked for in the composer under the canvas, and there before the person's own next edit is made on it.
+  await send(page, `sửa bản xem JSON ${JSON.stringify({ action: "edit", edit: { kind: "set", table: "scenes", row: "s2", cells: { name: "Chợ nổi" } } })}`);
+  await expect(cell("s2.name")).toContainText("Chợ nổi", { timeout: 4_000 });
+  await cell("s1.name").locator(".cc-cell-value").click();
+  await cell("s1.name").locator("input").fill("Bến sông");
+  await page.keyboard.press("Enter");
+  await expect.poll(kept).toContain("Bến sông");
+  await expect(table.locator("[data-composition-unkept]")).toHaveCount(0);
+
+  // Half a name is written, and the person looks at the whole of the canvas from far away before finishing it.
+  await cell("s2.name").locator(".cc-cell-value").click();
+  await cell("s2.name").locator("input").fill("Chợ nổi Cái");
+  const stage = (await page.locator("[data-canvas-stage]").boundingBox())!;
+  await page.mouse.move(stage.x + 60, stage.y + stage.height / 2);
+  await page.keyboard.down("Control");
+  for (let turn = 0; turn < 8; turn += 1) await page.mouse.wheel(0, 120);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".cc-canvas-percent")).not.toContainText("100%");
+  await expect(cell("s2.name").locator("input")).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Răng");
+  await page.keyboard.press("Enter");
+  await expect.poll(kept).toContain("Chợ nổi Cái Răng");
+});
+
+test("things dragged together stay over one another as they were", async ({ bench }) => {
+  const { page } = bench;
+  // The second lies on the first, and reads before it.
+  await seed(bench, [{ id: "under", title: "Dưới", x: 60, y: 60 }, { id: "over", title: "Trên", x: 0, y: 0 }]);
+  await openApp(bench);
+  await page.keyboard.press("Control+Backslash");
+  await expect(page.locator("[data-canvas-item]")).toHaveCount(2);
+  await page.keyboard.press("Control+a");
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(2);
+  await page.waitForTimeout(500);
+  const from = (await item(page, "sitem_over").boundingBox())!;
+  const grip = (await item(page, "sitem_over").locator("[data-canvas-grip]").boundingBox())!;
+  await page.mouse.move(grip.x + 30, grip.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 90, grip.y + 48, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await item(page, "sitem_over").boundingBox())!.x).toBeGreaterThan(from.x + 40);
+  const layer = (id: string): Promise<number> => item(page, id).evaluate((element) => Number(getComputedStyle(element).zIndex));
+  expect(await layer("sitem_over")).toBeGreaterThan(await layer("sitem_under"));
 });
 
 test("a reply that arrives while the canvas is in use moves neither the view nor the keyboard", async ({ bench }) => {
