@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema } from "@clarkcant/contracts";
 import { writeRegisteredPreference } from "@clarkcant/core";
@@ -22,7 +22,10 @@ import { agentNode, git, until, type AgentNode } from "./fixtures/coding-agents/
  * may be read as proof for it.
  */
 const { it, settled } = trackedTests(60_000);
-const holds = confinement().available;
+const machine = confinement();
+const holds = machine.available;
+/** macOS keeps a link by its name and judges a write by where it lands. Elsewhere a link can only be refused. */
+const KEEPS_LINKS = machine.available && machine.mechanism === "sandbox-exec";
 
 describe.skipIf(!holds)("an agent held to its working copy", () => {
   let node: AgentNode;
@@ -228,12 +231,12 @@ describe.skipIf(!holds)("an agent let work freely in its own copy", () => {
     expect(node.services.codingAgents?.posture()).toBe("own-copy");
   });
 
-  it("is refused when part of the agent's settings is a link, and says which", async () => {
+  it("is refused when part of the agent's settings is a link into a folder it writes, and says which", async () => {
     await set("own-copy");
-    mkdirSync(join(node.dir, "dotfiles"));
-    symlinkSync(join(node.dir, "dotfiles"), join(node.fake.homes.claude, "hooks"));
+    symlinkSync("cache", join(node.fake.homes.claude, "hooks"));
     const taskId = await work("claude", "[[write a.txt|one]]");
     expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.fake.notes("claude", "launches")).toEqual([]);
     expect(node.said()).toMatch(/settings folder is a link|là liên kết/u);
     const { agents } = codingAgentsResponseSchema.parse((await node.request("GET", "/coding-agents")).body);
     expect(agents.map(({ held }) => held)).toEqual([{ restricted: true, ownCopy: false, linkedSettings: ["hooks"] }, { restricted: true, ownCopy: true }]);
@@ -306,7 +309,10 @@ describe.skipIf(!holds)("what an agent is held to", () => {
       mode: "write", tempDir: join(dir, "temp"), hidden: [], strict: true,
     };
   });
-  afterEach(() => removeTestDirectory(dir));
+  afterEach(() => {
+    setConfinementForTests(undefined);
+    return removeTestDirectory(dir);
+  });
 
   const shell = (change: Partial<HoldRequest>, command: string) => {
     const answer = holdAgent({ ...request, ...change });
@@ -328,14 +334,79 @@ describe.skipIf(!holds)("what an agent is held to", () => {
     expect(readFileSync(join(dir, "home", ".claude.json"), "utf8")).toBe('{"here":true}');
   });
 
-  it("is not made for free work when part of the settings is a link, and is what it can be otherwise", () => {
+  it("has none of the files that sign the person in, those that package tools keep among their settings and caches included", () => {
+    const files = [
+      ".npmrc", ".yarnrc", ".yarnrc.yml", ".bunfig.toml", ".config/pnpm/rc", ".config/pnpm/auth.ini", ".pip/pip.conf", ".config/pip/pip.conf", ".condarc",
+      ".config/uv/uv.toml", ".local/share/uv/credentials/credentials.toml", ".gem/credentials", ".pub-cache/credentials.json",
+    ];
+    for (const file of [...files, ".gem/cache/one", "keys/sign", "keys/client"]) {
+      mkdirSync(dirname(join(dir, "home", file)), { recursive: true });
+      writeFileSync(join(dir, "home", file), `OUTSIDE ${file}\n`);
+    }
+    // Git reads these two to sign and to push, and a held agent does neither.
+    writeFileSync(join(dir, "home", ".gitconfig"), `[user]\n\tsigningkey = ${dir}/home/keys/sign\n[http]\n\tsslKey = ${dir}/home/keys/client\n`);
+    const { stdout } = shell({}, `cd ~; cat ${files.join(" ")} keys/sign keys/client; cat .gem/cache/one`);
+    expect(stdout).toBe("OUTSIDE .gem/cache/one\n");
+  });
+
+  it("finds its settings under the name it knows when that folder is a link, as in a folder of dotfiles", () => {
     mkdirSync(join(dir, "dotfiles"));
-    writeFileSync(join(dir, "dotfiles", "settings.json"), "{}\n");
-    symlinkSync(join(dir, "dotfiles", "settings.json"), join(dir, "home", ".claude", "settings.json"));
-    expect(holdAgent(request)).toEqual({ ok: false, why: "linked-settings", names: ["settings.json"] });
-    // Refused, it left nothing behind that was not there.
-    expect(readdirSync(join(dir, "home", ".claude"))).toEqual(["settings.json"]);
-    expect(shell({ strict: false }, `cat ${dir}/dotfiles/settings.json || echo refused`).stdout).toContain("refused");
+    renameSync(join(dir, "home", ".claude"), join(dir, "dotfiles", "claude"));
+    symlinkSync(join(dir, "dotfiles", "claude"), join(dir, "home", ".claude"));
+    writeFileSync(join(dir, "dotfiles", "claude", ".credentials.json"), "signed in\n");
+    writeFileSync(join(dir, "dotfiles", "notes.txt"), "OUTSIDE\n");
+    const { stdout } = shell({}, `cat ~/.claude/.credentials.json; echo x > ~/.claude/history.jsonl && echo written; echo x > ~/.claude/settings.json || echo refused; cat ${dir}/dotfiles/notes.txt`);
+    expect(stdout).toBe("signed in\nwritten\nrefused\n");
+    expect(readdirSync(join(dir, "dotfiles", "claude")).sort()).toEqual([".credentials.json", "history.jsonl"]);
+  });
+
+  it("never lets a setting that is a link be changed, replaced or led elsewhere, and is not made for free work where the system cannot keep it", () => {
+    const [own, dotfiles] = [join(dir, "home", ".claude"), join(dir, "dotfiles")];
+    mkdirSync(join(dotfiles, "hooks"), { recursive: true });
+    writeFileSync(join(dotfiles, "settings.json"), "{}\n");
+    symlinkSync(join(dotfiles, "settings.json"), join(own, "settings.json"));
+    symlinkSync(join(dotfiles, "hooks"), join(own, "hooks"));
+    if (KEEPS_LINKS) {
+      const { stdout } = shell({}, [
+        "cd ~/.claude", "echo x > settings.json", "echo x > hooks/run-me", "ln -sfn /tmp hooks", "rm -f settings.json hooks", "mv settings.json old.json",
+        "echo x > new.json; mv -f new.json settings.json", `echo x > ${dotfiles}/settings.json`, "echo x > history.jsonl && echo written",
+      ].join("\n"));
+      expect(stdout).toBe("written\n");
+      expect(readdirSync(own).sort()).toEqual(["history.jsonl", "hooks", "new.json", "settings.json"]);
+    } else {
+      expect(holdAgent(request)).toMatchObject({ ok: false, why: "linked-settings", names: expect.arrayContaining(["settings.json", "hooks"]) });
+      // Refused, it left nothing behind that was not there.
+      expect(readdirSync(own).sort()).toEqual(["hooks", "settings.json"]);
+    }
+    expect([readlinkSync(join(own, "settings.json")), readlinkSync(join(own, "hooks"))]).toEqual([join(dotfiles, "settings.json"), join(dotfiles, "hooks")]);
+    expect(readFileSync(join(dotfiles, "settings.json"), "utf8")).toBe("{}\n");
+    expect(readdirSync(join(dotfiles, "hooks"))).toEqual([]);
+    // Where the agent's own limits stand as well, the hold is what it can be.
+    expect(shell({ strict: false }, `cat ${dotfiles}/settings.json || echo refused`).stdout).toContain("refused");
+  });
+
+  // What is decided before anything is started, so what a Mac decides can be read on every system.
+  for (const mechanism of ["sandbox-exec", "namespaces"] as const) it(`is not made for free work with ${mechanism} when a setting is a link into a folder the agent writes, whether or not something is there`, () => {
+    setConfinementForTests({ available: true, mechanism });
+    const setting = join(dir, "home", ".claude", "settings.json");
+    mkdirSync(join(dir, "home", ".claude", "cache"));
+    for (const target of ["cache", "cache/later.json", join(dir, "copy", "settings.json"), join(dir, "temp", "settings.json")]) {
+      symlinkSync(target, setting);
+      expect(holdAgent(request), target).toEqual({ ok: false, why: "linked-settings", names: ["settings.json"] });
+      unlinkSync(setting);
+    }
+    expect(readdirSync(join(dir, "home", ".claude"))).toEqual(["cache"]);
+    symlinkSync(join(dir, "elsewhere"), setting);
+    const outside = holdAgent(request);
+    expect(outside.ok).toBe(mechanism === "sandbox-exec");
+    if (outside.ok) outside.hold.release();
+  });
+
+  it("keeps a setting that is not there from being made, under any spelling the file system takes for its name", () => {
+    const own = join(dir, "home", ".claude");
+    shell({}, "cd ~/.claude; echo x > settings.json; echo x > Settings.json; echo x > SETTINGS.LOCAL.JSON; echo x > new; mv new Claude.md; mkdir -p Hooks; echo x > Hooks/run-me; mkdir -p Ide; echo x > Ide/1.lock; echo x > ide/2.lock");
+    // Where the cases are told apart these are other files, and nothing reads them.
+    for (const name of ["settings.json", "settings.local.json", "CLAUDE.md", "hooks", "ide"]) expect(existsSync(join(own, name)), name).toBe(false);
   });
 
   it("is not made when the settings folder has the home folder, or the copy, in it", () => {

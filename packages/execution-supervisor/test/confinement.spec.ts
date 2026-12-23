@@ -337,8 +337,29 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     const hooks = join(settings, "hooks");
     const scope = createExecutionScope({ writable: [settings], tempDir: folder("temp"), fixed: [hooks] });
     const lines = seatbeltProfile({ scope, host: NOTHING, git: [] }).trim().split("\n");
-    // Named although it is not there: here a name is enough to keep it from being made.
+    // Named although it is not there, which keeps it from being made under that spelling.
     expect(lines.slice(-2)).toEqual([`(deny file-write* (subpath "${hooks}"))`, `(deny file-write-unlink (literal "${settings}"))`]);
+  });
+
+  it("keeps a link by its name, and refuses one that leads through a place the process writes, because writes there are judged by where they land", () => {
+    const settings = folder("settings");
+    const project = folder("project");
+    const cache = folder("npm-cache");
+    for (const path of [at("settings", "cache"), at("elsewhere"), at("settings", "skills")]) mkdirSync(path);
+    symlinkSync(at("elsewhere"), join(project, "step"));
+    const name = join(settings, "hooks");
+    const profileOf = (target: string, others: string[] = []): string[] => {
+      rmSync(name, { force: true });
+      symlinkSync(target, name);
+      const scope = createExecutionScope({ writable: [project, settings], tempDir: folder("temp"), fixed: [name, ...others] });
+      return seatbeltProfile({ scope, host: { ...NOTHING, caches: [cache] }, git: [] }).split("\n");
+    };
+    expect(profileOf(at("elsewhere")).some((line) => line.startsWith("(deny file-write*") && line.includes(`"${name}"`))).toBe(true);
+    // To something that is kept as well, as when one file of instructions stands in for another.
+    expect(() => profileOf("skills", [join(settings, "skills")])).not.toThrow();
+    for (const target of ["cache", "cache/not-there-yet", "skills", project, join(project, "step"), join(cache, "hooks"), at("temp")]) {
+      expect(() => profileOf(target), target).toThrow(/cannot be kept/u);
+    }
   });
 
   it("opens a worktree's Git data for reading only when the scope says so, though the node's data around it is hidden", () => {
@@ -363,6 +384,17 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     const hidden = held.findIndex((entry) => entry.startsWith("(deny file-read* file-write*") && entry.includes(`"${join(common, "worktrees")}"`));
     expect(held.findLastIndex((entry) => entry.startsWith("(allow file-read* (subpath") && entry.includes(`"${own}"`))).toBeGreaterThan(hidden);
     expect(held.some((entry) => entry.startsWith("(deny file-write*") && entry.includes(`"${join(linked, ".git")}"`))).toBe(true);
+  });
+
+  it("leaves a process that may only read Git no socket of a program outside, and an ordinary command those it had", () => {
+    const project = folder("project");
+    const profileOf = (more: { git?: "read-only" }): string[] =>
+      seatbeltProfile({ scope: createExecutionScope({ writable: [project], tempDir: folder("temp"), ...more }), host: NOTHING, git: [] }).split("\n");
+    const held = profileOf({ git: "read-only" });
+    const denied = held.findIndex((line) => line.startsWith("(deny network-outbound (remote unix-socket"));
+    expect(denied).toBeGreaterThan(held.indexOf("(allow network* system-socket)"));
+    expect(held.findIndex((line) => line.startsWith("(allow network-outbound") && line.includes(`(subpath "${project}")`))).toBeGreaterThan(denied);
+    expect(profileOf({}).some((line) => line.includes("unix-socket"))).toBe(false);
   });
 
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {

@@ -135,14 +135,15 @@ export function namespaceScript(tools: NamespaceTools, plan: MountPlan): string 
     `${tools.mount} -n -t tmpfs -o mode=0755,nosuid,nodev tmpfs ${STAGE}`,
     `${tools.mkdir} ${STAGE}/${HOST}`,
   ];
-  const levels = [...new Set(level.values())].sort((left, right) => left - right);
+  // Links belong to the level of the folder they are made in, which may hold nothing else.
+  const levelOfLink = (link: MountPlan["links"][number]): number => {
+    const parent = parentOf(plan.mounts, link.path);
+    return parent === undefined ? 1 : (level.get(parent.path) ?? 1) + 1;
+  };
+  const levels = [...new Set([...level.values(), ...plan.links.map(levelOfLink)])].sort((left, right) => left - right);
   for (const current of levels) {
     const mounts = plan.mounts.filter((mount) => level.get(mount.path) === current);
-    // Links belong to the level of the folder they are made in.
-    const links = plan.links.filter((link) => {
-      const parent = parentOf(plan.mounts, link.path);
-      return (parent === undefined ? 1 : (level.get(parent.path) ?? 1) + 1) === current;
-    });
+    const links = plan.links.filter((link) => levelOfLink(link) === current);
     const made = mounts.filter((mount) => startsEmpty(parentOf(plan.mounts, mount.path)));
     const folders = new Set([
       ...made.map((mount) => (mount.file === true ? dirname(mount.path) : mount.path)),
@@ -152,6 +153,7 @@ export function namespaceScript(tools: NamespaceTools, plan: MountPlan): string 
     if (folders.size > 0) lines.push(`${tools.mkdir} -p ${[...folders].map(at).join(" ")}`);
     for (const mount of made) if (mount.file === true) lines.push(`: > ${at(mount.path)}`);
     for (const link of links) lines.push(`${tools.ln} -s ${shellQuote(link.target)} ${at(link.path)}`);
+    if (mounts.length === 0) continue;
     lines.push(
       `printf '%s\\n' ${mounts.map((mount) => shellQuote(fstabLine(mount))).join(" ")} > ${STAGE}/${HOST}/plan`,
       `${tools.mount} -n -a -T ${STAGE}/${HOST}/plan`,
