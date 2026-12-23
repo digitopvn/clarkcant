@@ -18,15 +18,20 @@ import {
  *
  * Restricted: `--restricted` takes away the tools that run commands or code, keeps the file tools to the working
  * directory, ignores the person's and the project's own settings and refuses bypassPermissions; `acceptEdits` lets it
- * write there. `--permission-prompts none` denies whatever would otherwise ask. The documentation describes a way to
- * hand those questions to a host only through an MCP server, so they are refused rather than bridged, and the
- * `host-approval-bridge` trait stays unknown.
+ * write there. The tools are named one by one because the default set also holds ones that move the session, or a
+ * subagent, to another worktree of the repository and ones that write to the person's other sessions.
+ * `--permission-prompts none` denies whatever would otherwise ask. The documentation describes two ways to put those
+ * questions to a host, an MCP server and a `PermissionRequest` hook; neither is used here, so they are refused rather than
+ * bridged, and the `host-approval-bridge` trait stays unknown.
  */
 
 /** The first version with every flag used here: `--restricted` came in 2.1.248 and `--permission-prompts` in 2.1.259. */
 export const CLAUDE_CODE_MINIMUM = "2.1.259";
 
-/** How long a finished turn waits for guidance the agent has not confirmed reading, before its input is closed. */
+/** What an agent held to its own copy may use. Nothing here runs a command or leaves the folder. */
+const RESTRICTED_TOOLS = "Edit,Glob,Grep,NotebookEdit,Read,Write";
+
+/** How long a finished turn waits for guidance the agent has not taken up, before its input is closed. */
 const UNREAD_GRACE_MS = 30_000;
 /** How long a steer waits for the agent to confirm it before saying only that it was handed over. */
 const CONFIRM_MS = 5_000;
@@ -43,7 +48,8 @@ export const claudeCode: CodingAgentAdapter = {
   },
   settingsVariables: ["CLAUDE_CONFIG_DIR"],
   // A refusal to start is then a structured result on stdout, not only words on stderr.
-  environment: { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+  // Work it would leave running past the end of its turn runs inside the turn, because the end of the turn ends the run.
+  environment: { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
 
   async probe(tools) {
     const version = versionIn((await tools.run(["--version"])).stdout);
@@ -63,7 +69,7 @@ export const claudeCode: CodingAgentAdapter = {
         ? ["--permission-mode", "bypassPermissions"]
         : [
             "--restricted", "--permission-prompts", "none", "--strict-mcp-config",
-            ...(launch.mode === "review" ? ["--tools", "Read"] : ["--permission-mode", "acceptEdits"]),
+            ...(launch.mode === "review" ? ["--tools", "Read"] : ["--tools", RESTRICTED_TOOLS, "--permission-mode", "acceptEdits"]),
           ]),
     ];
   },
@@ -104,7 +110,10 @@ class ClaudeCodeSession implements AgentSession {
         }
         return;
       case "user":
-        if (message.isReplay === true && typeof message.uuid === "string") this.#read(message.uuid);
+        if (message.isReplay === true && typeof message.uuid === "string" && this.#unread.has(message.uuid)) {
+          this.#read(message.uuid);
+          this.#anotherTurn();
+        }
         return;
       case "assistant": {
         if (message.error === "authentication_failed") this.#signedOut = true;
@@ -169,6 +178,13 @@ class ClaudeCodeSession implements AgentSession {
     heard?.(true);
   }
 
+  /** Guidance taken up after a turn's result starts another turn, and the earlier result says nothing about how it ends. */
+  #anotherTurn(): void {
+    if (this.#closed) return;
+    clearTimeout(this.#grace);
+    this.#settled = undefined;
+  }
+
   #result(message: Record<string, unknown>): void {
     for (const uuid of Array.isArray(message.user_message_uuids) ? message.user_message_uuids : []) {
       if (typeof uuid === "string") this.#read(uuid);
@@ -189,8 +205,12 @@ class ClaudeCodeSession implements AgentSession {
       return;
     }
     this.#settled = { kind: "finished", text: text(message.result) ?? "", ...(usage === undefined ? {} : { usage }) };
-    // Guidance that arrived too late for this turn starts another one, and that turn's result replaces this one.
-    if (this.#unread.size === 0 && (count(message.queued_turn_count) ?? 0) === 0) {
+    // Guidance that arrived too late for this turn starts another one, and only that turn's result ends the run.
+    if ((count(message.queued_turn_count) ?? 0) > 0) {
+      this.#anotherTurn();
+      return;
+    }
+    if (this.#unread.size === 0) {
       this.#finish();
       return;
     }

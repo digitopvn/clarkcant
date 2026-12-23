@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { claudeCode } from "../src/coding-agents/claude-code.ts";
 import { codex } from "../src/coding-agents/codex.ts";
 import type { AgentLaunch, AgentQuestion } from "../src/coding-agents/protocol.ts";
 
@@ -19,6 +20,50 @@ function heard() {
     },
   };
 }
+
+describe("a Claude Code session that is told something late", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const result = (fields: Record<string, unknown>) => ({ type: "result", subtype: "success", is_error: false, queued_turn_count: 0, ...fields });
+  const turns = async (confirmed: "before the result" | "after the result") => {
+    const { sent, seen, channel, observer } = heard();
+    const session = claudeCode.open(launch, channel, observer);
+    session.begin();
+    session.receive({ type: "system", subtype: "init", session_id: "session-1" });
+    session.receive({ type: "user", isReplay: true, uuid: sent[0]?.uuid });
+    void session.steer("Add a test as well.");
+    const late = { type: "user", isReplay: true, uuid: sent[1]?.uuid };
+    if (confirmed === "before the result") session.receive(late);
+    session.receive(result({ result: "First part done.", queued_turn_count: confirmed === "before the result" ? 1 : 0 }));
+    if (confirmed === "after the result") session.receive(late);
+    // The next turn thinks for a while before it says anything.
+    await vi.advanceTimersByTimeAsync(120_000);
+    return { session, seen };
+  };
+
+  it.each(["before the result", "after the result"] as const)("is left to finish the turn that guidance started, taken up %s", async (confirmed) => {
+    const { session, seen } = await turns(confirmed);
+    // The earlier answer is not the end of this one, and closing its input now would end it in the middle of an edit.
+    expect(seen.finished).toBe(false);
+    expect(session.outcome()).toBeUndefined();
+    session.receive(result({ result: "Both parts done." }));
+    expect(seen.finished).toBe(true);
+    expect(session.outcome()).toMatchObject({ kind: "finished", text: "Both parts done." });
+  });
+
+  it("is still closed when nothing more comes of what it was told", async () => {
+    const { sent, seen, channel, observer } = heard();
+    const session = claudeCode.open(launch, channel, observer);
+    session.begin();
+    session.receive({ type: "user", isReplay: true, uuid: sent[0]?.uuid });
+    void session.steer("Add a test as well.");
+    session.receive(result({ result: "Done." }));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(seen.finished).toBe(true);
+    expect(session.outcome()).toMatchObject({ kind: "finished", text: "Done." });
+  });
+});
 
 describe("what Codex asks for", () => {
   const working = async () => {
