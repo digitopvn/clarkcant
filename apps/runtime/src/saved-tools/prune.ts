@@ -1,5 +1,7 @@
 import { type CompositionGraph, type LayoutNode, type SavedToolRecipe, type SurfaceCompositionSpec, savedToolComponents, savedToolPartsGoneWith } from "@clarkcant/contracts";
 
+import { tablesFor, tablesWith } from "./tables.ts";
+
 /**
  * A layout without some of its parts, still whole: no empty box, no tab strip of one, no rule for a part that is gone.
  *
@@ -33,7 +35,7 @@ export function pruneComposition(composition: SurfaceCompositionSpec, gone: Read
   if (gone.size === 0) return composition;
   const sections = composition.sections.filter((section) => !gone.has(section.sectionId));
   if (sections.length === 0) return undefined;
-  const { layout, graph, ...rest } = composition;
+  const { layout, graph, data, tableSources, ...rest } = composition;
   const arranged = layout === undefined ? undefined : pruneLayout(layout, gone);
   if (layout !== undefined && arranged === undefined) return undefined;
   return {
@@ -41,6 +43,7 @@ export function pruneComposition(composition: SurfaceCompositionSpec, gone: Read
     sections,
     ...(arranged === undefined ? {} : { layout: arranged }),
     ...(graph === undefined ? {} : { graph: pruneGraph(graph, gone) }),
+    ...tablesFor({ sections, ...(data === undefined ? {} : { data }), ...(tableSources === undefined ? {} : { tableSources }) }),
   };
 }
 
@@ -77,8 +80,12 @@ export function replaceRefs(value: unknown, refs: ReadonlyMap<string, string>): 
 /** The sections of a tool that read an input, through a dataset, their own content or their options. */
 export function sectionsReading(recipe: SavedToolRecipe, inputId: string): string[] {
   const ref = `input:${inputId}`;
+  const { data, tableSources = [] } = recipe.composition;
+  // A table is also read by the ones worked out from it, whose parts would be wrong without it.
+  const tables = data === undefined ? new Set<string>() : tablesWith(data, tableSources.filter((source) => source.ref === ref).map((source) => source.table));
   return recipe.composition.sections
     .filter((section) => section.dataRefs.includes(ref)
+      || section.rowsFrom?.tables.some((table) => tables.has(table)) === true
       || recipe.fills.some((fill) => fill.inputId === inputId && fill.sectionId === section.sectionId)
       || recipe.options.some((options) => options.inputId === inputId && options.sectionId === section.sectionId))
     .map((section) => section.sectionId);

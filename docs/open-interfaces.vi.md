@@ -917,7 +917,9 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
-cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi node không còn một phần, công cụ thành
+cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi có nhiều `sources` mà chưa có binding, mỗi đầu vào được
+đề xuất nguồn có nhiều cột trùng tên nhất; khi hai nguồn ngang nhau, hoặc không nguồn nào có, `sourceId` là `null` cho đến khi
+người dùng chọn. Tệp xuất ra không kèm tiêu đề cột của dữ liệu khác (`knownAs`). Khi node không còn một phần, công cụ thành
 `needs-replacement`: `versions` nhận `replace` để dùng phần khác thay được, hoặc `leaveOut` để dùng tiếp mà không có nó. Những
 gì công cụ có thể đọc trên node (việc cần làm, lịch, ảnh) đều tắt ở mỗi lần mở cho đến khi `allow` nêu tên, và không bao giờ
 được lưu.

@@ -238,6 +238,11 @@ export function savedToolProblems(recipe: SavedToolRecipe): string[] {
       if (!known) problems.push(`section "${section.sectionId}" reads data the tool does not name`);
     }
   }
+  // A table opened over a dataset of the node it came from would show that node's rows as the ones just given.
+  for (const source of composition.tableSources ?? []) {
+    const target = savedToolRef(source.ref);
+    if (target === undefined || !("inputId" in target) || !inputs.has(target.inputId)) problems.push(`table "${source.table}" reads data the tool does not name`);
+  }
   for (const fill of recipe.fills) {
     const where = `the content of "${fill.sectionId}"`;
     if (!sections.has(fill.sectionId)) problems.push(`${where} belongs to a part the layout does not have`);

@@ -890,7 +890,9 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
-gave, and two columns that fit equally well are a question (`several`). A part this node no longer has makes the tool
+gave, and two columns that fit equally well are a question (`several`). With several `sources` and no binding, each input is
+offered the one that has the most of its columns by name; when two have as many, or none has any, its `sourceId` is `null`
+until the person picks one. An exported file leaves out the headings other data had (`knownAs`). A part this node no longer has makes the tool
 `needs-replacement`: `versions` takes `replace` for a part that can stand in, or `leaveOut` to go on without it. What a tool
 may read of the node (tasks, calendar, pictures) is off for every opening until `allow` names it, and is never saved.
 

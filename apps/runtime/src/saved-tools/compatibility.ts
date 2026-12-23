@@ -6,6 +6,8 @@ import {
   type SavedToolRecipe,
   LAYOUT_COMPOSITION_SCHEMA_VERSION,
   checkCompositionGraph,
+  graphSections,
+  partRowsProblems,
   readUnknownSavedTool,
   savedToolComponents,
   savedToolPartName,
@@ -53,14 +55,14 @@ export function replacementsFor(recipe: SavedToolRecipe, section: CompositionSec
   return registry.entries().flatMap(({ definition, family }) => {
     // Content is written for one part's own shape, so only another release of the same part can hold it.
     if (written ? definition.id !== section.definitionRef.id : slotOfFamily(family) !== section.slot && definition.id !== section.definitionRef.id) return [];
+    const { rowsFrom } = section;
+    if (rowsFrom !== undefined && (recipe.composition.data === undefined || partRowsProblems(recipe.composition.data, definition.id, rowsFrom, section.props).length > 0)) return [];
     const probe = { ...section.props, ...(section.dataRefs[0] === undefined ? {} : { datasetRef: section.dataRefs[0] }) };
     const pictures = section.slot === "image" || section.slot === "pictures";
-    if (!written && !pictures && !validateProps(definition, probe).ok) return [];
+    if (!written && !pictures && rowsFrom === undefined && !validateProps(definition, probe).ok) return [];
     if (recipe.composition.graph !== undefined) {
-      const parts = recipe.composition.sections.map(({ sectionId, definitionRef, props }) => ({
-        sectionId, definitionId: sectionId === section.sectionId ? definition.id : definitionRef.id, props,
-      }));
-      if (checkCompositionGraph(recipe.composition.graph, parts).length > 0) return [];
+      const sections = recipe.composition.sections.map((part) => (part.sectionId !== section.sectionId ? part : { ...part, definitionRef: { ...part.definitionRef, id: definition.id } }));
+      if (checkCompositionGraph(recipe.composition.graph, graphSections({ sections, data: recipe.composition.data })).length > 0) return [];
     }
     return [{ id: definition.id, version: definition.version, name: definition.id }];
   });

@@ -67,6 +67,15 @@ export function unitOfWord(word: string): SavedToolUnit | undefined {
 }
 
 /**
+ * The unit a part or a column of a mini-app is said to be in. Its maker named it, so a word this file does not know
+ * ("triệu đồng", "rolls") is still a unit: left out, other data would stand under it without a question.
+ */
+export function unitNamed(word: string): SavedToolUnit | undefined {
+  const symbol = word.trim();
+  return unitOfWord(symbol) ?? (symbol === "" || symbol.length > 16 ? undefined : { kind: "measure", symbol });
+}
+
+/**
  * The unit a heading names: "Cost (USD)", "Distance [km]", "Chi phí, VND". A currency is also read from a bare word, for
  * nobody has a column called "Amount USD" about anything else; a bare "t", "in" or "s" is more likely a word.
  */
@@ -130,6 +139,8 @@ function writtenNumber(text: string): WrittenNumber | undefined {
   if (words.length > 1) return undefined;
   const unit = words[0] === undefined ? undefined : unitOfWord(words[0]);
   if (words[0] !== undefined && unit === undefined) return undefined;
+  // Only money is written in front of its number. "T1" and "m2" are names of things, not a tonne and two metres.
+  if (unit?.kind === "measure" && (match[2] ?? "").trim() !== "") return undefined;
   const signs = [match[1], match[3]].filter((sign) => sign !== undefined);
   if (signs.length > 1) return undefined;
   return {
