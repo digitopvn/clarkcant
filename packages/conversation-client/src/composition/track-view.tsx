@@ -63,7 +63,7 @@ export function trackKeyEdit(lane: TrackLane, item: TrackItem, key: string, resi
   return { kind: "place", ...base, before: others[next] ?? null };
 }
 
-/** Presses on the same stretch close together are one change to take back, not one for every press. */
+/** Presses that do the same to the same stretch close together are one change to take back, not one for every press. */
 const GESTURE_MS = 1200;
 
 export function TrackView({ props, state, onAction, onStateChange }: RendererProps): ReactElement {
@@ -80,7 +80,7 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
 
   const [drag, setDrag] = useState<{ table: string; id: string; resize: boolean; pointerId: number; x: number; start: number; duration: number; width: number; span: ReturnType<typeof trackSpan>; moved: boolean } | undefined>(undefined);
   const draft = useRef<Move | Place | undefined>(undefined);
-  const gesture = useRef({ id: "", row: "", at: 0 });
+  const gesture = useRef({ id: "", doing: "", at: 0 });
   // While a track is being worked on its stretches keep their places in the page, so the one in hand keeps the pointer
   // and the focus when it passes another. Left alone, the page order is the order they play in.
   const [frozen, setFrozen] = useState<{ table: string; ids: string[] } | undefined>(undefined);
@@ -108,8 +108,10 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
     draft.current = undefined;
     if (edit === undefined) return;
     const now = Date.now();
-    const same = gesture.current.row === `${edit.table}.${edit.row}` && now - gesture.current.at < GESTURE_MS;
-    gesture.current = { id: same ? gesture.current.id : `track-${edit.row.slice(0, 40)}-${now.toString(36)}`, row: `${edit.table}.${edit.row}`, at: now };
+    // Moving a stretch and changing its length are two things to take back, however quickly one follows the other.
+    const doing = `${edit.table}.${edit.row}.${edit.kind === "place" || edit.duration === undefined ? "place" : "length"}`;
+    const same = gesture.current.doing === doing && now - gesture.current.at < GESTURE_MS;
+    gesture.current = { id: same ? gesture.current.id : `track-${edit.row.slice(0, 40)}-${now.toString(36)}`, doing, at: now };
     host?.edit(edit, gesture.current.id);
   };
   // A track that goes away in the middle of a drag leaves no draft on the surface.

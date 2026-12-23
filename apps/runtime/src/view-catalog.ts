@@ -246,7 +246,7 @@ const TABLE_NOTES =
   `a leaf takes "rows" ("<table>", a list of tables on a track, or {"table","fields","label","value","group"}) instead of props that carry data. ` +
   `Parts that take rows: ${Object.keys(ROW_PARTS).join(", ")}; canvas.sketch@1 {title, prompt, examples} takes an optional drawing or example. ` +
   `Each table: "data" (the dataset, its key when left out), columns {key,label,type ${COLUMN_TYPES.join("|")},unit,options,min,max,step,required,editable,origin,calculate} ` +
-  `(leave out what the rows show), roles {label,note,picture,crop,group,place{longitude,latitude},interval{start,duration,arrange ${INTERVAL_ARRANGEMENTS.join("|")}},choose{field,mode one|many}}, ` +
+  `(leave out only a column whose name already reads well to the person; label every other one in their language), roles {label,note,picture,crop,group,place{longitude,latitude},interval{start,duration,arrange ${INTERVAL_ARRANGEMENTS.join("|")}},choose{field,mode one|many}}, ` +
   `follows (rows that stop matching when another table's row changes), rank {by,order,label}, totals. ` +
   `A calculation is a value, {"field"}, {"input":"<state key>"}, {"op","args"}, {"lookup":{"table","by","field"}} or {"total":"sum|average|min|max|count","of","from","matching":{"theirs","mine"}}; ` +
   `ops: ${EXPRESSION_OPS.join("|")}. Never a formula as text and never code. ` +

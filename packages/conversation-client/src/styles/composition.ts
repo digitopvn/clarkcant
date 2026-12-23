@@ -21,7 +21,7 @@ export const COMPOSITION_CSS = `
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-badge);
 }
 .cc-proposal { border-color: var(--cc-accent); }
-.cc-gap > div { display: flex; flex-direction: column; gap: var(--cc-space-xs); }
+.cc-gap > div:not(.cc-row-actions) { display: flex; flex-direction: column; gap: var(--cc-space-xs); }
 .cc-preview { max-height: 45vh; overflow: auto; overscroll-behavior: contain; }
 .cc-preview ul { list-style: none; margin: 0; padding: 0; }
 .cc-preview-rows > li { padding: var(--cc-space-xs) 0; border-top: var(--cc-line, 1px solid) var(--cc-border); }
