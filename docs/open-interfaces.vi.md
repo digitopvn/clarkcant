@@ -968,8 +968,15 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
 - **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều
   không mang nó trở lại. Chủ máy viết lại thì được. Hội thoại vẫn giữ tin nhắn gốc cho tới khi bị xoá, và bản sao lưu
-  tạo trước đó vẫn còn ghi nhớ này. Bản ghi riêng của model về những lượt nó đã trả lời khi ghi nhớ còn đó cũng vậy; các
-  lượt sau không được gửi lại ghi nhớ này.
+  tạo trước đó vẫn còn ghi nhớ này.
+- **Model cũng không giữ lại nó.** Một phiên model giữ những gì đã được gửi cho nó, trong bộ nhớ và trong một tệp dưới
+  `sessions/`, nên node ghi lại mỗi phiên đã nhận những ghi nhớ nào, chỉ bằng mã chứ không bằng lời. Phiên đã nhận một
+  ghi nhớ sẽ kết thúc khi chủ máy xoá ghi nhớ đó hoặc mọi thứ về dự án của nó, sửa lời của nó hoặc lấy lại lời cũ, hoặc
+  quay về một bộ ghi nhớ không có nó: ngay lập tức nếu phiên đang rảnh, và khi trả lời xong nếu phiên đang trả lời. Tệp
+  của phiên bị xoá cùng những gì đã lập chỉ mục từ tệp để tìm kiếm, và hội thoại tiếp tục trong một phiên mới dựng từ
+  các tin nhắn của nó, như sau khi đổi model. Những gì đã nói trong các tin nhắn đó vẫn còn. Phiên chưa từng nhận ghi nhớ
+  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 56 không có bản ghi như vậy nên không được tìm
+  thấy.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
 

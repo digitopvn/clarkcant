@@ -39,7 +39,7 @@ import {
   type ExecutionAuditDeps,
   type ExecutionQuestion,
 } from "@clarkcant/core";
-import type { Database } from "@clarkcant/storage";
+import type { Database, GivenNote } from "@clarkcant/storage";
 
 import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
@@ -199,6 +199,7 @@ export function createNodeTools(input: {
     /** Which node this is and the owner's message this turn answers: a note must rest on their words, not on Clark's. */
     nodeId: string;
     userMessageId: () => string | undefined;
+    given?: ((notes: readonly GivenNote[]) => void) | undefined;
   };
   /**
    * Where a question's id comes from.
@@ -1607,6 +1608,8 @@ export function createRememberTool(input: {
   newId: (prefix: string) => string;
   nodeId: string;
   userMessageId: () => string | undefined;
+  /** The session that called holds these notes' words from now on. */
+  given?: ((notes: readonly GivenNote[]) => void) | undefined;
 }): ToolDefinition {
   const deps: MemoryDeps = { db: input.db, now: input.now, newId: input.newId };
   return {
@@ -1663,6 +1666,7 @@ export function createRememberTool(input: {
         saidAt: said.saidAt,
       });
       if ("refused" in outcome) return { text: `Could not remember it: ${outcome.refused}` };
+      input.given?.([outcome]);
       return { text: `Remembered (${outcome.kind}): ${outcome.text}` };
     },
   };

@@ -14,7 +14,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  * Every dependency is a parameter, narrowed to the node fields these routes read.
  */
 export interface SearchMemoryRouteDeps {
-  services: Pick<NodeServices, "runtime" | "search" | "conductor">;
+  services: Pick<NodeServices, "runtime" | "search" | "conductor" | "memorySessions">;
   request: GatewayRequest;
   segments: string[];
 }
@@ -108,5 +108,6 @@ export function handleMemoryRoutes(deps: SearchMemoryRouteDeps): GatewayResponse
   if (!deleteMemory(memoryDeps, principalId, memoryId)) {
     return fail(404, "NOT_FOUND", "this node has no such remembered thing for this principal");
   }
+  deps.services.memorySessions.refresh();
   return { status: 200, body: { removed: true } };
 }

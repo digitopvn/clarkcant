@@ -2354,6 +2354,15 @@ export const MIGRATIONS: readonly Migration[] = [
           counted       INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
           PRIMARY KEY (principal_id, digest)
         ) WITHOUT ROWID;
+        -- Which notes each model session was given, by id and never by their words. A session holds what it was given for
+        -- as long as it lasts, so one that holds a note the owner has since removed or reworded is outdated and ends.
+        CREATE TABLE memory_given (
+          session_id  TEXT NOT NULL,
+          memory_id   TEXT NOT NULL,
+          outdated    INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0, 1)),
+          PRIMARY KEY (session_id, memory_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_memory_given_memory ON memory_given(memory_id);
 
         -- The spelling a voice turn arrived with when its project was not found, kept only until expires_at.
         CREATE TABLE heard_names (

@@ -941,8 +941,14 @@ corrected name is a spelling the owner put right and the one approved project it
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
   notes does not bring it back. The owner writing it again does. The conversation keeps the message it came from until
-  that is deleted. A backup made earlier still holds the note, and so does the model's own record of turns it answered
-  while the note was there; a later turn is not given it again.
+  that is deleted, and a backup made earlier still holds the note.
+- **The model lets go of it too.** A model session keeps what it was given, in memory and in a file under `sessions/`, so
+  the node records which notes each session was given, by id and never by their words. A session that was given a note
+  ends when the owner removes that note or everything about its project, changes its words or takes that change back, or
+  goes back to a set of notes without it: at once when it is idle, and when its reply is done when it is answering. Its
+  file is deleted, with what was indexed from it for searching, and the conversation goes on in a fresh session built
+  from its messages, as after a change of model. What was said in those messages is still there. A session that was never
+  given the note goes on as it is. Session files from before database version 56 have no such record and are not found.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
