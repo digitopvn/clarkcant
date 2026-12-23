@@ -163,12 +163,24 @@ function dropAlias(projects: ProjectFinderDeps, row: Pick<LearnedNameRow, "proje
   if (project && alias !== undefined) projectAliases(projects, { ...project, repositoryId: row.repositoryId }, { kind: "remove", alias });
 }
 
+/**
+ * Words that point at something, or that name a place in Clark or a common branch. A search for "this project" that was
+ * then corrected must not make every later "this project" mean that one.
+ */
+const POINTING_WORDS = new Set((
+  "this that these those here there it its current same other another new old latest recent last next previous first all every any one my our your mine " +
+  "open the project projects repo repository folder file files branch main master dev settings memory canvas inbox chat terminal clark " +
+  "này đó kia ấy đây đấy khác mới cũ hiện tại trước sau của tôi mình tui tao em anh chị bạn chúng ta nào gì gần nhất đầu tiên cuối cùng tất cả mọi hết " +
+  "vừa rồi nãy đang mở làm dở một dự án kho thư mục tệp nhánh cài đặt bộ nhớ"
+).split(" "));
+const onlyPoints = (heard: string): boolean => nameKey(heard).split(/[ _-]+/u).every((word) => POINTING_WORDS.has(word));
+
 /** Write one name in its place, whatever was there. All of it or none of it: the row, the alias and what was forgotten. */
 function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNameRow, cause: MemoryRevisionCause = "changed"): LearnedNameOutcome {
   const { projects, principalId } = deps;
   const { db } = projects;
   const heard = spokenName(next.heard);
-  if (heard === undefined) return { ok: false, reason: "unclear" };
+  if (heard === undefined || onlyPoints(heard)) return { ok: false, reason: "unclear" };
   const live = liveProject(projects, next.projectId);
   if (live === undefined || (previous !== undefined && live.repositoryId !== previous.repositoryId)) return { ok: false, reason: "no-project" };
   if (nameKey(heard) === nameKey(live.name) || namesAnother(projects, heard, next.projectId)) return { ok: false, reason: "name-taken" };
