@@ -53,6 +53,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/peers/readiness",
     "/peers/tasks",
     "/peers/scene-items",
+    "/peers/ended",
     // A signature over the delivery.
     "/signals/github",
     "/signals/webhook",

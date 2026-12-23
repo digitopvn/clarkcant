@@ -24,7 +24,7 @@ import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
-import { newestComposed } from "./saved-tools/newest-composed.ts";
+import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
@@ -63,6 +63,7 @@ import { useAttachmentComposer } from "./use-attachment-composer.ts";
 import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
+import { useTurnScreen } from "./use-turn-screen.ts";
 import { useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
@@ -74,9 +75,14 @@ import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
 import { CanvasMark, CanvasPutProvider, OrbCanvasButton } from "./canvas/canvas-entry.tsx";
 import { CanvasView } from "./canvas/canvas-view.tsx";
 import type { CanvasHome } from "./canvas/canvas-widget.tsx";
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
+import { readyAttachmentIds } from "./attachments.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
+import { LensOverlay } from "./lens/lens-overlay.tsx";
+import { TurnMarksView } from "./workspace/turn-marks.tsx";
 
 /**
  * Conversation surface.
@@ -186,6 +192,7 @@ export function Conversation({
   const waitingForNode = active === undefined;
 
   const canvas = useCanvas(client, initialConversationId, localeState.t);
+  const turnScreen = useTurnScreen(client, canvas, localeState);
   const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
     conversationId,
@@ -230,6 +237,12 @@ export function Conversation({
   const blocks = timeline?.messages ?? NO_MESSAGES;
   canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
+  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  // What is open on its own comes before what is only chosen on the canvas beside it.
+  const expandedMiniApp = canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
+  const miniAppNow = useRef<string | undefined>(undefined);
+  miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
+  const openMiniApp = useCallback(() => miniAppNow.current, []);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
@@ -344,6 +357,7 @@ export function Conversation({
     followsBottomNow,
   } = useTurnSend({
     client,
+    turnScreen: turnScreen.screen,
     conversationId,
     setConversationId,
     onConversationReady,
@@ -356,6 +370,7 @@ export function Conversation({
     readChips: () => chipsNow.current,
     carryChips: carryOver,
     chosenReferences: references.chosen,
+    openMiniApp,
     onReferencesSent: references.clear,
     beginHeroExit,
     resetHero,
@@ -464,6 +479,7 @@ export function Conversation({
     t: localeState.t,
     client,
     canvas: canvas.intents,
+    lens: turnScreen.lens,
     conversationId,
     replying: busy,
     restartSession,
@@ -532,6 +548,7 @@ export function Conversation({
         t: localeState.t,
         applyColorScheme: applyThemeChoice,
       }),
+    openMiniApp,
     latestComposed: () => newestComposed(timeline),
   });
   const { clickIntent, setWidgetLibrary } = appIntents;
@@ -641,8 +658,24 @@ export function Conversation({
     [canvas.controller, renderSurface],
   );
 
-  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  // The button does what "đánh số lên" does.
+  const numberScreen = useCallback(() => {
+    try {
+      turnScreen.lens.run({ kind: "lens.open" });
+    } catch (cause) {
+      appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [appIntents.setIntentNotice, turnScreen.lens]);
+  const keepNumbered = useCallback(
+    (itemIds: string[]) => {
+      turnScreen.lens.close();
+      void canvas.controller.run({ kind: "canvas.select", canvasItemIds: itemIds as NonNullable<CanvasIntent["canvasItemIds"]> }).catch((cause: unknown) => appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause)));
+    },
+    [appIntents.setIntentNotice, canvas.controller, turnScreen.lens],
+  );
+
   const shownInstanceId = canvas.presented ?? focusedInstanceId;
+  turnScreen.shown.current = { scroller, shownInstanceId, attachmentIds: readyAttachmentIds(chips) };
   const attachArtifact = useCallback(
     ({ attachmentId, filename, mime, sizeBytes }: AttachmentRef) => addStored({ attachmentId, filename, mime, sizeBytes }),
     [addStored],
@@ -852,6 +885,15 @@ export function Conversation({
           beside={canvas.place === "beside"}
           onOpenConversation={onOpenConversation}
           onClose={canvas.controller.close}
+          onNumber={numberScreen}
+        />
+        <LensOverlay lens={turnScreen.lens} onUse={canvas.open ? keepNumbered : undefined} />
+
+        <TurnMarksView
+          store={turnScreen.marks}
+          root={turnScreen.root}
+          // The same as saying it. What is being written, and its files, stay where they are.
+          onChoose={(number) => void sendNow(fillMessage(localeState.t("turn.answer"), { number }), { references: [], leaveFiles: true })}
         />
 
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
@@ -1060,6 +1102,7 @@ export function Conversation({
           aside={canvas.open && canvas.place === "instead"}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
+          turnScreen={turnScreen.screen}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
           onLiveReply={setVoiceReply}
@@ -1075,6 +1118,7 @@ export function Conversation({
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           // What the person has in front of them is what a spoken action is about.
           {...(shownInstanceId === undefined ? {} : { focusedInstanceId: shownInstanceId })}
+          openMiniApp={miniAppNow.current}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);

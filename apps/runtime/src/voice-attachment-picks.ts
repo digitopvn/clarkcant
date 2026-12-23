@@ -6,18 +6,14 @@ import {
 } from "@clarkcant/contracts";
 import type { VoiceActivity } from "@clarkcant/voice-adapters";
 
-// A provider final may arrive late. Bound explicit picks by elapsed time and audio, independently.
-const WINDOW_MS = 15_000;
-const RESPONSE_MS = 4000;
+import { PRESS_RESPONSE_MS, PressTimeline } from "./press-timeline.ts";
 
 /** Single socket, single utterance. Keep the selected revisions, never a pointer or audio history. */
 export class VoiceAttachmentPicks {
   readonly #available: Map<string, AttachmentRef>;
   readonly #chosen = new Map<string, AttachmentRef>();
-  #through = 0;
-  #sequence = 0;
+  readonly #timeline = new PressTimeline();
   #first: { sample: number; at: number } | undefined;
-  #lastLowerBound = 0;
   #lastUpperBound: number | undefined;
   #speechStart: number | undefined;
   #speechEnded = false;
@@ -31,16 +27,15 @@ export class VoiceAttachmentPicks {
   }
 
   audio(bytes: number): boolean {
-    if (!bytes || bytes > 512 * 1024 || bytes % 2 !== 0) return false;
-    this.#through += bytes / 2;
+    if (!this.#timeline.audio(bytes)) return false;
     // A button press between two chunks may fall anywhere in the next chunk.
-    if (this.#first) this.#lastUpperBound ??= this.#through;
+    if (this.#first) this.#lastUpperBound ??= this.#timeline.through;
     return this.#fresh();
   }
 
   activity(event: VoiceActivity): boolean {
     if (event.kind === "invalid" || this.#speechEnded || !Number.isSafeInteger(event.sample) ||
-      event.sample < 0 || event.sample > this.#through) return false;
+      event.sample < 0 || event.sample > this.#timeline.through) return false;
     if (event.kind === "start") {
       if (this.#speechStart !== undefined || (this.#first && this.#first.sample < event.sample)) return false;
       this.#speechStart = event.sample;
@@ -56,10 +51,8 @@ export class VoiceAttachmentPicks {
   }
 
   #fresh(): boolean {
-    const now = performance.now();
     // Timers may fire late on a busy node. A delayed frame cannot extend either wait.
-    return !this.#first || (now <= this.#responseDeadline && now - this.#first.at <= WINDOW_MS &&
-      this.#through - this.#first.sample <= WINDOW_MS * 16);
+    return !this.#first || (performance.now() <= this.#responseDeadline && this.#timeline.recent(this.#first));
   }
 
   pick(input: unknown): boolean {
@@ -68,13 +61,11 @@ export class VoiceAttachmentPicks {
     const { attachmentId, since, through, sequence, selected } = parsed.data;
     const ref = this.#available.get(attachmentId);
     // Consecutive worklet markers can still describe DOM presses delivered out of order.
-    if (!ref || since > through || since < (this.#speechStart ?? 0) || since < this.#lastLowerBound ||
-      through !== this.#through || sequence !== this.#sequence + 1 ||
+    if (!ref || !this.#timeline.follows({ sequence, since, through }, this.#speechStart) ||
       selected === this.#chosen.has(attachmentId)) return false;
     this.#first ??= { sample: since, at: performance.now() };
-    this.#lastLowerBound = since;
     this.#lastUpperBound = undefined;
-    this.#sequence = sequence;
+    this.#timeline.take({ sequence, since });
     if (selected) this.#chosen.set(attachmentId, ref);
     else this.#chosen.delete(attachmentId);
     return true;
@@ -83,12 +74,12 @@ export class VoiceAttachmentPicks {
   /** Freeze synchronously, before language normalization or any earlier queued work. A gesture
    * still crossing the wire must invalidate the proposal instead of silently dropping the last file. */
   freeze(send: (frame: unknown) => boolean): Promise<AttachmentRef[] | undefined> | undefined {
-    if (this.#frozen || !this.#through || !this.#chosen.size || !this.#fresh()) return;
+    if (this.#frozen || !this.#timeline.through || !this.#chosen.size || !this.#fresh()) return;
     this.#frozen = true;
     const refs = [...this.#chosen.values()];
     return new Promise((resolve) => {
-      this.#responseDeadline = performance.now() + RESPONSE_MS;
-      let timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
+      this.#responseDeadline = performance.now() + PRESS_RESPONSE_MS;
+      let timeout = setTimeout(() => this.cancel(), PRESS_RESPONSE_MS);
       this.#respond = (matched) => {
         clearTimeout(timeout);
         this.#respond = undefined;
@@ -97,11 +88,11 @@ export class VoiceAttachmentPicks {
       };
       this.#propose = () => {
         clearTimeout(timeout);
-        this.#responseDeadline = performance.now() + RESPONSE_MS;
-        timeout = setTimeout(() => this.cancel(), RESPONSE_MS);
+        this.#responseDeadline = performance.now() + PRESS_RESPONSE_MS;
+        timeout = setTimeout(() => this.cancel(), PRESS_RESPONSE_MS);
         if (!send({
           type: "freeze-attachment-picks", version: VOICE_ATTACHMENT_PICK_VERSION,
-          sequence: this.#sequence, attachmentIds: [...this.#chosen.keys()],
+          sequence: this.#timeline.sequence, attachmentIds: [...this.#chosen.keys()],
         })) this.cancel();
       };
       // Dedicated transcription can finalize text before the corresponding audio endpoint arrives.
@@ -111,7 +102,7 @@ export class VoiceAttachmentPicks {
 
   confirm(input: unknown): boolean {
     const parsed = voiceAttachmentPicksFrozenSchema.safeParse(input);
-    if (!this.#speechEnded || !this.#respond || !this.#fresh() || !parsed.success || parsed.data.sequence !== this.#sequence) return false;
+    if (!this.#speechEnded || !this.#respond || !this.#fresh() || !parsed.success || parsed.data.sequence !== this.#timeline.sequence) return false;
     const ids = parsed.data.attachmentIds;
     if (ids.length !== this.#chosen.size || ![...this.#chosen.keys()].every((id, i) => id === ids[i])) return false;
     this.#respond(true);

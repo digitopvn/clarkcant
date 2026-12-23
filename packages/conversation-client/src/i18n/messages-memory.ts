@@ -34,7 +34,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.learning.failed": "Chưa xem được phần này: {reason}",
 
   "settings.memory.now.off": "Đang tắt. Clark chỉ nhớ những gì bạn bảo nhớ.",
-  "settings.memory.now.paused": "Đang tạm dừng. Không giữ thêm gì cho tới khi bạn bật lại; những gì đã nhớ vẫn còn.",
+  "settings.memory.now.paused": "Đang tạm dừng. Clark không đọc những gì bạn nói lúc này, sau khi bật lại cũng không. Những gì đã nhớ vẫn còn.",
   "settings.memory.now.running": "Đang đọc những gì bạn đã nói…",
   "settings.memory.now.no-model": "Chưa có mô hình cho việc chạy nền nên chưa đọc gì. Bạn chọn mô hình trong thẻ AI & Định tuyến.",
   "settings.memory.now.budget": "Đã dùng hết mức của hôm nay. Ngày mai Clark đọc tiếp.",
@@ -185,7 +185,7 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.learning.failed": "This part could not be shown: {reason}",
 
   "settings.memory.now.off": "Off. Clark remembers only what you ask it to.",
-  "settings.memory.now.paused": "Paused. Nothing new is kept until you turn it on again. What is remembered already stays.",
+  "settings.memory.now.paused": "Paused. Clark does not read what you say now, not even after you turn it on again. What is remembered already stays.",
   "settings.memory.now.running": "Reading what you said…",
   "settings.memory.now.no-model": "There is no model for background work yet, so nothing is being read. Choose one in the AI & Routing tab.",
   "settings.memory.now.budget": "Today's amount is used up. Clark reads on tomorrow.",

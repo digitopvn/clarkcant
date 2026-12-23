@@ -20,6 +20,7 @@ import { verifiedLocalCheckout } from "../scheduled-project-scope.ts";
 import type { QueuedRun, TaskDispatcherDeps } from "../task-dispatch.ts";
 import { type DispatchRefusal, type TaskSettledReason, dispatchRefusalMessage } from "../task-settled-text.ts";
 import type { AgentRequests } from "./agent-requests.ts";
+import { removeCachesOfCopy } from "./copy-caches.ts";
 import {
   CODING_AGENT_WALL_CLOCK_MS, earlierCheckout, prepareAgent, refusalOf, runCodingAgentTask, type RunningAgent,
 } from "./run.ts";
@@ -150,7 +151,9 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       const locale = preferredAppIntentLocale(conductor, owner);
       const text = agentTexts(locale);
       const parkedReason = text.startParked(name);
-      const effect = text.startEffect({ agent: name, posture, project: project.name, goal: task.goal, review });
+      const effect = text.startEffect({
+        agent: name, posture, project: project.name, branch: work.pinnedBranch.branch, goal: task.goal, inputs: (work.inputs ?? []).map(({ label }) => label), review,
+      });
       if (!applyTaskEvent(conductor, taskId, "run.needs_approval", { parkedReason }).ok) {
         if (getTask(db, taskId)?.state === "cancel_requested") await seam.refuse(job, { code: "stopped-before-start" });
         return;
@@ -283,8 +286,10 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
     seam.release(runId);
     if (db.isOpen) releaseLease(coordination, leaseId);
     // What an agent wrote exists only in its copy, so that copy stays. A reviewer wrote nothing, so its copy goes.
-    if (work.review !== undefined) await seam.takeAway(taskId, conversationId, worktrees);
-    else if (db.isOpen && (worktrees.length > 0 || work.continues !== undefined)) {
+    if (work.review !== undefined) {
+      await seam.takeAway(taskId, conversationId, worktrees);
+      removeCachesOfCopy(worktreesDir, taskId);
+    } else if (db.isOpen && (worktrees.length > 0 || work.continues !== undefined)) {
       const location = pinnedCheckoutLocation({
         repoPath: repository.path, taskId: checkoutTaskId, worktreesDir, pinnedBranch: work.pinnedBranch, freshAt: work.head,
       });

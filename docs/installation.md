@@ -26,7 +26,7 @@ connections from the machine it runs on and nowhere else until you say otherwise
 |---|---|---|---|
 | Node.js 22.19+ (24 recommended) | required | needed to run onboarding | The runtime runs TypeScript directly |
 | pnpm 12 via Corepack | required | no | The installer runs `corepack enable` itself |
-| git | needed to clone | needed to clone | |
+| git | required | needed to clone; in the image | Clark works on a project in worktrees and shows its changes as diffs |
 | Docker + Compose plugin 2.24+ | no | required | |
 | bubblewrap (Linux) | recommended | in the image | Keeps Clark's commands inside their project. In Docker it also needs [an overlay](#keeping-commands-inside-their-project-in-docker) |
 
@@ -196,7 +196,10 @@ owner allowed for the other.
   `--host <its address on it> --trusted-network`. An `https://` address is accepted as well, but pairing over one has not
   been tried against a real certificate.
 - To pair, open Settings, Devices on both computers. Make a pairing code on one and paste it on the other. Compare the
-  fingerprints the two screens show, then confirm on both. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
+  number the two screens show, then confirm on both. When Settings says the other computer runs an older version that
+  shows no number, update Clark there and pair again: without the number nobody can tell whether what the two sent was
+  changed on the way. Settings also marks a plain `http://` address, where others on the network can read what the two
+  computers send unless a VPN carries it. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
   describes what happens underneath.
 - A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
   computer work in a folder.
@@ -302,9 +305,12 @@ docker compose up -d --build    # with Docker
 ```
 
 [Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
-before asks to be reloaded if it is too old for the node. An update moves the database forward, and an older version
-does not start on a newer database: it says so, changes nothing and stops. Going back means restoring the backup made
-before the update.
+before asks to be reloaded if it is too old for the node. An update moves the database forward, and the
+database writes down the oldest version of Clark that may still open it. Where an update only added something the older
+version never reads, going back is starting the older version. Where it changed more, the older version says so, changes
+nothing and stops, and going back means restoring the backup made before the update. This holds from database version 56
+on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
+with the backup.
 
 This is the only update path today. Clark has no self-updater and no published releases yet. Versioning, the stable
 and beta channels and the planned signed releases are described in [releases](releases.md). To see what the

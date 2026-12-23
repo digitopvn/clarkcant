@@ -1,24 +1,21 @@
-import { createHash } from "node:crypto";
-
 import {
-  conversationIdSchema, isTerminal, nodeIdSchema, principalIdSchema, runIdSchema, taskIdSchema,
-  type CodingAgentPosture, type TaskRecord, type TurnOrigin,
+  instantSchema, isTerminal, runIdSchema, taskIdSchema,
+  type CodingAgentPosture, type ResourceReference, type TaskRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { CONTROLLED_CODE_TASK, captureProjectRevision, inspectionGit } from "@clarkcant/project-work";
-import { codingAgentRunsFor, getTask, latestMessages, listProjects, messageById, type CodingAgentRunRecord } from "@clarkcant/storage";
+import { codingAgentRunsFor, getTask, messageById, type CodingAgentRunRecord } from "@clarkcant/storage";
 
 import { personTextOf } from "../browser-task-tool.ts";
 import { agentRunBinding, checkGitObservation } from "../git-observation.ts";
 import { ownerLocale } from "../host-text.ts";
-import { matchesProjectName } from "../project-finder.ts";
-import { projectNameMatcher } from "../project-name.ts";
-import { ownerProjectRequest, verifiedLocalCheckout } from "../scheduled-project-scope.ts";
+import { ownerProjectRequest } from "../scheduled-project-scope.ts";
+import { attachmentRefsForMessage } from "../attachments.ts";
 import type { NodeServices } from "../services.ts";
 import { agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
-import { prepareAgent, type CodingAgentHost, type RunningAgent } from "./run.ts";
-import { CODING_AGENT_TASK_PREFIX, codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
+import { chooseInputs } from "./inputs.ts";
+import { inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
+import { HANDED_OVER, launch, refuse, start, type AgentRequest, type ToolAnswer } from "./start.ts";
+import { codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
 import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
 
 /**
@@ -36,6 +33,8 @@ export interface CodingAgentToolDeps {
   origin: () => TurnOrigin | undefined;
   userMessageId: () => string | undefined;
   signal: () => AbortSignal | undefined;
+  /** What the person pointed at in this message besides its attachments, as references this node issued. */
+  pointedAt?: () => readonly ResourceReference[];
 }
 
 const ACTIONS = ["list", "start", "steer", "continue", "review"] as const;
@@ -44,7 +43,6 @@ const STATE = {
   available: "ready", "not-installed": "not installed", "not-signed-in": "installed, not signed in",
   unsupported: "installed, but this version cannot be run", unknown: "installed, but it did not answer",
 } as const;
-const HANDED_OVER = "End the turn now. The host posts what comes of it here. Do not poll it or say it is done.";
 
 /** One earlier run this conversation can go on from or have read, with the task it was given in. */
 interface PastRun {
@@ -54,7 +52,6 @@ interface PastRun {
 }
 
 const words = (value: unknown): string => typeof value === "string" ? value.normalize().trim() : "";
-const refuse = (why: string): { text: string } => ({ text: `Nothing was started or changed. ${why}` });
 
 export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition {
   return {
@@ -63,11 +60,13 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
     description:
       "Hand work to a coding agent installed on this machine, such as Claude Code or Codex, when the person asks for one by name. " +
       "It works in the background in its own Git worktree of the project and never touches the original folder. " +
-      "Actions: list (what is installed, and this conversation's runs with their ids); start (agent, project, instructions); " +
+      "Actions: list (what is installed, and this conversation's runs with their ids); start (agent, project, instructions, and the " +
+      "branch and code name when the person said them); " +
       "steer (tell a running agent something, in instructions); continue (go on from an ended run: from `session` to carry on " +
       "where it stopped, or from `files` to start a new session on what it left); review (have the agent read another run's changes). " +
       "Pass `run` only with an id from list. If a call says more than one run fits, ask the person which one. To stop one, use stop_work. " +
-      "Never retry a refusal with another agent, project or run the person did not name.",
+      "What the person attached to their message goes along with start and continue by itself. " +
+      "Never retry a refusal with another agent, project, branch or run the person did not name.",
     promptSnippet: "use_coding_agent — hand a task to Claude Code or Codex on this machine, guide it, continue it, or have one review another's changes",
     parameters: {
       type: "object", additionalProperties: false, required: ["action"],
@@ -76,6 +75,18 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
         agent: { type: "string", maxLength: 80, description: "The agent as the person named it." },
         project: { type: "string", maxLength: 100, description: "start: the project as the person named it." },
         instructions: { type: "string", maxLength: MAX_WORDS, description: "What the person wants done or said, complete on its own." },
+        branch: {
+          type: "string", maxLength: 128,
+          description: "start: the Git branch the person said last, after any correction. Leave it out when they said none.",
+        },
+        symbol: {
+          type: "string", maxLength: 100,
+          description: "start: the one name in the code the person said, as they said it (“get user ID”). The host finds its exact spelling, and asks them when there are several.",
+        },
+        inputs: {
+          type: "array", maxItems: 8, items: { type: "string", maxLength: 128 },
+          description: "start, continue: ids of attachments of this message, only to hand over some of them. Left out, all of them go.",
+        },
         run: { type: "string", maxLength: 128, description: "An id from list, when the person's words pick out that run." },
         from: { type: "string", enum: ["session", "files"], description: "continue: session (default) or files." },
       },
@@ -84,7 +95,7 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
   };
 }
 
-async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): Promise<{ text: string }> {
+async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): Promise<ToolAnswer> {
   const services = deps.services();
   const { conductor, runtime, codingAgents: host } = services;
   const { conversationId } = deps;
@@ -110,31 +121,41 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
   const call: Call = {
     services, host, conversationId, messageId, signal, asked, named,
     owner: deps.principalId, instructions: words(params.instructions).slice(0, MAX_WORDS), run: words(params.run),
+    inputs: params.inputs, pointedAt: deps.pointedAt?.() ?? [],
   };
   switch (action) {
     case "steer":
-      return steer(call);
+      return withoutFiles(call, await steer(call), "A running agent is told words only");
     case "start":
-      return start(call, words(params.project));
+      // Work goes to an agent, and so to whoever runs it, only when the person's own message says which.
+      if (asked === undefined || !named.includes(asked)) return refuse("The person's message does not name one agent. Ask which one they want.");
+      if (call.instructions === "") return refuse("Say what the agent should do.");
+      return start(call, {
+        agent: asked, project: words(params.project), instructions: call.instructions, branch: words(params.branch), symbol: words(params.symbol),
+        inputs: call.inputs, pointedAt: call.pointedAt,
+      });
     case "continue":
       return goOn(call, params.from === "files" ? "checkpoint" : "resume");
     case "review":
-      return review(call);
+      return withoutFiles(call, await review(call), "A review reads one set of changes only");
   }
 }
 
-interface Call {
-  services: ReturnType<CodingAgentToolDeps["services"]>;
-  host: CodingAgentHost;
-  conversationId: string;
-  messageId: string;
-  signal: AbortSignal;
-  owner: string;
+interface Call extends AgentRequest {
   /** The agent the call is about, and those the person's message names. */
   asked: InstalledAgent | undefined;
   named: readonly InstalledAgent[];
   instructions: string;
   run: string;
+  /** What the call hands over, and what the person pointed at besides what they attached. */
+  inputs: unknown;
+  pointedAt: readonly ResourceReference[];
+}
+
+/** Says that what came with the message went nowhere, so nobody believes an agent has seen it. */
+function withoutFiles({ services: { conductor: { db } }, conversationId, messageId }: Call, answer: ToolAnswer, why: string): ToolAnswer {
+  const files = attachmentRefsForMessage({ db, conversationId, messageId }).length;
+  return files === 0 ? answer : { ...answer, text: `${answer.text} ${why}: tell the person that what they attached was not handed over.` };
 }
 
 const REACH: Record<CodingAgentPosture, string> = {
@@ -220,34 +241,6 @@ async function steer(call: Call): Promise<{ text: string }> {
   }
 }
 
-async function start(call: Call, projectName: string): Promise<{ text: string }> {
-  const { services, conversationId, asked, instructions, signal } = call;
-  const { conductor, projects } = services;
-  // Work goes to an agent, and so to whoever runs it, only when the person's own message says which.
-  if (asked === undefined || !call.named.includes(asked)) return refuse("The person's message does not name one agent. Ask which one they want.");
-  if (instructions === "") return refuse("Say what the agent should do.");
-  const spoken = personTextOf(latestMessages(conductor.db, conversationId, 30), conductor.nodeId);
-  const mentioned = projectNameMatcher(spoken);
-  const matches = projectName === "" ? [] : listProjects(conductor.db, conductor.nodeId, -1).filter((project) =>
-    matchesProjectName(project, projectName) && [project.name, ...project.aliases].some(mentioned));
-  const project = matches.length === 1 && matches[0] ? verifiedLocalCheckout(projects, matches[0].projectId) : undefined;
-  if (project === undefined) return refuse("The person has not named one Git project in the approved folders. Ask which project.");
-  let head: string;
-  let dirty: boolean;
-  let pinnedBranch: CodingAgentWork["pinnedBranch"];
-  try {
-    head = await inspectionGit(["rev-parse", "--verify", "HEAD^{commit}"], project.path, signal);
-    const branch = await inspectionGit(["symbolic-ref", "--short", "HEAD"], project.path, signal);
-    pinnedBranch = await captureProjectRevision({ root: project.path, projectId: project.projectId, branch, expectedHead: head, signal });
-    dirty = await inspectionGit(["status", "--porcelain"], project.path, signal) !== "";
-  } catch {
-    return refuse("The project's Git revision could not be read. It needs a commit and a checked-out branch.");
-  }
-  const outcome = await launch(call, { agent: asked, path: project.path, goal: instructions, head, pinnedBranch });
-  return outcome.ok ? { text: `${outcome.text} It works on a copy of ${project.name} at commit ${head.slice(0, 12)}.` +
-    (dirty ? " Tell the person their uncommitted changes in the original folder are not in that copy." : "") + ` ${HANDED_OVER}` } : outcome;
-}
-
 async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: string }> {
   const { services, asked, instructions } = call;
   const open = pastRuns(services, call.conversationId).map(listed);
@@ -267,8 +260,15 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: s
   const text = agentTexts(ownerLocale(services.runtime));
   const goal = how === "resume" && instructions !== "" ? instructions
     : [text.carryOn(task.goal), instructions].filter(Boolean).join("\n").slice(0, 4_000);
+  const given = chooseInputs(services.runtime, {
+    conversationId: call.conversationId, messageId: call.messageId, principalId: call.owner, pointedAt: call.pointedAt, wanted: call.inputs,
+    at: instantSchema.parse(services.conductor.now()),
+  });
+  if (!given.ok) {
+    return refuse(given.refusal === undefined ? given.why : codingAgentProblemMessage(inputRefusalOf(given.refusal, agent.adapter.displayName)));
+  }
   const outcome = await launch(call, {
-    agent, path, goal, head: work.head, pinnedBranch: work.pinnedBranch,
+    agent, path, goal, head: work.head, pinnedBranch: work.pinnedBranch, ...(given.inputs.length === 0 ? {} : { inputs: given.inputs }),
     continues: { checkoutTaskId: taskIdSchema.parse(run.checkoutTaskId), taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(run.runId), how },
   });
   return outcome.ok ? { text: `${outcome.text} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}` } : outcome;
@@ -296,37 +296,4 @@ async function review(call: Call): Promise<{ text: string }> {
     review: { taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(binding.runId), headSha: now.headSha, digest: now.digest },
   });
   return outcome.ok ? { text: `${outcome.text} It reads ${run.runtimeName}'s changes exactly as they are now and changes nothing. ${HANDED_OVER}` } : outcome;
-}
-
-async function launch(call: Call, input: {
-  agent: InstalledAgent; path: string; goal: string;
-} & Pick<CodingAgentWork, "head" | "pinnedBranch" | "continues" | "review">): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
-  const { services, host, conversationId, messageId, owner, signal } = call;
-  const { conductor, taskDispatch } = services;
-  const { agent, path, goal, ...pinned } = input;
-  const { runtimeId, displayName } = agent.adapter;
-  const { nodeId, db } = conductor;
-  // One message asks for one piece of work once, however often a call for it is repeated.
-  const about = pinned.continues ?? pinned.review ?? [path, goal];
-  const taskId = taskIdSchema.parse(CODING_AGENT_TASK_PREFIX +
-    createHash("sha256").update(JSON.stringify([nodeId, conversationId, messageId, runtimeId, about])).digest("hex"));
-  const work: CodingAgentWork = { version: 1, messageId, runtimeId, posture: host.posture(), ...pinned };
-  // Looked at before a task exists, so a missing agent is an answer rather than a failed piece of work.
-  const prepared = await prepareAgent(host, conductor, { conversationId }, work);
-  if (!prepared.ok) return { ok: false, ...refuse(codingAgentProblemMessage(prepared.refusal)) };
-  if (signal.aborted) return { ok: false, ...refuse("The person moved on.") };
-  if (getTask(db, taskId) !== undefined) return { ok: false, text: `This message already started that as ${taskId}. No second run was started.` };
-  createTask(conductor, {
-    taskId, conversationId: conversationIdSchema.parse(conversationId), goal,
-    principal: { principalId: principalIdSchema.parse(owner), nodeId: nodeIdSchema.parse(nodeId), kind: "user" },
-    resources: [{ kind: "repository", path }],
-    origin: { kind: "interactive", principalId: owner, turnOrigin: "person", codingAgent: work },
-  });
-  if (!applyTaskEvent(conductor, taskId, "resolve.start").ok ||
-      !advanceResolving(conductor, taskId, { kind: "ready", executionNodeId: nodeId }).ok ||
-      !applyTaskEvent(conductor, taskId, "dispatch.acknowledged").ok ||
-      !taskDispatch?.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: nodeId })) {
-    return { ok: false, ...refuse("The node could not take this work now; its report is in the conversation.") };
-  }
-  return { ok: true, text: `Handed to ${displayName} as ${taskId}.` };
 }

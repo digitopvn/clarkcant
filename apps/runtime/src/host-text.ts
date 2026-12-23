@@ -3,6 +3,7 @@ import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import type { PeerAnswer } from "./peer-answers.ts";
 
 /** What kept a channel reply from being sent, so the sentence names the cause and the fix that matches it. */
 export type ChannelNotSentCause =
@@ -25,6 +26,11 @@ export type ChannelNotSentCause =
  * person reads.
  */
 export interface HostText {
+  /** Pictures the public capture may not take. */
+  captures: {
+    /** Why a private page waits, and the ways on that work on this node now. */
+    protectedShot: (input: { headless: boolean; handback: boolean; machines: readonly string[] }) => string;
+  };
   /** The labels and sentences of a composed surface over this node's own records. */
   miniApp: {
     metrics: Record<"completed" | "pending" | "failed" | "created", { label: string; hint: string }>;
@@ -81,6 +87,7 @@ export interface HostText {
     draftUndone: string;
     undoDraftGoal: (name: string, count: number) => string;
     draftSummary: (count: number) => string;
+    draftKept: (count: number) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
     refusedCapability: string;
@@ -101,11 +108,15 @@ export interface HostText {
     approvalNotRerun: string;
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", about: string, message: string) => string;
     waitingApproval: (about: string, message: string) => string;
+    /** `work` is the task's own words, quoted. Another task has what it needs, so it waits; and later, that it started. */
+    waitingTurn: (work: string) => string;
+    turnCame: (work: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
     worktreeKeptNoticeBody: (taskId: string) => string;
-    capabilityReady: (capabilityRef: string, taskId: string, executionNodeId: string) => string;
+    /** `work` is the task's own words, quoted. */
+    capabilityReady: (work: string) => string;
     effectRecorded: (taskId: string, quoted: string, landed: boolean, remaining: number, runGoing: boolean) => string;
     commandInterrupted: (title: string, reaped: boolean) => string;
     taskInterrupted: (goal: string) => string;
@@ -170,6 +181,8 @@ export interface HostText {
     capabilityReadyThere: (work: string, peer: string) => string;
     ranThere: (peer: string, message: string) => string;
     notRunThere: (peer: string, message: string) => string;
+    /** The reasons a peer gives in a fixed sentence (`PEER_ANSWERS`), said after which machine it was. */
+    peerAnswers: Record<PeerAnswer, string>;
     refusedByPeer: (peer: string) => string;
     neverSent: (peer: string) => string;
     undeliveredHandOver: (peer: string) => string;
@@ -501,6 +514,12 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
 };
 
 const VI: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
+      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` (chẳng hạn ${machines.join(", ")})` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
+      (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Hoàn thành", hint: "state = succeeded, tính theo updated_at trong kỳ" },
@@ -585,6 +604,7 @@ const VI: HostText = {
     draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
     undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
     draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
+    draftKept: (count) => `${count} ảnh đã chọn có sẵn trong README nên không thêm lại.`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
@@ -610,6 +630,8 @@ const VI: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Đang chờ bạn duyệt (${about}): ${message}`,
+    waitingTurn: (work) => `Việc ${work} đang chờ đến lượt vì một việc khác đang dùng thứ nó cần. Nó sẽ tự chạy khi việc kia xong; bạn vẫn có thể dừng nó.`,
+    turnCame: (work) => `Đã đến lượt việc ${work}; nó đang chạy.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -617,8 +639,7 @@ const VI: HostText = {
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
-    capabilityReady: (capabilityRef, taskId, executionNodeId) =>
-      `${capabilityRef} đã dùng được, nên task ${taskId} đang chờ nó giờ chạy tiếp trên ${executionNodeId}.`,
+    capabilityReady: (work) => `Thứ mà việc ${work} đang chờ đã sẵn sàng, nên việc giờ chạy tiếp.`,
     effectRecorded: (taskId, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
@@ -690,6 +711,11 @@ const VI: HostText = {
     capabilityReadyThere: (work, peer) => `${peer} đã sẵn sàng; việc ${work} bắt đầu chạy ở đó.`,
     ranThere: (peer, message) => `trên ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} không chạy việc này: ${message}`,
+    peerAnswers: {
+      declined: "chủ máy đã từ chối, nên không có gì được chạy",
+      undecided: "chủ máy chưa quyết định kịp, nên không có gì được chạy",
+      restarted: "ClarkCant trên máy đó đã khởi động lại giữa chừng, nên kết quả chưa rõ; việc không tự chạy lại",
+    },
     refusedByPeer: (peer) => `${peer} từ chối nhận việc này nên nó không chạy ở đó`,
     neverSent: (peer) => `không gửi được việc này tới ${peer} vì không liên lạc được; việc chưa từng rời máy này nên nó không chạy ở đó`,
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
@@ -918,6 +944,12 @@ const VI: HostText = {
 };
 
 const EN: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
+      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")})` : "your computer"} and capture the dashboard for this shot, ` +
+      (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Completed", hint: "state = succeeded, counted by updated_at in the period" },
@@ -1011,6 +1043,7 @@ const EN: HostText = {
     draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",
     undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
     draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
+    draftKept: (count) => `${count === 1 ? "One selected image was" : count + " selected images were"} already in the README and not added again.`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",
@@ -1036,6 +1069,8 @@ const EN: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Waiting for your approval (${about}): ${message}`,
+    waitingTurn: (work) => `${work} is waiting its turn because another task is using what it needs. It starts by itself when that one ends; you can still stop it.`,
+    turnCame: (work) => `It is the turn of ${work}; it is running now.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -1043,8 +1078,7 @@ const EN: HostText = {
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,
-    capabilityReady: (capabilityRef, taskId, executionNodeId) =>
-      `${capabilityRef} is available now, so task ${taskId}, which was waiting for it, now runs on ${executionNodeId}.`,
+    capabilityReady: (work) => `What ${work} was waiting for is ready, so it goes on now.`,
     effectRecorded: (taskId, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
@@ -1116,6 +1150,11 @@ const EN: HostText = {
     capabilityReadyThere: (work, peer) => `${peer} is ready now; ${work} has started running there.`,
     ranThere: (peer, message) => `on ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} did not run this: ${message}`,
+    peerAnswers: {
+      declined: "its owner declined it, so nothing was run",
+      undecided: "its owner did not decide in time, so nothing was run",
+      restarted: "ClarkCant there restarted before it ended, so its result is not known; it does not run again by itself",
+    },
     refusedByPeer: (peer) => `${peer} refused to take this, so it did not run there`,
     neverSent: (peer) => `this could not be sent to ${peer} because it could not be reached; it never left this machine, so it did not run there`,
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,

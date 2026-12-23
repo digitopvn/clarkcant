@@ -86,7 +86,7 @@ export function PhotoEditsSettings({ client, prefs }: { client: GatewayClient; p
         <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--cc-space-sm)" }}>
           <button type="submit" className="cc-action" aria-disabled={busy || key.trim() === ""} data-photo-edits-save-key>{t("settings.photoEdits.saveKey")}</button>
           {keySaved && (
-            <button type="button" className="cc-action" aria-disabled={busy} data-photo-edits-remove-key
+            <button type="button" className="cc-action" data-tone="danger" aria-disabled={busy} data-photo-edits-remove-key
               onClick={() => { if (!busy) change(client.deleteImageEditKey(), "settings.photoEdits.keyRemovedNow"); }}>
               {t("settings.photoEdits.removeKey")}
             </button>

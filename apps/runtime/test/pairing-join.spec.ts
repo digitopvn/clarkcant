@@ -19,6 +19,14 @@ import { type LiveNode, call, identityOf, liveNodes } from "./live-nodes.ts";
  * asked of the other machine, until a person said yes on each side.
  */
 
+/** What the two say to each other while pairing, as somebody between them could read and change it. */
+interface Sent {
+  compares?: boolean;
+  salt?: string;
+  tokenHash?: string;
+  node: { tokenHash: string; endpoint: string };
+}
+
 const nodes = liveNodes();
 
 afterEach(async () => {
@@ -71,7 +79,10 @@ describe("pairing two machines with a code", () => {
     expect(answer.peer).toMatchObject({ label: "Desk", fingerprint: identityOf(desk).fingerprint, trustedAt: null });
     expect(answer.self).toMatchObject({ label: "Studio", fingerprint: identityOf(studio).fingerprint });
 
-    // Both now show the other's fingerprint, which is what a person compares.
+    // Both now show the same number, which is what a person compares.
+    const [shownHere, shownThere] = [(await machinesOf(desk))[0]?.comparison, (await machinesOf(studio))[0]?.comparison];
+    expect(shownHere).toMatch(/^\d{4}(?: \d{4}){4}$/u);
+    expect(shownThere).toBe(shownHere);
     expect(await machinesOf(desk)).toMatchObject([{ label: "Studio", fingerprint: identityOf(studio).fingerprint, trustedAt: null }]);
     expect(await machinesOf(studio)).toMatchObject([{ label: "Desk", fingerprint: identityOf(desk).fingerprint, trustedAt: null }]);
 
@@ -80,7 +91,7 @@ describe("pairing two machines with a code", () => {
 
     for (const [here, there] of [[desk, studio], [studio, desk]] as const) {
       const confirmed = await call(here, `/peers/${identityOf(there).nodeId}/confirm`, {
-        body: { fingerprint: identityOf(there).fingerprint },
+        body: { fingerprint: identityOf(there).fingerprint, comparison: shownHere },
         token: here.token,
       });
       expect(confirmed.status).toBe(200);
@@ -98,6 +109,69 @@ describe("pairing two machines with a code", () => {
       token: studio.token,
     });
     expect(confirmed).toMatchObject({ status: 409, body: { code: "FINGERPRINT_MISMATCH" } });
+    expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
+  });
+
+  /** Desk made the code and Studio joins, with somebody between them who may change what either sends. */
+  async function joinedThrough(change: { asked?: (body: Sent) => void; answered?: (body: Sent) => void }) {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const outcome = await joinWithCode(pairingDeps(studio), { code: await codeFrom(desk), endpoint: studio.base }, {
+      fetchImpl: async (url, init) => {
+        const asked = JSON.parse(String(init?.body)) as Sent;
+        change.asked?.(asked);
+        const answer = await fetch(url, { ...init, body: JSON.stringify(asked) });
+        const answered = (await answer.json()) as Sent;
+        change.answered?.(answered);
+        return new Response(JSON.stringify(answered), { status: answer.status });
+      },
+    });
+    expect(outcome.ok).toBe(true);
+    const [here, there] = [(await machinesOf(desk))[0], (await machinesOf(studio))[0]];
+    if (here === undefined || there === undefined) throw new Error("one of the two wrote nothing down");
+    return { desk, studio, here, there };
+  }
+
+  it("shows two different numbers once anything the two sent each other was changed on the way", async () => {
+    const other = "0".repeat(64);
+    const unchanged = await joinedThrough({});
+    expect(unchanged.here.comparison).toBe(unchanged.there.comparison);
+    const changes: Record<string, Parameters<typeof joinedThrough>[0]> = {
+      "the token hash of the one that joins": { asked: (body) => { body.node.tokenHash = other; } },
+      "the address of the one that joins": { asked: (body) => { body.node.endpoint = "http://10.0.0.66:8765"; } },
+      "the token hash of the one that made the code": { answered: (body) => { body.tokenHash = other; } },
+      "the random value": { answered: (body) => { body.salt = other.slice(0, 32); } },
+    };
+    for (const [what, change] of Object.entries(changes)) {
+      const { desk, studio, here, there } = await joinedThrough(change);
+      expect(here.comparison, what).not.toBeNull();
+      expect(there.comparison, what).not.toBeNull();
+      expect(here.comparison, what).not.toBe(there.comparison);
+      // The fingerprints say nothing of it: they are the right ones on both screens.
+      expect([here.fingerprint, there.fingerprint], what).toEqual([identityOf(studio).fingerprint, identityOf(desk).fingerprint]);
+    }
+  });
+
+  it("tells a machine that shows no number apart from one that was compared, on whichever side it is", async () => {
+    // A build from before the number does not ask for one, and one that made the code does not answer with one.
+    const olderJoins = await joinedThrough({ asked: (body) => { delete body.compares; } });
+    expect([olderJoins.here.comparison, olderJoins.there.comparison]).toEqual([null, null]);
+    const olderMade = await joinedThrough({ answered: (body) => { delete body.salt; } });
+    expect(olderMade.there.comparison).toBeNull();
+    // What this machine does not know it does not take for compared: a confirmation that names a number is refused.
+    const { studio, desk } = olderMade;
+    const confirm = (body: object) => call(studio, `/peers/${identityOf(desk).nodeId}/confirm`, { body, token: studio.token });
+    expect(await confirm({ comparison: olderMade.here.comparison })).toMatchObject({ status: 409, body: { code: "COMPARISON_MISMATCH" } });
+    expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
+    expect((await confirm({ comparison: null })).status).toBe(200);
+  });
+
+  it("does not confirm by a number that is no longer the one shown, nor by none where there is one", async () => {
+    const { desk, studio } = await joinedThrough({});
+    for (const comparison of ["0000 0000 0000 0000 0000", null]) {
+      const confirmed = await call(studio, `/peers/${identityOf(desk).nodeId}/confirm`, { body: { comparison }, token: studio.token });
+      expect(confirmed).toMatchObject({ status: 409, body: { code: "COMPARISON_MISMATCH" } });
+    }
     expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
   });
 

@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema, type MessageRecord } from "@clarkcant/contracts";
+import { DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema, type AttachmentRef, type MessageRecord } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
-import { appendMessage, codingAgentRunForTask, createConversation, getTask, messagesSince, nextMessageSequence } from "@clarkcant/storage";
+import { appendMessage, codingAgentRunForTask, createConversation, getTask, insertAttachment, messagesSince, nextMessageSequence } from "@clarkcant/storage";
 
+import { attachmentRefFromRecord } from "../../../src/attachments.ts";
+import { writeBlob } from "../../../src/blobs.ts";
 import { createCodingAgentHost } from "../../../src/coding-agents/host.ts";
 import { createCodingAgentTool } from "../../../src/coding-agents/tool.ts";
 import { indexDirectoryPath } from "../../../src/project-finder.ts";
@@ -82,14 +84,31 @@ export function agentNode(options: {
   });
 
   /** What the person says, by hand or by voice. */
-  const say = (text: string, from: Pick<MessageRecord, "surface" | "origin"> = { surface: "composer", origin: "person" }): string => {
+  const say = (
+    text: string, from: Pick<MessageRecord, "surface" | "origin"> = { surface: "composer", origin: "person" }, files: readonly AttachmentRef[] = [],
+  ): string => {
     const { runtime: { db, identity }, conductor } = services;
     const messageId = `msg_said_${++told}`;
     appendMessage(db, {
       messageId, conversationId, authorNodeId: identity.nodeId, authorPrincipalId: identity.ownerPrincipalId, role: "user",
-      ...from, delivery: "accepted", createdAt: conductor.now(), blocks: [{ type: "text", format: "plain", content: text, streaming: false }],
+      ...from, delivery: "accepted", createdAt: conductor.now(), blocks: [
+        { type: "text", format: "plain", content: text, streaming: false }, ...files.map((attachment) => ({ type: "attachment", attachment })),
+      ],
     } as Parameters<typeof appendMessage>[1], nextMessageSequence(db, conversationId));
     return messageId;
+  };
+  /** A file the person has in the composer, as any upload stores it. */
+  const attach = (filename: string, bytes: Buffer | string, mime = "text/plain"): AttachmentRef => {
+    const { runtime: { db, dataDir, identity }, conductor } = services;
+    const content = Buffer.from(bytes);
+    const blob = writeBlob({ dataDir, bytes: content, extension: mime === "image/png" ? "png" : "txt" });
+    const record = {
+      attachmentId: conductor.newId("att"), principalId: identity.ownerPrincipalId, conversationId, filename, mime,
+      kind: mime.startsWith("image/") ? "image" as const : "text" as const, sizeBytes: content.length, sha256: blob.digest,
+      blobPath: blob.blobPath, createdAt: conductor.now(),
+    };
+    insertAttachment(db, record);
+    return attachmentRefFromRecord(record);
   };
   const call = async (messageId: string, params: Record<string, unknown>, origin: "person" | "widget" = "person"): Promise<string> => {
     const tool = createCodingAgentTool({
@@ -117,7 +136,7 @@ export function agentNode(options: {
   };
 
   return {
-    dir, project, fake, say, call, ask, started,
+    dir, project, fake, say, attach, call, ask, started,
     get services() { return services; },
     get journal() { return journal; },
     get db() { return services.runtime.db; },

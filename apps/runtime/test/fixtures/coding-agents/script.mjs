@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -31,9 +31,12 @@ export function endLeft() {
  *   [[vanish]]              exit with 0 and no word about the work
  *   [[error]]               end the turn with a structured error
  *   [[ask command]]         ask before running a command (Codex only)
+ *
+ * Words with none of these are followed as the `script` the test left in the agent's folder, if it left one.
  */
 export async function follow(words, home, { readOnly = false, ask } = {}) {
-  for (const [, name, rest = ""] of words.matchAll(/\[\[(\w+)(?: ([^\]]*))?\]\]/gu)) {
+  const script = !words.includes("[[") && existsSync(state(home, "script")) ? readFileSync(state(home, "script"), "utf8") : words;
+  for (const [, name, rest = ""] of script.matchAll(/\[\[(\w+)(?: ([^\]]*))?\]\]/gu)) {
     if (name === "scribble" || (name === "write" && !readOnly)) {
       const [path, content = "scribbled"] = rest.split("|");
       const file = resolve(process.cwd(), path);

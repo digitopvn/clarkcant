@@ -3,7 +3,7 @@ import {
   decideExecution, executionIntentOf, markEffectUnknown, prepareEffect, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
 import {
-  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeImages, prepareReadmeGallery,
+  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeImages, prepareReadmeGallery, readmeImagesPresent,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
 import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@clarkcant/storage";
@@ -11,10 +11,11 @@ import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@
 import { attachmentBytesMatch } from "./attachments.ts";
 import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import {
-  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeRequest, type ImageRequest,
+  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeImagesToAdd, readmeRequest, type ImageRequest,
 } from "./readme-images-tool.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
+import { recordShotsAccepted } from "./shot-measurements.ts";
 
 export interface ImageDraftHost {
   projects: ProjectFinderDeps;
@@ -94,7 +95,11 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   });
   if (!selection.ok) return failure(selection.reason);
   const source = await currentReadmeSource(host, task, request, signal);
-  const plan = planReadmeImages(source.text, selection.images.map(({ ref, bytes }) =>
+  // The person was told which images stay as they are. Anything else in the README now is a different request.
+  const shown = await readmeImagesPresent(tree.path, request.head, source.text, selection.images.map(({ ref }) => ref.sha256), signal);
+  if (shown.size !== (request.present?.length ?? 0) || request.present?.some((digest) => !shown.has(digest))) return failure(changed);
+  const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
+  const plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
     ({ filename: ref.filename, digest: ref.sha256, bytes })));
   const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
   const normalized = (text: string) => text.replaceAll("\r\n", "\n");
@@ -108,7 +113,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
     : "The selected images could not be verified in this README layout. No edit was applied.");
   const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
     `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
-  return changeReadmeDraft(input, {
+  const outcome = await changeReadmeDraft(input, {
     draft, startedAt, summary, operation: "apply",
     authorized: (digest) => mayWriteDraft(input, digest),
     checkInputs: async () => {
@@ -117,6 +122,10 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
         attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
     },
   });
+  if (outcome.verified) {
+    recordShotsAccepted(deps, { conversationId: task.conversationId, taskId: task.taskId, runId: input.runId }, plan.images.map(({ digest }) => digest));
+  }
+  return outcome;
 }
 
 export async function changeReadmeDraft(input: DraftGrant & { runId: string }, change: {

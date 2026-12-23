@@ -224,6 +224,8 @@ canvas đều phải giữ các quy tắc sau:
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
   thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
 - Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Chuyển chỗ không được thì mọi thứ vẫn ở nguyên và có lời nói rõ điều gì hỏng. Việc chạy ở máy khác thì nêu tên máy đó. Lời
+  nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
 - Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
@@ -511,7 +513,9 @@ Khi turn đang chạy:
 - send button morph thành Stop; nút Stop, phím Escape trong composer, và câu "dừng lại"/"stop" gõ hoặc nói đều đi tới
   cùng một thao tác dừng theo cuộc trò chuyện (`POST /conversations/{id}/stop`). Nó chỉ dừng câu trả lời của cuộc trò
   chuyện này: phần đã viết được giữ lại, gắn nhãn "đã dừng theo yêu cầu" chứ không phải lỗi, không có gì đến thêm sau
-  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng;
+  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng. Khi không có câu trả lời
+  nào đang viết nhưng cuộc trò chuyện còn việc đang chạy, câu dừng gõ hoặc nói sẽ được hỏi lại là việc nào, kèm tên agent
+  của từng việc, và chỉ dừng việc được chọn;
 - user vẫn được phép gõ turn kế tiếp;
 - nếu gửi giữa task, Jev quyết định steer/interrupt/background theo instruction;
 - UI nói ngắn gọn kết quả quyết định khi nó có tác động lớn.
@@ -816,6 +820,24 @@ Widget đang focus publish semantic summary:
 Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
 
 Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
+
+### 7.5 Chỉ bằng lời, và các số trên màn hình
+
+Câu nói chỉ vào cái gì được chốt ngay khi câu bắt đầu. Clark đánh dấu lên chính thứ đó và nói lý do trong vài chữ (“bạn vừa bấm vào”, “bạn gọi bằng số”). Dấu tự mất sau sáu giây. Dấu được vẽ phía trên trang chứ không nằm trong trang, và không phải là thứ mà câu nói có thể chỉ vào.
+
+Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thiếu và giữ nguyên phần còn lại. Mỗi lựa chọn có một số để bấm, gõ hoặc nói. Thứ không còn hoặc đã đổi thì được nói rõ là không còn. Clark không bao giờ lấy thứ gần nhất để thay vào.
+
+“Đánh số lên” hoặc “number everything” đặt số lên những gì đang thấy, cả trên canvas lẫn trong hội thoại:
+
+- các hàng và phần bên trong được đánh số trước, theo thứ tự đọc, rồi mới tới từng thứ trọn vẹn. Một phần có số viền đứt ở đầu xa, một thứ trọn vẹn có số viền liền ở góc;
+- số đi theo thứ của nó khi thứ đó di chuyển, và mất khi thứ đó đổi nội dung hoặc ra khỏi tầm nhìn. Các số đang hiện không dồn lại để lấp chỗ trống;
+- một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
+- với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
+- chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
+- những gì bên trong một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó;
+- các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
+
+Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
 
 ---
 

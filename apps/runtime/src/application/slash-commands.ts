@@ -15,7 +15,7 @@ import {
 import { readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
 
-import { preferredAppIntentLocale } from "../app-intents.ts";
+import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
@@ -77,7 +77,7 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; trayItems?: number | undefined },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -223,11 +223,11 @@ export async function answerSlashCommand(
  */
 function appIntentAnswer(
   services: SlashServices,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; trayItems?: number | undefined },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
   locale: Locale,
 ): SlashCommandAnswer {
   const typed = `/${input.typed.command} ${input.typed.argument}`.trim();
-  const decision = typedAppIntent(services, input.conversationId, typed, input.at, input.trayItems);
+  const decision = typedAppIntent(services, input.conversationId, typed, input.at, input);
   switch (decision.kind) {
     case "refused":
       return { text: decision.say };

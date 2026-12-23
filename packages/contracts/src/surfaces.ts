@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { attachmentRefSchema } from "./attachments.ts";
 import { referenceBlockSchema, referenceToken } from "./composer-references.ts";
+import { protectedShotIdSchema } from "./desktop-context.ts";
 import { changelogCardSchema } from "./release-notes.ts";
 import { commandCardSchema } from "./slash-commands.ts";
 import { feedbackCardSchema } from "./feedback.ts";
@@ -720,6 +721,22 @@ const overviewShot = z.strictObject({ slot: z.literal("overview"), preview: webs
 const sectionShot = z.strictObject({ slot: z.literal("section"), preview: websitePreviewBinding });
 
 /**
+ * A page the public capture may not open, because it needs the person's own sign-in. The shot waits; nothing here asks
+ * for a password, and nothing captures a screen until the person does it themselves. `ways` lists what can go on now.
+ */
+const protectedShotSchema = z.strictObject({
+  shotId: protectedShotIdSchema,
+  conversationId: conversationIdSchema,
+  target: z.literal("dashboard"),
+  reason: z.literal("own-sign-in"),
+  /** Whether the node that asked has a screen of its own. */
+  headless: z.boolean(),
+  ways: z.array(z.enum(["desktop-capture", "operator-handback"])).min(1).max(2),
+  expiresAt: instantSchema,
+});
+export type ProtectedShot = z.infer<typeof protectedShotSchema>;
+
+/**
  * A task that has finished.
  *
  * `outcome` and `evidence` are separate fields on purpose. A task that ran to completion without
@@ -733,6 +750,7 @@ export const taskSummaryCardSchema = z.strictObject({
   patchReview: selectedPatchReviewSchema.optional(),
   websitePreview: websitePreviewBinding.optional(),
   websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
+  protectedShot: protectedShotSchema.optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),

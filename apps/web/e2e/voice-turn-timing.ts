@@ -167,6 +167,10 @@ export function measureVoiceTurn(exactAnswer?: (text: string) => boolean, now = 
         message: "Expected non-silent PCM from the final answer reader", timeout: 15_000,
       }).toBe(true);
     },
+    /** What was seen so far, for a caller that reports a turn that went wrong instead of failing on it. */
+    marks() {
+      return { inputEnd, acknowledgement: firstAcknowledgement, finalReply, firstReturn, requests, replies };
+    },
     report(finalTranscript: number, evidence: Evidence) {
       // Multiple turns could pair one request's answer with another's audio.
       expect({ sockets, requests, replies, ambiguous }).toEqual({ sockets: 1, requests: 1, replies: 1, ambiguous: false });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { hiddenCharacterProblem } from "./text-rules.ts";
+import { daysBetween, isIsoDay, writeDay } from "./written-dates.ts";
 
 /**
  * Calculations over a composed surface's own rows.
@@ -20,7 +21,9 @@ export const EXPRESSION_MATH_OPS = ["add", "subtract", "multiply", "divide", "mi
 export const EXPRESSION_COMPARE_OPS = ["equals", "not-equals", "less", "at-most", "greater", "at-least"] as const;
 export const EXPRESSION_LOGIC_OPS = ["and", "or", "not", "if", "is-empty", "first-filled"] as const;
 export const EXPRESSION_TEXT_OPS = ["join"] as const;
-export const EXPRESSION_OPS = [...EXPRESSION_MATH_OPS, ...EXPRESSION_COMPARE_OPS, ...EXPRESSION_LOGIC_OPS, ...EXPRESSION_TEXT_OPS] as const;
+/** The whole of what is worked out from dates: how many days lie from the first to the second. */
+export const EXPRESSION_DATE_OPS = ["days-between"] as const;
+export const EXPRESSION_OPS = [...EXPRESSION_MATH_OPS, ...EXPRESSION_COMPARE_OPS, ...EXPRESSION_LOGIC_OPS, ...EXPRESSION_TEXT_OPS, ...EXPRESSION_DATE_OPS] as const;
 export type ExpressionOp = (typeof EXPRESSION_OPS)[number];
 export const EXPRESSION_TOTALS = ["sum", "average", "min", "max", "count"] as const;
 export type ExpressionTotal = (typeof EXPRESSION_TOTALS)[number];
@@ -42,7 +45,8 @@ export type CompositionExpression =
   /** One number over many rows: of this table, or of the rows of `from` whose `theirs` equals this row's `mine`. */
   | { total: ExpressionTotal; of?: string; from?: string; matching?: { theirs: string; mine: string } };
 
-export type ValueType = "text" | "number" | "boolean" | "empty";
+/** A date is kept as text, `YYYY-MM-DD`, and is a kind of its own so nothing adds one up or compares it with a word. */
+export type ValueType = "text" | "number" | "boolean" | "date" | "empty";
 
 /** The id of a row, readable as a field wherever a row is. */
 export const ROW_ID_FIELD = "id";
@@ -155,6 +159,10 @@ export interface ExpressionScope {
   tables: Readonly<Record<string, Readonly<Record<string, ValueType>>>>;
 }
 
+const BESIDE_A_DATE: ReadonlySet<ExpressionOp> = new Set([...EXPRESSION_COMPARE_OPS, "if", "first-filled"]);
+/** Text that stands for a date where one is wanted: a day written `YYYY-MM-DD`, or the value a control holds. */
+export const canBeDate = (node: CompositionExpression): boolean => isIsoDay(node) || (typeof node === "object" && node !== null && "input" in node);
+
 const named = (names: readonly string[]) => (names.length === 0 ? "nothing" : names.slice(0, 24).join(", "));
 
 /**
@@ -217,6 +225,17 @@ export function checkExpression(expression: CompositionExpression, scope: Expres
       return "number";
     }
     const args = node.args.map(typeOf);
+    // Beside a date, a day written out in the calculation is that day, and so is what a date control holds.
+    if (node.op === "days-between" || (BESIDE_A_DATE.has(node.op) && args.includes("date"))) {
+      node.args.forEach((arg, index) => {
+        if (args[index] !== "text" || (node.op === "if" && index === 0)) return;
+        if (canBeDate(arg)) args[index] = "date";
+        else if (typeof arg === "string") {
+          problems.push(`${node.op} needs a date, and "${arg.slice(0, 40)}" is not one written as YYYY-MM-DD`);
+          args[index] = "date";
+        }
+      });
+    }
     const every = (wanted: ValueType, what: string) => {
       args.forEach((type, index) => {
         if (type !== wanted && type !== "empty") problems.push(`${node.op} needs ${what}, and part ${String(index + 1)} holds ${type}`);
@@ -285,6 +304,10 @@ export function checkExpression(expression: CompositionExpression, scope: Expres
         return sameType(node.op, args, problems);
       case "join":
         return "text";
+      case "days-between":
+        count(2, 2, "two dates, the earlier one first");
+        every("date", "dates");
+        return "number";
     }
   };
   return { type: typeOf(expression), problems: [...new Set(problems)] };
@@ -357,6 +380,10 @@ export function evaluateExpression(expression: CompositionExpression, environmen
       const parts = args.map((_, index) => at(index));
       if (parts.some((part) => part === null)) return null;
       return parts.map(String).join("").slice(0, MAX_EXPRESSION_TEXT);
+    }
+    case "days-between": {
+      const [from, to] = [at(0), at(1)];
+      return typeof from === "string" && typeof to === "string" ? daysBetween(from, to) : null;
     }
     case "and":
     case "or": {
@@ -462,12 +489,12 @@ const SYMBOL: Partial<Record<ExpressionOp, string>> = {
 const WORDS = {
   en: {
     round: "round", floor: "round down", ceil: "round up", abs: "size of", negate: "minus", min: "smallest of", max: "largest of",
-    and: " and ", or: " or ", not: "not", "is-empty": "is empty", if: "if", then: "then", else: "otherwise", "first-filled": "first given of",
+    and: " and ", or: " or ", not: "not", "is-empty": "is empty", if: "if", then: "then", else: "otherwise", "first-filled": "first given of", days: "days from", to: "to",
     sum: "sum of", average: "average of", count: "number of rows", totalMin: "lowest", totalMax: "highest", of: "of", in: "in", empty: "empty", yes: "yes", no: "no",
   },
   vi: {
     round: "làm tròn", floor: "làm tròn xuống", ceil: "làm tròn lên", abs: "độ lớn của", negate: "trừ", min: "số nhỏ nhất trong", max: "số lớn nhất trong",
-    and: " và ", or: " hoặc ", not: "không phải", "is-empty": "đang trống", if: "nếu", then: "thì", else: "nếu không thì", "first-filled": "giá trị có trước trong",
+    and: " và ", or: " hoặc ", not: "không phải", "is-empty": "đang trống", if: "nếu", then: "thì", else: "nếu không thì", "first-filled": "giá trị có trước trong", days: "số ngày từ", to: "đến",
     sum: "tổng", average: "trung bình", count: "số dòng", totalMin: "thấp nhất", totalMax: "cao nhất", of: "của", in: "trong", empty: "trống", yes: "có", no: "không",
   },
 } as const;
@@ -487,7 +514,7 @@ export function describeExpression(expression: CompositionExpression, names: Exp
     if (node === null) return words.empty;
     if (typeof node === "number") return number(node);
     if (typeof node === "boolean") return node ? words.yes : words.no;
-    if (typeof node === "string") return `“${node}”`;
+    if (typeof node === "string") return isIsoDay(node) ? writeDay(node, locale) : `“${node}”`;
     if ("field" in node) return names.field(node.field);
     if ("input" in node) return names.input(node.input);
     if ("lookup" in node) return `${names.field(node.lookup.field, node.lookup.table)} ${words.of} ${names.field(node.lookup.by)}`;
@@ -502,6 +529,7 @@ export function describeExpression(expression: CompositionExpression, names: Exp
     }
     const args = node.args.map((arg) => say(arg, false));
     if (node.op === "and" || node.op === "or") return `(${node.args.map((arg) => say(arg, true)).join(words[node.op])})`;
+    if (node.op === "days-between") return `${words.days} ${args[0] ?? ""} ${words.to} ${args[1] ?? ""}`;
     if (node.op === "is-empty") return `${args[0] ?? ""} ${words["is-empty"]}`;
     if (node.op === "if") return `${words.if} ${args[0] ?? ""} ${words.then} ${args[1] ?? ""}, ${words.else} ${args[2] ?? ""}`;
     if (node.op === "join") return node.args.map((arg) => say(arg, true)).join(" & ");

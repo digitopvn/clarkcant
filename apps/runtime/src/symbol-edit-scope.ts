@@ -5,7 +5,7 @@ import { taskIdSchema, taskRecordSchema, type TaskRecord } from "@clarkcant/cont
 import type { TaskServiceDeps } from "@clarkcant/core";
 import { getTask, latestMessages, messagesSince, oneRow } from "@clarkcant/storage";
 
-import { SYMBOL_QUESTION } from "./interactions.ts";
+import { AGENT_SYMBOL_QUESTION, SYMBOL_QUESTION } from "./interactions.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { mayReadDraft } from "./readme-images-tool.ts";
 import { ownerProjectRequest } from "./scheduled-project-scope.ts";
@@ -48,7 +48,8 @@ export function symbolEditAttempt(deps: Pick<TaskServiceDeps, "db">, conversatio
   const receipt = last?.blocks[1];
   const id = receipt?.type === "tool-activity" && receipt.name === "ask_user_question" &&
     receipt.args.decision === "answered" && receipt.args.questionId;
-  if (typeof id !== "string" || !id.startsWith(SYMBOL_QUESTION)) return explicit ? {} : undefined;
+  // A spelling chosen for an installed agent was used up by that agent's run. It is no selection for this one.
+  if (typeof id !== "string" || !id.startsWith(SYMBOL_QUESTION) || id.startsWith(AGENT_SYMBOL_QUESTION)) return explicit ? {} : undefined;
   return { selectionId: id.slice(SYMBOL_QUESTION.length) };
 }
 

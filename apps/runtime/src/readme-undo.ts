@@ -10,7 +10,7 @@ import { attachmentBytesMatch } from "./attachments.ts";
 import {
   changeReadmeDraft, currentReadmeSource, hasDraftGrant, ownedReadmeSourcePath, type DraftGrant, type ImageDraftHost,
 } from "./readme-images-task.ts";
-import { currentReadmeSelection } from "./readme-images-tool.ts";
+import { currentReadmeSelection, readmeImagesToAdd } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
 import { readmeUndoId, recordedDraft } from "./readme-review.ts";
 import { readSelectedImages } from "./selected-images.ts";
@@ -53,7 +53,8 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
   });
   if (!selection.ok) throw new Error("The selected images are unavailable.");
   const source = await currentReadmeSource(host, sourceTask, request, signal);
-  const plan = planReadmeImages(source.text, selection.images.map(({ ref, bytes }) =>
+  const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
+  const plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
     ({ filename: ref.filename, digest: ref.sha256, bytes })));
   const draft = await resumeReadmeGallery(tree, plan.heading, plan.images, checkpoint.before, checkpoint.recoveryDigest, signal);
   if (await draft.reconcile(signal) !== "applied" || draft.observation.digest !== undo.digest ||

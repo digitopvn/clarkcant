@@ -36,6 +36,8 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
     release(agent: Agent, name: string) { writeFileSync(kept(agent, `go-${name}`), ""); },
     /** `open-sandbox`: the sandbox Codex has of its own does not start where it runs. `deaf`: it hears a stop and goes on. */
     set(agent: Agent, flag: "signed-out" | "open-sandbox" | "deaf" | "refuses-to-start") { writeFileSync(kept(agent, flag), ""); },
+    /** What it does with words that carry no script of their own, as a sentence a person speaks does not. */
+    script(agent: Agent, steps: string) { writeFileSync(kept(agent, "script"), steps); },
     /** What it answers to `--version` from now on. */
     version(agent: "claude", version: string) { writeFileSync(kept(agent, "version"), version); },
   };

@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { MEMORY_LEARNING_PREFERENCE } from "@clarkcant/contracts";
+import { undoRegisteredPreference } from "@clarkcant/core";
 import { allRows, deleteConversationRows, listMemoryVersions, memoryState, oneRow, transaction } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -74,6 +76,52 @@ describe("what a check reads", () => {
     expect(learning.check()).toBe("paused");
     expect(reader.prompts).toEqual([]);
     expect(node.notes()).toEqual([]);
+  });
+
+  it("never reads what was said while it was paused, whether or not the node was looking, and still reads what came before", async () => {
+    node.choose();
+    node.say("We always deploy on Tuesday");
+    node.pass(1_000);
+    node.choose({ mode: "paused" });
+    node.say("My cousin always borrows the car");
+    // Another choice made meanwhile does not end the pause.
+    node.choose({ mode: "paused", dailyTokens: 60_000 });
+    node.say("The surprise party is always in June");
+    node.pass(1_000);
+    // Turned on again with nothing having looked in between, as when Clark was closed.
+    node.choose();
+    node.say("Reports are always one page");
+    const reader = scriptedReader(keep());
+    const learning = node.learning(reader);
+    expect(await check(learning)).toMatchObject({ state: "applied", sentences: 2, kept: 2 });
+    expect(node.texts()).toEqual(["Reports are always one page", "We always deploy on Tuesday"]);
+
+    // Paused by taking a change back, ended by taking that back, and once more by way of off.
+    node.pass(1_000);
+    node.choose({ mode: "paused" });
+    node.pass(1_000);
+    node.choose();
+    node.pass(1_000);
+    const preference = { principalId: node.principalId, key: MEMORY_LEARNING_PREFERENCE };
+    const deps = { db: node.db, now: node.now as never };
+    expect(undoRegisteredPreference(deps, preference)).toMatchObject({ undone: true, preference: { value: { mode: "paused" } } });
+    node.say("The surprise trip is always in July");
+    node.pass(1_000);
+    node.choose({ mode: "off" });
+    node.say("Meetings always start at nine");
+    node.pass(1_000);
+    node.choose();
+    expect(await check(learning)).toMatchObject({ state: "applied", sentences: 1, kept: 1 });
+    expect(node.texts()).toContain("Meetings always start at nine");
+    expect(reader.prompts.join()).not.toMatch(/cousin|surprise/u);
+  });
+
+  it("ends a pause that was the owner's first choice when they take it back", () => {
+    node.choose({ mode: "paused" });
+    const open = (): unknown => oneRow(node.db, "SELECT 1 FROM memory_pauses WHERE to_at IS NULL");
+    expect(open()).toBeDefined();
+    undoRegisteredPreference({ db: node.db, now: node.now as never }, { principalId: node.principalId, key: MEMORY_LEARNING_PREFERENCE });
+    expect(open()).toBeUndefined();
   });
 
   it("sends only the owner's own sentences: no answer, other person, program, device, paste or command", async () => {

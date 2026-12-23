@@ -1035,6 +1035,10 @@ export function useBlockActions({
             if (binding.conversationId !== conversationId) throw new GatewayError(403, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
             return client.websitePreview(taskId, binding, signal);
           },
+          async takeShot(taskId, request) {
+            await client.takeDesktopShot(taskId, request);
+            refreshTimeline?.();
+          },
         },
       } : {}),
       onApprovalDecide: decideApproval,

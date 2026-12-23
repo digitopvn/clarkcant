@@ -1,0 +1,56 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { card, composer, elsewhere, items, note, openCanvas, scene, send, speak, test } from "./canvas-bench.ts";
+
+/**
+ * Pointing at things on the canvas in a real browser: by voice with presses, by where they stand, and by typing.
+ *
+ * The microphone is Chromium's own synthetic one and what it "says" is scripted on the node, so what is shown here is
+ * the way from the page's audio, screen and presses to the canvas. How well real speech is recognised is not.
+ */
+
+const marks = (page: Page): Locator => page.locator("[data-turn-target]");
+
+test("two things pressed while speaking are the two that are meant, wherever the pointer comes to rest", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("budget", "Ngân sách", -400), note("menu", "Thực đơn", 0), note("photos", "Ảnh quán", 400));
+  await speak(bench, "gom hai cái này", 4);
+  await card(page, "budget").click({ position: { x: 60, y: 60 } });
+  await card(page, "menu").click({ position: { x: 60, y: 60 } });
+  await card(page, "photos").hover();
+  const grouped = async (): Promise<string[]> => (await scene(bench)).items.filter((item) => item.groupId !== null).map((item) => item.itemId).toSorted();
+  await expect.poll(grouped, { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"]);
+  expect(await items(bench), "nothing else came of it").toHaveLength(3);
+});
+
+test("the one on the left is the one that stood there when the sentence began", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("budget", "Ngân sách", -400), note("menu", "Thực đơn", 0), note("photos", "Ảnh quán", 400));
+  await speak(bench, "xóa cái bên trái", 8);
+  // While it is still being said, another screen carries it to the far right and puts something new in its place.
+  await elsewhere(bench, { type: "item.move", itemId: "sitem_budget", position: { x: 800, y: 0 } }, note("decoy", "Mục mới", -400));
+  await expect(card(page, "decoy")).toBeVisible({ timeout: 6_000 });
+  expect(await items(bench), "it is still being said").toHaveLength(4);
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_decoy", "sitem_menu", "sitem_photos"]);
+});
+
+test("a typed sentence points at the same things, asks once when two fit, and a number answers it", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("first", "Bảng giá", -400, -120), note("second", "Bảng ca", -400, 120), note("photos", "Ảnh quán", 400));
+  await send(page, "xóa cái bên trái");
+  await expect(page.locator("[data-turn-marks='asking']")).toBeAttached();
+  await expect(marks(page)).toHaveCount(2);
+  expect(await items(bench), "nothing is done while it is not known which").toHaveLength(3);
+  // Half a sentence that is being written stays where it is.
+  await composer(page).fill("còn việc này nữa");
+  await page.locator("[data-turn-target='item:sitem_second']").getByRole("button").click();
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_first", "sitem_photos"]);
+  await expect(composer(page)).toHaveValue("còn việc này nữa");
+  await composer(page).fill("");
+
+  await card(page, "photos").focus();
+  await page.keyboard.press("Space");
+  await send(page, "open cái này");
+  await expect(page.locator("[data-canvas-item='sitem_photos'][data-presented]")).toBeVisible();
+  await expect(page.locator("[data-turn-target='item:sitem_photos']")).toHaveAttribute("data-why", "selected");
+});

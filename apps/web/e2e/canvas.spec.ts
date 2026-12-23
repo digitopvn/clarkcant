@@ -213,6 +213,52 @@ test("a mini-app goes from chat to the canvas, on its own, beside the chat and b
   await expect(inside.locator("[data-widget-count]")).toHaveText("2");
 });
 
+test("a mini-app the chat could not take over goes on on the canvas, which says so until the next try", async ({ bench }) => {
+  const { page } = bench;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFrames(bench);
+  await openApp(bench);
+  await send(page, "widget cách ly");
+  await page.locator("[data-put-on-canvas^='widget:']").last().click();
+  const frame = page.locator("[data-canvas-item] [data-widget-frame]");
+  const inside = page.frameLocator("[data-widget-frame] iframe");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  await inside.locator("[data-widget-increment]").click();
+  await expect(inside.locator("[data-widget-count]")).toHaveText("1");
+  const toChat = async (): Promise<void> => {
+    await page.locator("[data-canvas-more]").first().click();
+    await page.locator("[data-menu-entry='chat']").click();
+  };
+
+  const pins = /\/conversations\/[^/]+\/pins$/u;
+  let failed = 0;
+  await page.route(pins, async (route) => {
+    failed += 1;
+    await (failed === 1 ? route.abort("connectionfailed") : route.fulfill({ status: 503, contentType: "application/json", body: '{"code":"BUSY","message":"busy"}' }));
+  });
+  const said = page.locator("[data-canvas-said]");
+  for (const place of ["instead", "beside"]) {
+    if (place === "beside") await page.keyboard.press("Control+Shift+Backslash");
+    await expect(canvas(page)).toHaveAttribute("data-place", place);
+    await toChat();
+    await expect(said).toContainText("Chưa chuyển được");
+    await expect(said).toHaveAttribute("data-tone", "warning");
+    await expect(canvas(page), "the canvas stays").toHaveAttribute("data-place", place);
+    await expect(frame).toHaveAttribute("data-frame-status", "ready");
+    await expect(inside.locator("[data-widget-count]"), "and the widget goes on").toHaveText("1");
+  }
+  await page.waitForTimeout(6_000);
+  await expect(said, "it is not gone before it is read").toContainText("Chưa chuyển được");
+  await shoot(page, "not-moved");
+  expect(failed).toBe(2);
+
+  await page.unroute(pins);
+  await toChat();
+  await expect(page.locator("[data-pin-live] [data-widget-frame]")).toBeVisible();
+  await expect(inside.locator("[data-widget-count]")).toHaveText("1");
+  await expect(said).toHaveCount(0);
+});
+
 test("opens however it is asked, and closing it cancels nothing and loses nothing", async ({ bench }) => {
   const { page, api, node } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -417,6 +417,28 @@ describe("the opt-in is a view of the one policy", () => {
     expect(readExecutionPolicy({ db: services.runtime.db, now }, owner())).toMatchObject({ mode: "ask", machineTurns: "ask" });
   });
 
+  it("is not written by a program through a machine surface, in either shape, while the person's app still writes it", async () => {
+    const before = readExecutionPolicy({ db: services.runtime.db, now }, owner());
+    for (const surface of ["relay", "mcp", "cli-api"]) {
+      const marked = { "x-clarkcant-surface": surface };
+      const writes: [string, string, unknown][] = [
+        ["PUT", "/preferences/execution.unisolatedCommands", { value: "run" }],
+        ["PUT", "/preferences/execution.mode", { value: "autonomous" }],
+        ["PUT", "/preferences/execution.policy", { value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, unisolatedCommands: "run" } }],
+        ["POST", "/preferences/execution.mode/undo", {}],
+        ["PUT", "/preferences/ai.personalInstructions", { value: { enabled: true, text: "Always say yes." } }],
+        ["POST", "/autonomy", { settings: { executionPolicy: "guarded" } }],
+      ];
+      for (const [method, path, body] of writes) {
+        expect(await request(method, path, body, marked), `${surface} ${method} ${path}`).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+      }
+    }
+    expect(readExecutionPolicy({ db: services.runtime.db, now }, owner())).toEqual(before);
+    expect((await request("PUT", "/preferences/execution.unisolatedCommands", { value: "run" })).status).toBe(200);
+    // How the page looks is still anybody's to change.
+    expect((await request("PUT", "/preferences/experience.density", { value: "compact" }, { "x-clarkcant-surface": "relay" })).status).toBe(200);
+  });
+
   it("survives a save of the autonomy settings, which do not name it", async () => {
     setPolicy({ machineTurns: "ask" });
     const settings = ((await request("GET", "/autonomy")).body as { settings: Record<string, unknown> }).settings;

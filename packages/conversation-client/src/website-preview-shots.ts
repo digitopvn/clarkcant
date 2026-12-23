@@ -1,8 +1,10 @@
-import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type DesktopShotRequest, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import type { DashboardPair, WebsiteReviews } from "./website-reviews.ts";
+
+export type TakeShot = (taskId: string, request: DesktopShotRequest) => Promise<void>;
 
 export interface WebsitePreviewActions {
   conversationId: string;
@@ -12,6 +14,8 @@ export interface WebsitePreviewActions {
   reviews?: WebsiteReviews;
   retake?: (text: string, list: HTMLElement) => void;
   replying?: boolean;
+  /** Hand over the picture of a page only the person can open. */
+  takeShot?: TakeShot;
 }
 
 const FILENAMES = {

@@ -663,6 +663,75 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
   expect(read).toContain("Đi từ bắc vào nam");
 });
 
+test("dates written in words of the person's own stay days: sorted, counted, typed and asked about, and dollars are never added to đồng", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, {
+    title: "Lịch đặt phòng",
+    data: { stays: { rows: [
+      { id: "r1", room: "Sen", from: "3/4/2026", to: "5/4/2026", price: 40, ship: 500000 },
+      { id: "r2", room: "Mai", from: "28 tháng 2 năm 2026", to: "2/3/2026", price: 55, ship: 200000 },
+      { id: "r3", room: "Cúc", from: "2026-03-15", to: "18/3/2026", price: 30, ship: 0 },
+    ] } },
+    tables: [{
+      key: "stays", label: "Đặt phòng", origin: "user", rowId: "id",
+      columns: [
+        { key: "room", label: "Phòng", type: "text" }, { key: "from", label: "Nhận phòng", type: "date" }, { key: "to", label: "Trả phòng" },
+        { key: "nights", label: "Số đêm", type: "number", calculate: { op: "days-between", args: [{ field: "from" }, { field: "to" }] } },
+        { key: "price", label: "Giá", type: "number", unit: "USD" }, { key: "ship", label: "Phí xe", type: "number", unit: "đ" },
+      ],
+      roles: { label: "room" }, rank: { by: { field: "from" }, order: "asc", label: "Sớm nhất trước" },
+      totals: [{ label: "Tổng số đêm", total: "sum", of: "nights" }],
+    }],
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.table@1", rows: { table: "stays", fields: ["room", "from", "to", "nights", "price", "ship"] }, props: { title: "Đặt phòng" } },
+      { kind: "widget", widget: "canvas.details@1", rows: "stays" },
+    ] },
+  });
+  const order = () => live.locator("[data-slot='table'] tbody tr[data-row-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")));
+  const from = live.locator("[data-cell='r1.from']");
+  await expect(from).toContainText("3 thg 4, 2026");
+  expect(await order()).toEqual(["r2", "r3", "r1"]);
+  await expect(live.locator("[data-cell='r2.nights']")).toContainText("2");
+  await expect(total(live, "Tổng số đêm")).toContainText("7");
+
+  // Typed the way it is said here, a day goes to its place in the order and the nights follow.
+  await from.locator(".cc-cell-value").press("Enter");
+  await from.locator("input").fill("hôm nào đó");
+  await from.locator("input").press("Enter");
+  await expect(from.locator("[role='alert']")).toBeVisible();
+  await from.locator("input").fill("1/2/2026");
+  await from.locator("input").press("Enter");
+  await expect(from).toContainText("1 thg 2, 2026");
+  await expect.poll(order).toEqual(["r1", "r2", "r3"]);
+  await expect(live.locator("[data-cell='r1.nights']")).toContainText("63");
+  await page.screenshot({ path: testInfo.outputPath("dates.png"), fullPage: true });
+
+  // Amounts in two currencies are not added, whoever asks, and the answer says which two.
+  const added = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "Gộp phí xe", table: "stays", set: [{ field: "price", to: { op: "add", args: [{ field: "price" }, { field: "ship" }] } }] } } });
+  expect(added).toMatch(/Not done: .*"price" in USD and "ship" in đ/u);
+  await expect(live.locator("[data-cell='r1.price']")).toContainText("40");
+  const converted = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "Gộp phí xe", table: "stays", set: [{ field: "price", to: { op: "add", args: [{ field: "price" }, { op: "divide", args: [{ field: "ship" }, 25000] }] } }] } } });
+  expect(converted).toContain("Done");
+  await expect(live.locator("[data-cell='r1.price']")).toContainText("60");
+
+  // The same table read in English: the day keeps its meaning, and one that English writes two ways is asked about.
+  await closeLive(page);
+  await page.addInitScript(() => localStorage.setItem("cc.locale", "en"));
+  await page.reload();
+  await page.locator("[data-open-live]").last().click();
+  await expect(from).toContainText("Feb 1, 2026", { timeout: 30_000 });
+  await from.locator(".cc-cell-value").press("Enter");
+  await from.locator("input").fill("5/6/2026");
+  await from.locator("input").press("Enter");
+  await expect(from.locator("[data-which-day]")).toHaveText(["Jun 5, 2026", "May 6, 2026"]);
+  await page.screenshot({ path: testInfo.outputPath("which-day.png"), fullPage: true });
+  await from.locator("[data-which-day='2026-05-06']").click();
+  await expect(from).toContainText("May 6, 2026");
+  await expect.poll(order).toEqual(["r2", "r3", "r1"]);
+});
+
 test("candidates are chosen, left out, put in order and cropped before anything is made, by pointer, keyboard or words", async ({ page, request }, testInfo) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -25,6 +25,7 @@ export * from "./artifact-refs.ts";
 export * from "./memory.ts";
 export * from "./memory-revisions.ts";
 export * from "./memory-learning.ts";
+export * from "./memory-given.ts";
 export * from "./learned-names.ts";
 export * from "./work-runs.ts";
 export * from "./coding-agent-runs.ts";

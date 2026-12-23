@@ -9,8 +9,11 @@ import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { CONTROLLED_CODE_TASK, inspectReadmeSource } from "@clarkcant/project-work";
-import { getConversation, getTask, listProjects, messageById } from "@clarkcant/storage";
+import {
+  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, managedBranchFor, managedRepositoryId,
+  readmeImagesPresent,
+} from "@clarkcant/project-work";
+import { allRows, getConversation, getTask, listProjects, messageById } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { resolveAttachmentRefs } from "./attachments.ts";
@@ -130,6 +133,41 @@ export function currentReadmeSelection(
   return live.ok && isDeepStrictEqual(live.refs, refs);
 }
 
+/** The selected images a draft adds. The ones its README already showed are neither written nor removed. */
+export function readmeImagesToAdd(request: ImageRequest, refs: readonly AttachmentRef[]): AttachmentRef[] {
+  return refs.filter(({ sha256 }) => !request.present?.some((digest) => digest === sha256));
+}
+
+/**
+ * A finished draft of exactly these images on this very revision, still in its own checkout. Asking again after a lost
+ * answer finds it instead of making a second one. One the person has undone, or whose checkout is gone, does not count.
+ */
+async function earlierDraft(
+  tasks: TaskServiceDeps, conversationId: string, principalId: string, path: string,
+  wanted: Pick<ImageRequest, "projectId" | "head" | "branch">, refs: readonly AttachmentRef[], signal: AbortSignal,
+) {
+  const drafts = allRows<{ task_id: string }>(tasks.db,
+    "SELECT task_id FROM tasks WHERE conversation_id = ? AND origin IS NOT NULL ORDER BY created_at DESC", conversationId)
+    .flatMap(({ task_id: id }) => getTask(tasks.db, id) ?? []);
+  const undone = new Set(drafts.flatMap(({ origin }) =>
+    origin?.kind === "interactive" && origin.readmeUndo ? [origin.readmeUndo.taskId as string] : []));
+  const same = drafts.find(({ taskId, state, origin }) => {
+    const request = origin?.kind === "interactive" ? origin.readmeImages : undefined;
+    if (state !== "succeeded" || undone.has(taskId) || !request) return false;
+    const { projectId, repositoryId, head, branch } = request;
+    // The repository's identity is bound to each task, so it is worked out again for that one.
+    const earlier = isDeepStrictEqual({ projectId, head, branch }, wanted) && managedRepositoryId(taskId, path) === repositoryId &&
+      readmeRequest(tasks, conversationId, request.messageId, principalId);
+    return earlier && earlier.taskId === taskId &&
+      isDeepStrictEqual(earlier.refs.map((ref) => ref.sha256), refs.map((ref) => ref.sha256));
+  });
+  if (!same) return;
+  const checkouts = await inspectionGit(["worktree", "list", "--porcelain"], path, signal);
+  const checkout = checkouts.split(/\r?\n\r?\n/).find((entry) =>
+    entry.split(/\r?\n/).includes("branch refs/heads/" + managedBranchFor(same.taskId)));
+  return checkout && !/^prunable/m.test(checkout) ? same.taskId : undefined;
+}
+
 /** The host and tool can only bind the same stored request to the same named local checkout. */
 export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { project: string } | { accepted: MessageRecord }) {
   const { tasks, projects, conversationId, principalId } = deps;
@@ -163,17 +201,26 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     if (!bound) return missing;
     if (getTask(tasks.db, taskId)) return existing;
     const { name, path } = bound;
-    const { repositoryId, head, branch } = await inspectReadmeSource(path, taskId, signal);
+    const { repositoryId, head, branch, text: readme } = await inspectReadmeSource(path, taskId, signal);
+    const shown = await readmeImagesPresent(path, head, readme, refs.map((ref) => ref.sha256), signal);
+    const drafted = shown.size < count &&
+      await earlierDraft(tasks, conversationId, principalId, path, { projectId, head, branch }, refs, signal);
     if (getTask(tasks.db, taskId)) return existing;
     if (!mayReadDraft(tasks, principalId, taskId)) return denied;
     if (!isDeepStrictEqual(messageById(tasks.db, conversationId, messageId), request.record) ||
       readmeDestination(tasks, text, count) !== projectId || !isDeepStrictEqual(target(), bound)) return missing;
-    const readmeImages: ImageRequest = { version: 1, messageId, projectId, repositoryId, head, branch, selection, count };
+    if (shown.size === count) return { kind: "present", name, count } as const;
+    if (drafted) return { kind: "drafted", taskId: drafted, name, count } as const;
+    const present = refs.flatMap(({ sha256 }) => shown.has(sha256) ? [sha256] : []);
+    const added = count - present.length;
+    const readmeImages: ImageRequest = {
+      version: 1, messageId, projectId, repositoryId, head, branch, selection, count, ...(present.length ? { present } : {}),
+    };
     createTask(tasks, {
       taskId, conversationId: conversationIdSchema.parse(conversationId),
       goal: preferredAppIntentLocale(tasks, principalId) === "en"
-        ? `Draft README.md for ${name} with ${count} selected PNGs in an isolated checkout (${head.slice(0, 12)}).`
-        : `Tạo bản nháp README.md cho ${name} với ${count} ảnh PNG đã chọn trong bản sao riêng (${head.slice(0, 12)}).`,
+        ? `Draft README.md for ${name} with ${added} selected PNGs in an isolated checkout (${head.slice(0, 12)}).`
+        : `Tạo bản nháp README.md cho ${name} với ${added} ảnh PNG đã chọn trong bản sao riêng (${head.slice(0, 12)}).`,
       principal: { principalId: principalIdSchema.parse(principalId), nodeId: nodeIdSchema.parse(tasks.nodeId), kind: "user" },
       resources: [{ kind: "repository", path }],
       origin: { kind: "interactive", principalId, turnOrigin: "person", readmeImages },
@@ -182,7 +229,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
       !advanceResolving(tasks, taskId, { kind: "ready", executionNodeId: tasks.nodeId }).ok ||
       !applyTaskEvent(tasks, taskId, "dispatch.acknowledged").ok) throw new Error("Task refused");
     const queued = dispatcher.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: tasks.nodeId });
-    return queued ? { kind: "queued", taskId, name, count } as const : { kind: "failed" } as const;
+    return queued ? { kind: "queued", taskId, name, count: added, present: present.length } as const : { kind: "failed" } as const;
   } catch {
     return { kind: "failed" } as const;
   }
@@ -216,6 +263,8 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
       if (result.kind === "queued") return { text: `Queued local README draft ${result.taskId} for ${name}. Tell the person it has started and end this turn now. ` +
         "Do not poll or claim completion. The host will post the outcome in this conversation." };
       if (result.kind === "existing") return { text: `This message already has draft task ${result.taskId}. No second task was started.` };
+      if (result.kind === "present") return { text: `The README of ${name} already shows these images. Nothing was added and no draft started.` };
+      if (result.kind === "drafted") return { text: `Draft ${result.taskId} already holds exactly these images. No second draft was started.` };
       if (result.kind === "failed") return { text: "No edit confirmed. Check the task report and the project's tracked, unchanged README.md." };
       if (result.kind === "denied") return { text: "No draft started. Current permissions do not allow reading the local project." };
       return { text: "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +

@@ -99,6 +99,10 @@ const ARGUMENTS: Readonly<Record<string, AppIntentKind>> = {
   "hoan tac": "canvas.undo-layout",
   back: "canvas.back",
   "quay lai": "canvas.back",
+  numbers: "lens.open",
+  "danh so": "lens.open",
+  "hide numbers": "lens.close",
+  "tat so": "lens.close",
 };
 
 const PLACES: Readonly<Record<string, CanvasPlace>> = {

@@ -43,7 +43,8 @@ describe("the name of a part offered in place of one that is gone", () => {
     const [bar, line, newerLine, other] = ["canvas.bar@1", "canvas.line@1", "canvas.line@1", "acme.gauge@1"]
       .map((id, index) => ({ id, version: index === 2 ? "2.0.0" : "1.0.0", name: id })) as [Offer, Offer, Offer, Offer];
     const offered = [bar, line, newerLine, other];
-    expect(offered.map((part) => standInName(part, offered))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
+    expect(offered.map((part) => standInName(part, offered, "vi"))).toEqual(["Biểu đồ cột", "Biểu đồ đường 1.0.0", "Biểu đồ đường 2.0.0", "acme.gauge@1"]);
+    expect(offered.map((part) => standInName(part, offered, "en"))).toEqual(["Bar chart", "Line chart 1.0.0", "Line chart 2.0.0", "acme.gauge@1"]);
   });
 });
 
@@ -62,7 +63,7 @@ describe("carrying out a request about saved tools", () => {
     expect((await run({ kind: "tools.open", savedToolChoice: choice })).opened).toEqual([[{ choice }]]);
   });
 
-  it("saves the mini-app a press was made under, and the newest one when none is named", async () => {
+  it("saves the mini-app the node named, and leaves the choice to the page when it named none", async () => {
     expect((await run({ kind: "tools.save", savedToolSource: "inst_1" })).saved).toEqual([["inst_1"]]);
     expect((await run({ kind: "tools.save" })).saved).toEqual([[undefined]]);
   });

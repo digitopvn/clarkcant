@@ -1,4 +1,4 @@
-import { foldRecallText, recallSceneItems, type RecallCandidate, type ScenePoint } from "@clarkcant/contracts";
+import { onlyNaming, readPlaces, recallSceneItems, splitExceptions, type RecallCandidate, type ScenePoint } from "@clarkcant/contracts";
 
 import { intersects, rectBetween, type Rect } from "./geometry.ts";
 
@@ -39,76 +39,26 @@ export function selectLasso(
   return [...inOrder(order, touched), ...already.filter((id) => !order.includes(id))];
 }
 
-const NUMBER_WORDS: Readonly<Record<string, number>> = Object.fromEntries(
-  [
-    ["mot", "one", "first"],
-    ["hai", "two", "second"],
-    ["ba", "three", "third"],
-    ["bon", "four", "fourth"],
-    ["nam", "five", "fifth"],
-    ["sau", "six", "sixth"],
-    ["bay", "seven", "seventh"],
-    ["tam", "eight", "eighth"],
-    ["chin", "nine", "ninth"],
-    ["muoi", "ten", "tenth"],
-  ].flatMap((words, index) => words.map((word) => [word, index + 1])),
-);
-const NAMING = new Set("so muc cac nhung cai thu tu va cung the number numbers item items from and also tren canvas".split(" "));
-const UP_TO = new Set(["den", "toi", "to", "through", "thru", "until"]);
-const EXCEPT = /(?: |^)(?:ngoai tru|tru ra|tru|khong lay|bo|except for|except|but not|excluding|without|minus)(?: |$)/;
-const EVERYTHING = /^(?:tat ca|toan bo|het|all of|all|everything|every)(?: |$)/;
-
-/** "2 đến 5", "1, 3 và 7", "hai tới bốn" as places in the order, or `undefined` when it is not only numbers. */
-function readNumbers(folded: string): number[] | undefined {
-  const words = folded.split(" ").filter((word) => word !== "" && !NAMING.has(word));
-  if (words.length === 0) return undefined;
-  const numbers: number[] = [];
-  for (let at = 0; at < words.length; at += 1) {
-    const word = words[at] ?? "";
-    if (UP_TO.has(word)) {
-      const [from, next] = [numbers.at(-1), numberOf(words[at + 1])];
-      if (from === undefined || next === undefined || Math.abs(next - from) > 300) return undefined;
-      for (let value = from; value !== next; ) numbers.push((value += next > from ? 1 : -1));
-      at += 1;
-      continue;
-    }
-    const value = numberOf(word);
-    if (value === undefined) return undefined;
-    numbers.push(value);
-  }
-  return numbers;
-}
-const numberOf = (word: string | undefined): number | undefined => {
-  if (word === undefined) return undefined;
-  if (/^\d{1,3}$/.test(word)) return Number(word);
-  return NUMBER_WORDS[word];
-};
-
 /**
  * What words choose, or `undefined` when they name nothing there: "2 đến 5 trừ 3", "tất cả ảnh", "all except the budget".
  *
  * Numbers are places in reading order, which the canvas writes on the items while it is being spoken to.
  */
 export function selectFromWords(words: string, order: readonly string[], items: readonly RecallCandidate[]): string[] | undefined {
-  const folded = foldRecallText(words);
-  const split = EXCEPT.exec(` ${folded} `);
-  const wanted = (split === null ? folded : ` ${folded} `.slice(0, split.index)).trim();
-  const unwanted = split === null ? "" : ` ${folded} `.slice(split.index + split[0].length).trim();
-  const read = (part: string): string[] => {
-    const rest = part.replace(EVERYTHING, "").trim();
-    const everything = rest !== part;
-    const numbers = readNumbers(rest);
+  const { wanted, everything, unwanted } = splitExceptions(words);
+  const read = (part: string, all: boolean): string[] => {
+    const numbers = readPlaces(part);
     if (numbers !== undefined) return numbers.flatMap((place) => order[place - 1] ?? []);
-    const named = part === "" ? [] : recallSceneItems(rest, items);
+    const named = part === "" ? [] : recallSceneItems(part, items);
     if (named.length > 0) {
       const best = Math.max(...named.map((match) => match.coverage));
       return named.filter((match) => match.coverage === best).map((match) => match.itemId);
     }
-    return everything && rest.split(" ").every((word) => word === "" || NAMING.has(word)) ? [...order] : [];
+    return all && onlyNaming(part) ? [...order] : [];
   };
-  const chosen = new Set(wanted === "" ? order : read(wanted));
+  const chosen = new Set(read(wanted, everything));
   if (unwanted !== "") {
-    const left = read(unwanted);
+    const left = read(unwanted, false);
     // "All but the budget" with no budget there is a misunderstanding, not a request for everything.
     if (left.length === 0) return undefined;
     for (const id of left) chosen.delete(id);
