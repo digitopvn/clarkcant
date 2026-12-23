@@ -32,6 +32,10 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   Token là `localToken` trong `<data-dir>/identity.json` (mặc định `~/.clarkcant`, Docker `/data/identity.json`).
   Thiếu token và sai token nhận cùng một `401 UNAUTHENTICATED`.
 - Lời từ chối là JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+- Không có thông tin xác thực hợp lệ thì một request mang được tối đa 256 KiB. Quá mức đó, request nhận `401` của chính
+  route, hoặc `413 PAYLOAD_TOO_LARGE` ở nơi việc đăng nhập không giúp gì. Tải tệp lên vẫn có giới hạn riêng, lớn hơn, khi
+  node đã biết người gọi, và webhook có chữ ký có giới hạn của nó. Dòng request không nêu đường dẫn nào, như `GET //`, nhận
+  `400 BAD_REQUEST_TARGET`.
 
 ### Trình duyệt đăng nhập thế nào
 

@@ -89,6 +89,7 @@ import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
 import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { requestTarget } from "./request-bounds.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
 import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
@@ -685,7 +686,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   options.server.on("upgrade", (request, socket, head) => {
     // Paths this gateway does not own are left alone rather than swallowed, so adding another
     // socket later does not mean editing this branch.
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== path) return;
+    if (requestTarget(request.url)?.pathname !== path) return;
     wss.handleUpgrade(request, socket, head, (ws) => {
       void serve(ws, request);
     });

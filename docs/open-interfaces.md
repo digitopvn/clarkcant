@@ -30,6 +30,9 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   requires `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
   Docker `/data/identity.json`). A missing and a wrong token get the same `401 UNAUTHENTICATED`.
 - Refusals are JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+- Without a valid credential a request may carry at most 256 KiB. Past that it gets its route's `401`, or
+  `413 PAYLOAD_TOO_LARGE` where no sign-in would help. Uploads keep their own, larger limits once the caller is known, and
+  signed webhooks theirs. A request line that names no path, such as `GET //`, gets `400 BAD_REQUEST_TARGET`.
 
 ### How a browser signs in
 
