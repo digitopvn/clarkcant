@@ -8,7 +8,7 @@ import {
 
 import { GatewayClient } from "../src/api.ts";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { lastPassText, memoryRefusalText, nameSourceText, readMemoryFile, shortened, usedTodayText } from "../src/memory/memory-text.ts";
+import { changedText, lastPassText, memoryRefusalText, nameSourceText, readMemoryFile, shortened, usedTodayText } from "../src/memory/memory-text.ts";
 import { localVoice } from "../src/memory/speak-name.ts";
 import { MemoryLearningSection } from "../src/settings/MemoryLearningSection.tsx";
 import type { MemoryTab } from "../src/settings/memory-tab.tsx";
@@ -134,6 +134,15 @@ describe("what the tab says about a name", () => {
   it("shortens a long note inside a sentence without cutting a letter in half", () => {
     expect(shortened("ngắn")).toBe("ngắn");
     expect([...shortened("🧠".repeat(200))]).toHaveLength(80);
+    // The sentence it stands in brings its own full stop.
+    expect(shortened("Mình thích báo cáo ngắn.")).toBe("Mình thích báo cáo ngắn");
+    expect(shortened("Wait for it...")).toBe("Wait for it...");
+  });
+
+  it("says a change of words with the new words, and a change of reach with where it counts now", () => {
+    const changed = (text: string, scope: "node" | "conversation") => changedText("Đê Mô", { text, scope }, "settings.memory.names.changed", vietnamese);
+    expect(changed("Đê Mô Áp", "node")).toBe("Đã đổi thành “Đê Mô Áp”.");
+    expect(changed("Đê Mô", "conversation")).toBe("“Đê Mô” giờ dùng ở: Chỉ cuộc trò chuyện đó.");
   });
 });
 

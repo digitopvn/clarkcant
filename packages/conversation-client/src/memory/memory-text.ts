@@ -1,8 +1,9 @@
-import { type LearnedName, type MemoryLearningView, type MemoryPass, memoryFileSchema, type MemoryFile } from "@clarkcant/contracts";
+import { type LearnedName, type MemoryLearningView, type MemoryPass, type MemoryScope, memoryFileSchema, type MemoryFile } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
 import type { LocaleChoice } from "../i18n/locale.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import { scopeLabel } from "../memory-groups.ts";
 
 /** What the Memory tab says about checks, names and files, from the node's own facts. Pure, so it is tested without a DOM. */
 
@@ -13,10 +14,18 @@ export function whenText(at: string, locale: LocaleChoice): string {
   return Number.isNaN(then.getTime()) ? "" : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(then);
 }
 
-/** A note's opening, for a sentence about it rather than the note itself. */
+/** A note's opening, for a sentence about it rather than the note itself: that sentence has a full stop of its own. */
 export function shortened(text: string): string {
-  const letters = [...text];
-  return letters.length <= 80 ? text : `${letters.slice(0, 79).join("").trimEnd()}…`;
+  const letters = [...text.trimEnd().replace(/(?<!\.)[.。]$/u, "")];
+  return letters.length <= 80 ? letters.join("") : `${letters.slice(0, 79).join("").trimEnd()}…`;
+}
+
+/** What a change to a note or a name came to: its new words, or only where it counts now. */
+export function changedText(before: string, after: { text: string; scope: MemoryScope }, key: MessageKey, t: Words): string {
+  const text = shortened(after.text);
+  return before === after.text
+    ? fillMessage(t("settings.memory.scope.changed"), { text, scope: scopeLabel(after.scope, t) })
+    : fillMessage(t(key), { text });
 }
 
 function money(costUsd: number, locale: LocaleChoice): string {

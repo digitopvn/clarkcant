@@ -6,7 +6,7 @@ import type { GatewayClient } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { scopeLabel } from "../memory-groups.ts";
-import { memoryRefusalText, nameSourceText, whenText } from "../memory/memory-text.ts";
+import { changedText, memoryRefusalText, nameSourceText, whenText } from "../memory/memory-text.ts";
 import { useLocalVoice } from "../memory/speak-name.ts";
 import { MemoryEarlier } from "./MemoryEarlier.tsx";
 import { ScopeField } from "./MemoryNotesSection.tsx";
@@ -68,9 +68,10 @@ export function MemoryNamesSection({ client, tab }: { client: GatewayClient; tab
       await client.memory.editName(name.nameId, next);
       await refresh();
       const heard = next.heard?.trim() ?? name.heard;
+      const scope = next.scope ?? name.scope;
       // An offer that was just accepted has nothing before it, and a form saved as it was changed nothing.
-      if (name.state === "offered" || (heard === name.heard && (next.scope ?? name.scope) === name.scope)) return undefined;
-      return { tone: "ok", text: fillMessage(t("settings.memory.names.changed"), { heard }), undo: () => { takeBack(name); } };
+      if (name.state === "offered" || (heard === name.heard && scope === name.scope)) return undefined;
+      return { tone: "ok", text: changedText(name.heard, { text: heard, scope }, "settings.memory.names.changed", t), undo: () => { takeBack(name); } };
     });
     if (saved) setEditing(undefined);
     return saved;

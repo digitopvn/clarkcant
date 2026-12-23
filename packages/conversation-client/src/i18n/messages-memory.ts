@@ -90,6 +90,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.notes.changed": "Đã sửa thành “{text}”.",
   "settings.memory.notes.removedCount": "Bạn đã xoá: {count}. Clark không giữ lại lời nào, chỉ một dấu để không tự nhớ lại.",
   "settings.memory.scope.conversation": "Chỉ cuộc trò chuyện đó",
+  "settings.memory.scope.changed": "“{text}” giờ dùng ở: {scope}.",
 
   "settings.memory.earlier.heading": "Trước đây ({count})",
   "settings.memory.earlier.kept": "lúc mới nhớ",
@@ -135,7 +136,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.names.forgetAria": "Quên tên “{heard}”",
   "settings.memory.names.spelling": "Tên nghe được",
   "settings.memory.names.forgotten": "Đã quên “{heard}”.",
-  "settings.memory.names.changed": "Đã đổi thành “{heard}”.",
+  "settings.memory.names.changed": "Đã đổi thành “{text}”.",
 
   "settings.memory.copy.heading": "Bản sao của bạn",
   "settings.memory.copy.note": "Tệp chứa mọi điều Clark nhớ và các tên ở trên. Thêm từ tệp không thay hay xoá gì, và không đưa lại điều bạn đã xoá.",
@@ -240,6 +241,7 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.notes.changed": "Changed to “{text}”.",
   "settings.memory.notes.removedCount": "Removed by you: {count}. Clark kept none of the words, only a mark so it does not remember them again by itself.",
   "settings.memory.scope.conversation": "Only that conversation",
+  "settings.memory.scope.changed": "Where “{text}” counts now: {scope}.",
 
   "settings.memory.earlier.heading": "Before ({count})",
   "settings.memory.earlier.kept": "when it was first kept",
@@ -285,7 +287,7 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.names.forgetAria": "Forget the name “{heard}”",
   "settings.memory.names.spelling": "What was heard",
   "settings.memory.names.forgotten": "“{heard}” is forgotten.",
-  "settings.memory.names.changed": "Changed to “{heard}”.",
+  "settings.memory.names.changed": "Changed to “{text}”.",
 
   "settings.memory.copy.heading": "Your own copy",
   "settings.memory.copy.note": "The file holds everything Clark remembers and the names above. Adding from a file replaces and removes nothing, and never brings back what you removed.",

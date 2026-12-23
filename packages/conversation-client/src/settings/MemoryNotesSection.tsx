@@ -6,7 +6,7 @@ import type { GatewayClient } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { memoryView, type MemoryRowView } from "../memory-groups.ts";
-import { shortened, whenText } from "../memory/memory-text.ts";
+import { changedText, shortened, whenText } from "../memory/memory-text.ts";
 import { MemoryEarlier } from "./MemoryEarlier.tsx";
 import { MemoryForm, MemoryNoticeLine, useMemoryAct, type MemoryNotice, type MemoryTab } from "./memory-tab.tsx";
 
@@ -91,7 +91,7 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
     const note = await client.memory.editNote(record.memoryId, next);
     // Saved as it was: there is nothing to say and nothing to undo.
     if (note.text === record.text && note.scope === record.scope) return undefined;
-    return { tone: "ok", text: fillMessage(t("settings.memory.notes.changed"), { text: shortened(note.text) }), undo: () => { takeBack(record); } };
+    return { tone: "ok", text: changedText(record.text, note, "settings.memory.notes.changed", t), undo: () => { takeBack(record); } };
   };
 
   return (

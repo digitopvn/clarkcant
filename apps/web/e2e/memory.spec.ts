@@ -340,6 +340,7 @@ test("a project name heard wrong works at once, and is kept, narrowed, heard and
     await page.locator("[data-memory-form='name'] [data-memory-scope]").selectOption("conversation");
     await page.locator("[data-memory-form='name'] [data-memory-save]").click();
     await expect(name).toContainText("Chỉ cuộc trò chuyện đó");
+    await expect(page.locator("[data-memory-notice='names']")).toContainText("“Đê Mô Áp” giờ dùng ở: Chỉ cuộc trò chuyện đó.");
     await page.locator("[data-memory-undo='names']").click();
     await expect(name).toContainText("Mọi cuộc trò chuyện");
     await name.locator("[data-memory-earlier] > summary").click();
