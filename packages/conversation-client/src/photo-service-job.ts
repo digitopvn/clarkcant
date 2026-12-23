@@ -28,8 +28,11 @@ export type PhotoServiceState =
   /** `offline`: the node is not answering this page. The edit itself is the node's and goes on there. */
   | Asked & { phase: "working"; view?: ImageEditView; offline?: true }
   | Asked & { phase: "ready"; view: ImageEditView; result: ServiceRevision }
-  /** `code`: the node refused the request before anything was sent. */
-  | Asked & { phase: "refused"; code: string }
+  /**
+   * `code`: the node refused the request before anything was sent. With `sent`, it refused to say more about one it may
+   * already have sent, because this page is signed out or another one dropped the result.
+   */
+  | Asked & { phase: "refused"; code: string; sent?: true }
   | Asked & { phase: "failed" | "unknown"; view: ImageEditView; reason: ImageEditReason };
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,6 +81,7 @@ export class PhotoServiceJob {
       if (this.current === asked) this.notify({ ...asked, phase: "refused", code: "NOT_PREPARED" });
       return;
     }
+    let unanswered = false;
     for (let pause = 500; this.current === asked; pause = Math.min(5_000, pause * 1.6)) {
       try {
         const view = await client.sendImageEdit(request);
@@ -88,9 +92,11 @@ export class PhotoServiceJob {
       } catch (cause) {
         if (this.current !== asked) return;
         if (cause instanceof GatewayError && cause.status < 500) {
-          this.notify({ ...asked, phase: "refused", code: cause.code });
+          // A page that was signed out in between is not told whether the node holds the try that went unanswered.
+          this.notify({ ...asked, phase: "refused", code: cause.code, ...(unanswered && cause.status === 401 && { sent: true }) });
           return;
         }
+        unanswered = true;
         // The node gave no answer. The same request again is safe: it answers for the id it may already hold.
         this.notify({ ...asked, phase: "working", offline: true });
         await wait(pause);
@@ -128,7 +134,7 @@ export class PhotoServiceJob {
       } catch (cause) {
         if (this.current !== asked) return;
         if (cause instanceof GatewayError && cause.status < 500) {
-          this.notify({ ...asked, phase: "refused", code: cause.code });
+          this.notify({ ...asked, phase: "refused", code: cause.code, sent: true });
           return;
         }
         offline = true;

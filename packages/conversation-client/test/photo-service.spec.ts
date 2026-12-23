@@ -186,6 +186,43 @@ describe("following one request", () => {
     expect(await settled(job, "refused")).toMatchObject({ code: "IMAGE_EDIT_BUSY" });
   });
 
+  it("does not call a sent edit unsent when the page is signed out or its result is dropped elsewhere", async () => {
+    for (const [status, code] of [[401, "WEB_SESSION_ENDED"], [404, "IMAGE_EDIT_NO_RESULT"]] as const) {
+      const { node, client } = fakeNode();
+      const job = new PhotoServiceJob();
+      job.start(client, [start], input(start, 0), context);
+      await vi.waitFor(() => expect(node.posts).toHaveLength(1));
+      const refusing: PhotoServiceClient = {
+        ...client,
+        imageEdit: async () => { throw new GatewayError(status, code, "no"); },
+      };
+      const requestId = node.posts[0]!;
+      job.settle({ ...client, decideImageEdit: async () => node.kept.get(requestId)! }, "discarded");
+      job.resume(refusing, photo, input(start, 0), node.kept.get(requestId)!);
+      expect(await settled(job, "refused")).toMatchObject({ requestId, code, sent: true });
+
+      // Opening the photo again looks at the same request instead of leaving the person to send another.
+      node.end(requestId, { state: "ready" });
+      await restoreServiceEdit(client, photo, "att_one", { edits: [start], current: 0, service: job }, signal);
+      expect(await settled(job, "ready")).toMatchObject({ requestId });
+      expect(node.posts).toEqual([requestId]);
+    }
+  });
+
+  it("does not call a try unsent when the node went silent and then signed the page out", async () => {
+    const { client } = fakeNode();
+    let tries = 0;
+    const job = new PhotoServiceJob();
+    job.start({
+      ...client,
+      async sendImageEdit() {
+        if (++tries === 1) throw new TypeError("fetch failed");
+        throw new GatewayError(401, "WEB_SESSION_ENDED", "signed out");
+      },
+    }, [start], input(start, 0), context);
+    expect(await settled(job, "refused")).toMatchObject({ sent: true });
+  });
+
   it("stops at an unknown outcome, asks again only when told to, and never sends again by itself", async () => {
     const { node, client } = fakeNode();
     const job = new PhotoServiceJob();
